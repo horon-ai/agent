@@ -247,6 +247,10 @@ fn dispatch(request: ApiRequest) -> Result<ApiEvent, store::StoreError> {
     }
 }
 
+/// What an export of a session without a stored message answers. A session just
+/// opened is not on disk yet, which its reader knows as an empty conversation.
+const NOTHING_TO_EXPORT: &str = "nothing to export: no message is stored for this session yet";
+
 /// Load one session under this home and render it as an export document.
 ///
 /// Validating the id first keeps an unknown session the same typed error the
@@ -256,7 +260,11 @@ fn render_export(
     session_id: &str,
     render: fn(&horon_agent_app_core::session::Session) -> anyhow::Result<String>,
 ) -> Result<String, store::StoreError> {
-    let (_, id) = existing_session(paths, session_id)?;
+    let (_, id) = parse_session(paths, session_id)?;
+    if missing_sessions_root(paths) || store::reader::layout(paths, &id)?.is_none() {
+        return Err(store::StoreError::unknown_session(NOTHING_TO_EXPORT));
+    }
+    existing_session(paths, session_id)?;
     let session = horon_agent_app_core::session::Session::load(id.as_str())
         .map_err(|e| store::StoreError::internal(store::StoreErrorCode::Internal, e.to_string()))?;
     render(&session).map_err(|e| store::StoreError::internal(store::StoreErrorCode::Internal, e.to_string()))

@@ -819,7 +819,7 @@ mod tests {
         app.transcript.push_assistant("the answer");
         let plain = text(&screen(&mut app, 60, 12));
         assert!(!plain.iter().any(|row| row.contains("note:")), "{plain:#?}");
-        let keyed = crate::notes::keyed(app.transcript.items(), app.transcript.stored_ids());
+        let keyed = crate::notes::keyed(&app.transcript);
         let target = keyed.into_iter().flatten().last().expect("a message to note");
         app.notes
             .set("session-1", target.key, target.address, "check the return value")

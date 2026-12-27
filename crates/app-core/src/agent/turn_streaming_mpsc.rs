@@ -1890,7 +1890,7 @@ impl Agent {
                                 let error_msg = format!("Error: {}", e);
                                 self.note_a2ui_round_failure();
                                 let verdict = tool_failure_verdict(&e);
-                                tool_wait::send_queued_approval(&event_tx, &self.session.id, &tc.name, &e);
+                                tool_wait::send_queued_approval(&event_tx, &self.session.id, &e);
                                 let _ = event_tx.send(ServerEvent::ToolDone {
                                     id: tc.id.clone(),
                                     name: tc.name.clone(),
@@ -2609,7 +2609,7 @@ impl Agent {
                             let error_msg = format!("Error: {}", e);
                             self.note_a2ui_round_failure();
                             let verdict = tool_failure_verdict(&e);
-                            tool_wait::send_queued_approval(event_tx, &self.session.id, &tc.name, &e);
+                            tool_wait::send_queued_approval(event_tx, &self.session.id, &e);
                             let _ = event_tx.send(ServerEvent::ToolDone {
                                 id: tc.id.clone(),
                                 name: tc.name.clone(),

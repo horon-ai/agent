@@ -21,7 +21,7 @@ from __future__ import annotations
 from typing import Any, Literal, TypeAlias, TypedDict
 
 API_VERSION_MAJOR = 1
-API_VERSION_MINOR = 33
+API_VERSION_MINOR = 34
 
 A2UI_VERSION_V1_0 = "1.0"
 A2UI_VERSION_V0_9 = "v0.9"

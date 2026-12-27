@@ -1002,14 +1002,16 @@ fn raw_text(value: &SettingValue) -> String {
 }
 
 /// Turn an editor line back into the value its declaration promises, or nothing
-/// when the text is not that kind.
+/// when the text is not that kind or names a number out of its range.
 fn edit_value(spec: &SettingSpec, buffer: &str) -> Option<SettingValue> {
     match spec.kind {
         SettingKind::Bool | SettingKind::Enum(_) => None,
         SettingKind::Text => Some(SettingValue::Str(buffer.to_string())),
         SettingKind::Number => match buffer.trim().parse::<i64>() {
-            Ok(number) => Some(SettingValue::Number(number)),
-            Err(_) => None,
+            Ok(number) if spec.range().is_none_or(|range| range.contains(&number)) => {
+                Some(SettingValue::Number(number))
+            }
+            Ok(_) | Err(_) => None,
         },
         SettingKind::Array => Some(SettingValue::List(
             buffer
@@ -1024,10 +1026,14 @@ fn edit_value(spec: &SettingSpec, buffer: &str) -> Option<SettingValue> {
 
 /// What an editor says when its line is not the declared kind.
 fn edit_error(spec: &SettingSpec) -> String {
-    if matches!(spec.kind, SettingKind::Number) {
-        format!("{} needs a whole number", spec.ui.label)
-    } else {
-        format!("{} needs {}", spec.ui.label, spec.kind.label())
+    let label = spec.ui.label;
+    if !matches!(spec.kind, SettingKind::Number) {
+        return format!("{label} needs {}", spec.kind.label());
+    }
+    match spec.range().map(|range| (*range.start(), *range.end())) {
+        None => format!("{label} needs a whole number"),
+        Some((min, i64::MAX)) => format!("{label} needs a whole number, {min} or more"),
+        Some((min, max)) => format!("{label} needs a whole number from {min} to {max}"),
     }
 }
 

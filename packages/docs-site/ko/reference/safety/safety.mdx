@@ -501,7 +501,7 @@ pub enum Urgency {
 3. **알림.** 레코드가 쓰인 뒤에만 `safety::dispatch_permission_notification`이 등록된 디스패처로 요청을
    내보낸다. 레코드가 쓰이지 않았으면 알림은 나가지 않으므로, 알림을 받은 승인자가 "그런 요청이 없다"는
    답을 받는 일은 없다. 이어서 `wait = true`인 턴은 세션 이벤트
-   `ApprovalPending { request_id, action, expires_at }`을 세션 sink로 방출하고 대기로 넘어갑니다.
+   `ApprovalPending { request_id, action, expires_at, tool_call_id, summary }`을 세션 sink로 방출하고 대기로 넘어갑니다.
 4. **대기.** `wait = true`면 `wait_for_decision`이 `SafetySystem::await_decision`을 `approval_timeout_secs`만큼
    기다린다. 기다리는 동안 30초마다 대기자 리스를 갱신하고, 리스가 다른 프로세스로 넘어가면 이 턴은
    `Superseded`로 끝나며 상위 턴이 중단된다. `wait = false`면 `Queued`를 돌려주고 대기자 없는 레코드만

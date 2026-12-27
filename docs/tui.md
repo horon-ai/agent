@@ -95,7 +95,7 @@ Open a regular terminal pane in Orca and run `horon`. If Orca supplies its pane 
 | Delete this session and start a new one | `/session delete` |
 | Resume a session | `/resume` lists main sessions only. Use `/swarm` for swarm workers or `/resume <id>` to open a child directly. |
 | Other sessions | `/new`, `/fork`, `/archived`, `/rename <title>`, `/pin`, `/unpin` |
-| Context | `/compact`, `/clear-context`, `/clear` (pane only) |
+| Context | `/compact`, `/clear-context`, `/clear` (pane only: `/copy`, `/links` and `/note` still reach the messages) |
 | Retry a failed turn | `/retry` |
 | Repeat a prompt | `/loop [10m] [x5] <prompt>`; `/loop` lists the loops, `/loop stop [id]` ends them ([turns.md](turns.md)) |
 | Install the latest release while keeping sessions connected. Restart the client to use the new TUI. | `/update` |

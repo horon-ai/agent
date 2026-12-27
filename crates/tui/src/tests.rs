@@ -84,6 +84,8 @@ fn approval_pending_shows_prompt_and_resolves() {
         request_id: "r1".into(),
         action: "bash: rm -rf build".into(),
         expires_at: None,
+        tool_call_id: None,
+        summary: None,
     });
     let screen = draw_to_string(&mut app);
     assert!(screen.contains("approval needed"), "prompt not drawn:\n{screen}");

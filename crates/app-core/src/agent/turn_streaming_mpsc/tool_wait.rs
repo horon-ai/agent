@@ -33,17 +33,18 @@ pub(super) fn tool_failure_verdict(error: &anyhow::Error) -> crate::tool::ToolVe
 pub(super) fn send_queued_approval(
     event_tx: &tokio::sync::mpsc::UnboundedSender<ServerEvent>,
     session_id: &str,
-    tool_name: &str,
     error: &anyhow::Error,
 ) {
-    crate::tool::run_approval::record_receipt(session_id, tool_name, error);
-    if let Some(approval) = error.downcast_ref::<crate::tool::QueuedToolApproval>()
+    crate::tool::run_approval::record_receipt(session_id, error);
+    if let Some(approval) = error.downcast_ref::<crate::tool::approval_subject::QueuedToolApproval>()
         && !crate::server::session_has_attached_client(session_id)
     {
         let event = ServerEvent::ApprovalPending {
             request_id: approval.request_id.clone(),
-            action: tool_name.to_string(),
+            action: approval.tool.clone(),
             expires_at: None,
+            tool_call_id: approval.subject.tool_call_id.clone(),
+            summary: approval.subject.summary.clone(),
         };
         send_cli_report(event_tx, event);
     }

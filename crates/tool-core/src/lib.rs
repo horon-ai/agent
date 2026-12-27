@@ -123,6 +123,16 @@ impl ToolContext {
         }
     }
 
+    /// The id of the call the transcript shows: this one, or the outermost call
+    /// it runs inside (`toolbox`, `codemode`, `batch`, `eval`).
+    pub fn transcript_call_id(&self) -> &str {
+        let mut call = self.tool_call_id.as_str();
+        while let Some((parent, _)) = split_subcall(call) {
+            call = parent;
+        }
+        call
+    }
+
     pub fn resolve_path(&self, path: &Path) -> PathBuf {
         if path.is_absolute() {
             path.to_path_buf()
@@ -132,6 +142,17 @@ impl ToolContext {
             path.to_path_buf()
         }
     }
+}
+
+/// The parent call and the label [`ToolContext::for_subcall`] put together, or
+/// `None` for an id that is not a subcall's.
+pub fn split_subcall(call: &str) -> Option<(&str, &str)> {
+    let (length, rest) = call.split_once(':')?;
+    let Ok(length) = length.parse() else {
+        return None;
+    };
+    let (parent, suffix) = rest.split_at_checked(length)?;
+    Some((parent, suffix.strip_prefix(':')?))
 }
 
 /// Whether a tool may run beside other tools in the same round.

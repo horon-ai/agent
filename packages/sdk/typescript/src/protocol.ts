@@ -8,7 +8,7 @@
  */
 
 export const API_VERSION_MAJOR = 1;
-export const API_VERSION_MINOR = 33;
+export const API_VERSION_MINOR = 34;
 
 export const A2UI_VERSION_V1_0 = "1.0" as const;
 export const A2UI_VERSION_V0_9 = "v0.9" as const;
@@ -1140,6 +1140,12 @@ export type ApiEvent =
       request_id: string;
       action: string;
       expires_at?: string;
+      /** Protocol 1.34. `call_id` of the call that waits: the gated call itself,
+       *  or the `toolbox`, `codemode`, `batch` or `eval` call it runs inside. */
+      tool_call_id?: string;
+      /** Protocol 1.34. What is asked, redacted and bounded. Absent when the
+       *  arguments of `tool_call_id` already say it. */
+      summary?: string;
     }
   | {
       ev: "approval_resolved";

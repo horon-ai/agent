@@ -2690,6 +2690,8 @@ impl BridgeState {
                     request_id: request_id.to_string(),
                     action: event["action"].as_str().unwrap_or_default().to_string(),
                     expires_at: event["expires_at"].as_str().map(str::to_string),
+                    tool_call_id: event["tool_call_id"].as_str().map(str::to_string),
+                    summary: event["summary"].as_str().map(str::to_string),
                 })]
             }
             "approval_resolved" => {
@@ -3666,7 +3668,9 @@ mod approval_failover_translate_tests {
             "type": "approval_pending",
             "request_id": "req-1",
             "action": "bash",
-            "expires_at": "2026-10-17T12:00:00Z"
+            "expires_at": "2026-10-17T12:00:00Z",
+            "tool_call_id": "call-1",
+            "summary": "cargo test"
         }));
         assert_eq!(
             frames[0].event,
@@ -3675,6 +3679,8 @@ mod approval_failover_translate_tests {
                 request_id: "req-1".into(),
                 action: "bash".into(),
                 expires_at: Some("2026-10-17T12:00:00Z".into()),
+                tool_call_id: Some("call-1".into()),
+                summary: Some("cargo test".into()),
             }
         );
 

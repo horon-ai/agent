@@ -531,7 +531,7 @@ When the connection goes away the status line says `disconnected`, the follow-up
 
 An approval and a question are rail cards drawn above the input dock and take every key until they are answered. One that comes up while you are typing leaves the letters to the draft until the typing pauses for 0.6 seconds, so a word in progress never answers it. An approval is a waiting card: the warning rail on the waiting tint, the header `◷ approval needed · <action>`, the whole command under it (a `bash` command under a `$ ` prompt, coloured like the running call's), and key chips for the keys in force, `y allow`, `a allow always`, `n deny` and `esc deny` by default. A key you rebound or turned off shows its new name or no chip. A question keeps the accent rail.
 
-Approvals are a queue. A second call that needs approval while the first is on screen waits behind it, and the prompt on screen adds `+N more waiting` at the right of its header, so a second approval is not read as a repeat of the first. The prompt shows the call's action and, when it is certain which call is held, the arguments of that exact call: the one whose refusal wrote the request id, or the only call of that tool still running. With two running calls of one tool the card names the tool alone, and the calls above it show their commands; a prompt is never shown another call's command.
+Approvals are a queue. A second call that needs approval while the first is on screen waits behind it, and the prompt on screen adds `+N more waiting` at the right of its header, so a second approval is not read as a repeat of the first. The prompt shows the call's action and the arguments of that exact call, also when several calls of one tool run at once. For a call that `toolbox`, `codemode`, `batch` or `eval` makes, it shows the command, path or arguments the harness reports, with secrets redacted. A harness older than protocol 1.34 does not say which call waits: the prompt then shows arguments only when a single call can be meant, and otherwise the tool alone.
 
 `y` approves once, `a` approves for the current tool in this workspace (persisting a workspace-scoped `tool` grant in `approvals.json` when eligible, excluding dual-confirm high-urgency calls, `eval`, bash patterns, and `restricted_paths`), and `n` or `esc` denies. An approval outlives its turn if left unanswered: the request stays queued in the daemon with its own deadline, so a lost prompt would be the only way to answer it taken away. When the client advertises `supports_permission_requests`, answering unblocks the waiting tool execution in place; otherwise the decision waits for the model's next call. The transcript records `you allowed <action>: continuing execution`, `you allowed <action> for this workspace: continuing execution` (or `you allowed <action>: recorded once ...` when persistence does not apply), and `you denied <action>: the call will not run` for a denial.
 
@@ -639,7 +639,7 @@ A package command answers as `/id:command`, where `id` is the package id and `co
 | --- | --- |
 | `/archived` | Restore a session from this directory's archived list |
 | `/artifact [id]` | List retained artifacts for this local session or open a private copy |
-| `/clear` | Clear only the transcript pane |
+| `/clear` | Clear only the transcript pane; `/copy`, `/links`, `/note` and `/voice read` still reach the messages it held |
 | `/clear-context` | Start a fresh context for the model in the current session and keep the saved conversation |
 | `/commit <message>` | Review staged changes before an explicit local commit |
 | `/compact` | Ask the configured model to summarize older context in place and keep the saved conversation |
@@ -675,7 +675,7 @@ A package command answers as `/id:command`, where `id` is the package id and `co
 | `/skills` | List the skills the harness reports, and put one in the draft |
 | `/stats` | Show the attached session's recorded token usage |
 | `/session` | Show the attached session's details; `/session delete` deletes it and starts a new one |
-| `/swarm` | Browse the attached session's direct children and return to a parent |
+| `/swarm` | Browse the attached session's direct swarm children and return to a parent; children of the `task` tool are in the `Subagents` panel instead |
 | `/switch [model]` | Switch to the model named, or pick one from the list (same as `/model`) |
 | `/todo` | Open the attached session's full todo list and update a selected item |
 | `/tools` | Browse the current session's enabled tools without running them |
@@ -790,7 +790,7 @@ Every other harness command prints the message the daemon wrote, except one whos
 
 ## The settings screen
 
-`/settings` is generated from the settings registry: one row per key, grouped into the Appearance, Status line, Editor and Transcript tabs, with the label and description the registry declares. Each row also shows the layer the value came from.
+`/settings` is generated from the settings registry: one row per key, grouped into the Appearance, Status line, Editor and Transcript tabs, with the label and description the registry declares. Each row also shows the layer the value came from. A number outside its range is refused with the range and not saved; one written into a file by hand leaves the default in force.
 
 Press `F1` on a row to inspect the exact key, effective value and its source. Client settings also show their default, accepted input, environment variable (when available), and where edits are saved. Use ↑/↓, Page Up/Down or Home/End to scroll and `Esc` to return without changing anything. On the Daemon tab, the inspector shows only the key, value and origin reported by the daemon. Search also matches the registry’s tab/group names, environment variables and enum choices.
 

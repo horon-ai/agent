@@ -394,6 +394,7 @@ impl PermissionBridge {
             horon_agent_time::Timestamp::now()
                 + horon_agent_time::Duration::try_from(crate::safety::DEFAULT_APPROVAL_TIMEOUT)
                     .unwrap_or_else(|_| horon_agent_time::Duration::seconds(1800)),
+            super::ApprovalSubject::of(ctx, input),
         );
         crate::safety::dispatch_permission_notification(resolved_name, &description, request_id);
         let asked_ok = if self.emit_acp_request {

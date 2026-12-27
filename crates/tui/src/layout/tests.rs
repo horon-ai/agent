@@ -127,6 +127,8 @@ fn refused_call(app: &mut App, command: &str, request: &str) {
         request_id: request.to_string(),
         action: "bash".to_string(),
         expires_at: None,
+        tool_call_id: None,
+        summary: None,
     });
 }
 

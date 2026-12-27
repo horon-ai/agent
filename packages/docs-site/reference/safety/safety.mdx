@@ -502,7 +502,7 @@ This document covers only two things that run on top of ambient mode: approval w
 3. **Notification.** Only after the record is written does `safety::dispatch_permission_notification` send the request
    to the registered dispatchers. If the record was not written, no notification goes out, so an approver who gets a
    notification never receives "no such request". A turn with `wait = true` then emits the session event
-   `ApprovalPending { request_id, action, expires_at }` to the session sink and moves into waiting.
+   `ApprovalPending { request_id, action, expires_at, tool_call_id, summary }` to the session sink and moves into waiting.
 4. **Wait.** With `wait = true`, `wait_for_decision` waits on `SafetySystem::await_decision` for `approval_timeout_secs`.
    While waiting it renews the waiter lease every 30 seconds, and if the lease moves to another process this turn
    ends as `Superseded` and the parent turn is aborted. With `wait = false` it returns `Queued` and leaves only a

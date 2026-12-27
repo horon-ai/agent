@@ -69,6 +69,8 @@ mod approval_failover_wire_tests {
                 request_id: "req-1".into(),
                 action: "bash".into(),
                 expires_at: Some("2026-10-17T12:00:00Z".into()),
+                tool_call_id: None,
+                summary: None,
             },
             "approval_pending",
         );

@@ -32,6 +32,8 @@ fn a_parked_approval_is_refused_rather_than_granted() {
         request_id: "req-2".to_string(),
         action: "write a file".to_string(),
         expires_at: None,
+        tool_call_id: None,
+        summary: None,
     };
     let (effects, _) = observe(&pending, 7, "child", &mut preview);
     assert_eq!(effects[0], Effect::Deny("req-2".to_string()));

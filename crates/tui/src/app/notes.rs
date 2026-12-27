@@ -186,7 +186,7 @@ impl App {
         else {
             return false;
         };
-        let keyed = notes::keyed(self.transcript.items(), self.transcript.stored_ids());
+        let keyed = notes::keyed(&self.transcript);
         // A row holds the note when it names the same stored message, or when
         // it carries no id of its own and the note's text identity, which is
         // the fallback `NoteStore::remove` makes. A note written before stored
@@ -209,11 +209,11 @@ impl App {
                 .push_notice("notes: this session has none; /note add <text> notes the newest message");
             return;
         }
-        let keyed = notes::keyed(self.transcript.items(), self.transcript.stored_ids());
+        let keyed = notes::keyed(&self.transcript);
         let mut rows = vec![format!("notes in this session ({count}):")];
         let mut shown = 0;
         let mut live = Vec::new();
-        for (item, entry) in self.transcript.items().iter().zip(&keyed) {
+        for ((item, _), entry) in self.transcript.conversation().zip(&keyed) {
             let Some(entry) = entry else {
                 continue;
             };
@@ -302,7 +302,7 @@ fn target(app: &App, raw: &str) -> Result<(notes::Keyed, String), NoteFault> {
 
 /// The keyed message the newest addressable row of `app` holds.
 fn newest(app: &App) -> Result<notes::Keyed, NoteFault> {
-    notes::keyed(app.transcript.items(), app.transcript.stored_ids())
+    notes::keyed(&app.transcript)
         .into_iter()
         .flatten()
         .next_back()
@@ -311,7 +311,7 @@ fn newest(app: &App) -> Result<notes::Keyed, NoteFault> {
 
 /// The current identity of `address`, when the transcript holds it.
 fn key_at(app: &App, address: Address) -> Option<notes::Keyed> {
-    notes::keyed(app.transcript.items(), app.transcript.stored_ids())
+    notes::keyed(&app.transcript)
         .into_iter()
         .flatten()
         .find(|entry| entry.address == address)
