@@ -757,32 +757,35 @@ impl McpManager {
         if let Some(handle) = self.watch.handle_for(server).await {
             return handle.call_tool(tool, arguments).await;
         }
-        let first = self.call_tool_once(server, tool, arguments.clone()).await;
-        match first {
-            // One reconnect-and-retry, and only when the failure happened
-            // before the request was written: replaying a call the server may
-            // already have executed is how duplicates happen.
-            Err(error) if is_presend_transport_failure(&error) => {
+        let handle = match self.connect_for_call(server, tool).await {
+            // One more attempt, and only for a connection that was lost: once
+            // there is a handle the call goes out exactly once, because
+            // replaying a call the server may already have executed is how
+            // duplicates happen.
+            Err(error) if is_transport_failure(&error) => {
                 crate::logging::info(&format!(
                     "MCP: transport to '{server}' was gone before the request was sent; reconnecting once"
                 ));
                 match self.reconnect_now(server).await {
-                    Ok(()) => self.call_tool_once(server, tool, arguments).await,
+                    Ok(()) => self.connect_for_call(server, tool).await,
                     Err(reconnect_error) => {
                         Err(error.context(format!("MCP reconnect for '{server}' failed: {reconnect_error:#}")))
                     }
                 }
             }
-            other => other,
-        }
+            connected => connected,
+        }?;
+        handle.call_tool(tool, arguments).await
     }
 
-    async fn call_tool_once(&self, server: &str, tool: &str, arguments: serde_json::Value) -> Result<ToolCallResult> {
+    /// The handle a call to `tool` goes through, connecting its server first
+    /// when it is configured or was connected dynamically.
+    async fn connect_for_call(&self, server: &str, tool: &str) -> Result<McpHandle> {
         // Fast path: already connected. Clone the handle and drop the read
         // guard before awaiting the RPC so a disconnect can stop an in-flight
         // server without waiting out the request timeout.
         if let Some(handle) = self.watch.handle_for(server).await {
-            return handle.call_tool(tool, arguments).await;
+            return Ok(handle);
         }
 
         // Not connected yet. If the server is configured or was connected dynamically, connect on call.
@@ -793,9 +796,8 @@ impl McpManager {
             let connect = self.connect(server, &config);
             match tokio::time::timeout(CONNECT_ON_CALL_TIMEOUT, connect).await {
                 Ok(Ok(())) => {
-                    // Retry once now that we should be connected.
                     if let Some(handle) = self.watch.handle_for(server).await {
-                        return handle.call_tool(tool, arguments).await;
+                        return Ok(handle);
                     }
                     anyhow::bail!("MCP server '{server}' connected but exposed no handle for tool '{tool}'");
                 }
@@ -1001,13 +1003,9 @@ fn estimate_tool_bytes(tool: &McpToolDef) -> usize {
         + crate::process_memory::estimate_json_bytes(&tool.input_schema)
 }
 
-/// Whether a failed MCP call is safe to retry.
-///
-/// Only failures that happened before the request was written qualify: a
-/// connect error, a handle that was already closed, or a transport that died
-/// while the request was still queued. A request the server received and then
-/// failed or timed out is never replayed — the server may have executed it.
-fn is_presend_transport_failure(error: &anyhow::Error) -> bool {
+/// Whether connecting failed because the transport was lost, which another
+/// attempt may cure. The call itself has not been sent by then.
+fn is_transport_failure(error: &anyhow::Error) -> bool {
     let text = format!("{error:#}").to_ascii_lowercase();
     if text.contains("request timeout") {
         return false;
@@ -1022,6 +1020,7 @@ fn is_presend_transport_failure(error: &anyhow::Error) -> bool {
         "transport closed",
         "not connected",
         "connection closed",
+        "exited before it answered",
         "failed to send request",
         // Remote: an HTTP failure on session initialization means nothing was
         // accepted yet.

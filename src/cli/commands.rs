@@ -1016,6 +1016,8 @@ fn uncached_enabled_mcp_servers(config: &crate::mcp::McpConfig, cache: &crate::m
 /// them. Warm caches return immediately because `cold_cache_mcp_servers` is
 /// empty. (#390)
 pub(super) async fn wait_for_cold_cache_mcp_tools(registry: &crate::tool::Registry) {
+    use crate::tool::McpConnection;
+
     let cold_servers = cold_cache_mcp_servers();
     if cold_servers.is_empty() {
         return;
@@ -1033,16 +1035,26 @@ pub(super) async fn wait_for_cold_cache_mcp_tools(registry: &crate::tool::Regist
     // still announced.
     let mut surface = registry.subscribe_mcp_surface();
     let registered = async {
-        let covered = |server: &String| registry.has_mcp_tools_for_server(server);
+        let covered = |server: &String| registry.mcp_settled(server);
         while !cold_servers.iter().all(covered) && surface.changed().await.is_ok() {}
     };
     if tokio::time::timeout(budget, registered).await.is_ok() {
-        crate::logging::info("horon-agent run: cold-cache MCP server(s) registered tools; proceeding");
+        crate::logging::info("horon-agent run: cold-cache MCP server(s) registered tools or failed; proceeding");
     } else {
         crate::logging::warn(
             "horon-agent run: timed out waiting for cold-cache MCP server(s); \
              their tools may be missing from this run",
         );
+    }
+    for server in &cold_servers {
+        match registry.mcp_connection(server) {
+            Some(McpConnection::Connected) => {}
+            Some(McpConnection::Failed(reason)) => eprintln!("Warning: this run has no tools of '{server}': {reason}"),
+            _ => eprintln!(
+                "Warning: this run has no tools of '{server}': MCP server '{server}' did not connect within {}s",
+                budget.as_secs_f32()
+            ),
+        }
     }
 }
 

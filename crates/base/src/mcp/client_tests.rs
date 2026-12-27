@@ -1,0 +1,110 @@
+//! Client and manager tests whose fixture is a POSIX shell MCP server.
+
+use super::is_sensitive_inherited_env_key;
+use crate::mcp::{McpConfig, McpManager, McpServerConfig, ToolCallResult, tool_output};
+use serde_json::json;
+use std::path::Path;
+
+/// A server that answers `initialize` and `tools/list` with `tools`, logs each
+/// call to `calls` and then does `on_call`.
+fn server(calls: &Path, tools: serde_json::Value, on_call: &str) -> McpServerConfig {
+    let reply =
+        |result: serde_json::Value| format!(r#"printf '{{"jsonrpc":"2.0","id":%s,"result":%s}}\n' "$id" '{result}'"#);
+    let script = format!(
+        r#"while read -r line; do
+  id=$(printf '%s' "$line" | sed 's/.*"id":\([0-9]*\).*/\1/')
+  case "$line" in
+    *'"initialize"'*) {} ;;
+    *'"tools/list"'*) {} ;;
+    *'"tools/call"'*) echo call >> '{}'; {on_call} ;;
+  esac
+done"#,
+        reply(json!({"protocolVersion": "2025-06-18", "capabilities": {"tools": {}}, "serverInfo": {"name": "t"}})),
+        reply(json!({ "tools": tools })),
+        calls.display(),
+    );
+    shell(&script)
+}
+
+fn shell(script: &str) -> McpServerConfig {
+    serde_json::from_value(json!({"command": "sh", "args": ["-c", script], "shared": false})).expect("a server config")
+}
+
+fn manager(server: McpServerConfig) -> McpManager {
+    McpManager::with_config(McpConfig {
+        servers: [("t".to_string(), server)].into(),
+    })
+}
+
+/// The first call of a session may be the one that connects the server, so its
+/// failure looks like a connection that was never there.
+#[tokio::test]
+async fn a_call_the_server_received_is_not_sent_again() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let calls = dir.path().join("calls");
+    let manager = manager(server(&calls, json!([]), "exit 1"));
+
+    let error = manager
+        .call_tool("t", "pay", json!({}))
+        .await
+        .expect_err("the server died");
+    assert!(format!("{error:#}").contains("exited before it answered"), "{error:#}");
+    assert_eq!(std::fs::read_to_string(&calls).expect("the call log"), "call\n");
+}
+
+#[tokio::test]
+async fn one_malformed_tool_does_not_hide_the_others() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let schema = json!({"type": "object"});
+    let tools = json!([
+        1, {"inputSchema": schema}, {"name": "", "inputSchema": schema},
+        {"name": "plain"}, {"name": "twice", "inputSchema": schema}, {"name": "twice", "inputSchema": schema},
+    ]);
+    let config = server(&dir.path().join("calls"), tools, "exit 1");
+    let manager = manager(config.clone());
+
+    manager.connect("t", &config).await.expect("the server connects");
+    let tools = manager.all_tools().await;
+    let names: Vec<_> = tools.iter().map(|(_, tool)| tool.name.as_str()).collect();
+    assert_eq!(names, ["plain", "twice"]);
+    assert_eq!(tools[0].1.input_schema, json!({"type": "object", "properties": {}}));
+}
+
+#[tokio::test]
+async fn a_server_that_cannot_start_is_quoted() {
+    let config = shell("echo 'cannot open the database' >&2; exit 3");
+    let manager = manager(config.clone());
+    let error = manager.connect("t", &config).await.expect_err("the server exits");
+    assert!(
+        format!("{error:#}").contains("it last wrote: cannot open the database"),
+        "{error:#}"
+    );
+}
+
+#[test]
+fn a_malformed_block_does_not_hide_the_result() {
+    let texts = |content: serde_json::Value| {
+        let result: ToolCallResult = serde_json::from_value(json!({ "content": content })).expect("a result");
+        tool_output(result, "t".to_string(), false).output
+    };
+    assert_eq!(texts(json!("done")), "done");
+    assert_eq!(texts(json!(null)), "");
+    assert!(texts(json!([null, {"type": "image"}, {"type": "text", "text": "done"}])).ends_with("\ndone"));
+}
+
+#[test]
+fn inherited_mcp_env_scrubs_provider_credentials() {
+    for key in [
+        "ANTHROPIC_API_KEY",
+        "openai_api_key",
+        "CURSOR_ACCESS_TOKEN",
+        "AWS_SECRET_ACCESS_KEY",
+        "AWS_SESSION_TOKEN",
+        "GOOGLE_APPLICATION_CREDENTIALS",
+    ] {
+        assert!(is_sensitive_inherited_env_key(key), "must scrub {key}");
+    }
+    for key in ["PATH", "HOME", "RUST_LOG", "HORON_AGENT_OPENROUTER_API_KEY_NAME"] {
+        assert!(!is_sensitive_inherited_env_key(key), "must preserve {key}");
+    }
+}

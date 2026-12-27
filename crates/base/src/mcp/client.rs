@@ -80,6 +80,10 @@ const MAX_LIST_PAGES: usize = 1_000;
 
 /// Longest `data` of a JSON-RPC error repeated in the message.
 const MAX_ERROR_DATA_CHARS: usize = 500;
+/// How much of a server's last stderr line is repeated in an error.
+const MAX_LAST_WORDS: usize = 500;
+/// How long to wait for the stderr of a server that already exited.
+const STDERR_DRAIN: std::time::Duration = std::time::Duration::from_millis(500);
 
 /// Clear one list cache so the next read refetches it.
 fn invalidate_list<T>(cache: &std::sync::RwLock<Option<Vec<T>>>) {
@@ -244,7 +248,11 @@ impl McpHandle {
             if method != "initialize" {
                 waiter.cancel = Some(self.writer_tx.clone());
             }
-            rx.await.with_context(|| format!("MCP server '{}' exited (connection closed)", self.name))
+            // Worded apart from the refusal above: the server has the request
+            // and may have run it, so this failure must not read as one that is
+            // safe to send again.
+            rx.await
+                .map_err(|_| anyhow::anyhow!("MCP server '{}' exited before it answered", self.name))
         })
         .await
         .with_context(|| format!(
@@ -344,7 +352,11 @@ impl McpHandle {
 
     /// Refresh the list of available tools
     pub async fn refresh_tools(&self) -> Result<()> {
-        let tools = self.list_all::<ToolsListResult>("tools/list").await?;
+        let mut tools = self.list_all::<ToolsListResult>("tools/list").await?;
+        // A second entry under one name can't be called apart from the first,
+        // and would only cost both of them that name.
+        let mut names = std::collections::HashSet::new();
+        tools.retain(|tool| names.insert(tool.name.clone()));
         *self.tools.write().unwrap_or_else(|poisoned| poisoned.into_inner()) = tools;
         Ok(())
     }
@@ -655,7 +667,9 @@ impl McpClient {
     ) -> Result<Self> {
         // Spawn stderr reader
         let server_name = name.clone();
-        tokio::spawn(async move {
+        let last_words = Arc::new(std::sync::Mutex::new(String::new()));
+        let heard = Arc::clone(&last_words);
+        let mut stderr_reader = tokio::spawn(async move {
             let mut reader = BufReader::new(stderr);
             let mut line = String::new();
             loop {
@@ -666,6 +680,8 @@ impl McpClient {
                         let trimmed = line.trim();
                         if !trimmed.is_empty() {
                             crate::logging::warn(&format!("MCP [{}] stderr: {}", server_name, trimmed));
+                            let line = horon_agent_core::util::truncate_str(trimmed, MAX_LAST_WORDS);
+                            *heard.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = line.to_string();
                         }
                     }
                     Err(_) => break,
@@ -810,10 +826,24 @@ impl McpClient {
             resources: None,
         };
 
-        client
-            .initialize(roots.as_deref())
-            .await
-            .with_context(|| format!("MCP server '{}' failed to initialize", name))?;
+        if let Err(error) = client.initialize(roots.as_deref()).await {
+            // A server that can't start says why on stderr, and its exit closes
+            // that pipe, so the reader is about to be done.
+            if client.handle.is_closed() {
+                let drained = tokio::time::timeout(STDERR_DRAIN, &mut stderr_reader).await;
+                crate::logging::debug(&format!("MCP [{name}]: stderr read to its end: {}", drained.is_ok()));
+            }
+            let said = last_words
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .clone();
+            let failed = format!("MCP server '{name}' failed to initialize");
+            return Err(error.context(if said.is_empty() {
+                failed
+            } else {
+                format!("{failed}; it last wrote: {said}")
+            }));
+        }
 
         client
             .handle
@@ -1140,23 +1170,5 @@ impl Drop for McpClient {
 }
 
 #[cfg(all(test, unix))]
-mod tests {
-    use super::is_sensitive_inherited_env_key;
-
-    #[test]
-    fn inherited_mcp_env_scrubs_provider_credentials() {
-        for key in [
-            "ANTHROPIC_API_KEY",
-            "openai_api_key",
-            "CURSOR_ACCESS_TOKEN",
-            "AWS_SECRET_ACCESS_KEY",
-            "AWS_SESSION_TOKEN",
-            "GOOGLE_APPLICATION_CREDENTIALS",
-        ] {
-            assert!(is_sensitive_inherited_env_key(key), "must scrub {key}");
-        }
-        for key in ["PATH", "HOME", "RUST_LOG", "HORON_AGENT_OPENROUTER_API_KEY_NAME"] {
-            assert!(!is_sensitive_inherited_env_key(key), "must preserve {key}");
-        }
-    }
-}
+#[path = "client_tests.rs"]
+mod tests;

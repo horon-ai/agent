@@ -476,11 +476,20 @@ fn mark_accept_large_output(output: &mut ToolOutput) {
     }
 }
 
+/// Where the last attempt to connect a server stands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum McpConnection {
+    Connecting,
+    Connected,
+    Failed(String),
+}
+
 /// Aliases are surface-dependent, but policy follows original identities for
 /// the lifetime of the registry, including aliases retired after a reconnect.
 struct McpPolicyIndex {
     current: HashMap<String, (String, String)>,
     history: HashMap<(String, String), HashSet<String>>,
+    connections: HashMap<String, McpConnection>,
     surface_version: tokio::sync::watch::Sender<u64>,
 }
 
@@ -489,6 +498,7 @@ impl Default for McpPolicyIndex {
         Self {
             current: HashMap::new(),
             history: HashMap::new(),
+            connections: HashMap::new(),
             surface_version: tokio::sync::watch::channel(0).0,
         }
     }
@@ -1857,14 +1867,14 @@ impl Registry {
                 None => {
                     drop(tools);
                     let available = self.advertised_tool_names().await;
-                    return Err(Self::unknown_tool_error(name, &available));
+                    return Err(self.unknown_tool_error(name, &available));
                 }
             }
         } else {
             // List available tools so the model can recover instead of
             // spiraling through hallucinated names like "ToolSearch" (#104).
             let available = self.advertised_tool_names().await;
-            return Err(Self::unknown_tool_error(name, &available));
+            return Err(self.unknown_tool_error(name, &available));
         };
         if is_eval {
             ctx.working_dir = Some(eval::working_dir(&ctx).await?);
@@ -2366,7 +2376,7 @@ impl Registry {
     }
 
     /// Error for a name that resolves to no callable tool.
-    fn unknown_tool_error(requested: &str, available: &[String]) -> anyhow::Error {
+    fn unknown_tool_error(&self, requested: &str, available: &[String]) -> anyhow::Error {
         let names: Vec<&str> = available.iter().map(String::as_str).collect();
         let suggestions = Self::closest_tool_names(requested, &names);
         let mut msg = format!("Unknown tool: {requested}.");
@@ -2374,6 +2384,18 @@ impl Registry {
             msg.push_str(&format!(" Did you mean: {}?", suggestions.join(", ")));
         }
         msg.push_str(&format!(" Available tools: {}.", names.join(", ")));
+        let index = self.mcp_policy.read().unwrap_or_else(|e| e.into_inner());
+        for (server, connection) in &index.connections {
+            if requested.starts_with(&crate::mcp::dispatch_name(server, "")) {
+                msg.push_str(&match connection {
+                    McpConnection::Connected => continue,
+                    McpConnection::Failed(reason) => format!(" MCP server '{server}' is not connected: {reason}"),
+                    McpConnection::Connecting => {
+                        format!(" MCP server '{server}' is still connecting; try again in a moment.")
+                    }
+                });
+            }
+        }
         ToolRejected(msg).into()
     }
 
@@ -2412,11 +2434,33 @@ impl Registry {
                 let names = index.history.entry(identity).or_default();
                 names.insert(alias.clone());
                 names.insert(crate::mcp::dispatch_name(server, raw));
+                index.connections.insert(server.to_string(), McpConnection::Connected);
             }
         }
         index
             .surface_version
             .send_modify(|version| *version = version.wrapping_add(1));
+    }
+
+    /// Record where one connection attempt stands, for whoever waits for its tools.
+    fn record_mcp_connection(&self, server: &str, connection: McpConnection) {
+        let mut index = self.mcp_policy.write().unwrap_or_else(|e| e.into_inner());
+        index.connections.insert(server.to_string(), connection);
+        index
+            .surface_version
+            .send_modify(|version| *version = version.wrapping_add(1));
+    }
+
+    /// Where the last attempt to connect `server` stands, once one began.
+    pub fn mcp_connection(&self, server: &str) -> Option<McpConnection> {
+        let index = self.mcp_policy.read().unwrap_or_else(|e| e.into_inner());
+        index.connections.get(server).cloned()
+    }
+
+    /// Whether waiting for `server` can't bring its tools any more.
+    pub fn mcp_settled(&self, server: &str) -> bool {
+        let ended = !matches!(self.mcp_connection(server), None | Some(McpConnection::Connecting));
+        ended || self.has_mcp_tools_for_server(server)
     }
 
     /// Subscribe to notifications whenever this registry's MCP tool surface changes.
@@ -2790,6 +2834,7 @@ impl Registry {
                 let mut connections = futures::stream::FuturesUnordered::new();
                 for (name, config) in configs {
                     let manager = Arc::clone(&mcp_manager);
+                    registry.record_mcp_connection(&name, McpConnection::Connecting);
                     connections.push(async move {
                         let result = manager.read().await.connect(&name, &config).await;
                         (name, result)
@@ -2798,6 +2843,7 @@ impl Registry {
 
                 while let Some((name, result)) = connections.next().await {
                     if let Err(error) = result {
+                        registry.record_mcp_connection(&name, McpConnection::Failed(format!("{error:#}")));
                         crate::logging::event_rate_limited(
                             crate::logging::LogLevel::Error,
                             &format!("mcp_register_failed:{name}"),
@@ -2820,6 +2866,7 @@ impl Registry {
                     }
                     let connected = mcp_manager.read().await.connected_servers().await;
                     registry.refresh_mcp_tools(tools, &connected).await;
+                    registry.record_mcp_connection(&name, McpConnection::Connected);
 
                     // Reconcile the on-disk schema cache with the live schemas so the
                     // next spawn can advertise the up-to-date tools with zero cache
