@@ -94,6 +94,8 @@ pub enum UiKey {
     // Status, tool cards, panels
     StatusIdle,
     StatusRunning,
+    StatusRequiresAction,
+    StatusConnecting,
     StatusDisconnected,
     StatusNotConnected,
     ToolStateRunning,
@@ -234,6 +236,8 @@ impl UiKey {
         Self::PromptMoreWaiting,
         Self::StatusIdle,
         Self::StatusRunning,
+        Self::StatusRequiresAction,
+        Self::StatusConnecting,
         Self::StatusDisconnected,
         Self::StatusNotConnected,
         Self::ToolStateRunning,
@@ -609,19 +613,19 @@ pub const fn lookup(lang: Language, key: UiKey) -> Option<&'static str> {
         (L::Es, K::PickerFooterTodos) => " {i}/{n} · enter hecho/reabrir · delete cancelar · esc cerrar · filtrar",
 
         (L::En, K::PickerFooterSessions) => {
-            " {i}/{n} · enter attach · ctrl-p pin/unpin · ctrl+a archive · esc close · ↑↓ move · type to filter"
+            " {i}/{n} · enter attach · ctrl+p pin/unpin · ctrl+a archive · esc close · ↑↓ move · type to filter"
         }
         (L::Ko, K::PickerFooterSessions) => {
-            " {i}/{n} · enter 연결 · ctrl-p 고정/해제 · ctrl+a 보관 · esc 닫기 · ↑↓ 이동 · 필터링"
+            " {i}/{n} · enter 연결 · ctrl+p 고정/해제 · ctrl+a 보관 · esc 닫기 · ↑↓ 이동 · 필터링"
         }
         (L::Jp, K::PickerFooterSessions) => {
-            " {i}/{n} · enter 接続 · ctrl-p ピン切替 · ctrl+a アーカイブ · esc 閉じる · ↑↓ 移動"
+            " {i}/{n} · enter 接続 · ctrl+p ピン切替 · ctrl+a アーカイブ · esc 閉じる · ↑↓ 移動"
         }
         (L::Zh, K::PickerFooterSessions) => {
-            " {i}/{n} · enter 连接 · ctrl-p 置顶/取消 · ctrl+a 归档 · esc 关闭 · ↑↓ 移动"
+            " {i}/{n} · enter 连接 · ctrl+p 置顶/取消 · ctrl+a 归档 · esc 关闭 · ↑↓ 移动"
         }
         (L::Es, K::PickerFooterSessions) => {
-            " {i}/{n} · enter conectar · ctrl-p fijar · ctrl+a archivar · esc cerrar · ↑↓ mover"
+            " {i}/{n} · enter conectar · ctrl+p fijar · ctrl+a archivar · esc cerrar · ↑↓ mover"
         }
 
         (L::En, K::PickerFooterRestore) => " {i}/{n} · enter restore · esc close · ↑↓ move · type to filter",
@@ -811,6 +815,18 @@ pub const fn lookup(lang: Language, key: UiKey) -> Option<&'static str> {
         (L::Jp, K::StatusRunning) => "実行中",
         (L::Zh, K::StatusRunning) => "运行中",
         (L::Es, K::StatusRunning) => "en curso",
+
+        (L::En, K::StatusRequiresAction) => "needs action",
+        (L::Ko, K::StatusRequiresAction) => "확인 필요",
+        (L::Jp, K::StatusRequiresAction) => "確認待ち",
+        (L::Zh, K::StatusRequiresAction) => "待确认",
+        (L::Es, K::StatusRequiresAction) => "acción requerida",
+
+        (L::En, K::StatusConnecting) => "connecting",
+        (L::Ko, K::StatusConnecting) => "연결 중",
+        (L::Jp, K::StatusConnecting) => "接続中",
+        (L::Zh, K::StatusConnecting) => "连接中",
+        (L::Es, K::StatusConnecting) => "conectando",
 
         (L::En, K::StatusDisconnected) => "disconnected",
         (L::Ko, K::StatusDisconnected) => "연결 끊김",

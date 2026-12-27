@@ -102,3 +102,49 @@ fn a_reconnect_or_a_loading_list_keeps_the_spinner_turning() {
     app.picker = None;
     assert!(!app.animating());
 }
+
+#[test]
+fn pickers_inherit_active_ui_language_and_localized_titles() {
+    let mut app = app();
+    app.language = horon_agent_tool_types::Language::Ko;
+    app.session_id = Some("session_1".to_string());
+
+    app.run_effort("");
+    let picker = app.picker.as_ref().expect("effort picker");
+    assert_eq!(picker.language(), horon_agent_tool_types::Language::Ko);
+    assert_eq!(picker.title(), "추론 강도");
+
+    app.open_jobs();
+    let picker = app.picker.as_ref().expect("jobs picker");
+    assert_eq!(picker.language(), horon_agent_tool_types::Language::Ko);
+    assert_eq!(picker.title(), "작업");
+
+    app.open_forks();
+    let picker = app.picker.as_ref().expect("forks picker");
+    assert_eq!(picker.language(), horon_agent_tool_types::Language::Ko);
+    assert_eq!(picker.title(), "세션 분기");
+
+    app.open_skills();
+    let picker = app.picker.as_ref().expect("skills picker");
+    assert_eq!(picker.language(), horon_agent_tool_types::Language::Ko);
+    assert_eq!(picker.title(), "Skills");
+
+    app.open_history_search();
+    let picker = app.picker.as_ref().expect("history picker");
+    assert_eq!(picker.language(), horon_agent_tool_types::Language::Ko);
+    assert_eq!(picker.title(), "입력 기록");
+
+    app.run_swarm("");
+    let picker = app.picker.as_ref().expect("swarm picker");
+    assert_eq!(picker.language(), horon_agent_tool_types::Language::Ko);
+    assert_eq!(picker.title(), "Swarm");
+
+    app.change_session(
+        "resume",
+        crate::i18n::ui(app.language, crate::i18n::UiKey::PickerTitleResume),
+        "",
+    );
+    let picker = app.picker.as_ref().expect("resume picker");
+    assert_eq!(picker.language(), horon_agent_tool_types::Language::Ko);
+    assert_eq!(picker.title(), "세션 재개");
+}

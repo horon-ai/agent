@@ -40,7 +40,11 @@ pub(super) fn read_source(source: &str) -> Result<String> {
     if bytes.contains(&0) {
         bail!("input looks binary (contains NUL bytes)");
     }
-    String::from_utf8(bytes).map_err(|_| anyhow::anyhow!("input is not valid UTF-8 text"))
+    let text = String::from_utf8(bytes).map_err(|_| anyhow::anyhow!("input is not valid UTF-8 text"))?;
+    if text.trim().is_empty() {
+        bail!("input is empty");
+    }
+    Ok(text)
 }
 
 /// Split a validated response into the summary and the loss report.
@@ -83,10 +87,13 @@ mod tests {
         std::fs::write(&binary, b"a\0b").unwrap();
         let big = dir.path().join("big.txt");
         std::fs::write(&big, "x".repeat(MAX_INPUT_BYTES + 1)).unwrap();
+        let empty = dir.path().join("empty.txt");
+        std::fs::write(&empty, "  \n\t\n").unwrap();
         let good = dir.path().join("ok.txt");
         std::fs::write(&good, "hello").unwrap();
         assert!(read_source(binary.to_str().unwrap()).is_err());
         assert!(read_source(big.to_str().unwrap()).is_err());
+        assert!(read_source(empty.to_str().unwrap()).is_err());
         assert!(read_source(dir.path().join("none").to_str().unwrap()).is_err());
         assert_eq!(read_source(good.to_str().unwrap()).unwrap(), "hello");
         assert_eq!(std::fs::read(&binary).unwrap(), b"a\0b");

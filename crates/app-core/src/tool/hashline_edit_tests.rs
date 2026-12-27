@@ -29,7 +29,7 @@ fn op(start: &str, end: Option<&str>, new_text: &str) -> HashlineOp {
     HashlineOp {
         start_anchor: start.to_string(),
         end_anchor: end.map(str::to_string),
-        new_text: new_text.to_string(),
+        new_text: Some(new_text.to_string()),
         kind: HashlineOpKind::Replace,
         block: false,
     }
@@ -150,4 +150,64 @@ async fn hashline_edit_refuses_an_existing_move_destination() {
         "taken\n",
         "the destination must not be overwritten"
     );
+}
+
+#[tokio::test]
+async fn hashline_edit_rejects_unknown_fields_and_missing_new_text() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let original = "alpha\nbeta\ngamma\n";
+    let file = seed(dir.path(), "guard.txt", original);
+    let line2 = anchor(original, 2);
+
+    // Unknown keys such as `op`/`content` must error instead of silently deleting the line.
+    let unknown_err = EditTool::new()
+        .execute(
+            json!({
+                "file_path": "guard.txt",
+                "ops": [{"op": "replace", "start_anchor": line2, "content": "BETA"}]
+            }),
+            context(dir.path(), "hashline-unknown", "hashline-1"),
+        )
+        .await
+        .expect_err("unknown op fields must be rejected");
+    assert!(
+        format!("{unknown_err:#}").contains("unknown field"),
+        "unexpected error: {unknown_err:#}"
+    );
+    assert_eq!(std::fs::read_to_string(&file).expect("unchanged"), original);
+
+    // Omitting `new_text` on default `replace` must error instead of deleting the line.
+    let missing_err = EditTool::new()
+        .execute(
+            json!({"file_path": "guard.txt", "ops": [{"start_anchor": line2}]}),
+            context(dir.path(), "hashline-missing-text", "hashline-2"),
+        )
+        .await
+        .expect_err("omitted new_text on replace must be rejected");
+    assert!(
+        format!("{missing_err:#}").contains("`new_text` is required"),
+        "unexpected error: {missing_err:#}"
+    );
+    assert_eq!(std::fs::read_to_string(&file).expect("unchanged"), original);
+
+    // Explicit `kind: "delete"` without `new_text` deletes the span.
+    EditTool::new()
+        .execute(
+            json!({"file_path": "guard.txt", "ops": [{"start_anchor": line2, "kind": "delete"}]}),
+            context(dir.path(), "hashline-explicit-delete", "hashline-3"),
+        )
+        .await
+        .expect("explicit delete without new_text succeeds");
+    assert_eq!(std::fs::read_to_string(&file).expect("deleted"), "alpha\ngamma\n");
+
+    // Explicit empty `new_text: ""` on replace also deletes the span.
+    let line1 = anchor("alpha\ngamma\n", 1);
+    EditTool::new()
+        .execute(
+            json!({"file_path": "guard.txt", "ops": [{"start_anchor": line1, "new_text": ""}]}),
+            context(dir.path(), "hashline-empty-replace", "hashline-4"),
+        )
+        .await
+        .expect("explicit empty new_text succeeds");
+    assert_eq!(std::fs::read_to_string(&file).expect("deleted"), "gamma\n");
 }

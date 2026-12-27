@@ -39,10 +39,14 @@ def session_usage(csv_text, session):
     for row in csv.DictReader(io.StringIO(csv_text)):
         if row.get('session') not in ids or row.get('status') != '200':
             continue
-        if row['time'] >= latest:
-            latest, provider, account = row['time'], row['provider'], row.get('provider_account')
+        row_time = row.get('time') or ''
+        if row_time >= latest:
+            latest, provider, account = row_time, row.get('provider') or '', row.get('provider_account')
         if row.get('cost_usd'):
-            value = float(row['cost_usd'])
+            try:
+                value = float(row['cost_usd'])
+            except (TypeError, ValueError):
+                continue
             if number(value):
                 cost += value
     return provider, account, cost
@@ -182,11 +186,15 @@ class Spend:
 
     def record(self, event):
         self.pending = None
-        if not isinstance(self.price, dict):
+        if not isinstance(self.price, dict) or not isinstance(event, dict):
             return
-        incoming, outgoing = event['input'], event['output']
+        incoming, outgoing = event.get('input'), event.get('output')
+        if not (number(incoming) and number(outgoing)):
+            return
         read = event.get('cache_read_input') or 0
         write = event.get('cache_creation_input') or 0
+        if not (number(read) and number(write)):
+            return
         # Same inclusive/split convention as metered_usage_cost_usd.
         if self.provider == 'openai' or self.model.startswith('openai/') or (not write and read <= incoming):
             incoming = max(0, incoming - read - write)

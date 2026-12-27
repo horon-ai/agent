@@ -266,10 +266,19 @@ def initialize(agent):
     if not request:
         return
     init = json.loads(request)
-    if init.get('method') == 'initialize' and init.get('params', {}).get('protocolVersion') == 1:
-        capabilities = init['params'].setdefault('clientCapabilities', {})
-        capabilities.setdefault('_meta', {}).setdefault('horon-agent', {})['taskTranscript'] = True
-        request = encode(init)
+    if init.get('method') == 'initialize' and isinstance(init.get('params'), dict):
+        params = init['params']
+        version = params.get('protocolVersion')
+        if version == 1:
+            capabilities = params.setdefault('clientCapabilities', {})
+            if isinstance(capabilities, dict):
+                capabilities.setdefault('_meta', {}).setdefault('horon-agent', {})['taskTranscript'] = True
+                request = encode(init)
+        elif isinstance(version, int) and version >= 2:
+            capabilities = params.setdefault('capabilities', {})
+            if isinstance(capabilities, dict):
+                capabilities.setdefault('_meta', {}).setdefault('horon-agent', {})['taskTranscript'] = True
+                request = encode(init)
     agent.stdin.write(request)
     agent.stdin.flush()
     response = agent.stdout.readline()
@@ -277,13 +286,23 @@ def initialize(agent):
         return
     handshake = json.loads(response)
     result = handshake.get('result', {})
-    if 'agentCapabilities' in result:
-        result['agentCapabilities']['quota'] = {}
-    if 'agentInfo' in result or 'info' in result:
-        display_version(result.get('agentInfo') or result.get('info'))
+    changed = False
+    if isinstance(result, dict):
+        if isinstance(result.get('agentCapabilities'), dict):
+            result['agentCapabilities']['quota'] = {}
+            changed = True
+        elif isinstance(result.get('capabilities'), dict):
+            result['capabilities']['quota'] = {}
+            changed = True
+        if 'agentInfo' in result or 'info' in result:
+            display_version(result.get('agentInfo') or result.get('info'))
+            changed = True
+    if changed:
         response = encode(handshake)
-    if result.get('protocolVersion') == 1 and any(
-        method['id'] == 'horon-agent-credentials' for method in result.get('authMethods', [])
+    if isinstance(result, dict) and isinstance(result.get('protocolVersion'), int) and result['protocolVersion'] >= 1 and any(
+        isinstance(method, dict)
+        and (method.get('id') == 'horon-agent-credentials' or method.get('methodId') == 'horon-agent-credentials')
+        for method in (result.get('authMethods') or [])
     ):
         # Horon's authenticate checks existing credentials. It cannot start a login,
         # approve a tool, create a saved session or send a prompt to the provider.
@@ -292,9 +311,10 @@ def initialize(agent):
         agent.stdin.write(json.dumps(probe).encode() + b'\n')
         agent.stdin.flush()
         for frame in agent.stdout:
-            if json.loads(frame).get('id') == probe['id']:
+            parsed = json.loads(frame)
+            if parsed.get('id') == probe['id']:
                 break
-            if json.loads(frame).get('method') != '_horon_agent/server_event':
+            if parsed.get('method') != '_horon_agent/server_event':
                 sys.stdout.buffer.write(frame)
     sys.stdout.buffer.write(response)
     sys.stdout.buffer.flush()
@@ -373,8 +393,8 @@ class Bridge:
             # messages. Only the selected presentation data may leave here.
             if method == '_horon_agent/server_event':
                 session = params.get('sessionId')
-                if session in self.sessions:
-                    event = params['event']
+                event = params.get('event')
+                if session in self.sessions and isinstance(event, dict):
                     if event.get('type') == 'tokens':
                         self.spend[session].record(event)
                     else:
@@ -388,7 +408,10 @@ class Bridge:
         if method != 'session/update':
             yield render_frame(frame, self.calls)
             return
-        session, event = params['sessionId'], params['update']
+        session, event = params.get('sessionId'), params.get('update')
+        if not isinstance(session, str) or not isinstance(event, dict):
+            yield frame
+            return
         # Replay can arrive before session/load returns.
         if session not in self.sessions:
             self.sessions[session] = Live(session, self.home)
@@ -398,7 +421,7 @@ class Bridge:
             self.select(session, event.get('configOptions', []))
         elif kind == 'usage_update':
             spend = self.spend[session]
-            if self.provider in ('magpie', 'magpie-plugin'):
+            if self.provider in ('magpie', 'magpie-plugin') and 'used' in event and 'size' in event:
                 self.quota.refresh(session, spend.model, {'used': event['used'], 'size': event['size']})
             elif spend.pending is not None:
                 event.setdefault('cost', spend.pending)
@@ -406,7 +429,11 @@ class Bridge:
             yield message
             return
         elif kind in ('tool_call', 'tool_call_update'):
-            key = (session, event['toolCallId'])
+            call_id = event.get('toolCallId')
+            if not isinstance(call_id, str):
+                yield frame
+                return
+            key = (session, call_id)
             name = event.get('name') or self.calls.get(key, (None,))[0]
             live = self.sessions[session]
             if adapt_call(params, self.calls):

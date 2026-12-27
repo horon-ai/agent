@@ -19,9 +19,6 @@ use super::{Action, App};
 use crate::overlays::picker::{Kind, Outcome, Picker, Row};
 use crate::sdk_bridge::BackgroundJobRow;
 
-/// The title the list is drawn with.
-const TITLE: &str = "Background jobs";
-
 /// What the list says when the session is running nothing.
 const EMPTY: &str = "this session is running no background work";
 
@@ -41,7 +38,8 @@ impl App {
     /// have ended, or started on another client, since the last read, and a
     /// stale row would offer a cancellation that can only be refused.
     pub(crate) fn open_jobs(&mut self) -> Option<Action> {
-        self.picker = Some(Picker::loading(Kind::Jobs, TITLE, EMPTY));
+        let title = crate::i18n::ui(self.language, crate::i18n::UiKey::PickerTitleJobs);
+        self.picker = Some(Picker::loading(Kind::Jobs, title, EMPTY).with_language(self.language));
         Some(Action::BackgroundJobs)
     }
 

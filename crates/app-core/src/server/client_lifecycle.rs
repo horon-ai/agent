@@ -411,10 +411,6 @@ async fn refresh_session_control_handle(
     let agent_guard = match agent.try_lock() {
         Ok(agent_guard) => agent_guard,
         Err(_) => {
-            crate::logging::warn(&format!(
-                "refresh_session_control_handle: waiting for busy agent lock for session {}; cancel/control requests on this connection may be delayed",
-                session_id
-            ));
             let fallback_stop_signal = shutdown_signals.read().await.get(session_id).cloned();
             let fallback_soft_interrupt_queue = soft_interrupt_queues.read().await.get(session_id).cloned();
             if let Some(soft_interrupt_queue) = fallback_soft_interrupt_queue {
@@ -425,19 +421,23 @@ async fn refresh_session_control_handle(
                 // turn-cancel registry (issue #428), so a detached signal is a
                 // safe stand-in.
                 let stop_signal = fallback_stop_signal.unwrap_or_else(|| {
-                    crate::logging::warn(&format!(
-                        "refresh_session_control_handle: no registered shutdown signal for busy session {}; using detached signal (cancels reach the running turn via the turn cancel registry)",
+                    crate::logging::debug(&format!(
+                        "refresh_session_control_handle: no registered shutdown signal for busy session {}; using detached signal",
                         session_id
                     ));
                     InterruptSignal::new()
                 });
-                crate::logging::warn(&format!(
+                crate::logging::debug(&format!(
                     "refresh_session_control_handle: using lock-free cancel-only control handle for busy session {} after {}ms",
                     session_id,
                     started.elapsed().as_millis()
                 ));
                 return SessionControlHandle::cancel_only(session_id, soft_interrupt_queue, stop_signal);
             }
+            crate::logging::warn(&format!(
+                "refresh_session_control_handle: waiting for busy agent lock for session {}; cancel/control requests on this connection may be delayed",
+                session_id
+            ));
             let agent_guard = agent.lock().await;
             crate::logging::warn(&format!(
                 "refresh_session_control_handle: acquired agent lock for session {} after {}ms",

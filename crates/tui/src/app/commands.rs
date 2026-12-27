@@ -132,7 +132,10 @@ impl App {
             Local::Jobs => self.open_jobs(),
             // `/resume` lists main sessions when no id is given and
             // moves to the session itself when one is.
-            Local::Resume => self.change_session("resume", "Resume session", arguments),
+            Local::Resume => {
+                let title = crate::i18n::ui(self.language, crate::i18n::UiKey::PickerTitleResume);
+                self.change_session("resume", title, arguments)
+            }
             Local::Archived => self.open_archived_sessions(),
             Local::Rename => self.rename_session(arguments),
             // `/swarm` opens this session's children; an argument after it still

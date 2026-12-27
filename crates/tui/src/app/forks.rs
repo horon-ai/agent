@@ -24,9 +24,6 @@ pub(crate) struct ForkOrigin {
     pub label: String,
 }
 
-/// What the fork list is drawn with.
-const TITLE: &str = "Fork from a message";
-
 /// What the list says when the session has no recorded user message.
 const EMPTY: &str = "no recorded messages to fork from";
 
@@ -48,7 +45,8 @@ impl App {
         if !self.session_change_allowed("fork") {
             return None;
         }
-        self.picker = Some(Picker::loading(Kind::Forks, TITLE, EMPTY));
+        let title = crate::i18n::ui(self.language, crate::i18n::UiKey::PickerTitleFork);
+        self.picker = Some(Picker::loading(Kind::Forks, title, EMPTY).with_language(self.language));
         Some(Action::Forks)
     }
 

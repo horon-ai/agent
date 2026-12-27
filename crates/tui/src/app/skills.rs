@@ -14,9 +14,6 @@ use crate::commands::Skill;
 use crate::overlays::picker::{Kind, Picker, Row};
 use crate::sdk_bridge::SkillRow;
 
-/// The title the list is drawn with.
-const TITLE: &str = "Skills";
-
 /// What the list says when the harness reported no skill at all.
 const EMPTY: &str = "the harness reported no skills";
 
@@ -28,11 +25,15 @@ impl App {
     /// and waiting for a round trip would hide names the client already has.
     pub(crate) fn open_skills(&mut self) -> Option<Action> {
         let rows = self.skill_rows();
-        self.picker = Some(if rows.is_empty() {
-            Picker::loading(Kind::Skills, TITLE, EMPTY)
-        } else {
-            Picker::new(Kind::Skills, TITLE, rows, EMPTY)
-        });
+        let title = crate::i18n::ui(self.language, crate::i18n::UiKey::PickerTitleSkills);
+        self.picker = Some(
+            if rows.is_empty() {
+                Picker::loading(Kind::Skills, title, EMPTY)
+            } else {
+                Picker::new(Kind::Skills, title, rows, EMPTY)
+            }
+            .with_language(self.language),
+        );
         Some(Action::Skills)
     }
 

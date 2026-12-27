@@ -81,13 +81,9 @@ impl App {
                     .with_preview(vec![describe(level).to_string()])
             })
             .collect();
-        self.picker = Some(Picker::at(
-            Kind::Efforts,
-            "Select reasoning effort",
-            rows,
-            "the ladder is empty",
-            start,
-        ));
+        let title = crate::i18n::ui(self.language, crate::i18n::UiKey::PickerTitleEffort);
+        self.picker =
+            Some(Picker::at(Kind::Efforts, title, rows, "the ladder is empty", start).with_language(self.language));
         None
     }
 
