@@ -148,9 +148,16 @@ fn main() {
     println!("cargo:rustc-env=HORON_AGENT_BUILD_PROFILE={}", build_profile);
 
     // Forward HORON_AGENT_RELEASE_BUILD env var if set (CI sets this for release binaries)
-    if std::env::var("HORON_AGENT_RELEASE_BUILD").is_ok() {
+    if is_release {
         println!("cargo:rustc-env=HORON_AGENT_RELEASE_BUILD=1");
+        // An installer writes the file anew, so its date says nothing about the
+        // build. A development build keeps using it: its file is as old as its
+        // last link, while this script reruns on few of them.
+        if let Some(seconds) = build_unix_time() {
+            println!("cargo:rustc-env=HORON_AGENT_BUILD_UNIX_TIME={seconds}");
+        }
     }
+    println!("cargo:rerun-if-env-changed=SOURCE_DATE_EPOCH");
 
     // Re-run only on inputs that should genuinely change the embedded metadata.
     //
@@ -188,6 +195,17 @@ fn main() {
     for directive in build_inputs::metadata_rerun_inputs(metadata_path.as_deref()) {
         println!("{directive}");
     }
+}
+
+/// Seconds since the epoch, or the date a reproducible build asks for.
+fn build_unix_time() -> Option<u64> {
+    if let Ok(given) = std::env::var("SOURCE_DATE_EPOCH") {
+        return given.trim().parse().ok();
+    }
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .map(|elapsed| elapsed.as_secs())
 }
 
 /// Workspace root, derived from this crate's manifest dir (`crates/build-meta`).

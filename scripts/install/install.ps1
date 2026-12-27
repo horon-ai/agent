@@ -817,7 +817,9 @@ if (-not $Version) {
     }
 }
 
-if (-not (Test-HoronAgentReleaseTag $Version)) { Write-Err "Invalid release version" }
+if (-not (Test-HoronAgentReleaseTag $Version)) {
+    Write-Err "-Version '$Version' is not a release tag; use one like v0.1.35"
+}
 if (($ResolvedArtifactExePath -or $ResolvedArtifactTgzPath) -and -not $ReleaseAssetsDir) {
     Write-Err "-ReleaseAssetsDir is required with local artifacts and must contain the release SHA256SUMS"
 }

@@ -167,8 +167,15 @@ pub fn current_binary_built_at() -> Option<Timestamp> {
 /// `YYYY-MM-DD HH:MM:SS +0000`, the same text the previous formatter produced
 /// for a UTC build time. Built from calendar components so no formatting step
 /// can fail and no fallback text is needed.
-pub fn current_binary_build_time_string() -> Option<String> {
-    let at = current_binary_built_at()?.utc();
+///
+/// `embedded` is the time a release binary carries, in seconds since the epoch;
+/// without one the file's own date stands for it.
+pub fn current_binary_build_time_string(embedded: Option<&str>) -> Option<String> {
+    let embedded = embedded
+        .and_then(|seconds| seconds.parse().ok())
+        .and_then(|seconds| SystemTime::UNIX_EPOCH.checked_add(std::time::Duration::from_secs(seconds)))
+        .map(Timestamp::from);
+    let at = embedded.or_else(current_binary_built_at)?.utc();
     let offset = at.offset().whole_seconds();
     let sign = if offset < 0 { '-' } else { '+' };
     let magnitude = offset.unsigned_abs();

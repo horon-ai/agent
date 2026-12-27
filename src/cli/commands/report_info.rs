@@ -158,7 +158,8 @@ pub(super) fn run_version_command(emit_json: bool) -> Result<()> {
         update_semver: horon_agent_build_meta::update_semver().to_string(),
         git_hash: horon_agent_build_meta::git_hash().to_string(),
         git_tag: horon_agent_build_meta::git_tag().to_string(),
-        build_time: crate::build::current_binary_build_time_string().unwrap_or_else(|| "unknown".to_string()),
+        build_time: crate::build::current_binary_build_time_string(horon_agent_build_meta::BUILD_UNIX_TIME)
+            .unwrap_or_else(|| "unknown".to_string()),
         git_date: horon_agent_build_meta::git_date().to_string(),
         release_build: horon_agent_build_meta::is_release_build(),
         build_profile: horon_agent_build_meta::build_profile().to_string(),

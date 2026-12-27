@@ -29,6 +29,9 @@ pub const SEMVER: &str = env!("HORON_AGENT_SEMVER");
 pub const BASE_SEMVER: &str = env!("HORON_AGENT_BASE_SEMVER");
 /// Compile-time semver used for update comparisons.
 pub const UPDATE_SEMVER: &str = env!("HORON_AGENT_UPDATE_SEMVER");
+/// Seconds since the epoch when a release binary was built; `None` in a
+/// development build.
+pub const BUILD_UNIX_TIME: Option<&str> = option_env!("HORON_AGENT_BUILD_UNIX_TIME");
 /// Encoded changelog (record/unit separated). See build.rs for the format.
 pub const CHANGELOG: &str = env!("HORON_AGENT_CHANGELOG");
 /// Compile-time root crate package version.
