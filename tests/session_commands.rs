@@ -354,3 +354,33 @@ fn export_html_writes_an_offline_report_without_secrets_or_live_markup() {
     assert_refused(&again, "already exists");
     assert_eq!(fs::read_to_string(&out).expect("kept report"), html);
 }
+
+#[test]
+fn migrate_dry_run_into_fresh_home_succeeds_without_creating_sessions_dir() {
+    let sandbox = Sandbox::new("migrate-fresh-dry-run");
+    let legacy = sandbox.home("legacy");
+    let fresh = sandbox.home("fresh");
+    write_legacy(&legacy, "old");
+
+    let output = sandbox.run(
+        &fresh,
+        &[
+            "sessions",
+            "migrate",
+            "--all",
+            "--from",
+            legacy.to_str().expect("utf-8 path"),
+            "--json",
+        ],
+    );
+    assert_ok(&output);
+    let report: Value = serde_json::from_str(&stdout(&output)).expect("migrate dry-run json");
+    assert_eq!(report["mode"], "dry-run");
+    assert_eq!(report["failures"], json!([]));
+    assert_eq!(report["sessions"][0]["session_id"], "old");
+    assert_eq!(report["sessions"][0]["status"], "ready");
+    assert!(
+        !fresh.join("sessions").exists(),
+        "dry-run must not create the destination sessions directory"
+    );
+}

@@ -80,6 +80,21 @@ async fn a_program_that_bash_refuses_is_refused_here_too() {
     assert!(told.contains("nothing is being debugged"), "{told}");
 }
 
+#[tokio::test]
+async fn invalid_arguments_surface_serde_detail_in_display_error() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let ctx = context("debug-bad-args", folder.path());
+    let err = DebugTool
+        .execute(json!({"action": "status"}), ctx)
+        .await
+        .expect_err("unknown action variant must fail");
+    let display = err.to_string();
+    assert!(
+        display.contains("invalid debug arguments") && display.contains("status"),
+        "Display error must keep serde detail for the model: {display}"
+    );
+}
+
 const PROGRAM: &str = "\
 import os, sys
 def total(items):

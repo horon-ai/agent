@@ -2264,6 +2264,10 @@ jobs:
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-provider-openai \
             --timeout 600 --min-passed 1 \
             -- stream::stream_tool_tests::tool_call_example_stays_text --nocapture
+          python3 scripts/ci/run_lib_tests.py \
+            --artifacts "$TEST_ARTIFACTS" --package horon-agent-provider-openai \
+            --timeout 600 --min-passed 1 \
+            -- images::tests:: --nocapture
 
       - name: Run swarm plan proposal and lightweight comm cohort
         shell: bash
@@ -2646,6 +2650,14 @@ jobs:
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
             --timeout 600 --min-passed 1 \
             -- timezone --nocapture
+          python3 scripts/ci/run_lib_tests.py \
+            --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
+            --timeout 600 --min-passed 1 \
+            -- agent::messages::messages_tests:: --nocapture
+          python3 scripts/ci/run_lib_tests.py \
+            --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
+            --timeout 600 --min-passed 1 \
+            -- server::idle_hibernation::tests:: --nocapture
 
       - name: Run integration contracts
         shell: bash

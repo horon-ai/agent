@@ -157,6 +157,17 @@ impl SessionPaths {
         Ok(candidate)
     }
 
+    /// The planned session directory `{root}/{session_id}` for read-only previews
+    /// before `root` has been created. Once `root` exists (or fails stat for any
+    /// reason other than `NotFound`), all checks of [`Self::session_dir`] apply.
+    pub fn planned_session_dir(&self, session_id: &SessionId) -> Result<PathBuf, StoreError> {
+        validate_session_id_text(session_id.as_str())?;
+        match std::fs::symlink_metadata(&self.root) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(self.root.join(session_id.as_str())),
+            _ => self.session_dir(session_id),
+        }
+    }
+
     /// The canonical event log {root}/{session_id}/events.jsonl.
     pub fn events_log(&self, session_id: &SessionId) -> Result<PathBuf, StoreError> {
         Ok(self.session_dir(session_id)?.join("events.jsonl"))

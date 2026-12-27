@@ -59,11 +59,16 @@ impl CodemodeTool {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct CodemodeInput {
     #[serde(alias = "script", alias = "source", alias = "js")]
     code: String,
     #[serde(default = "default_timeout")]
     timeout: u64,
+    #[serde(default, rename = "intent")]
+    _intent: Option<String>,
+    #[serde(default, rename = "accept_large_output")]
+    _accept_large_output: Option<bool>,
 }
 
 fn default_timeout() -> u64 {
@@ -328,8 +333,10 @@ impl Tool for CodemodeTool {
 
         let report = render_report(&out);
         if out.error.is_some() && out.tool_calls == 0 && out.logs.is_empty() {
-            // Nothing happened: surface as a tool error so the model retries.
-            anyhow::bail!("{report}");
+            // Nothing happened: surface as a tool error without doubling the `Error:` / `error:` prefix.
+            let body = report.strip_prefix("error: ").unwrap_or(&report);
+            let body = body.strip_prefix("Error: ").unwrap_or(body);
+            anyhow::bail!("{body}");
         }
         let output = ToolOutput::new(report).with_title(format!(
             "codemode: {} call{}",

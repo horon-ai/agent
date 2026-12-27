@@ -137,10 +137,15 @@ async fn reclaim_idle_caches(
             idle.insert(id, IdleState::busy(Instant::now(), last_status_change));
             continue;
         }
-        // A briefly held lock says nothing about idleness: drop the window, and
-        // the next sweep backdates it to the last status change again.
+        // A briefly held lock says nothing about idleness: if this window has
+        // already released its caches, keep `released = true` so lock contention
+        // does not trigger repeated hibernation cycles on the same idle session.
+        // Otherwise drop the window so the next sweep backdates it to the last
+        // status change.
         let Ok(mut agent) = agent.try_lock() else {
-            idle.remove(&id);
+            if !idle.get(&id).is_some_and(|state| state.released) {
+                idle.remove(&id);
+            }
             continue;
         };
         let now = Instant::now();
@@ -189,4 +194,102 @@ async fn reclaim_idle_caches(
         ));
     }
     releases.len()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::agent::Agent;
+    use crate::provider::{EventStream, Provider};
+    use crate::tool::Registry;
+    use async_trait::async_trait;
+
+    struct IdleTestProvider;
+
+    #[async_trait]
+    impl Provider for IdleTestProvider {
+        async fn complete(
+            &self,
+            _messages: &[crate::message::Message],
+            _tools: &[crate::message::ToolDefinition],
+            _system: &str,
+            _resume_session_id: Option<&str>,
+        ) -> anyhow::Result<EventStream> {
+            Ok(Box::pin(futures::stream::empty()))
+        }
+        fn name(&self) -> &str {
+            "idle-test"
+        }
+        fn model(&self) -> String {
+            "idle-test-model".to_string()
+        }
+        fn fork(&self) -> Arc<dyn Provider> {
+            Arc::new(Self)
+        }
+    }
+
+    struct HomeEnvGuard(Option<std::ffi::OsString>);
+
+    impl Drop for HomeEnvGuard {
+        fn drop(&mut self) {
+            match self.0.take() {
+                Some(value) => crate::env::set_var("HORON_HOME", value),
+                None => crate::env::remove_var("HORON_HOME"),
+            }
+            crate::config::invalidate_config_cache();
+        }
+    }
+
+    #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
+    async fn contended_lock_after_hibernation_does_not_rehibernate_same_idle_window() {
+        let _lock = crate::storage::lock_test_env();
+        let home = tempfile::tempdir().expect("temp home");
+        let _home_guard = HomeEnvGuard(std::env::var_os("HORON_HOME"));
+        crate::env::set_var("HORON_HOME", home.path());
+        crate::config::invalidate_config_cache();
+
+        let provider: Arc<dyn Provider> = Arc::new(IdleTestProvider);
+        let registry = Registry::new(provider.clone()).await;
+        let agent = Arc::new(tokio::sync::Mutex::new(Agent::new(provider, registry)));
+        let session_id = agent.lock().await.session_id().to_string();
+
+        let sessions: SessionAgents = Arc::new(RwLock::new(HashMap::from([(session_id.clone(), Arc::clone(&agent))])));
+        let stale_change = Instant::now() - Duration::from_secs(60);
+        let member = SwarmMember {
+            session_id: session_id.clone(),
+            event_tx: tokio::sync::mpsc::unbounded_channel().0,
+            event_txs: HashMap::new(),
+            working_dir: None,
+            swarm_id: None,
+            swarm_enabled: false,
+            status: "ready".to_string(),
+            detail: None,
+            task_label: None,
+            friendly_name: None,
+            report_back_to_session_id: None,
+            latest_completion_report: None,
+            role: "agent".to_string(),
+            joined_at: stale_change,
+            last_status_change: stale_change,
+            is_headless: false,
+            output_tail: None,
+            todo_progress: None,
+            todo_items: Vec::new(),
+            runtime: Default::default(),
+        };
+        let members: SwarmMembers = Arc::new(RwLock::new(HashMap::from([(session_id.clone(), member)])));
+        let mut idle = HashMap::new();
+        let threshold = Duration::from_secs(10);
+
+        assert_eq!(reclaim_idle_caches(&sessions, &members, &mut idle, threshold).await, 1);
+
+        // Simulate lock contention on a subsequent tick while the session stays idle.
+        let held = agent.lock().await;
+        assert_eq!(reclaim_idle_caches(&sessions, &members, &mut idle, threshold).await, 0);
+        drop(held);
+
+        // Once the lock is free again, the already-hibernated window must not re-hibernate.
+        assert_eq!(reclaim_idle_caches(&sessions, &members, &mut idle, threshold).await, 0);
+    }
 }

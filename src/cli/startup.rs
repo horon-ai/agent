@@ -197,6 +197,7 @@ async fn run_with_args(args: Args, profile_applied: bool) -> Result<()> {
     terminal::install_panic_hook();
     startup_profile::mark("panic_hook");
 
+    logging::watchdog::set_resource_probe(horon_agent_platform::process::process_memory_facts);
     logging::init();
     startup_profile::mark("logging_init");
     crate::crash::install_panic_hook();
@@ -514,11 +515,10 @@ fn should_spawn_background_update_check_with_config(args: &Args, check_updates: 
         && args.ssh.is_none()
         && !args.quiet
         && !args.no_update
-        // A short command would end before the check does, and drop it half done.
-        && matches!(
-            args.command,
-            None | Some(Command::Run { .. } | Command::Repl | Command::ApiBridge { .. })
-        )
+        // Only long-lived commands can finish an update check without the
+        // process exiting or replacing itself (`horon` -> `horon-tui` exec)
+        // mid-save and leaking temp files in $HORON_HOME.
+        && matches!(args.command, Some(Command::Repl | Command::ApiBridge { .. }))
         && args.resume.is_none()
 }
 
@@ -553,5 +553,21 @@ mod tests {
         for mode in ["yolo", "off", "none"] {
             assert!(Args::try_parse_from(["horon", "run", "hi", "--approval", mode]).is_err());
         }
+    }
+
+    #[test]
+    fn background_update_check_skips_short_lived_and_handoff_launches() {
+        let bare = Args::try_parse_from(["horon"]).unwrap();
+        let one_shot = Args::try_parse_from(["horon", "run", "hi"]).unwrap();
+        let repl = Args::try_parse_from(["horon", "repl"]).unwrap();
+        let bridge = Args::try_parse_from(["horon", "api-bridge"]).unwrap();
+
+        assert!(!super::should_spawn_background_update_check_with_config(&bare, true));
+        assert!(!super::should_spawn_background_update_check_with_config(
+            &one_shot, true
+        ));
+        assert!(super::should_spawn_background_update_check_with_config(&repl, true));
+        assert!(super::should_spawn_background_update_check_with_config(&bridge, true));
+        assert!(!super::should_spawn_background_update_check_with_config(&repl, false));
     }
 }

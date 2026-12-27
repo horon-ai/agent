@@ -103,10 +103,11 @@ impl App {
         }
         // The session the connect created stays unstored until it holds a
         // message, so picking another one leaves nothing behind.
-        if opening.pick_session
-            && let Some(action) = self.change_session("resume", "Resume session", "")
-        {
-            self.outbox.push_back(action);
+        if opening.pick_session {
+            let title = crate::i18n::ui(self.language, crate::i18n::UiKey::PickerTitleResume);
+            if let Some(action) = self.change_session("resume", title, "") {
+                self.outbox.push_back(action);
+            }
         }
     }
 

@@ -15,9 +15,6 @@ use super::{Action, App};
 use crate::overlays::picker::{Kind, Picker, Row};
 use crate::transcript::{Item, Transcript};
 
-/// The title the list is drawn with.
-const TITLE: &str = "Copy to the terminal clipboard";
-
 /// What the list says when the draft and every answer it reaches are empty.
 const EMPTY: &str = "nothing to copy yet";
 
@@ -137,7 +134,8 @@ impl App {
             self.warn("copy: nothing to copy yet; the answers are empty");
             return;
         }
-        self.picker = Some(Picker::new(Kind::Copies, TITLE, rows, EMPTY));
+        let title = crate::i18n::ui(self.language, crate::i18n::UiKey::PickerTitleCopy);
+        self.picker = Some(Picker::new(Kind::Copies, title, rows, EMPTY).with_language(self.language));
     }
 
     /// Copy the choice a row of the list carries.

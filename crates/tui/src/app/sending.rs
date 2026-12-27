@@ -7,9 +7,6 @@ use super::{Action, App, Message};
 use crate::commands::Invocation;
 use crate::overlays::picker::{Kind, Outcome, Picker, Row};
 
-/// The title the queue list is drawn with.
-const QUEUE_TITLE: &str = "Queued messages";
-
 /// What the queue list says when it holds nothing.
 const QUEUE_EMPTY: &str = "no messages are waiting for the turn to end";
 
@@ -130,7 +127,9 @@ impl App {
             self.transcript.push_notice(QUEUE_EMPTY);
             return None;
         }
-        self.picker = Some(Picker::new(Kind::Queue, QUEUE_TITLE, self.queue_rows(), QUEUE_EMPTY));
+        let title = crate::i18n::ui(self.language, crate::i18n::UiKey::PickerTitleQueue);
+        self.picker =
+            Some(Picker::new(Kind::Queue, title, self.queue_rows(), QUEUE_EMPTY).with_language(self.language));
         None
     }
 

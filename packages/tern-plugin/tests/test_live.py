@@ -172,3 +172,48 @@ class Presentation(unittest.TestCase):
         (self.home / 'config.toml').write_text('[acp]\nprofile="standard"\ntool_profile="minimal"\n')
         with patch.dict('os.environ', {'HORON_AGENT_TOOL_PROFILE': 'core'}):
             self.assertEqual(settings(self.home)[1], {'profile': 'standard', 'tool_profile': 'minimal'})
+
+    def test_acp_v2_initialize_advertises_task_transcript_quota_and_auth_probe(self):
+        import io
+        from acp import initialize
+
+        class FakeAgent:
+            def __init__(self, replies):
+                self.stdin = io.BytesIO()
+                self.stdout = io.BytesIO(b''.join(json.dumps(r).encode() + b'\n' for r in replies))
+
+        init_req = {'jsonrpc': '2.0', 'id': 1, 'method': 'initialize',
+                    'params': {'protocolVersion': 2, 'info': {'name': 'tern', 'version': '1.0'}}}
+        init_res = {'jsonrpc': '2.0', 'id': 1, 'result': {
+            'protocolVersion': 2,
+            'info': {'name': 'horon-agent', 'version': '0.1.0'},
+            'capabilities': {'session': {}},
+            'authMethods': [{'methodId': 'horon-agent-credentials', 'type': 'agent'}],
+        }}
+        auth_res = {'jsonrpc': '2.0', 'id': 'horon-ready', 'result': {}}
+        agent = FakeAgent([init_res, auth_res])
+        fake_in = io.BytesIO(json.dumps(init_req).encode() + b'\n')
+        fake_out = io.BytesIO()
+        with patch.object(sys, 'stdin', type('S', (), {'buffer': fake_in})()), \
+             patch.object(sys, 'stdout', type('S', (), {'buffer': fake_out})()), \
+             patch('acp.display_version'):
+            initialize(agent)
+
+        sent_to_agent = [json.loads(line) for line in agent.stdin.getvalue().splitlines()]
+        self.assertTrue(sent_to_agent[0]['params']['capabilities']['_meta']['horon-agent']['taskTranscript'])
+        self.assertEqual(sent_to_agent[1]['method'], 'authenticate')
+        self.assertEqual(sent_to_agent[1]['params']['methodId'], 'horon-agent-credentials')
+
+        forwarded = json.loads(fake_out.getvalue().splitlines()[-1])
+        self.assertEqual(forwarded['result']['capabilities']['quota'], {})
+
+    def test_malformed_frames_and_partial_usage_rows_do_not_crash(self):
+        # Partial server_event / session/update frames pass through without raising KeyError.
+        self.assertEqual(self.frame({'method': '_horon_agent/server_event', 'params': {'sessionId': 'parent'}}), [])
+        self.assertEqual(len(self.frame({'method': 'session/update', 'params': {'sessionId': 'parent'}})), 1)
+        self.assertEqual(len(self.frame(update('parent', 'usage_update'))), 1)
+        self.assertEqual(len(self.frame(update('parent', 'tool_call'))), 1)
+        # Missing/invalid fields in CSV usage and token events are skipped safely.
+        bad_csv = 'session,time,provider,provider_account,status,cost_usd\nparent,,,a,200,not-a-number\n'
+        self.assertEqual(session_usage(bad_csv, 'parent'), ('', 'a', 0.0))
+        self.assertEqual(self.raw('tokens', input=None, output='bad'), [])

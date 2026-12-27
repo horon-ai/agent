@@ -22,9 +22,6 @@ use crate::overlays::picker::{Kind, Picker};
 /// The line a session list says when the directory holds nothing.
 const NO_SESSIONS: &str = "no sessions in this directory";
 
-/// The title the `/swarm` list is drawn with.
-const SWARM_TITLE: &str = "Swarm children";
-
 /// What the `/swarm` list says when the harness reports no child. A child of the
 /// `task` tool is not a swarm member, and is looked for here all the same.
 const NO_SWARM: &str = "no swarm children; for `task` ones see the Subagents panel";
@@ -95,7 +92,7 @@ impl App {
         if !id.is_empty() {
             return Some(Action::Attach(id.to_string()));
         }
-        self.picker = Some(Picker::loading(Kind::Sessions, title, NO_SESSIONS));
+        self.picker = Some(Picker::loading(Kind::Sessions, title, NO_SESSIONS).with_language(self.language));
         Some(Action::Sessions)
     }
 
@@ -138,7 +135,8 @@ impl App {
                 arguments: arguments.split_whitespace().map(str::to_string).collect(),
             });
         }
-        self.picker = Some(Picker::loading(Kind::Swarm, SWARM_TITLE, NO_SWARM));
+        let title = crate::i18n::ui(self.language, crate::i18n::UiKey::PickerTitleSwarm);
+        self.picker = Some(Picker::loading(Kind::Swarm, title, NO_SWARM).with_language(self.language));
         Some(Action::Swarm)
     }
 

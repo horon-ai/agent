@@ -78,13 +78,14 @@ impl HashlineEditInput {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct HashlineOp {
     start_anchor: String,
     /// `""` is read as omitted, so the op covers its start line alone.
     #[serde(default, deserialize_with = "super::serde_coerce::opt_string_empty_as_none")]
     end_anchor: Option<String>,
     #[serde(default)]
-    new_text: String,
+    new_text: Option<String>,
     #[serde(default)]
     kind: HashlineOpKind,
     #[serde(default)]
@@ -337,7 +338,22 @@ fn resolve_ops<'a>(
 
         let parts = match op.kind {
             HashlineOpKind::Delete => Vec::new(),
-            _ => new_text_parts(&op.new_text),
+            kind => match op.new_text.as_deref() {
+                Some(new_text) => new_text_parts(new_text),
+                None => {
+                    let kind_label = match kind {
+                        HashlineOpKind::Replace => "replace",
+                        HashlineOpKind::InsertBefore => "insert_before",
+                        HashlineOpKind::InsertAfter => "insert_after",
+                        HashlineOpKind::Delete => unreachable!(),
+                    };
+                    failures.push(format!(
+                        "{}`new_text` is required for `{kind_label}` (pass `new_text: \"\"` or `kind: \"delete\"` to delete a span)",
+                        label(index)
+                    ));
+                    continue;
+                }
+            },
         };
         resolved.push(ResolvedOp {
             start: start.line,
@@ -587,10 +603,12 @@ pub(super) async fn execute(input: Value, ctx: ToolContext) -> Result<ToolOutput
 
     let mut stripped_prefix_lines = 0usize;
     for op in &mut params.ops {
-        let (stripped, count) = super::write::strip_hashline_prefixes(&op.new_text);
-        if count > 0 {
-            op.new_text = stripped.into_owned();
-            stripped_prefix_lines += count;
+        if let Some(new_text) = &mut op.new_text {
+            let (stripped, count) = super::write::strip_hashline_prefixes(new_text);
+            if count > 0 {
+                *new_text = stripped.into_owned();
+                stripped_prefix_lines += count;
+            }
         }
     }
 

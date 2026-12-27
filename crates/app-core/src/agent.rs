@@ -485,6 +485,8 @@ pub struct Agent {
     /// Idle background compaction only starts here; a one-shot `run` leaves it
     /// false so it never compacts a transcript nobody will resume.
     persistent_runtime: bool,
+    /// Memoized `(cache_key, generation, threshold)` for idle compaction refusals (see `agent/compaction.rs`).
+    idle_compaction_refused_fingerprint: Option<(u64, u64, Option<usize>)>,
     /// Opted-in advisor worker, created on the first completed tool round; `None` before that, after a disable, or when off.
     advisor: Option<advisor::Handle>,
     /// Number of main-session messages the advisor has already been fed.
@@ -503,13 +505,10 @@ pub struct Agent {
 
 impl Agent {
     fn should_track_client_cache(&self) -> bool {
-        match std::env::var("HORON_AGENT_TRACK_CLIENT_CACHE") {
-            Ok(value) => {
-                let value = value.trim();
-                !value.is_empty() && value != "0" && !value.eq_ignore_ascii_case("false")
-            }
-            Err(_) => false,
-        }
+        std::env::var("HORON_AGENT_TRACK_CLIENT_CACHE").is_ok_and(|value| {
+            let value = value.trim();
+            !value.is_empty() && value != "0" && !value.eq_ignore_ascii_case("false")
+        })
     }
 
     /// Drop the dispatcher from a session that cannot use it.
@@ -706,6 +705,7 @@ impl Agent {
             pending_resume: None,
             failover_budget: failover_budget::FailoverBudgetState::default(),
             persistent_runtime: false,
+            idle_compaction_refused_fingerprint: None,
             turn_effort_override: None,
             armed_effort_keyword: None,
             reasoning_effort_pinned: false,

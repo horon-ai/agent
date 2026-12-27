@@ -164,3 +164,103 @@ fn the_settings_screen_refuses_a_number_out_of_its_range() {
     let change = app.take_setting_change().expect("the default is in range");
     assert_eq!(change.id, "motion.max_fps");
 }
+
+#[test]
+fn pickers_inherit_active_ui_language_and_localized_titles() {
+    let mut app = app();
+    app.language = horon_agent_tool_types::Language::Ko;
+    app.session_id = Some("session_1".to_string());
+
+    app.run_effort("");
+    let picker = app.picker.as_ref().expect("effort picker");
+    assert_eq!(picker.language(), horon_agent_tool_types::Language::Ko);
+    assert_eq!(picker.title(), "추론 강도");
+
+    app.open_jobs();
+    let picker = app.picker.as_ref().expect("jobs picker");
+    assert_eq!(picker.language(), horon_agent_tool_types::Language::Ko);
+    assert_eq!(picker.title(), "작업");
+
+    app.open_forks();
+    let picker = app.picker.as_ref().expect("forks picker");
+    assert_eq!(picker.language(), horon_agent_tool_types::Language::Ko);
+    assert_eq!(picker.title(), "세션 분기");
+
+    app.open_skills();
+    let picker = app.picker.as_ref().expect("skills picker");
+    assert_eq!(picker.language(), horon_agent_tool_types::Language::Ko);
+    assert_eq!(picker.title(), "Skills");
+
+    app.open_history_search();
+    let picker = app.picker.as_ref().expect("history picker");
+    assert_eq!(picker.language(), horon_agent_tool_types::Language::Ko);
+    assert_eq!(picker.title(), "입력 기록");
+
+    app.run_swarm("");
+    let picker = app.picker.as_ref().expect("swarm picker");
+    assert_eq!(picker.language(), horon_agent_tool_types::Language::Ko);
+    assert_eq!(picker.title(), "Swarm");
+
+    app.change_session(
+        "resume",
+        crate::i18n::ui(app.language, crate::i18n::UiKey::PickerTitleResume),
+        "",
+    );
+    let picker = app.picker.as_ref().expect("resume picker");
+    assert_eq!(picker.language(), horon_agent_tool_types::Language::Ko);
+    assert_eq!(picker.title(), "세션 재개");
+}
+
+#[test]
+fn status_words_and_approval_notices_follow_active_ui_language() {
+    let mut app = app();
+    app.language = horon_agent_tool_types::Language::Ko;
+
+    app.apply_event(&ApiEvent::ApprovalPending {
+        session_id: "s1".into(),
+        request_id: "r1".into(),
+        action: "bash".into(),
+        expires_at: None,
+        tool_call_id: None,
+        summary: None,
+    });
+    app.apply_event(&ApiEvent::ApprovalResolved {
+        session_id: "s1".into(),
+        request_id: "r1".into(),
+        approved: true,
+        via: "tui".into(),
+        resolved_by: "user".into(),
+    });
+    let notices: Vec<&str> = app
+        .transcript
+        .items()
+        .iter()
+        .filter_map(|item| match item {
+            crate::transcript::Item::Notice(text) => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(notices, ["도구 호출 승인이 필요합니다", "tui에서 승인됨"]);
+
+    app.session_status = Some("attached".into());
+    let rendered = crate::statusline::render(
+        &app.status_data(),
+        &crate::statusline::Layout::default(),
+        &crate::theme::Theme::default(),
+        app.symbols,
+        120,
+    )
+    .to_string();
+    assert!(rendered.contains("연결됨"), "expected localized attached: {rendered}");
+
+    app.session_status = Some("cancelled".into());
+    let rendered = crate::statusline::render(
+        &app.status_data(),
+        &crate::statusline::Layout::default(),
+        &crate::theme::Theme::default(),
+        app.symbols,
+        120,
+    )
+    .to_string();
+    assert!(rendered.contains("취소됨"), "expected localized cancelled: {rendered}");
+}

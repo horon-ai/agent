@@ -452,10 +452,23 @@ impl Tool for ReadTool {
         // when they are relevant.
         let rule_context = nested_agents::inject_rules_for_path(&path, &ctx);
 
+        let empty_notice: std::borrow::Cow<'static, str> = if rendered.total_lines == 0 {
+            std::borrow::Cow::Borrowed("(empty file)")
+        } else if let Some(range) = range {
+            std::borrow::Cow::Owned(format!(
+                "(no lines in requested range: starts at line {}, file has {} line{})",
+                range.offset + 1,
+                rendered.total_lines,
+                if rendered.total_lines == 1 { "" } else { "s" }
+            ))
+        } else {
+            std::borrow::Cow::Borrowed("(no matching lines)")
+        };
+
         let mut final_output = match suffix_note {
             Some(mut prefix) => {
                 if base_is_empty {
-                    prefix.push_str("(empty file)");
+                    prefix.push_str(&empty_notice);
                 } else {
                     prefix.push_str(&output);
                 }
@@ -463,7 +476,7 @@ impl Tool for ReadTool {
             }
             None => {
                 if base_is_empty {
-                    output.push_str("(empty file)");
+                    output.push_str(&empty_notice);
                 }
                 output
             }

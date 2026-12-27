@@ -279,10 +279,12 @@ pub fn parse_reply(body: &str) -> Result<ImageReply> {
         let bytes = BASE64_STANDARD
             .decode(encoded.as_bytes())
             .with_context(|| format!("the image entry {index} was not valid base64"))?;
-        let mime_type = match sniff_mime_type(&bytes) {
-            Some(sniffed) => sniffed.to_string(),
-            None => "image/png".to_string(),
+        let Some(sniffed) = sniff_mime_type(&bytes) else {
+            anyhow::bail!(
+                "the image entry {index} is not a recognized image format (expected PNG, JPEG, WebP, or GIF)"
+            );
         };
+        let mime_type = sniffed.to_string();
         images.push(GeneratedImage {
             bytes,
             mime_type,
@@ -333,4 +335,26 @@ pub struct GenerateWire<'a> {
     pub prompt: &'a str,
     pub n: u8,
     pub size: &'a str,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_reply_accepts_png_and_rejects_unrecognized_bytes() {
+        let png = BASE64_STANDARD.encode(b"\x89PNG\r\n\x1a\nfake-body");
+        let ok_body = serde_json::json!({ "data": [{ "b64_json": png }] }).to_string();
+        let reply = parse_reply(&ok_body).expect("valid PNG header parses");
+        assert_eq!(reply.images.len(), 1);
+        assert_eq!(reply.images[0].mime_type, "image/png");
+
+        let bogus = BASE64_STANDARD.encode(b"<html>502 bad gateway</html>");
+        let bad_body = serde_json::json!({ "data": [{ "b64_json": bogus }] }).to_string();
+        let err = parse_reply(&bad_body).expect_err("non-image bytes must be rejected");
+        assert!(
+            err.to_string().contains("not a recognized image format"),
+            "unexpected error: {err}"
+        );
+    }
 }

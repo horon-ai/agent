@@ -112,7 +112,8 @@ pub fn write_reload_state(request_id: &str, hash: &str, phase: ReloadPhase, deta
 
 pub(super) fn publish_reload_socket_ready(policy: ForeignMarkerPolicy) {
     let Some(state) = ReloadState::load() else {
-        crate::logging::warn("Server reached socket-ready publish point, but no reload marker was present");
+        // Normal (non-reload) daemon startups have no reload marker; keep logs quiet.
+        crate::logging::debug("Server reached socket-ready publish point with no reload marker");
         return;
     };
 

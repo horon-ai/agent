@@ -310,7 +310,12 @@ fn log_date_stamp(now: Timestamp) -> Option<String> {
     Some(now.calendar_local().0.date())
 }
 
+type LogDay = (i32, u8, u8);
+
 pub struct Logger {
+    dir: PathBuf,
+    open_day: LogDay,
+    failed_day: Option<LogDay>,
     output: Output,
     /// The line being written, kept between writes.
     line: String,
@@ -330,19 +335,48 @@ impl Logger {
     /// Open today's log file in `log_dir`. The error log below it is opened
     /// only when the first error line arrives.
     fn open_in(log_dir: &Path) -> Option<Self> {
+        Self::open_in_at(log_dir, Timestamp::now())
+    }
+
+    fn open_in_at(log_dir: &Path, now: Timestamp) -> Option<Self> {
         horon_agent_storage::ensure_dir(log_dir).ok()?;
 
         // Use date-based log file
-        let date = log_date_stamp(Timestamp::now())?;
-        let path = log_dir.join(format!("horon-agent-{}.log", date));
+        let calendar = now.calendar_local().0;
+        let path = log_dir.join(format!("horon-agent-{}.log", calendar.date()));
 
         let file = horon_agent_storage::open_owner_only_append(&path).ok()?;
 
         Some(Self {
+            dir: log_dir.to_path_buf(),
+            open_day: (calendar.year, calendar.month, calendar.day),
+            failed_day: None,
             output: Output::new(file),
             line: String::new(),
             errors: ErrorLog::new(log_dir),
         })
+    }
+
+    fn rotate_if_day_changed(&mut self, calendar: &Calendar) {
+        let day = (calendar.year, calendar.month, calendar.day);
+        if day == self.open_day || self.failed_day == Some(day) {
+            return;
+        }
+        let path = self.dir.join(format!("horon-agent-{}.log", calendar.date()));
+        match horon_agent_storage::open_owner_only_append(&path) {
+            Ok(file) => {
+                self.output.replace_file(file);
+                self.open_day = day;
+                self.failed_day = None;
+            }
+            Err(err) => {
+                self.failed_day = Some(day);
+                error_log::report(format_args!(
+                    "horon-agent log rotation unavailable at {}: {err}",
+                    path.display()
+                ));
+            }
+        }
     }
 
     fn write(&mut self, level: &str, message: &str) {
@@ -362,11 +396,23 @@ impl Logger {
         location: Option<&Location<'_>>,
         context_prefix: fn(&mut String),
     ) {
+        let calendar = Timestamp::now().calendar_local().0;
+        self.write_with_calendar(&calendar, (level, urgency), message, location, context_prefix);
+    }
+
+    fn write_with_calendar(
+        &mut self,
+        calendar: &Calendar,
+        (level, urgency): (&str, Urgency),
+        message: &str,
+        location: Option<&Location<'_>>,
+        context_prefix: fn(&mut String),
+    ) {
+        self.rotate_if_day_changed(calendar);
         let mut line = std::mem::take(&mut self.line);
         line.clear();
-        let calendar = Timestamp::now().calendar_local().0;
         line.push('[');
-        push_timestamp(&mut line, &calendar);
+        push_timestamp(&mut line, calendar);
         line.push_str("] [");
         line.push_str(level);
         line.push_str("] ");
@@ -376,7 +422,7 @@ impl Logger {
         line.push('\n');
         self.output.push(&line, urgency);
         if is_error_level(level) {
-            self.errors.append(&calendar, &line, message_start, location);
+            self.errors.append(calendar, &line, message_start, location);
         }
         if line.capacity() <= event_buffer::MAX_KEPT_BYTES {
             self.line = line;
@@ -946,6 +992,28 @@ mod tests {
         assert!(errors_dir.is_dir(), "the errors directory must survive");
 
         fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn logger_rotates_main_file_when_local_calendar_day_changes() {
+        let dir = tempfile::tempdir().expect("temp log dir");
+        let day1 = Timestamp::from_timestamp(1_704_067_200, 0).expect("day1 timestamp"); // 2024-01-01 UTC
+        let day2 = Timestamp::from_timestamp(1_704_067_200 + 86_400, 0).expect("day2 timestamp");
+        let cal1 = day1.calendar_local().0;
+        let cal2 = day2.calendar_local().0;
+        assert_ne!(cal1.date(), cal2.date());
+
+        let mut logger = Logger::open_in_at(dir.path(), day1).expect("open day 1 logger");
+        logger.write_with_calendar(&cal1, ("WARN", Urgency::Now), "first day line", None, |_| {});
+        logger.write_with_calendar(&cal2, ("WARN", Urgency::Now), "second day line", None, |_| {});
+
+        let first_file = dir.path().join(format!("horon-agent-{}.log", cal1.date()));
+        let second_file = dir.path().join(format!("horon-agent-{}.log", cal2.date()));
+        let first_contents = fs::read_to_string(&first_file).expect("read day 1 log");
+        let second_contents = fs::read_to_string(&second_file).expect("read day 2 log");
+        assert!(first_contents.contains("first day line"));
+        assert!(!first_contents.contains("second day line"));
+        assert!(second_contents.contains("second day line"));
     }
 }
 

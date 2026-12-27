@@ -12,6 +12,14 @@ use std::fs;
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
 
+/// Prefix for atomic temp files written beside `update_metadata.json`, so
+/// orphaned temp files left by an abrupt process kill can be identified and
+/// cleaned up without touching unrelated files in `$HORON_HOME`.
+const TEMP_FILE_PREFIX: &str = ".update_metadata.tmp-";
+
+/// Age after which an orphaned update-metadata temp file is safe to remove.
+const STALE_TEMP_FILE_AGE: Duration = Duration::from_secs(5 * 60);
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UpdateMetadata {
     pub last_check: SystemTime,
@@ -81,9 +89,11 @@ impl UpdateMetadata {
 
     pub fn save(&self) -> Result<()> {
         let path = metadata_path()?;
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)?;
-        }
+        let parent = path
+            .parent()
+            .ok_or_else(|| anyhow::anyhow!("update metadata path has no parent directory"))?;
+        fs::create_dir_all(parent)?;
+        prune_stale_temp_files(parent, STALE_TEMP_FILE_AGE);
         let previous_permissions = match fs::symlink_metadata(&path) {
             Ok(metadata) if metadata.is_file() && !metadata.file_type().is_symlink() => Some(metadata.permissions()),
             Ok(_) => anyhow::bail!("update metadata is not a regular file"),
@@ -91,7 +101,7 @@ impl UpdateMetadata {
             Err(error) => return Err(error.into()),
         };
         let content = serde_json::to_string_pretty(self)?;
-        let mut temporary = tempfile::NamedTempFile::new_in(path.parent().unwrap())?;
+        let mut temporary = tempfile::Builder::new().prefix(TEMP_FILE_PREFIX).tempfile_in(parent)?;
         use std::io::Write;
         temporary.write_all(content.as_bytes())?;
         if let Some(permissions) = previous_permissions {
@@ -137,6 +147,42 @@ impl UpdateMetadata {
     }
 }
 
+fn prune_stale_temp_files(parent: &std::path::Path, max_age: Duration) {
+    let Ok(entries) = fs::read_dir(parent) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            continue;
+        };
+        if !name.starts_with(TEMP_FILE_PREFIX) {
+            continue;
+        }
+        let Ok(metadata) = entry.metadata() else {
+            continue;
+        };
+        if !metadata.is_file() {
+            continue;
+        }
+        let Ok(modified) = metadata.modified() else {
+            continue;
+        };
+        let Ok(age) = modified.elapsed() else {
+            continue;
+        };
+        if age >= max_age
+            && let Err(error) = fs::remove_file(entry.path())
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
+            crate::logging::debug(&format!(
+                "update_metadata: failed to prune stale temp file {}: {error}",
+                entry.path().display()
+            ));
+        }
+    }
+}
+
 pub(super) fn metadata_path() -> Result<PathBuf> {
     Ok(storage::horon_agent_dir()?.join("update_metadata.json"))
 }
@@ -161,5 +207,35 @@ mod tests {
         }
         assert!(first, "an empty metadata file must allow the first check");
         assert!(!second, "the first claim must block a second check in the same window");
+    }
+
+    #[test]
+    fn save_prunes_stale_temp_files_and_keeps_unrelated_files() {
+        let _guard = crate::storage::lock_test_env();
+        let previous = std::env::var_os("HORON_HOME");
+        let temp = tempfile::TempDir::new().expect("create temp dir");
+        horon_agent_base::env::set_var("HORON_HOME", temp.path());
+
+        let stale = temp.path().join(".update_metadata.tmp-old123");
+        let unrelated = temp.path().join("keep-me.txt");
+        fs::write(&stale, b"partial").expect("write stale temp file");
+        fs::write(&unrelated, b"keep").expect("write unrelated file");
+        let old_time = SystemTime::now() - Duration::from_secs(10 * 60);
+        fs::File::options()
+            .write(true)
+            .open(&stale)
+            .expect("open stale")
+            .set_modified(old_time)
+            .expect("backdate stale file");
+
+        UpdateMetadata::default().save().expect("save metadata");
+
+        match previous {
+            Some(value) => horon_agent_base::env::set_var("HORON_HOME", value),
+            None => horon_agent_base::env::remove_var("HORON_HOME"),
+        }
+        assert!(!stale.exists(), "stale orphaned temp file should be removed");
+        assert!(unrelated.exists(), "unrelated files must remain untouched");
+        assert!(temp.path().join("update_metadata.json").exists());
     }
 }

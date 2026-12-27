@@ -182,17 +182,34 @@ impl Agent {
         if !self.idle_compaction_may_start(&manager) {
             return false;
         }
+        let fingerprint = (
+            self.session.provider_context_cache_key(),
+            manager.generation(),
+            manager.context_budget().map(|budget| budget.threshold_tokens),
+        );
+        if self.idle_compaction_refused_fingerprint == Some(fingerprint) {
+            return false;
+        }
         let refusal = {
             let provider_messages = self.session.provider_messages();
             manager.background_start_refusal(crate::compaction::jobs::JobTrigger::Idle, persistent, provider_messages)
         };
         if let Some(refusal) = refusal {
+            if matches!(
+                refusal,
+                crate::compaction::jobs::StartRefusal::BelowIdleUsage
+                    | crate::compaction::jobs::StartRefusal::BelowLead
+                    | crate::compaction::jobs::StartRefusal::NoPlan
+            ) {
+                self.idle_compaction_refused_fingerprint = Some(fingerprint);
+            }
             logging::info(&format!(
                 "[compaction/job] idle start pre-check refused reason={}",
                 refusal.as_str()
             ));
             return false;
         }
+        self.idle_compaction_refused_fingerprint = None;
         let provider = self.provider.fork();
         let provider_messages = self.session.messages_for_provider_ref();
         let started = manager.maybe_start_idle_compaction_with(provider_messages, provider, persistent);

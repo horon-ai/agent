@@ -76,6 +76,15 @@ impl Output {
         }
     }
 
+    /// Flush any buffered lines into the current file and switch to `file` for
+    /// subsequent lines (used when a long-running daemon crosses midnight).
+    pub(crate) fn replace_file(&mut self, file: File) {
+        if !self.aside.is_empty() {
+            self.write_all(Urgency::Now);
+        }
+        self.file = Arc::new(Mutex::new(file));
+    }
+
     /// Write everything that was put aside. When [`Urgency::Bounded`] gives up,
     /// it stays there for whoever writes next.
     fn write_all(&mut self, urgency: Urgency) {

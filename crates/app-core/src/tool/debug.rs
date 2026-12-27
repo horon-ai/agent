@@ -191,7 +191,8 @@ impl Tool for DebugTool {
 
     async fn execute(&self, input: Value, ctx: ToolContext) -> Result<ToolOutput> {
         super::path_policy::enforce("debug", &input, &ctx)?;
-        let input: Input = serde_json::from_value(input).context("invalid debug arguments")?;
+        let input: Input =
+            serde_json::from_value(input).map_err(|error| anyhow::anyhow!("invalid debug arguments: {error}"))?;
         let wait = Duration::from_secs(input.timeout_secs.unwrap_or(DEFAULT_WAIT).clamp(1, MAX_WAIT));
         let text = match input.action {
             Action::Start | Action::Attach => return begin(input, &ctx, wait).await.map(ToolOutput::new),

@@ -48,3 +48,56 @@ fn export_markdown_redacts_secret_in_tool_result() {
     );
     assert!(markdown.contains("**Result:**"));
 }
+
+/// Internal `<system-reminder>` blocks injected by the harness are omitted from
+/// both Markdown and HTML exports while real user/assistant turns stay intact.
+#[test]
+fn export_omits_internal_system_reminders_in_markdown_and_html() {
+    let messages = vec![
+        message(
+            Role::User,
+            vec![ContentBlock::Text {
+                text: "<system-reminder>\n# Session Context\nDate: 2026-12-27\n</system-reminder>".to_string(),
+                cache_control: None,
+            }],
+        ),
+        message(
+            Role::User,
+            vec![
+                ContentBlock::Text {
+                    text: "<system-reminder>\n# Turn context\n</system-reminder>".to_string(),
+                    cache_control: None,
+                },
+                ContentBlock::Text {
+                    text: "실제 사용자 질문입니다".to_string(),
+                    cache_control: None,
+                },
+            ],
+        ),
+        message(
+            Role::Assistant,
+            vec![ContentBlock::Text {
+                text: "응답 완료".to_string(),
+                cache_control: None,
+            }],
+        ),
+    ];
+
+    let markdown = render_markdown(&messages);
+    let html = crate::session_export_html::render_html(&messages);
+
+    for rendered in [&markdown, &html] {
+        assert!(!rendered.contains("Session Context"), "leaked reminder:\n{rendered}");
+        assert!(!rendered.contains("Turn context"), "leaked reminder:\n{rendered}");
+        assert!(
+            rendered.contains("실제 사용자 질문입니다"),
+            "missing user text:\n{rendered}"
+        );
+        assert!(rendered.contains("응답 완료"), "missing assistant text:\n{rendered}");
+    }
+    assert_eq!(
+        markdown.matches("### User").count(),
+        1,
+        "no empty User header:\n{markdown}"
+    );
+}

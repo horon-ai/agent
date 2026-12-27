@@ -953,7 +953,8 @@ impl App {
                 // The line changed rows without output arriving; a held view
                 // keeps the row it was reading.
                 self.scroll.reflow();
-                self.transcript.push_notice("a tool call needs your approval");
+                self.transcript
+                    .push_notice(crate::i18n::ui(self.language, crate::i18n::UiKey::NoticeApprovalNeeded));
             }
             ApiEvent::ApprovalResolved {
                 request_id,
@@ -983,8 +984,13 @@ impl App {
                 self.transcript
                     .decide_request(request_id, if *approved { Decision::Allowed } else { Decision::Denied });
                 self.scroll.reflow();
-                let outcome = if *approved { "approved" } else { "denied" };
-                self.transcript.push_notice(format!("approval {outcome} via {via}"));
+                let key = if *approved {
+                    crate::i18n::UiKey::NoticeApprovalApproved
+                } else {
+                    crate::i18n::UiKey::NoticeApprovalDenied
+                };
+                self.transcript
+                    .push_notice(crate::i18n::ui(self.language, key).replace("{via}", via));
             }
             ApiEvent::AskRequested { ask_id, questions, .. } => {
                 self.show_prompt(Prompt::ask(ask_id.clone(), questions.clone()));

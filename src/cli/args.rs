@@ -485,7 +485,7 @@ pub(crate) enum Command {
         delegate: bool,
     },
 
-    /// Inspect the effective configuration (read-only)
+    /// Inspect or update the effective configuration
     Config {
         #[command(subcommand)]
         command: super::commands::ConfigCommand,
