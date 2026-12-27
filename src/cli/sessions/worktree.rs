@@ -312,7 +312,10 @@ pub(super) fn move_session(
 /// `sessions remove-worktree`: remove a worktree a move created, never past uncommitted work.
 pub(super) fn remove(home: &Path, path: &str, apply: bool, json_output: bool) -> Result<()> {
     let resolved = super::resolve_path(path)?;
-    let target = super::canonical_output_path(resolved)?.display().to_string();
+    let target = super::canonical_output_path(resolved)
+        .with_context(|| format!("cannot look up {path}"))?
+        .display()
+        .to_string();
     let matches: Vec<StoredRecord> = all_records(home)
         .into_iter()
         .filter(|stored| same_worktree_path(&stored.record.worktree_path, &target))

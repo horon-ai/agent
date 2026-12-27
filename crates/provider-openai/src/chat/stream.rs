@@ -17,7 +17,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Poll};
-use std::time::Instant;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 /// Marker payload that ends a streamed completion.
 const DONE_SENTINEL: &str = "[DONE]";
@@ -25,9 +25,14 @@ const DONE_SENTINEL: &str = "[DONE]";
 /// Bound on a malformed payload echoed into an error message.
 const MAX_ERROR_PAYLOAD_CHARS: usize = 400;
 
+/// How much of a body that is not an event stream is kept to read as one.
+const MAX_PLAIN_BODY_BYTES: usize = 8 * 1024 * 1024;
+
 /// One tool call being assembled from deltas split across chunks.
 #[derive(Debug, Default)]
 struct ChatToolCallState {
+    /// The id the server gave, before it was made unique.
+    server_id: String,
     id: String,
     name: String,
     arguments: String,
@@ -41,6 +46,10 @@ struct ChatToolCallState {
 #[derive(Debug, Default)]
 pub struct ChatStreamState {
     tool_calls: BTreeMap<u64, ChatToolCallState>,
+    /// The call each `index` of the server means now. Some servers send every
+    /// parallel call under index 0, or leave the index out.
+    call_of_index: BTreeMap<u64, u64>,
+    answered: bool,
     finish_reason: Option<String>,
     text_open: bool,
     thinking_open: bool,
@@ -126,7 +135,10 @@ fn handle_choice(
     pending: &mut VecDeque<StreamEvent>,
     api_key: Option<&str>,
 ) {
-    if let Some(delta) = choice.get("delta") {
+    // A server that answers in one piece sends `message`. One that streams and
+    // repeats the whole answer there at the end has already been read.
+    let whole = || choice.get("message").filter(|_| !state.answered);
+    if let Some(delta) = choice.get("delta").or_else(whole) {
         let reasoning = delta
             .get("reasoning_content")
             .and_then(Value::as_str)
@@ -140,14 +152,20 @@ fn handle_choice(
             pending.push_back(StreamEvent::ThinkingDelta(reasoning.to_string()));
         }
 
-        if let Some(text) = delta.get("content").and_then(delta_content_text) {
+        let text = delta
+            .get("content")
+            .and_then(delta_content_text)
+            .or_else(|| delta.get("refusal").and_then(delta_content_text));
+        if let Some(text) = text {
             close_thinking(state, pending);
+            state.answered = true;
             state.text_open = true;
             pending.push_back(StreamEvent::TextDelta(text));
         }
 
         if let Some(calls) = delta.get("tool_calls").and_then(Value::as_array) {
             for call in calls {
+                state.answered = true;
                 handle_tool_delta(call, state, pending);
             }
         }
@@ -167,21 +185,42 @@ fn handle_choice(
 
 fn handle_tool_delta(call: &Value, state: &mut ChatStreamState, pending: &mut VecDeque<StreamEvent>) {
     let index = call.get("index").and_then(Value::as_u64).unwrap_or(0);
-    let mut entry = state.tool_calls.remove(&index).unwrap_or_default();
-
-    if let Some(id) = call
+    let id = call
         .get("id")
         .and_then(Value::as_str)
-        .filter(|id| !id.trim().is_empty())
-        && entry.id.is_empty()
-    {
-        entry.id = sanitize_tool_id(id);
-    }
-    if let Some(name) = call
+        .map(str::trim)
+        .filter(|id| !id.is_empty());
+    let name = call
         .get("function")
         .and_then(|function| function.get("name"))
         .and_then(Value::as_str)
-        .filter(|name| !name.is_empty())
+        .map(str::trim)
+        .filter(|name| !name.is_empty());
+    let next = state.tool_calls.keys().next_back().map_or(0, |last| last + 1);
+    let mut slot = *state.call_of_index.entry(index).or_insert(next);
+    if let Some(open) = state.tool_calls.get(&slot)
+        && name.is_some()
+        && id.is_some_and(|id| !open.server_id.is_empty() && open.server_id != id)
+        && (open.arguments.is_empty() || serde_json::from_str::<Value>(&open.arguments).is_ok())
+    {
+        slot = next;
+        state.call_of_index.insert(index, slot);
+    }
+    let mut entry = state.tool_calls.remove(&slot).unwrap_or_default();
+
+    if let Some(id) = id
+        && entry.server_id.is_empty()
+    {
+        entry.server_id = id.to_string();
+        if entry.id.is_empty() {
+            entry.id = sanitize_tool_id(id);
+            // Everything after this keys a call by its id.
+            if state.tool_calls.values().any(|other| other.id == entry.id) {
+                entry.id = format!("{}_{slot}", entry.id);
+            }
+        }
+    }
+    if let Some(name) = name
         && entry.name.is_empty()
     {
         entry.name = name.to_string();
@@ -196,7 +235,10 @@ fn handle_tool_delta(call: &Value, state: &mut ChatStreamState, pending: &mut Ve
 
     if !entry.started && !entry.name.is_empty() {
         if entry.id.is_empty() {
-            entry.id = format!("call_{index}");
+            let stamp = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_or(0, |elapsed| elapsed.as_nanos());
+            entry.id = format!("call_{stamp:x}_{slot}");
         }
         close_thinking(state, pending);
         close_text(state, pending);
@@ -217,7 +259,7 @@ fn handle_tool_delta(call: &Value, state: &mut ChatStreamState, pending: &mut Ve
         });
     }
 
-    state.tool_calls.insert(index, entry);
+    state.tool_calls.insert(slot, entry);
 }
 
 fn close_thinking(state: &mut ChatStreamState, pending: &mut VecDeque<StreamEvent>) {
@@ -381,6 +423,9 @@ pub struct ChatCompletionsStream {
     pending: VecDeque<StreamEvent>,
     state: ChatStreamState,
     drained: bool,
+    /// What arrived before the first event: a server that does not stream
+    /// answers with the whole completion, and a proxy with a page.
+    plain_body: Option<String>,
     /// Credential to keep out of any diagnostic produced while parsing.
     api_key: Option<Arc<str>>,
 }
@@ -398,6 +443,7 @@ impl ChatCompletionsStream {
             pending: VecDeque::new(),
             state: ChatStreamState::default(),
             drained: false,
+            plain_body: Some(String::new()),
             api_key,
         }
     }
@@ -407,6 +453,7 @@ impl ChatCompletionsStream {
             return Some(event);
         }
         while let Some(data) = self.framer.take_next() {
+            self.plain_body = None;
             if let Some(event) = self.parse_data(&data) {
                 return Some(event);
             }
@@ -422,6 +469,35 @@ impl ChatCompletionsStream {
             ..
         } = self;
         parse_chat_chunk(data, state, pending, api_key.as_deref())
+    }
+
+    /// Read a body that held no event at all.
+    fn read_plain_body(&mut self) {
+        let Some(body) = self.plain_body.take() else {
+            return;
+        };
+        let body = body.trim();
+        if body.is_empty() {
+            return;
+        }
+        let event = if serde_json::from_str::<Value>(body).is_ok_and(|value| value.is_object()) {
+            self.parse_data(body)
+        } else {
+            self.state.done = true;
+            Some(StreamEvent::Error {
+                message: redact_secret(
+                    format!(
+                        "OpenAI-compatible server did not answer with an event stream; body={}",
+                        snippet(body, MAX_ERROR_PAYLOAD_CHARS)
+                    ),
+                    self.api_key.as_deref(),
+                ),
+                retry_after_secs: None,
+            })
+        };
+        if let Some(event) = event {
+            self.pending.push_front(event);
+        }
     }
 
     fn finish_eof(&mut self) {
@@ -448,6 +524,11 @@ impl Stream for ChatCompletionsStream {
             match this.inner.as_mut().poll_next(cx) {
                 Poll::Ready(Some(Ok(bytes))) => {
                     let text = this.utf8.decode(&bytes);
+                    if let Some(body) = &mut this.plain_body
+                        && body.len() + text.len() <= MAX_PLAIN_BODY_BYTES
+                    {
+                        body.push_str(&text);
+                    }
                     this.framer.push_str(&text);
                 }
                 Poll::Ready(Some(Err(error))) => {
@@ -471,11 +552,13 @@ impl Stream for ChatCompletionsStream {
                     // events must be queued, not returned: returning early would
                     // skip the terminal-event step below on the next poll, which
                     // then only sees `drained` and ends the stream silently.
-                    if let Some(data) = this.framer.flush()
-                        && let Some(event) = this.parse_data(&data)
-                    {
-                        this.pending.push_front(event);
+                    if let Some(data) = this.framer.flush() {
+                        this.plain_body = None;
+                        if let Some(event) = this.parse_data(&data) {
+                            this.pending.push_front(event);
+                        }
                     }
+                    this.read_plain_body();
                     this.finish_eof();
                     if let Some(event) = this.pending.pop_front() {
                         return Poll::Ready(Some(Ok(event)));

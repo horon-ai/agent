@@ -543,7 +543,7 @@ pub(crate) fn apply_discovery(launch: &LaunchOverrideArgs) -> Result<()> {
             report_skipped("--no-rules", &skipped);
         } else {
             let list = if skipped.is_empty() {
-                "no source was present".to_string()
+                "nothing, because none of its files exist".to_string()
             } else {
                 skipped.join(", ")
             };
@@ -600,7 +600,7 @@ fn existing(sources: &[(&'static str, PathBuf)]) -> Vec<&'static str> {
 
 fn report_skipped(flag: &str, skipped: &[&str]) {
     let list = if skipped.is_empty() {
-        "no source was present".to_string()
+        "nothing, because none of its files exist".to_string()
     } else {
         skipped.join(", ")
     };
