@@ -487,7 +487,10 @@ impl App {
                 self.transcript.push_queued(message.display.clone());
                 self.queue.push(message);
             }
-            self.warn("the harness connection is gone; the messages wait for it to come back");
+            self.warn(crate::i18n::action(
+                self.language,
+                crate::i18n::ActionKey::QueueDisconnected,
+            ));
             return None;
         }
         self.resend_held = false;
@@ -556,8 +559,10 @@ impl App {
             return None;
         }
         self.turn_end = Some(WithdrawPurpose::Resend);
-        self.transcript
-            .push_notice("stopping the turn to deliver the queued messages now");
+        self.transcript.push_notice(crate::i18n::action(
+            self.language,
+            crate::i18n::ActionKey::QueueStoppingToDeliver,
+        ));
         Some(Action::Cancel)
     }
 
@@ -608,7 +613,8 @@ impl App {
             });
         }
         let Some(last) = self.queue.len().checked_sub(1) else {
-            self.transcript.push_notice("no message is queued");
+            self.transcript
+                .push_notice(crate::i18n::action(self.language, crate::i18n::ActionKey::QueueEmpty));
             return None;
         };
         let row = self.queued_occurrence(last);

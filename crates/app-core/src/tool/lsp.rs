@@ -520,9 +520,11 @@ fn render_locations(locations: &[horon_agent_lsp::Location], base: &Path) -> Str
         .iter()
         .map(|location| {
             let (display, text) = cache.entry(location.path.as_path()).or_insert_with(|| {
+                let readable = crate::approval_grants::restricted_path_match(&location.path, Some(base)).is_none()
+                    && std::fs::metadata(&location.path).is_ok_and(|meta| meta.is_file());
                 (
                     display_path(&location.path, base),
-                    std::fs::read_to_string(&location.path).ok(),
+                    readable.then(|| std::fs::read_to_string(&location.path).ok()).flatten(),
                 )
             });
             match text

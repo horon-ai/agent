@@ -534,7 +534,8 @@ impl Tool for MemoryTool {
                 if found {
                     Ok(ToolOutput::new(format!("Forgot: {}", id)))
                 } else {
-                    Ok(ToolOutput::new(format!("Not found: {}", id)))
+                    Ok(ToolOutput::new(format!("Not found: {}", id))
+                        .with_verdict(horon_agent_tool_types::ToolVerdict::Failed))
                 }
             }
             "update" => {
@@ -576,7 +577,8 @@ impl Tool for MemoryTool {
                                 id, entry.category, entry.content, tags_str, entry.id
                             )))
                         }
-                        None => Ok(ToolOutput::new(format!("Not found: {}", id))),
+                        None => Ok(ToolOutput::new(format!("Not found: {}", id))
+                            .with_verdict(horon_agent_tool_types::ToolVerdict::Failed)),
                     }
                 }
             }

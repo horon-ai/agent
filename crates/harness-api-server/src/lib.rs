@@ -334,8 +334,19 @@ where
     };
     let reply_to = hello["id"].as_u64().unwrap_or(0);
     let client_name = hello["client"].as_str().unwrap_or_default();
-    let compatible = hello["req"] == "hello"
-        && hello["min_version"].as_u64().unwrap_or(0) <= u64::from(API_VERSION_MAJOR)
+    if hello["req"] != "hello" {
+        let frame = ServerFrame::reply(
+            reply_to,
+            ApiEvent::Error {
+                code: ErrorCode::InvalidRequest,
+                message: "first frame must be a `hello` request".to_string(),
+                details: None,
+            },
+        );
+        write_json_line(&mut write_half, &frame).await?;
+        return Ok(());
+    }
+    let compatible = hello["min_version"].as_u64().unwrap_or(0) <= u64::from(API_VERSION_MAJOR)
         && hello["max_version"].as_u64().unwrap_or(0) >= u64::from(API_VERSION_MAJOR);
     if !compatible {
         let frame = ServerFrame::reply(

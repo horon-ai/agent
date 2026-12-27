@@ -271,6 +271,8 @@ pub enum Incoming {
     SessionArchived(bool),
     /// `/export` wrote the HTML report at the given destination path.
     Exported(String),
+    /// `/stats` token usage snapshot for the attached session.
+    Stats(Box<horon_agent_sdk::UsageReport>),
     /// The `/session` report, drawn as a panel over the conversation.
     SessionInfo(String),
     /// The `/context` breakdown, drawn as a panel rather than its JSON text.

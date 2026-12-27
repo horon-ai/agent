@@ -1002,7 +1002,8 @@ impl McpManagementTool {
                 );
                 Ok(
                     ToolOutput::new(format!("Failed to connect to '{}': {}{}", server_name, e, auth_hint))
-                        .with_title("MCP: Connection failed"),
+                        .with_title("MCP: Connection failed")
+                        .with_verdict(horon_agent_tool_types::ToolVerdict::Failed),
                 )
             }
         }

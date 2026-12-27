@@ -65,19 +65,25 @@ impl App {
         reason: Option<&str>,
         jobs: Result<Vec<BackgroundJobRow>, horon_agent_sdk::Error>,
     ) {
+        let lang = self.language;
         if accepted {
-            self.transcript
-                .push_notice(format!("cancelling background job {call_id}"));
+            self.transcript.push_notice(
+                crate::i18n::action(lang, crate::i18n::ActionKey::JobsCancelling).replace("{call_id}", call_id),
+            );
         } else {
-            let refusal = refusal_text(reason);
-            self.transcript
-                .push_notice(format!("could not cancel background job {call_id}: {refusal}"));
+            let refusal = refusal_text(lang, reason);
+            self.transcript.push_notice(
+                crate::i18n::action(lang, crate::i18n::ActionKey::JobsCancelFailed)
+                    .replace("{call_id}", call_id)
+                    .replace("{refusal}", &refusal),
+            );
         }
         match jobs {
             Ok(jobs) => self.show_jobs(jobs),
-            Err(error) => self.warn(format!(
-                "could not refresh the background jobs; the rows may be stale: {error}"
-            )),
+            Err(error) => self.warn(
+                crate::i18n::action(lang, crate::i18n::ActionKey::JobsRefreshFailed)
+                    .replace("{error}", &error.to_string()),
+            ),
         }
     }
 
@@ -136,9 +142,9 @@ impl App {
         let call_id = job.call_id.clone();
         let cancellable = job.cancellable();
         if !cancellable {
-            self.warn(format!(
-                "job {label} is a tool call; only a background terminal can be cancelled here"
-            ));
+            self.warn(
+                crate::i18n::action(self.language, crate::i18n::ActionKey::JobsNotTerminal).replace("{label}", &label),
+            );
             return None;
         }
         Some(Action::CancelBackgroundTerminal(call_id))
@@ -163,13 +169,14 @@ impl App {
 }
 
 /// What the daemon's refusal means, in a sentence rather than a code.
-fn refusal_text(reason: Option<&str>) -> String {
+fn refusal_text(lang: horon_agent_tool_types::Language, reason: Option<&str>) -> String {
+    use crate::i18n::{ActionKey, action};
     match reason {
-        Some("unknown") => "this session does not know that job".to_string(),
-        Some("final") => "the job already ended".to_string(),
-        Some("not_cancellable") => "the job is not a background terminal".to_string(),
+        Some("unknown") => action(lang, ActionKey::JobsRefusalUnknown).to_string(),
+        Some("final") => action(lang, ActionKey::JobsRefusalFinal).to_string(),
+        Some("not_cancellable") => action(lang, ActionKey::JobsRefusalNotCancellable).to_string(),
         Some(other) if !other.trim().is_empty() => other.trim().to_string(),
-        _ => "the daemon refused the cancellation".to_string(),
+        _ => action(lang, ActionKey::JobsRefusalDefault).to_string(),
     }
 }
 
@@ -202,7 +209,7 @@ fn job_preview(job: &BackgroundJobRow, lang: horon_agent_tool_types::Language) -
         cut(&job.task_id, LABEL_CHARS)
     ));
     if job.output.is_empty() {
-        lines.push("no output yet".to_string());
+        lines.push(crate::i18n::action(lang, crate::i18n::ActionKey::JobsNoOutputYet).to_string());
     } else {
         for line in job.output.iter().take(OUTPUT_LINES) {
             lines.push(format!("  {line}"));

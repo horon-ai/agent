@@ -295,11 +295,10 @@ impl App {
             self.transcript.push_notice(empty);
             return;
         }
+        let open_hint = crate::i18n::action(self.language, crate::i18n::ActionKey::LinksPreviewOpen);
         let rows = urls
             .into_iter()
-            .map(|url| {
-                Row::new(url.clone(), url).with_preview(vec!["enter opens this in the default browser".to_string()])
-            })
+            .map(|url| Row::new(url.clone(), url).with_preview(vec![open_hint.to_string()]))
             .collect();
         let title = crate::i18n::ui(self.language, crate::i18n::UiKey::PickerTitleLinks);
         self.picker = Some(Picker::new(Kind::Links, title, rows, empty).with_language(self.language));

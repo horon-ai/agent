@@ -59,14 +59,7 @@ pub(super) fn resources(client: &HoronAgentClient, session_id: &str) -> Result<I
 
 pub(super) fn stats(client: &HoronAgentClient, session_id: &str) -> Result<Incoming, Error> {
     let report = client.usage_report(Some(session_id))?;
-    Ok(Incoming::Info(format!("Session token usage\n{}", usage_lines(&report))))
-}
-
-/// The token and cost lines `/stats` and `/session` both print.
-fn usage_lines(report: &UsageReport) -> String {
-    let mut out = String::with_capacity(128);
-    push_usage_lines(&mut out, report);
-    out
+    Ok(Incoming::Stats(Box::new(report)))
 }
 
 fn push_usage_lines(out: &mut String, report: &UsageReport) {

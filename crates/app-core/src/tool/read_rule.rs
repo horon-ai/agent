@@ -43,6 +43,7 @@ pub(super) fn read_rule_url(params: &ReadInput, ctx: &ToolContext) -> Result<Too
         .get(reference)
         .ok_or_else(|| unknown_rule(&registry, reference))?;
 
+    crate::tool::path_policy::enforce_resolved_read("read", &rule.path, ctx)?;
     let body = rule.body()?;
     let page = page_text(params, &selector, &body)?;
     crate::tool::nested_agents::mark_rule_injected(&ctx.session_id, &format!("rule://{}", rule.name));

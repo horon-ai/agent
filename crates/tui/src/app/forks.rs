@@ -37,7 +37,10 @@ impl App {
     /// events belong to the one being left.
     pub(crate) fn open_forks(&mut self) -> Option<Action> {
         if self.session_id.is_none() {
-            self.warn("there is no session to fork");
+            self.warn(crate::i18n::action(
+                self.language,
+                crate::i18n::ActionKey::ForkNoSession,
+            ));
             return None;
         }
         if !self.session_change_allowed("fork") {
@@ -98,7 +101,9 @@ impl App {
     /// origin the client never moved to.
     pub(super) fn choose_fork(&mut self, value: &str, row_label: &str) -> Option<Action> {
         if let Some(origin) = value.strip_prefix(RETURN_TO) {
-            self.transcript.push_notice(format!("attaching to {origin}"));
+            self.transcript.push_notice(
+                crate::i18n::action(self.language, crate::i18n::ActionKey::AttachingTo).replace("{target}", origin),
+            );
             return Some(Action::Attach(origin.to_string()));
         }
         let origin = self.session_id.clone()?;
@@ -109,7 +114,9 @@ impl App {
             .filter(|title| !title.is_empty())
             .map(str::to_string)
             .unwrap_or_else(|| origin.clone());
-        self.transcript.push_notice(format!("forking before {row_label}"));
+        self.transcript.push_notice(
+            crate::i18n::action(self.language, crate::i18n::ActionKey::ForkingBefore).replace("{label}", row_label),
+        );
         self.fork_pending = Some(ForkOrigin {
             session_id: origin,
             label,

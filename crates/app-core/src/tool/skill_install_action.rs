@@ -24,7 +24,9 @@ impl SkillTool {
         git_ref: Option<String>,
     ) -> Result<ToolOutput> {
         if !managed_skills_enabled() {
-            return Ok(ToolOutput::new(MANAGED_SKILLS_DISABLED));
+            return Ok(
+                ToolOutput::new(MANAGED_SKILLS_DISABLED).with_verdict(horon_agent_tool_types::ToolVerdict::Failed)
+            );
         }
         let name = name.map(|name| name.trim().to_string()).filter(|name| !name.is_empty());
         let source = source

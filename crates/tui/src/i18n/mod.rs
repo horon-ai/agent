@@ -5,6 +5,7 @@
 //! `Markdown`, config keys, file names, slash command names, and key chord
 //! spellings) stay untranslated across every language.
 
+pub mod action_catalog;
 pub mod detail_catalog;
 pub mod help_catalog;
 pub mod notice_catalog;
@@ -12,6 +13,7 @@ pub mod screen_catalog;
 pub mod settings_catalog;
 pub mod ui_catalog;
 
+pub use action_catalog::ActionKey;
 pub use detail_catalog::DetailKey;
 pub use horon_agent_tool_types::{Language, LanguageSetting};
 pub use notice_catalog::NoticeKey;
@@ -43,6 +45,17 @@ pub fn notice(lang: Language, key: NoticeKey) -> &'static str {
 /// falling back to `Language::En`.
 pub fn detail(lang: Language, key: DetailKey) -> &'static str {
     resolve_with_fallback(lang, |candidate| detail_catalog::lookup(candidate, key))
+}
+
+/// Look up an action notice, warning, or report label in `lang`, falling back
+/// to `Language::En`.
+pub fn action(lang: Language, key: ActionKey) -> &'static str {
+    resolve_with_fallback(lang, |candidate| action_catalog::lookup(candidate, key))
+}
+
+/// Format a `/stats` token usage report in `lang`.
+pub fn format_stats(lang: Language, report: &horon_agent_sdk::UsageReport) -> String {
+    action_catalog::format_stats(lang, report)
 }
 
 /// Localize the daemon's standard turn-cancellation sentence, preserving any

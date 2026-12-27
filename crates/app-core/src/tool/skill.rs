@@ -158,11 +158,11 @@ impl Tool for SkillTool {
         // next request reads the project directories again.
         SkillRegistry::with_request_overlay(working_dir.as_deref(), async {
             match params.action.as_str() {
-                "load" => self.load_skill(params.name, working_dir.as_deref()).await,
+                "load" => self.load_skill(params.name, &ctx).await,
                 "list" => self.list_skills(working_dir.as_deref()).await,
                 "reload" => self.reload_skill(params.name).await,
                 "reload_all" => self.reload_all_skills(working_dir.as_deref()).await,
-                "read" => self.read_skill(params.name, working_dir.as_deref()).await,
+                "read" => self.read_skill(params.name, &ctx).await,
                 "create" => {
                     self.create_managed_skill(working_dir.as_deref(), params.name, params.description, params.body)
                         .await
@@ -192,10 +192,10 @@ impl Tool for SkillTool {
 }
 
 impl SkillTool {
-    async fn load_skill(&self, name: Option<String>, working_dir: Option<&std::path::Path>) -> Result<ToolOutput> {
+    async fn load_skill(&self, name: Option<String>, ctx: &ToolContext) -> Result<ToolOutput> {
         let name = normalize_skill_name(name, "load")?;
 
-        let registry = self.effective_registry(working_dir).await;
+        let registry = self.effective_registry(ctx.working_dir.as_deref()).await;
         let skill = registry.get(&name).ok_or_else(|| {
             // Endorsed skills are advertised in `list` but are not bundled;
             // a bare "not found" here reads like a bug (issue #445). Point at
@@ -229,6 +229,7 @@ impl SkillTool {
             .map(|p| p.display().to_string())
             .unwrap_or_else(|| ".".to_string());
 
+        super::path_policy::enforce_resolved_read("manage_skill", &skill.path, ctx)?;
         let prompt = skill
             .get_prompt()
             .map_err(|error| anyhow::anyhow!("Failed to read skill '{}': {error}", skill.name))?;
@@ -304,11 +305,13 @@ impl SkillTool {
                 "Skill '{}' not found or was deleted.\n\nUse 'list' to see available skills.",
                 name
             ))
-            .with_title("Skills: Not found")),
+            .with_title("Skills: Not found")
+            .with_verdict(horon_agent_tool_types::ToolVerdict::Failed)),
             Err(e) => {
                 crate::logging::warn(&format!("[tool:manage_skill] reload failed skill={} error={}", name, e));
                 Ok(ToolOutput::new(format!("Failed to reload skill '{}': {}", name, e))
-                    .with_title("Skills: Reload failed"))
+                    .with_title("Skills: Reload failed")
+                    .with_verdict(horon_agent_tool_types::ToolVerdict::Failed))
             }
         }
     }
@@ -347,7 +350,9 @@ impl SkillTool {
             }
             Err(e) => {
                 crate::logging::warn(&format!("[tool:manage_skill] reload_all failed error={}", e));
-                Ok(ToolOutput::new(format!("Failed to reload skills: {}", e)).with_title("Skills: Reload failed"))
+                Ok(ToolOutput::new(format!("Failed to reload skills: {}", e))
+                    .with_title("Skills: Reload failed")
+                    .with_verdict(horon_agent_tool_types::ToolVerdict::Failed))
             }
         }
     }
@@ -365,7 +370,9 @@ impl SkillTool {
         body: Option<String>,
     ) -> Result<ToolOutput> {
         if !managed_skills_enabled() {
-            return Ok(ToolOutput::new(MANAGED_SKILLS_DISABLED));
+            return Ok(
+                ToolOutput::new(MANAGED_SKILLS_DISABLED).with_verdict(horon_agent_tool_types::ToolVerdict::Failed)
+            );
         }
         let name = crate::managed_skills::validate_name(name.as_deref().unwrap_or_default())?;
         if self.effective_registry(working_dir).await.get(&name).is_some() {
@@ -382,7 +389,9 @@ impl SkillTool {
         body: Option<String>,
     ) -> Result<ToolOutput> {
         if !managed_skills_enabled() {
-            return Ok(ToolOutput::new(MANAGED_SKILLS_DISABLED));
+            return Ok(
+                ToolOutput::new(MANAGED_SKILLS_DISABLED).with_verdict(horon_agent_tool_types::ToolVerdict::Failed)
+            );
         }
         let name = crate::managed_skills::validate_name(name.as_deref().unwrap_or_default())?;
         self.write_managed_skill("update", name, description, body).await
@@ -462,12 +471,13 @@ impl SkillTool {
         .with_title(format!("Skills: {} {}", write.verb, write.name)))
     }
 
-    async fn read_skill(&self, name: Option<String>, working_dir: Option<&std::path::Path>) -> Result<ToolOutput> {
+    async fn read_skill(&self, name: Option<String>, ctx: &ToolContext) -> Result<ToolOutput> {
         let name = normalize_skill_name(name, "read")?;
 
-        let registry = self.effective_registry(working_dir).await;
+        let registry = self.effective_registry(ctx.working_dir.as_deref()).await;
 
         if let Some(skill) = registry.get(&name) {
+            super::path_policy::enforce_resolved_read("manage_skill", &skill.path, ctx)?;
             let mut output = format!("# Skill: {}\n\n", skill.name);
             output.push_str(&format!("**Description:** {}\n", skill.description));
             output.push_str(&format!("**Path:** {}\n", skill.path.display()));
@@ -486,7 +496,8 @@ impl SkillTool {
                 "Skill '{}' not found.\n\nUse 'list' to see available skills.",
                 name
             ))
-            .with_title("Skills: Not found"))
+            .with_title("Skills: Not found")
+            .with_verdict(horon_agent_tool_types::ToolVerdict::Failed))
         }
     }
 }

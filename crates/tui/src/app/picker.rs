@@ -109,11 +109,17 @@ impl App {
     /// replaces the one in force.
     pub(crate) fn cycle_model(&mut self, forward: bool) -> Option<Action> {
         if self.disconnected {
-            self.warn("the harness connection is gone; the model cannot change");
+            self.warn(crate::i18n::action(
+                self.language,
+                crate::i18n::ActionKey::ModelDisconnected,
+            ));
             return None;
         }
         if self.model_shortlist.is_empty() {
-            self.warn("models.shortlist is empty; add model ids under [models] in tui.toml to cycle them");
+            self.warn(crate::i18n::action(
+                self.language,
+                crate::i18n::ActionKey::ModelShortlistEmpty,
+            ));
             return None;
         }
         // An entry is only asked for once the harness has listed its models.
@@ -421,7 +427,10 @@ impl App {
             };
             if row.current {
                 self.picker = Some(picker);
-                self.warn("leave the current session before archiving it");
+                self.warn(crate::i18n::action(
+                    self.language,
+                    crate::i18n::ActionKey::ArchiveLeaveCurrent,
+                ));
                 return None;
             }
             return Some(Action::Archive(row.value.clone()));
@@ -454,7 +463,10 @@ impl App {
                 Kind::Timezones => self.apply_timezone_choice(&value),
                 Kind::Sessions => {
                     let label = picker.selected_label().unwrap_or(value.as_str()).to_string();
-                    self.transcript.push_notice(format!("attaching to {label}"));
+                    self.transcript.push_notice(
+                        crate::i18n::action(self.language, crate::i18n::ActionKey::AttachingTo)
+                            .replace("{target}", &label),
+                    );
                     Some(Action::Attach(value))
                 }
                 // A row of the swarm list names a child the harness reported,
@@ -467,7 +479,10 @@ impl App {
                         return None;
                     }
                     let label = picker.selected_label().unwrap_or(value.as_str()).to_string();
-                    self.transcript.push_notice(format!("attaching to {label}"));
+                    self.transcript.push_notice(
+                        crate::i18n::action(self.language, crate::i18n::ActionKey::AttachingTo)
+                            .replace("{target}", &label),
+                    );
                     Some(Action::Attach(value))
                 }
                 // Restoring an archived session asks the harness for it; the
@@ -524,7 +539,9 @@ impl App {
     /// outlive the answer that supplied it.
     pub(crate) fn open_link(&mut self, url: &str) {
         match crate::links::launch(url) {
-            Ok(()) => self.transcript.push_notice(format!("opening {url}")),
+            Ok(()) => self.transcript.push_notice(
+                crate::i18n::action(self.language, crate::i18n::ActionKey::LinksOpening).replace("{url}", url),
+            ),
             Err(error) => self.warn(format!("links: {error}")),
         }
     }
@@ -788,7 +805,10 @@ impl App {
     /// unchecked write could overwrite work that landed in between.
     pub(crate) fn open_todos(&mut self) -> Option<Action> {
         if self.session_id.is_none() {
-            self.warn("todo: not attached to a session");
+            self.warn(crate::i18n::action(
+                self.language,
+                crate::i18n::ActionKey::TodoNotAttached,
+            ));
             return None;
         }
         if !self.todos.items().is_empty() && self.todos.revision().is_none() {
@@ -863,25 +883,26 @@ impl App {
             changed
         };
         self.refresh_todo_picker();
+        let lang = self.language;
         if applied {
-            self.transcript.push_notice(format!("todo: {label} is now {status}"));
+            self.transcript.push_notice(
+                crate::i18n::action(lang, crate::i18n::ActionKey::TodoStatusUpdated)
+                    .replace("{label}", &label)
+                    .replace("{status}", status),
+            );
         } else {
-            let sentence = match refusal {
-                Some(TodoEditRefusal::StaleRevision) => format!(
-                    "todo: the list changed on the server; refreshed without changing {label} — press the key again to apply it to the new list"
-                ),
-                Some(TodoEditRefusal::UnknownItem) => {
-                    format!("todo: {label} is no longer in the list; refreshed")
-                }
-                Some(TodoEditRefusal::InvalidStatus) => {
-                    format!("todo: {status} is not a status the harness accepts; nothing was changed")
-                }
-                Some(TodoEditRefusal::InvalidBlocker) => format!(
-                    "todo: {label} is blocked on nothing; the harness needs a blocker note before it can be marked blocked"
-                ),
-                None => format!("todo: the change to {label} was not applied; refreshed"),
+            let key = match refusal {
+                Some(TodoEditRefusal::StaleRevision) => crate::i18n::ActionKey::TodoRefusalStale,
+                Some(TodoEditRefusal::UnknownItem) => crate::i18n::ActionKey::TodoRefusalUnknown,
+                Some(TodoEditRefusal::InvalidStatus) => crate::i18n::ActionKey::TodoRefusalInvalidStatus,
+                Some(TodoEditRefusal::InvalidBlocker) => crate::i18n::ActionKey::TodoRefusalInvalidBlocker,
+                None => crate::i18n::ActionKey::TodoRefusalDefault,
             };
-            self.warn(sentence);
+            self.warn(
+                crate::i18n::action(lang, key)
+                    .replace("{label}", &label)
+                    .replace("{status}", status),
+            );
         }
         changed
     }
@@ -930,7 +951,10 @@ impl App {
         match id {
             Some(id) if !id.is_empty() => Some(id),
             _ => {
-                self.warn("todo: this item has no id, so the harness cannot address it");
+                self.warn(crate::i18n::action(
+                    self.language,
+                    crate::i18n::ActionKey::TodoMissingId,
+                ));
                 None
             }
         }

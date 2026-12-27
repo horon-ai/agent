@@ -51,6 +51,7 @@ impl Tool for InvalidTool {
         Ok(ToolOutput::new(format!(
             "Invalid tool invocation for '{}': {}",
             params.tool, params.error
-        )))
+        ))
+        .with_verdict(horon_agent_tool_types::ToolVerdict::Failed))
     }
 }

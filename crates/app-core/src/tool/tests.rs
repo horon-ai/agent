@@ -784,6 +784,86 @@ async fn remaining_builtin_tools_reject_unknown_fields_while_preserving_intent()
     crate::plan_mode::set_state(&ctx.session_id, crate::plan_mode::PlanState::Off);
 }
 
+#[tokio::test]
+async fn failing_skill_memory_and_invalid_outputs_carry_failed_verdict() {
+    let _env_lock = crate::storage::lock_test_env();
+    let cfg_home = tempfile::tempdir().expect("config home");
+    let previous_home = std::env::var_os("HORON_HOME");
+    crate::env::set_var("HORON_HOME", cfg_home.path());
+    std::fs::write(cfg_home.path().join("config.toml"), "[tools]\nmanaged_skills = false\n").expect("write config");
+    crate::config::invalidate_config_cache();
+    struct Restore(Option<std::ffi::OsString>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            match self.0.take() {
+                Some(value) => crate::env::set_var("HORON_HOME", value),
+                None => crate::env::remove_var("HORON_HOME"),
+            }
+            crate::config::invalidate_config_cache();
+        }
+    }
+    let _restore = Restore(previous_home);
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let ctx = ToolContext {
+        session_id: "verdict-audit".to_string(),
+        message_id: "msg-verdict".to_string(),
+        tool_call_id: "call-verdict".to_string(),
+        working_dir: Some(dir.path().to_path_buf()),
+        stdin_request_tx: None,
+        graceful_shutdown_signal: None,
+        execution_mode: ToolExecutionMode::Direct,
+    };
+
+    let skill_registry = Arc::new(tokio::sync::RwLock::new(
+        crate::skill::SkillRegistry::load_global().expect("skills"),
+    ));
+    let skill_tool = skill::SkillTool::new(skill_registry);
+    for payload in [
+        serde_json::json!({"action": "read", "name": "no-such-skill"}),
+        serde_json::json!({"action": "reload", "name": "no-such-skill"}),
+        serde_json::json!({"action": "create", "name": "demo", "description": "d", "body": "b"}),
+        serde_json::json!({"action": "update", "name": "demo", "description": "d", "body": "b"}),
+        serde_json::json!({"action": "install", "name": "demo"}),
+    ] {
+        let out = skill_tool
+            .execute(payload.clone(), ctx.clone())
+            .await
+            .expect("skill output");
+        assert_eq!(
+            out.verdict,
+            Some(horon_agent_tool_types::ToolVerdict::Failed),
+            "manage_skill {payload} must report ToolVerdict::Failed, got {out:?}"
+        );
+    }
+
+    let mem_tool = memory::MemoryTool::new();
+    for payload in [
+        serde_json::json!({"action": "forget", "id": "missing_mem_id"}),
+        serde_json::json!({"action": "update", "id": "missing_mem_id", "content": "updated"}),
+    ] {
+        let out = mem_tool
+            .execute(payload.clone(), ctx.clone())
+            .await
+            .expect("memory output");
+        assert_eq!(
+            out.verdict,
+            Some(horon_agent_tool_types::ToolVerdict::Failed),
+            "memory {payload} must report ToolVerdict::Failed, got {out:?}"
+        );
+    }
+
+    let inv_out = invalid::InvalidTool::new()
+        .execute(serde_json::json!({"tool": "read", "error": "missing file_path"}), ctx)
+        .await
+        .expect("invalid output");
+    assert_eq!(
+        inv_out.verdict,
+        Some(horon_agent_tool_types::ToolVerdict::Failed),
+        "invalid tool must report ToolVerdict::Failed"
+    );
+}
+
 #[path = "tests/mcp_collision.rs"]
 mod mcp_collision;
 

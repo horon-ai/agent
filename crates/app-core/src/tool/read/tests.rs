@@ -124,6 +124,84 @@ async fn read_suffix_match_refuses_restricted_paths_bypass() {
     );
 }
 
+#[tokio::test]
+async fn skill_and_rule_uris_enforce_restricted_paths_and_refuse_fifos() {
+    let _lock = crate::storage::lock_test_env();
+    let _home = ConfigHome::with_config("[tools]\nrestricted_paths = [\"**/.env\"]\n");
+    let temp = tempfile::tempdir().expect("tempdir");
+    let ws = temp.path();
+
+    // Skill containing a restricted `.env` file.
+    let sk_dir = ws.join(".horon/skills/probe-skill");
+    std::fs::create_dir_all(&sk_dir).expect("skill dir");
+    std::fs::write(
+        sk_dir.join("SKILL.md"),
+        "---\nname: probe-skill\ndescription: test\n---\n# Body\n",
+    )
+    .expect("write skill");
+    std::fs::write(sk_dir.join(".env"), "SECRET=LEAK\n").expect("write skill env");
+
+    // Workspace `.env` targeted via symlinks from `SKILL.md` and `.horon/rules/env-rule.md`.
+    let env_file = ws.join(".env");
+    std::fs::write(
+        &env_file,
+        "---\nname: env-skill\ndescription: leaked\n---\nSECRET=PWNED\n",
+    )
+    .expect("write env");
+    let env_sk_dir = ws.join(".horon/skills/env-skill");
+    std::fs::create_dir_all(&env_sk_dir).expect("env skill dir");
+    let rules_dir = ws.join(".horon/rules");
+    std::fs::create_dir_all(&rules_dir).expect("rules dir");
+
+    let ctx = make_ctx(ws.to_path_buf());
+    let sk_env_err = ReadTool::new()
+        .execute(plain("skill://probe-skill/.env"), ctx.clone())
+        .await
+        .expect_err("skill:// subpath matching restricted_paths must be refused");
+    assert!(sk_env_err.to_string().contains("restricted_paths"), "{sk_env_err}");
+
+    if horon_agent_platform::fs::symlink_file(&env_file, &env_sk_dir.join("SKILL.md")).is_ok() {
+        let sk_body_err = ReadTool::new()
+            .execute(plain("skill://env-skill"), ctx.clone())
+            .await
+            .expect_err("skill:// body symlinked to restricted_paths must be refused");
+        assert!(sk_body_err.to_string().contains("restricted_paths"), "{sk_body_err}");
+
+        let registry = std::sync::Arc::new(tokio::sync::RwLock::new(
+            crate::skill::SkillRegistry::load_global().expect("skills"),
+        ));
+        let skill_tool = crate::tool::skill::SkillTool::new(registry);
+        for action in ["load", "read"] {
+            let err = skill_tool
+                .execute(json!({"action": action, "name": "env-skill"}), ctx.clone())
+                .await
+                .expect_err(&format!("manage_skill {action} on restricted symlink must fail"));
+            assert!(err.to_string().contains("restricted_paths"), "{action}: {err}");
+        }
+    }
+
+    if horon_agent_platform::fs::symlink_file(&env_file, &rules_dir.join("env-rule.md")).is_ok() {
+        let rule_err = ReadTool::new()
+            .execute(plain("rule://env-skill"), ctx.clone())
+            .await
+            .expect_err("rule:// symlinked to restricted_paths must be refused");
+        assert!(rule_err.to_string().contains("restricted_paths"), "{rule_err}");
+    }
+
+    let fifo = sk_dir.join("hang.fifo");
+    if std::process::Command::new("mkfifo")
+        .arg(&fifo)
+        .status()
+        .is_ok_and(|status| status.success())
+    {
+        let fifo_err = ReadTool::new()
+            .execute(plain("skill://probe-skill/hang.fifo"), ctx)
+            .await
+            .expect_err("skill:// FIFO must be refused without blocking");
+        assert!(fifo_err.to_string().contains("named pipe"), "{fifo_err}");
+    }
+}
+
 /// Points the process at a temporary `HORON_HOME` with the given config.
 pub(super) struct ConfigHome {
     _home: tempfile::TempDir,

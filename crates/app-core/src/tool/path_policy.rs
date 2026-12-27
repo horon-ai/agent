@@ -187,6 +187,18 @@ pub(crate) fn enforce_path(tool: &str, path: &Path, ctx: &ToolContext) -> anyhow
     Ok(())
 }
 
+/// Refuse a late-resolved read target (`skill://`, `rule://`, `manage_skill`)
+/// when the session path policy, special-file guard (FIFO/socket/device), or
+/// `[tools] restricted_paths` blocks the underlying filesystem path.
+pub(crate) fn enforce_resolved_read(tool: &str, path: &Path, ctx: &ToolContext) -> anyhow::Result<()> {
+    enforce_path(tool, path, ctx)?;
+    refuse_special_file(path)?;
+    if let Some(pattern) = crate::approval_grants::restricted_path_match(path, ctx.working_dir.as_deref()) {
+        anyhow::bail!("Tool '{tool}' needs approval before it runs: path matches restricted_paths '{pattern}'.");
+    }
+    Ok(())
+}
+
 /// Refuse named pipes, sockets and device nodes before a file tool opens them.
 ///
 /// Opening a FIFO for reading blocks forever if no writer exists, and writing to

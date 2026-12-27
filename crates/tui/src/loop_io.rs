@@ -164,6 +164,11 @@ pub(crate) fn drain_events(app: &mut App) -> Redraw {
                 );
                 app.scroll.hold_newest();
             }
+            Incoming::Stats(report) => {
+                app.transcript
+                    .push_notice(crate::i18n::format_stats(app.language, &report));
+                app.scroll.hold_newest();
+            }
             Incoming::SessionInfo(report) => {
                 // The panel covers the conversation, so a range marked there
                 // must not answer the panel's own copy key.

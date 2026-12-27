@@ -495,7 +495,10 @@ impl App {
             }
             Some(keys::ids::APP_PLAN_MODE) => {
                 if self.disconnected {
-                    self.warn("the harness connection is gone; plan mode cannot change");
+                    self.warn(crate::i18n::action(
+                        self.language,
+                        crate::i18n::ActionKey::PlanDisconnected,
+                    ));
                     return None;
                 }
                 return Some(Action::Runtime {

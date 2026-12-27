@@ -169,3 +169,58 @@ async fn a_daemon_that_stopped_is_started_for_the_next_client() {
         .expect_err("nothing listens");
     assert!(refused.to_string().contains("no provider"), "{refused}");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn non_hello_first_frame_returns_invalid_request_not_unsupported_version() {
+    tokio::time::timeout(Duration::from_secs(15), async {
+        let api_socket = socket_path("hello-check");
+        let legacy_socket = api_socket.with_file_name("legacy.sock");
+        let bridge = tokio::spawn(run_bridge_with_lifecycle(
+            api_socket.clone(),
+            legacy_socket,
+            writer::WRITE_STALL_DEADLINE,
+            Duration::from_secs(60),
+            None,
+        ));
+
+        // 1. Valid JSON with compatible version range, but missing `"req": "hello"` must return `invalid_request`.
+        let stream = connect_when_listening(&api_socket).await;
+        let (read, mut write) = stream.into_split();
+        let mut replies = BufReader::new(read).lines();
+        write_json_line(
+            &mut write,
+            &json!({"v": 1, "id": 7, "op": "hello", "min_version": 1, "max_version": 1}),
+        )
+        .await
+        .unwrap();
+        let line = replies.next_line().await.unwrap().expect("invalid_request reply");
+        let frame: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(frame["reply_to"].as_u64(), Some(7), "{frame}");
+        assert_eq!(frame["code"].as_str(), Some("invalid_request"), "{frame}");
+        assert_eq!(
+            frame["message"].as_str(),
+            Some("first frame must be a `hello` request"),
+            "{frame}"
+        );
+        drop(write);
+        drop(replies);
+
+        // 2. Actual `"req": "hello"` with incompatible versions still returns `unsupported_version`.
+        let stream2 = connect_when_listening(&api_socket).await;
+        let (read2, mut write2) = stream2.into_split();
+        let mut replies2 = BufReader::new(read2).lines();
+        write_json_line(
+            &mut write2,
+            &json!({"v": 1, "id": 8, "req": "hello", "min_version": 99, "max_version": 99}),
+        )
+        .await
+        .unwrap();
+        let line2 = replies2.next_line().await.unwrap().expect("unsupported_version reply");
+        let frame2: Value = serde_json::from_str(&line2).unwrap();
+        assert_eq!(frame2["reply_to"].as_u64(), Some(8), "{frame2}");
+        assert_eq!(frame2["code"].as_str(), Some("unsupported_version"), "{frame2}");
+        bridge.abort();
+    })
+    .await
+    .expect("handshake error test timed out");
+}

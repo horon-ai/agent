@@ -889,3 +889,105 @@ fn korean_voice_say_bare_thinking_retry_cancel_and_mcp_notices() {
         "{warnings:?}"
     );
 }
+
+#[test]
+fn korean_stats_jobs_fork_todo_queue_and_connection_notices() {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let mut app = App::new("test".to_string(), rx);
+    app.language = crate::i18n::Language::Ko;
+
+    // `/stats` formatting must preserve exact English wording and localize in Korean.
+    let mut report = horon_agent_sdk::UsageReport {
+        session_id: Some("s-stats".to_string()),
+        ..Default::default()
+    };
+    report.totals.input = Some(1_234);
+    report.totals.output = Some(56);
+    report.totals.requests = 2;
+    assert_eq!(
+        crate::i18n::format_stats(crate::i18n::Language::En, &report),
+        "Session token usage\nInput: 1,234\nOutput: 56\nCache read: unknown\nCache write: unknown\nRequests: 2\nEstimated cost: unknown"
+    );
+    tx.send(crate::sdk_bridge::Incoming::Stats(Box::new(report)))
+        .expect("send stats");
+    crate::loop_io::drain_events(&mut app);
+
+    // Unattached `/fork` and `/todo`, empty dequeue, disconnected `/language reply` & model cycle.
+    app.submit("/fork");
+    app.submit("/todo");
+    app.dequeue();
+    app.disconnected = true;
+    app.submit("/language reply ko");
+    app.cycle_model(true);
+    app.disconnected = false;
+    app.cycle_model(true);
+
+    // `/jobs` cancel accepted & refused, and `/todo` edit applied & stale refusal.
+    app.session_id = Some("s-stats".to_string());
+    app.job_cancelled("c1", true, None, Ok(Vec::new()));
+    app.job_cancelled("c2", false, Some("final"), Ok(Vec::new()));
+    app.todo_edit_reply("s-stats", true, None, Vec::new(), "r2".to_string(), ("t1", "completed"));
+    app.todo_edit_reply(
+        "s-stats",
+        false,
+        Some(horon_agent_sdk::todo::TodoEditRefusal::StaleRevision),
+        Vec::new(),
+        "r3".to_string(),
+        ("t1", "completed"),
+    );
+
+    let notices: Vec<&str> = app
+        .transcript
+        .items()
+        .iter()
+        .filter_map(|item| match item {
+            crate::transcript::Item::Notice(text) => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        notices.contains(&"세션 토큰 사용량\n입력: 1,234\n출력: 56\n캐시 읽기: 알 수 없음\n캐시 쓰기: 알 수 없음\n요청 수: 2\n예상 비용: 알 수 없음"),
+        "{notices:?}"
+    );
+    assert!(notices.contains(&"대기 중인 메시지가 없습니다"), "{notices:?}");
+    assert!(
+        notices.contains(&"백그라운드 작업 c1을(를) 취소하는 중입니다"),
+        "{notices:?}"
+    );
+    assert!(
+        notices.contains(&"백그라운드 작업 c2을(를) 취소하지 못했습니다: 작업이 이미 끝났습니다"),
+        "{notices:?}"
+    );
+    assert!(
+        notices.contains(&"할 일: t1 상태를 completed(으)로 변경했습니다"),
+        "{notices:?}"
+    );
+
+    let warnings: Vec<&str> = app
+        .transcript
+        .items()
+        .iter()
+        .filter_map(|item| match item {
+            crate::transcript::Item::Warning(text) => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert!(warnings.contains(&"분기할 세션이 없습니다"), "{warnings:?}");
+    assert!(warnings.contains(&"할 일: 연결된 세션이 없습니다"), "{warnings:?}");
+    assert!(
+        warnings.contains(&"응답 언어를 변경하려면 데몬에 연결되어 있어야 합니다."),
+        "{warnings:?}"
+    );
+    assert!(
+        warnings.contains(&"하네스 연결이 끊어져 모델을 변경할 수 없습니다"),
+        "{warnings:?}"
+    );
+    assert!(
+        warnings.iter().any(|w| w.contains("models.shortlist가 비어 있습니다")),
+        "{warnings:?}"
+    );
+    assert!(
+        warnings.iter().any(|w| w.contains("서버에서 목록이 변경되어 t1")),
+        "{warnings:?}"
+    );
+}
