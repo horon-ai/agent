@@ -1180,6 +1180,10 @@ The `lsp` tool asks the project's language server what the compiler knows, and c
 
 A call needs two things on the machine: the language server itself on `PATH` and the toolchain the server loads from the project. `typescript-language-server` refuses to start with `Could not find a valid TypeScript installation` until the project has `typescript` installed (`npm i -D typescript`), and `~/.cargo/bin/rust-analyzer` is a rustup proxy that exits with `Unknown binary 'rust-analyzer'` until `rustup component add rust-analyzer` installs the real binary. When a server fails to start, stops responding or times out, the error quotes the last lines it wrote to stderr (up to 8 lines, 300 characters each), which is where these causes appear.
 
+A server that just started answers from the few files it has read. The first call that spans files therefore waits, at most 20 seconds, until the server has reported on the file and does no more loading. When that time is not enough, the answer says that other files may be missing. Calls that arrive together share one server.
+
+`diagnostics` says "No diagnostics." only when the server reported on the file. A file without any report within `timeout_secs` is an error. Some servers send nothing when a change leaves the diagnostics as they were; rust-analyzer is asked instead, and for the others the answer is the report before the change, with a note that says so.
+
 ### Errors in changed files
 
 A tool that changes a file publishes the change through `crates/app-core/src/tool/edit_diagnostics.rs`, which has a running server check the file in the background. The tool never waits for it.

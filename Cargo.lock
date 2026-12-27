@@ -2137,6 +2137,7 @@ dependencies = [
  "anyhow",
  "horon-agent-logging",
  "horon-agent-platform",
+ "ignore",
  "lsp-types",
  "serde_json",
  "tempfile",

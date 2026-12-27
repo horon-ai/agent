@@ -6,7 +6,7 @@
 //! reaches ten idle minutes shuts itself down, and one whose process died is
 //! replaced on the next request.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -18,12 +18,16 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, Command};
 use tokio::sync::{Mutex, Notify, mpsc, oneshot};
-use url::Url;
 
+use crate::disk::Snapshot;
 use crate::server::ServerSpec;
-use crate::{
-    ClientStatus, CodeAction, Diagnostic, DiagnosticSeverity, FileEdit, Location, Symbol, TextEdit, WorkspaceEdit,
-};
+use crate::{ClientStatus, CodeAction, Diagnostic, DiagnosticsReport, Location, Symbol, WorkspaceEdit};
+
+mod convert;
+mod documents;
+
+use convert::*;
+use documents::{OpenedFile, snapshot};
 
 /// A server with no request for this long is shut down.
 const IDLE_TIMEOUT: Duration = Duration::from_secs(600);
@@ -40,25 +44,77 @@ const STDERR_LINE_CHARS: usize = 300;
 /// Time a dead server's stderr gets to drain before pending requests fail.
 const STDERR_SETTLE: Duration = Duration::from_millis(500);
 
-type PendingMap = Mutex<HashMap<u64, oneshot::Sender<Result<Value, String>>>>;
-type DiagnosticsMap = Mutex<HashMap<String, DiagnosticsState>>;
+type PendingMap = Mutex<HashMap<u64, oneshot::Sender<Result<Value, ServerError>>>>;
+
+/// The error a server answered a request with.
+struct ServerError {
+    code: i64,
+    message: String,
+}
+
+impl ServerError {
+    /// The server gave up only because something changed while it worked:
+    /// `ContentModified` and `ServerCancelled` ask for the same request again.
+    fn asks_again(&self) -> bool {
+        matches!(self.code, -32801 | -32802)
+    }
+}
+
+/// How long a request rests before it is asked again.
+const ASK_AGAIN: Duration = Duration::from_millis(100);
+
+/// What the reader task learns from the server's own messages.
+#[derive(Default)]
+struct ServerNews {
+    /// By [`document_key`].
+    diagnostics: Mutex<HashMap<String, DiagnosticsState>>,
+    /// Work the server says it is doing, by progress token.
+    working: StdMutex<HashSet<String>>,
+    /// Woken when either changes.
+    changed: Notify,
+}
+
+impl ServerNews {
+    fn progress(&self, params: &Value) {
+        let token = match params.get("token") {
+            Some(Value::String(token)) => token.clone(),
+            Some(token) => token.to_string(),
+            None => return,
+        };
+        // rust-analyzer warms its caches with this; answers lack nothing meanwhile.
+        if token.ends_with("cachePriming") {
+            return;
+        }
+        let mut working = self.working.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        match params.pointer("/value/kind").and_then(Value::as_str) {
+            Some("begin") => {
+                working.insert(token);
+            }
+            Some("end") => {
+                working.remove(&token);
+            }
+            _ => return,
+        }
+        drop(working);
+        self.changed.notify_waiters();
+    }
+
+    /// Whether the server has reported on a file and does nothing else.
+    async fn settled(&self) -> bool {
+        !self.diagnostics.lock().await.is_empty()
+            && self
+                .working
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .is_empty()
+    }
+}
 
 struct DiagnosticsState {
     /// Bumped on every publish, so a waiter can tell a fresh report from a
     /// stale one that arrived before its own `didOpen`.
     generation: u64,
     items: Vec<Diagnostic>,
-}
-
-#[derive(Clone, Copy)]
-struct OpenedFile {
-    version: i32,
-    len: usize,
-    hash: u64,
-    /// Diagnostics generation recorded just before `version` was sent, so an
-    /// unchanged file can reuse diagnostics published after `version` while
-    /// still waiting when no report has arrived for `version` yet.
-    baseline_generation: u64,
 }
 
 /// A running language server and the state needed to talk to it.
@@ -71,12 +127,19 @@ pub struct Client {
     child: Arc<StdMutex<Option<Child>>>,
     writer: mpsc::UnboundedSender<Vec<u8>>,
     pending: Arc<PendingMap>,
-    diagnostics: Arc<DiagnosticsMap>,
-    diagnostics_notify: Arc<Notify>,
+    news: Arc<ServerNews>,
+    /// Whether the server answers `textDocument/diagnostic`.
+    answers_diagnostics: AtomicBool,
     /// Files already opened, with their last sent version and content hash.
     opened: Mutex<HashMap<PathBuf, OpenedFile>>,
+    /// The files on disk as the server knows them, and when they were looked at.
+    seen_on_disk: Mutex<(Instant, Snapshot)>,
     next_id: AtomicU64,
     alive: Arc<AtomicBool>,
+    /// The longest a report has taken after its file was sent.
+    slowest_report_millis: AtomicU64,
+    /// Set once a wait for the first report ended without one.
+    waited_for_project: AtomicBool,
     /// The last lines the server wrote to stderr. A server that cannot start
     /// usually says why only there (a missing project toolchain, a rustup
     /// proxy with no component), so failures quote it.
@@ -94,15 +157,32 @@ impl Client {
             return Ok(Arc::clone(client));
         }
 
-        let client = Arc::new(Self::spawn(spec, root.clone()).await?);
-        {
-            let mut cache = cache().lock().await;
-            if let Some(existing) = cache.get(&key).filter(|client| client.is_alive()).cloned() {
-                existing.touch();
-                return Ok(existing);
-            }
-            cache.insert(key, Arc::clone(&client));
+        // Calls that arrive while a server starts wait for that one. Starting
+        // takes seconds, and every extra process would index the whole
+        // workspace once more.
+        let asked = Instant::now();
+        let start = Arc::clone(STARTS.lock().await.entry(key.clone()).or_default());
+        let mut last_failure = start.lock().await;
+        if let Some(client) = cache().lock().await.get(&key).filter(|client| client.is_alive()) {
+            client.touch();
+            return Ok(Arc::clone(client));
         }
+        // The start this call waited for failed; the next one would as well.
+        if let Some((at, reason)) = last_failure.as_ref()
+            && *at >= asked
+        {
+            bail!("{reason}");
+        }
+        let client = match Self::spawn(spec, root.clone()).await {
+            Ok(client) => Arc::new(client),
+            Err(error) => {
+                *last_failure = Some((Instant::now(), format!("{error:#}")));
+                return Err(error);
+            }
+        };
+        *last_failure = None;
+        cache().lock().await.insert(key, Arc::clone(&client));
+        drop(last_failure);
         STARTED.store(true, Ordering::Relaxed);
         spawn_idle_monitor(&client);
         Ok(client)
@@ -157,15 +237,37 @@ impl Client {
     /// Language servers routinely publish an empty clear before their analysis
     /// finishes; waiting a brief quiet window after the first report prevents
     /// returning that transient empty notification.
-    pub async fn diagnostics(&self, path: &Path, timeout: Duration) -> Result<Vec<Diagnostic>> {
+    ///
+    /// A server that never reported on the file is an error, not a clean file.
+    /// Some servers send nothing when an edit changes no diagnostics, so an
+    /// older report is still returned, marked as such.
+    pub async fn diagnostics(&self, path: &Path, timeout: Duration) -> Result<DiagnosticsReport> {
         const SETTLE_QUIET: Duration = Duration::from_millis(250);
         if let Some(items) = self.settled_diagnostics(path, timeout, SETTLE_QUIET).await? {
-            return Ok(items);
+            return Ok(DiagnosticsReport { items, current: true });
         }
-        let path = canonical(path);
-        let uri = path_to_uri(&path);
-        let items = self.diagnostics.lock().await.get(&uri).map(|s| s.items.clone());
-        Ok(items.unwrap_or_default())
+        let document = document_key(&path_to_uri(&canonical(path)));
+        match self.news.diagnostics.lock().await.get(&document) {
+            Some(state) => Ok(DiagnosticsReport {
+                items: state.items.clone(),
+                current: false,
+            }),
+            None if !self.is_alive() => Err(self.gone()),
+            None => Err(anyhow!(
+                "{} has not reported on {} within {}s, so its errors are not known; it may still be reading the project, so ask again later",
+                self.spec.name,
+                path.display(),
+                timeout.as_secs(),
+            )),
+        }
+    }
+
+    fn gone(&self) -> anyhow::Error {
+        anyhow!(
+            "language server '{}' is not running{}",
+            self.spec.name,
+            self.stderr_note()
+        )
     }
 
     /// Diagnostics for the content of one file now on disk, or `None` when the
@@ -181,35 +283,80 @@ impl Client {
         quiet: Duration,
     ) -> Result<Option<Vec<Diagnostic>>> {
         let path = canonical(path);
-        let uri = path_to_uri(&path);
+        let document = document_key(&path_to_uri(&path));
         self.touch();
 
         let deadline = Instant::now() + timeout;
+        if self.answers_diagnostics.load(Ordering::Relaxed) && self.project_read(&path, timeout).await? {
+            let left = deadline.saturating_duration_since(Instant::now());
+            return self.asked_diagnostics(&path, left).await.map(Some);
+        }
         let mut generation = self.ensure_open(&path).await?;
+        let sent = Instant::now();
+        let first = if generation > 0 {
+            deadline.min(sent.checked_add(self.patience()).unwrap_or(deadline))
+        } else {
+            deadline
+        };
         let mut latest = None;
         loop {
             let until = match latest {
-                None => deadline,
+                None => first,
                 Some(_) => deadline.min(Instant::now() + quiet),
             };
-            let Some((newer, items)) = self.report_after(&uri, generation, until).await else {
+            let Some((newer, items)) = self.report_after(&document, generation, until).await else {
                 return Ok(latest);
             };
+            if latest.is_none() {
+                self.note_report_after(sent.elapsed());
+            }
             generation = newer;
             latest = Some(items);
         }
     }
 
-    /// The first report about `uri` newer than `generation`, with its own
+    /// How long a file that was reported on before gets for its next report.
+    ///
+    /// typescript-language-server sends none when a change leaves the
+    /// diagnostics as they were, so silence is judged by how long this server
+    /// took so far, the reading of the project included.
+    fn patience(&self) -> Duration {
+        let slowest = Duration::from_millis(self.slowest_report_millis.load(Ordering::Relaxed));
+        slowest.saturating_mul(4).max(Duration::from_secs(2))
+    }
+
+    fn note_report_after(&self, took: Duration) {
+        let millis = u64::try_from(took.as_millis()).unwrap_or(u64::MAX);
+        self.slowest_report_millis.fetch_max(millis, Ordering::Relaxed);
+    }
+
+    /// The answer to a question for one file's diagnostics. rust-analyzer sends
+    /// no report when a change leaves them as they were, so there is nothing to
+    /// wait for, but it does answer.
+    async fn asked_diagnostics(&self, path: &Path, timeout: Duration) -> Result<Vec<Diagnostic>> {
+        let params = json!({ "textDocument": { "uri": path_to_uri(path) } });
+        let mut answer = self.request("textDocument/diagnostic", params, timeout).await?;
+        let items = answer
+            .get_mut("items")
+            .map(Value::take)
+            .unwrap_or(Value::Array(Vec::new()));
+        let items = serde_json::from_value(items).context("unexpected textDocument/diagnostic response")?;
+        Ok(diagnostics_from_lsp(items, path))
+    }
+
+    /// The first report about `document` newer than `generation`, with its own
     /// generation, or `None` at `deadline`.
-    async fn report_after(&self, uri: &str, generation: u64, deadline: Instant) -> Option<(u64, Vec<Diagnostic>)> {
+    async fn report_after(&self, document: &str, generation: u64, deadline: Instant) -> Option<(u64, Vec<Diagnostic>)> {
         loop {
             // Taken before the look, so a report in between is not missed.
-            let published = self.diagnostics_notify.notified();
-            if let Some(state) = self.diagnostics.lock().await.get(uri)
+            let published = self.news.changed.notified();
+            if let Some(state) = self.news.diagnostics.lock().await.get(document)
                 && state.generation > generation
             {
                 return Some((state.generation, state.items.clone()));
+            }
+            if !self.is_alive() {
+                return None;
             }
             let left = deadline.checked_duration_since(Instant::now())?;
             let _ = tokio::time::timeout(left, published).await;
@@ -221,6 +368,37 @@ impl Client {
         self.touch();
         self.ensure_open(&path).await?;
         Ok(path)
+    }
+
+    /// Wait until the server knows the project, at most `timeout` and only the
+    /// first time; false when it has not said so by then.
+    ///
+    /// A server answers as soon as it runs, from the files it has read so far:
+    /// right after the start, references and renames miss every other file. Its
+    /// first report on an open file comes once the project is read, whichever
+    /// server it is, while each names its progress in its own way.
+    pub async fn project_read(&self, path: &Path, timeout: Duration) -> Result<bool> {
+        self.prepare_file(path).await?;
+        let sent = Instant::now();
+        let deadline = sent + timeout;
+        loop {
+            // Taken before the look, so a report in between is not missed.
+            let published = self.news.changed.notified();
+            if self.news.settled().await {
+                self.note_report_after(sent.elapsed());
+                return Ok(true);
+            }
+            let left = deadline.saturating_duration_since(Instant::now());
+            if !self.is_alive() || left.is_zero() || self.waited_for_project.load(Ordering::Relaxed) {
+                self.waited_for_project.store(true, Ordering::Relaxed);
+                return Ok(false);
+            }
+            // The look above tells a report from the end of the wait.
+            tokio::select! {
+                () = published => {}
+                () = tokio::time::sleep(left) => {}
+            }
+        }
     }
 
     /// Places the definition of the symbol at `line`/`column` (both 1-based).
@@ -244,8 +422,8 @@ impl Client {
                 .filter_map(|link| {
                     Some(Location {
                         path: uri_to_path(link.target_uri.as_str())?,
-                        line: link.target_selection_range.start.line + 1,
-                        column: link.target_selection_range.start.character + 1,
+                        line: link.target_selection_range.start.line.saturating_add(1),
+                        column: link.target_selection_range.start.character.saturating_add(1),
                     })
                 })
                 .collect(),
@@ -319,8 +497,8 @@ impl Client {
                     let (path, line, column) = match item.location {
                         lsp_types::OneOf::Left(location) => (
                             uri_to_path(location.uri.as_str()),
-                            location.range.start.line + 1,
-                            location.range.start.character + 1,
+                            location.range.start.line.saturating_add(1),
+                            location.range.start.character.saturating_add(1),
                         ),
                         lsp_types::OneOf::Right(location) => (uri_to_path(location.uri.as_str()), 1, 1),
                     };
@@ -453,12 +631,27 @@ impl Client {
     }
 
     async fn request(&self, method: &str, params: Value, timeout: Duration) -> Result<Value> {
+        let deadline = Instant::now() + timeout;
+        loop {
+            match self.request_once(method, &params, deadline, timeout).await? {
+                Ok(value) => return Ok(value),
+                Err(error) if error.asks_again() && Instant::now() + ASK_AGAIN < deadline => {
+                    tokio::time::sleep(ASK_AGAIN).await;
+                }
+                Err(error) => bail!("{method} failed: {}", error.message),
+            }
+        }
+    }
+
+    async fn request_once(
+        &self,
+        method: &str,
+        params: &Value,
+        deadline: Instant,
+        timeout: Duration,
+    ) -> Result<Result<Value, ServerError>> {
         if !self.is_alive() {
-            bail!(
-                "language server '{}' is not running{}",
-                self.spec.name,
-                self.stderr_note()
-            );
+            return Err(self.gone());
         }
 
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
@@ -476,9 +669,8 @@ impl Client {
             return Err(error);
         }
 
-        match tokio::time::timeout(timeout, receiver).await {
-            Ok(Ok(Ok(value))) => Ok(value),
-            Ok(Ok(Err(message))) => Err(anyhow!("{method} failed: {message}")),
+        match tokio::time::timeout_at(deadline.into(), receiver).await {
+            Ok(Ok(answer)) => Ok(answer),
             Ok(Err(_)) => Err(anyhow!(
                 "language server '{}' stopped responding{}",
                 self.spec.name,
@@ -546,58 +738,26 @@ impl Client {
 
         // The cause goes into the message itself: the tool prints the error's
         // outermost line, and a bare context would hide the server's stderr.
-        self.request("initialize", params, INITIALIZE_TIMEOUT)
+        let answer = self
+            .request("initialize", params, INITIALIZE_TIMEOUT)
             .await
             .map_err(|error| anyhow!("initialize request failed: {error:#}"))?;
+        let answers = answer
+            .pointer("/capabilities/diagnosticProvider")
+            .is_some_and(|provider| !provider.is_null());
+        self.answers_diagnostics.store(answers, Ordering::Relaxed);
         self.notify("initialized", json!({}))?;
         Ok(())
     }
 
-    /// Send the current on-disk content when new or changed, returning the
-    /// diagnostics baseline generation for the active document version.
-    async fn ensure_open(&self, path: &Path) -> Result<u64> {
-        let text = tokio::fs::read_to_string(path)
-            .await
-            .with_context(|| format!("could not read {}", path.display()))?;
-        let (len, hash) = (text.len(), content_hash(&text));
-
-        let mut opened = self.opened.lock().await;
-        if let Some(existing) = opened.get(path).copied()
-            && existing.len == len
-            && existing.hash == hash
-        {
-            return Ok(existing.baseline_generation);
-        }
-
-        let uri = path_to_uri(path);
-        let baseline_generation = self.diagnostics.lock().await.get(&uri).map_or(0, |s| s.generation);
-        let version = match opened.get(path).copied() {
-            None => {
-                let doc = json!({ "uri": uri, "languageId": language_id(path), "version": 1, "text": text });
-                self.notify("textDocument/didOpen", json!({ "textDocument": doc }))?;
-                1
-            }
-            Some(existing) => {
-                let version = existing.version + 1;
-                let params =
-                    json!({ "textDocument": { "uri": uri, "version": version }, "contentChanges": [{ "text": text }] });
-                self.notify("textDocument/didChange", params)?;
-                version
-            }
-        };
-        opened.insert(
-            path.to_path_buf(),
-            OpenedFile {
-                version,
-                len,
-                hash,
-                baseline_generation,
-            },
-        );
-        Ok(baseline_generation)
-    }
-
     async fn spawn(spec: &'static ServerSpec, root: PathBuf) -> Result<Self> {
+        // Before the server reads the files, so nothing falls in between.
+        let started = Instant::now();
+        let seen = if spec.watches_disk {
+            Snapshot::default()
+        } else {
+            snapshot(&root, spec).await?
+        };
         let mut command = Command::new(spec.program);
         command
             .args(spec.args)
@@ -619,8 +779,7 @@ impl Client {
 
         let (writer_tx, mut writer_rx) = mpsc::unbounded_channel::<Vec<u8>>();
         let pending: Arc<PendingMap> = Arc::new(Mutex::new(HashMap::new()));
-        let diagnostics: Arc<DiagnosticsMap> = Arc::new(Mutex::new(HashMap::new()));
-        let diagnostics_notify = Arc::new(Notify::new());
+        let news = Arc::new(ServerNews::default());
         let alive = Arc::new(AtomicBool::new(true));
         let child_slot = Arc::new(StdMutex::new(Some(child)));
 
@@ -642,8 +801,11 @@ impl Client {
         let stderr_pump = {
             let (name, tail) = (spec.name, Arc::clone(&stderr_tail));
             tokio::spawn(async move {
-                let mut lines = BufReader::new(stderr).lines();
-                while let Ok(Some(line)) = lines.next_line().await {
+                // By bytes: text in another encoding must not end the reading,
+                // or the server stops once the pipe is full.
+                let mut lines = BufReader::new(stderr).split(b'\n');
+                while let Ok(Some(line)) = lines.next_segment().await {
+                    let line = String::from_utf8_lossy(&line);
                     let trimmed = line.trim();
                     if trimmed.is_empty() {
                         continue;
@@ -659,11 +821,7 @@ impl Client {
         };
 
         {
-            let (pending, diagnostics, notify) = (
-                Arc::clone(&pending),
-                Arc::clone(&diagnostics),
-                Arc::clone(&diagnostics_notify),
-            );
+            let (pending, news) = (Arc::clone(&pending), Arc::clone(&news));
             let (alive, writer, child_slot) = (Arc::clone(&alive), writer_tx.clone(), Arc::clone(&child_slot));
             let (name, root) = (spec.name, root.clone());
             tokio::spawn(async move {
@@ -671,7 +829,7 @@ impl Client {
                 loop {
                     match crate::framing::read_message(&mut reader).await {
                         Ok(Some(body)) => match serde_json::from_slice::<Value>(&body) {
-                            Ok(msg) => handle_message(msg, &pending, &diagnostics, &notify, &writer, name, &root).await,
+                            Ok(msg) => handle_message(msg, &pending, &news, &writer, name, &root).await,
                             Err(err) => horon_agent_logging::warn(&format!("lsp [{name}]: unparsable message: {err}")),
                         },
                         Ok(None) => {
@@ -692,6 +850,7 @@ impl Client {
                     horon_agent_logging::debug(&format!("lsp [{name}]: stderr still open after stdout closed"));
                 }
                 pending.lock().await.clear();
+                news.changed.notify_waiters();
                 if let Some(mut child) = take_child(&child_slot) {
                     let _ = tokio::time::timeout(Duration::from_secs(5), child.wait()).await;
                 }
@@ -705,11 +864,14 @@ impl Client {
             child: child_slot,
             writer: writer_tx,
             pending,
-            diagnostics,
-            diagnostics_notify,
+            news,
+            answers_diagnostics: AtomicBool::new(false),
             opened: Mutex::new(HashMap::new()),
+            seen_on_disk: Mutex::new((started, seen)),
             next_id: AtomicU64::new(1),
             alive,
+            slowest_report_millis: AtomicU64::new(0),
+            waited_for_project: AtomicBool::new(false),
             stderr_tail,
             last_used_millis: AtomicU64::new(now_millis()),
         };
@@ -752,6 +914,11 @@ type CacheKey = (&'static str, PathBuf);
 
 static CACHE: LazyLock<Mutex<HashMap<CacheKey, Arc<Client>>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
+/// Held while a server starts, with when and why the last start failed.
+type Start = Arc<Mutex<Option<(Instant, String)>>>;
+
+static STARTS: LazyLock<Mutex<HashMap<CacheKey, Start>>> = LazyLock::new(Mutex::default);
+
 fn cache() -> &'static Mutex<HashMap<CacheKey, Arc<Client>>> {
     &CACHE
 }
@@ -788,8 +955,7 @@ fn spawn_idle_monitor(client: &Arc<Client>) {
 async fn handle_message(
     message: Value,
     pending: &PendingMap,
-    diagnostics: &DiagnosticsMap,
-    notify: &Notify,
+    news: &ServerNews,
     writer: &mpsc::UnboundedSender<Vec<u8>>,
     server_name: &str,
     root: &Path,
@@ -809,6 +975,12 @@ async fn handle_message(
             return;
         }
 
+        if obj.get("method").and_then(Value::as_str) == Some("$/progress") {
+            if let Some(params) = obj.get("params") {
+                news.progress(params);
+            }
+            return;
+        }
         if obj.get("method").and_then(Value::as_str) == Some("textDocument/publishDiagnostics") {
             let Some(params) = obj.remove("params") else {
                 return;
@@ -817,22 +989,13 @@ async fn handle_message(
                 Ok(params) => {
                     let uri = params.uri.as_str().to_string();
                     let path = uri_to_path(&uri).unwrap_or_default();
-                    let items: Vec<Diagnostic> = params
-                        .diagnostics
-                        .into_iter()
-                        .map(|diagnostic| Diagnostic {
-                            path: path.clone(),
-                            line: diagnostic.range.start.line + 1,
-                            column: diagnostic.range.start.character + 1,
-                            severity: severity_of(diagnostic.severity),
-                            message: diagnostic.message,
-                        })
-                        .collect();
-                    let mut map = diagnostics.lock().await;
-                    let generation = map.get(&uri).map_or(0, |state| state.generation) + 1;
-                    map.insert(uri, DiagnosticsState { generation, items });
+                    let items = diagnostics_from_lsp(params.diagnostics, &path);
+                    let mut map = news.diagnostics.lock().await;
+                    let document = document_key(&uri);
+                    let generation = map.get(&document).map_or(0, |state| state.generation) + 1;
+                    map.insert(document, DiagnosticsState { generation, items });
                     drop(map);
-                    notify.notify_waiters();
+                    news.changed.notify_waiters();
                 }
                 Err(error) => {
                     horon_agent_logging::warn(&format!("lsp [{server_name}]: unparsable publishDiagnostics: {error}"));
@@ -848,15 +1011,14 @@ async fn handle_message(
     let Some(sender) = pending.lock().await.remove(&id) else {
         return;
     };
-    let outcome = match obj.remove("error") {
-        Some(mut error) => Err(error
-            .as_object_mut()
-            .and_then(|err| err.remove("message"))
-            .and_then(|msg| match msg {
-                Value::String(text) => Some(text),
-                _ => None,
-            })
-            .unwrap_or_else(|| error.to_string())),
+    let outcome = match obj.remove("error").filter(|error| !error.is_null()) {
+        Some(error) => Err(ServerError {
+            code: error.get("code").and_then(Value::as_i64).unwrap_or_default(),
+            message: error
+                .get("message")
+                .and_then(Value::as_str)
+                .map_or_else(|| error.to_string(), str::to_owned),
+        }),
         None => Ok(obj.remove("result").unwrap_or(Value::Null)),
     };
     let _ = sender.send(outcome);
@@ -899,218 +1061,6 @@ fn server_request_result(method: &str, params: Option<&Value>, server_name: &str
     }
 }
 
-fn position_params(path: &Path, line: u32, column: u32) -> Value {
-    json!({
-        "textDocument": { "uri": path_to_uri(path) },
-        "position": {
-            "line": line.saturating_sub(1),
-            "character": column.saturating_sub(1),
-        },
-    })
-}
-
-fn location_from_lsp(location: lsp_types::Location) -> Location {
-    Location {
-        path: uri_to_path(location.uri.as_str()).unwrap_or_default(),
-        line: location.range.start.line + 1,
-        column: location.range.start.character + 1,
-    }
-}
-
-fn symbol_information(info: lsp_types::SymbolInformation) -> Symbol {
-    Symbol {
-        name: info.name,
-        kind: symbol_kind_name(info.kind),
-        path: uri_to_path(info.location.uri.as_str()),
-        line: info.location.range.start.line + 1,
-        column: info.location.range.start.character + 1,
-        children: Vec::new(),
-    }
-}
-
-fn document_symbol(symbol: lsp_types::DocumentSymbol, path: &Path) -> Symbol {
-    Symbol {
-        name: symbol.name,
-        kind: symbol_kind_name(symbol.kind),
-        path: Some(path.to_path_buf()),
-        line: symbol.selection_range.start.line + 1,
-        column: symbol.selection_range.start.character + 1,
-        children: symbol
-            .children
-            .unwrap_or_default()
-            .into_iter()
-            .map(|child| document_symbol(child, path))
-            .collect(),
-    }
-}
-
-fn severity_of(severity: Option<lsp_types::DiagnosticSeverity>) -> DiagnosticSeverity {
-    use lsp_types::DiagnosticSeverity as LspSeverity;
-    match severity {
-        Some(value) if value == LspSeverity::WARNING => DiagnosticSeverity::Warning,
-        Some(value) if value == LspSeverity::INFORMATION => DiagnosticSeverity::Information,
-        Some(value) if value == LspSeverity::HINT => DiagnosticSeverity::Hint,
-        _ => DiagnosticSeverity::Error,
-    }
-}
-
-fn symbol_kind_name(kind: lsp_types::SymbolKind) -> &'static str {
-    use lsp_types::SymbolKind;
-    match kind {
-        SymbolKind::FILE => "file",
-        SymbolKind::MODULE => "module",
-        SymbolKind::NAMESPACE => "namespace",
-        SymbolKind::PACKAGE => "package",
-        SymbolKind::CLASS => "class",
-        SymbolKind::METHOD => "method",
-        SymbolKind::PROPERTY => "property",
-        SymbolKind::FIELD => "field",
-        SymbolKind::CONSTRUCTOR => "constructor",
-        SymbolKind::ENUM => "enum",
-        SymbolKind::INTERFACE => "interface",
-        SymbolKind::FUNCTION => "function",
-        SymbolKind::VARIABLE => "variable",
-        SymbolKind::CONSTANT => "constant",
-        SymbolKind::STRING => "string",
-        SymbolKind::NUMBER => "number",
-        SymbolKind::BOOLEAN => "boolean",
-        SymbolKind::ARRAY => "array",
-        SymbolKind::OBJECT => "object",
-        SymbolKind::KEY => "key",
-        SymbolKind::NULL => "null",
-        SymbolKind::ENUM_MEMBER => "enum member",
-        SymbolKind::STRUCT => "struct",
-        SymbolKind::EVENT => "event",
-        SymbolKind::OPERATOR => "operator",
-        SymbolKind::TYPE_PARAMETER => "type parameter",
-        _ => "symbol",
-    }
-}
-
-fn hover_text(contents: lsp_types::HoverContents) -> String {
-    fn marked(value: lsp_types::MarkedString) -> String {
-        match value {
-            lsp_types::MarkedString::String(text) => text,
-            lsp_types::MarkedString::LanguageString(lsp_types::LanguageString { language, value }) => {
-                format!("```{language}\n{value}\n```")
-            }
-        }
-    }
-
-    match contents {
-        lsp_types::HoverContents::Scalar(value) => marked(value),
-        lsp_types::HoverContents::Array(values) => values.into_iter().map(marked).collect::<Vec<_>>().join("\n\n"),
-        lsp_types::HoverContents::Markup(markup) => markup.value,
-    }
-}
-
-fn language_id(path: &Path) -> &'static str {
-    const IDS: &[(&[&str], &str)] = &[
-        (&["rs"], "rust"),
-        (&["ts", "mts", "cts"], "typescript"),
-        (&["tsx"], "typescriptreact"),
-        (&["js", "mjs", "cjs"], "javascript"),
-        (&["jsx"], "javascriptreact"),
-        (&["go"], "go"),
-        (&["py"], "python"),
-    ];
-    let Some(ext) = path.extension().and_then(|extension| extension.to_str()) else {
-        return "plaintext";
-    };
-    IDS.iter()
-        .find(|(exts, _)| exts.iter().any(|candidate| ext.eq_ignore_ascii_case(candidate)))
-        .map_or("plaintext", |(_, id)| *id)
-}
-
-fn content_hash(text: &str) -> u64 {
-    use std::hash::{DefaultHasher, Hasher};
-    let mut hasher = DefaultHasher::new();
-    hasher.write(text.as_bytes());
-    hasher.finish()
-}
-
-/// Read a `WorkspaceEdit` from a server response.
-///
-/// `changes` (a URI map) and `documentChanges` (an ordered list) may both be
-/// present; edits for the same file are merged in the order they were listed.
-/// Resource operations inside `documentChanges` name no text edit and are
-/// skipped, because the tool only applies text edits.
-fn parse_workspace_edit(value: &Value) -> Result<WorkspaceEdit> {
-    let mut edit = WorkspaceEdit::default();
-    if let Some(changes) = value.get("changes").and_then(Value::as_object) {
-        for (uri, edits) in changes {
-            if let Some(path) = uri_to_path(uri) {
-                push_file_edits(&mut edit, path, edits)?;
-            }
-        }
-    }
-    if let Some(changes) = value.get("documentChanges").and_then(Value::as_array) {
-        for change in changes {
-            let Some(path) = change
-                .pointer("/textDocument/uri")
-                .and_then(Value::as_str)
-                .and_then(uri_to_path)
-            else {
-                continue;
-            };
-            if let Some(edits) = change.get("edits") {
-                push_file_edits(&mut edit, path, edits)?;
-            }
-        }
-    }
-    Ok(edit)
-}
-
-fn push_file_edits(edit: &mut WorkspaceEdit, path: PathBuf, edits: &Value) -> Result<()> {
-    let Some(edits) = edits.as_array() else {
-        return Ok(());
-    };
-    let mut text_edits = Vec::with_capacity(edits.len());
-    for entry in edits {
-        // An `AnnotatedTextEdit` wraps the real edit under `textEdit`.
-        let entry = entry.get("textEdit").unwrap_or(entry);
-        let Some(range) = entry.get("range") else {
-            continue;
-        };
-        let (start_line, start_character) = parse_position(range.get("start"));
-        let (end_line, end_character) = parse_position(range.get("end"));
-        let new_text = entry
-            .get("newText")
-            .and_then(Value::as_str)
-            .map_or_else(String::new, str::to_string);
-        text_edits.push(TextEdit {
-            start_line,
-            start_character,
-            end_line,
-            end_character,
-            new_text,
-        });
-    }
-    if let Some(existing) = edit.files.iter_mut().find(|file| file.path == path) {
-        existing.edits.extend(text_edits);
-    } else {
-        edit.files.push(FileEdit {
-            path,
-            edits: text_edits,
-        });
-    }
-    Ok(())
-}
-
-/// A 0-based LSP position as `(line, character)`. A missing or oversized value
-/// reads as zero, which no real edit uses.
-fn parse_position(value: Option<&Value>) -> (u32, u32) {
-    fn unit(value: Option<&Value>) -> u32 {
-        value
-            .and_then(Value::as_u64)
-            .map_or(0, |value| u32::try_from(value).unwrap_or(u32::MAX))
-    }
-    (
-        unit(value.and_then(|position| position.get("line"))),
-        unit(value.and_then(|position| position.get("character"))),
-    )
-}
-
 fn canonical(path: &Path) -> PathBuf {
     std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
@@ -1119,17 +1069,6 @@ fn canonical(path: &Path) -> PathBuf {
 fn take_child(slot: &StdMutex<Option<Child>>) -> Option<Child> {
     let mut slot = slot.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     slot.take()
-}
-
-fn path_to_uri(path: &Path) -> String {
-    match Url::from_file_path(path) {
-        Ok(url) => url.to_string(),
-        Err(()) => format!("file://{}", path.to_string_lossy().replace('\\', "/")),
-    }
-}
-
-fn uri_to_path(uri: &str) -> Option<PathBuf> {
-    Url::parse(uri).ok().and_then(|url| url.to_file_path().ok())
 }
 
 fn now_millis() -> u64 {

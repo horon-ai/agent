@@ -10,6 +10,7 @@
 //! next request instead of being reported forever.
 
 mod client;
+mod disk;
 pub mod framing;
 mod server;
 
@@ -47,6 +48,15 @@ pub struct Diagnostic {
     pub column: u32,
     pub severity: DiagnosticSeverity,
     pub message: String,
+}
+
+/// What a language server reported for one file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiagnosticsReport {
+    pub items: Vec<Diagnostic>,
+    /// False when the server sent nothing since the file last changed, so the
+    /// items describe the version before.
+    pub current: bool,
 }
 
 /// One place a language server pointed at, with 1-based line and column.

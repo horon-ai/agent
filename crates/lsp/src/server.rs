@@ -20,6 +20,9 @@ pub struct ServerSpec {
     pub extensions: &'static [&'static str],
     /// Files whose presence marks the workspace root.
     pub root_markers: &'static [&'static str],
+    /// Whether the server sees by itself what happens to files that are not
+    /// open. The others are told.
+    pub watches_disk: bool,
 }
 
 /// The built-in server table, in match order.
@@ -30,6 +33,7 @@ pub static SERVERS: &[ServerSpec] = &[
         args: &[],
         extensions: &["rs"],
         root_markers: &["Cargo.toml"],
+        watches_disk: true,
     },
     ServerSpec {
         name: "typescript-language-server",
@@ -37,6 +41,7 @@ pub static SERVERS: &[ServerSpec] = &[
         args: &["--stdio"],
         extensions: &["ts", "tsx", "js", "jsx", "mjs", "cjs"],
         root_markers: &["package.json", "tsconfig.json", "jsconfig.json"],
+        watches_disk: true,
     },
     ServerSpec {
         name: "gopls",
@@ -44,6 +49,7 @@ pub static SERVERS: &[ServerSpec] = &[
         args: &["serve"],
         extensions: &["go"],
         root_markers: &["go.mod", "go.work"],
+        watches_disk: false,
     },
     ServerSpec {
         name: "pyright",
@@ -51,6 +57,7 @@ pub static SERVERS: &[ServerSpec] = &[
         args: &["--stdio"],
         extensions: &["py"],
         root_markers: &["pyproject.toml", "setup.py", "pyrightconfig.json"],
+        watches_disk: false,
     },
 ];
 

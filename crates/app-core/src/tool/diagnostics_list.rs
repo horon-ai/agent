@@ -182,6 +182,7 @@ async fn collect_one(path: &Path, working_dir: &Path) -> anyhow::Result<Vec<Diag
     client
         .diagnostics(&path, TIMEOUT)
         .await
+        .map(|report| report.items)
         .map_err(|error| anyhow::anyhow!("diagnostics unavailable: {error}"))
 }
 

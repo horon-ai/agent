@@ -1140,6 +1140,10 @@ grep 모드에서 `before`와 `after`로 일치한 줄 앞뒤를 원래 줄 번�
 
 호출에는 두 가지가 필요하다. `PATH`에 있는 언어 서버 자체와, 서버가 프로젝트에서 읽어 들이는 툴체인이다. `typescript-language-server`는 프로젝트에 `typescript`가 설치되기 전까지(`npm i -D typescript`) `Could not find a valid TypeScript installation`을 내며 시작하지 않는다. `~/.cargo/bin/rust-analyzer`는 rustup 프록시라서 `rustup component add rust-analyzer`로 실제 바이너리를 설치하기 전까지 `Unknown binary 'rust-analyzer'`를 내고 끝난다. 서버가 시작에 실패하거나 응답을 멈추거나 시간을 넘기면, 오류에 서버가 stderr에 마지막으로 쓴 줄(최대 8줄, 줄마다 300자)을 붙인다. 위와 같은 원인은 그 줄에 나온다.
 
+갓 시작한 서버는 그때까지 읽은 파일 몇 개만 보고 답한다. 그래서 여러 파일에 걸친 첫 호출은 서버가 그 파일을 보고하고 로딩을 마칠 때까지 최대 20초 기다린다. 그 안에 끝나지 않으면 다른 파일이 빠졌을 수 있다고 답에 적는다. 동시에 들어온 호출은 서버 하나를 같이 쓴다.
+
+`diagnostics`는 서버가 그 파일을 보고했을 때만 "No diagnostics."라고 답한다. `timeout_secs` 안에 보고가 한 번도 없으면 오류다. 바꾼 뒤에도 진단이 그대로면 아무것도 보내지 않는 서버도 있다. rust-analyzer에는 직접 묻고, 나머지는 바꾸기 전의 마지막 보고를 그 사실과 함께 돌려준다.
+
 ### Errors in changed files
 
 파일을 바꾸는 도구는 `crates/app-core/src/tool/edit_diagnostics.rs`를 거쳐 변경을 알리고, 이 모듈이 떠 있는 서버에 그 파일을 뒤에서 확인하게 한다. 도구는 확인을 기다리지 않는다.
