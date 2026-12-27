@@ -66,6 +66,9 @@ pub(super) struct Adapter {
     pub(super) a2ui_capabilities: Option<command::A2uiCapabilities>,
     pub(super) recorded_turn_messages: Vec<Value>,
     pending_abort_prompt: Option<PendingPrompt>,
+    /// Acknowledged replacements that will not run, each with why when it was
+    /// not the host's own doing. They still owe the host a result.
+    dropped_prompts: Vec<(Option<Value>, Option<String>)>,
     expecting_stale_interrupt_before_ack: bool,
     message_seq: u64,
     /// Commands read from stdin. A separate task owns stdin because a read
@@ -120,6 +123,7 @@ pub(super) async fn run(start: Start<'_>) -> Result<()> {
         a2ui_capabilities: None,
         recorded_turn_messages: Vec::new(),
         pending_abort_prompt: None,
+        dropped_prompts: Vec::new(),
         expecting_stale_interrupt_before_ack: false,
         message_seq: 0,
         commands,
@@ -477,8 +481,9 @@ impl Adapter {
                 Ok(()) => self.drive_turn(&mut turn, request_id, &mut cancel_requested).await?,
                 Err(error) => {
                     crate::logging::warn(&format!("rpc: prompt write failed: {error}"));
-                    self.pending_abort_prompt = None;
-                    (Terminal::Failed, Some(format!("{}: {error}", link::DISCONNECTED)))
+                    let reason = format!("{}: {error}", link::DISCONNECTED);
+                    self.drop_pending_prompt(Some(&reason));
+                    (Terminal::Failed, Some(reason))
                 }
             };
             self.prompt_in_flight = false;
@@ -497,6 +502,18 @@ impl Adapter {
                 ))
                 .await?;
             self.out.send(&frame::session_settled()).await?;
+            for (id, reason) in std::mem::take(&mut self.dropped_prompts) {
+                let status = if reason.is_some() {
+                    Terminal::Failed
+                } else {
+                    Terminal::Aborted
+                }
+                .status();
+                self.out
+                    .send(&frame::prompt_result(id.as_ref(), status, false, reason.as_deref()))
+                    .await?;
+                self.out.send(&frame::session_settled()).await?;
+            }
 
             self.expecting_stale_interrupt_before_ack = cancel_requested;
             if let Some(pending) = self.pending_abort_prompt.take() {
@@ -687,7 +704,7 @@ impl Adapter {
                 }
                 // The daemon connection ended mid-turn, so no terminal arrives.
                 Next::Event(None) => {
-                    self.pending_abort_prompt = None;
+                    self.drop_pending_prompt(Some(link::DISCONNECTED));
                     self.out.send(&frame::notice("error", link::DISCONNECTED)).await?;
                     return Ok((Terminal::Failed, Some(link::DISCONNECTED.to_string())));
                 }
@@ -708,6 +725,14 @@ impl Adapter {
         }
     }
 
+    /// Give up the replacement prompt that waits for the running turn to end.
+    fn drop_pending_prompt(&mut self, reason: Option<&str>) {
+        if let Some(pending) = self.pending_abort_prompt.take() {
+            self.dropped_prompts
+                .push((pending.command_id, reason.map(str::to_string)));
+        }
+    }
+
     /// Write a request that belongs to the running turn. A daemon that went away
     /// ends the turn through its event stream, so a failed write is only logged.
     async fn send_in_turn(&mut self, request: Request) {
@@ -721,7 +746,7 @@ impl Adapter {
     async fn in_turn_command(&mut self, turn: &mut Turn, command: &Command, cancel_requested: &mut bool) -> Result<()> {
         match &command.kind {
             Kind::Abort => {
-                self.pending_abort_prompt = None;
+                self.drop_pending_prompt(None);
                 *cancel_requested = true;
                 self.ok(command, None).await?;
                 let id = self.daemon.next_id();
@@ -734,6 +759,7 @@ impl Adapter {
                     return Ok(());
                 };
                 self.ok(command, None).await?;
+                self.drop_pending_prompt(None);
                 self.pending_abort_prompt = Some(PendingPrompt {
                     command_id: command.id.clone(),
                     text: text.to_string(),

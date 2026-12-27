@@ -32,7 +32,7 @@ fn read_origin_id(path: &std::path::Path) -> Result<OriginId, StoreError> {
     if std::fs::symlink_metadata(path)?.file_type().is_symlink() {
         return Err(crate::blobs::unsafe_path(path));
     }
-    OriginId::parse(std::fs::read_to_string(path)?)
+    OriginId::parse(String::from_utf8_lossy(&std::fs::read(path)?).trim())
 }
 
 fn remove_temp_file(path: &std::path::Path) -> Result<(), StoreError> {
@@ -46,22 +46,22 @@ fn remove_temp_file(path: &std::path::Path) -> Result<(), StoreError> {
 /// The install origin recorded beside the store root, created on first use.
 ///
 /// A per-install identity, not a credential. The file is owner-only and never
-/// rewritten once it exists.
+/// rewritten while it holds one. A file that lost it, for instance to a power
+/// cut between its creation and its first write, gets a new identity: earlier
+/// events keep theirs, and no session could be saved without one.
 ///
 /// # Errors
-/// Refuses a symlinked origin file, a malformed value, or a missing store root.
+/// Refuses a symlinked origin file or a missing store root.
 pub fn origin_id(paths: &SessionPaths) -> Result<OriginId, StoreError> {
     let path = paths.root().join(".origin-id");
-    match std::fs::symlink_metadata(&path) {
-        Ok(metadata) => {
-            if metadata.file_type().is_symlink() {
-                return Err(crate::blobs::unsafe_path(&path));
-            }
-            return OriginId::parse(std::fs::read_to_string(&path)?);
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+    let damaged = match std::fs::symlink_metadata(&path) {
+        Ok(metadata) => match read_origin_id(&path) {
+            Err(error) if error.code == StoreErrorCode::InvalidRecord && metadata.is_file() => true,
+            known => return known,
+        },
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
         Err(error) => return Err(error.into()),
-    }
+    };
 
     let id = OriginId::new_v4();
     let temp = paths.root().join(format!(".origin-id.{}.tmp", uuid::Uuid::new_v4()));
@@ -80,7 +80,16 @@ pub fn origin_id(paths: &SessionPaths) -> Result<OriginId, StoreError> {
     // Publish the completed, flushed temp file via hard link so concurrent
     // callers never see a zero-byte or half-written `.origin-id`, and an
     // existing origin is never overwritten.
-    match std::fs::hard_link(&temp, &path) {
+    let published = if damaged {
+        std::fs::rename(&temp, &path)
+    } else {
+        std::fs::hard_link(&temp, &path)
+    };
+    match published {
+        Ok(()) if damaged => {
+            crate::blobs::sync_directory(paths.root(), paths.sync_mode())?;
+            read_origin_id(&path)
+        }
         Ok(()) => {
             remove_temp_file(&temp)?;
             crate::blobs::sync_directory(paths.root(), paths.sync_mode())?;
@@ -256,6 +265,19 @@ mod tests {
                 leftovers.is_empty(),
                 "round {round}: leftover temp files: {leftovers:?}"
             );
+        }
+    }
+
+    #[test]
+    fn a_damaged_origin_file_gets_a_new_identity_once() {
+        let dir = TempDir::new();
+        let paths = SessionPaths::new(dir.0.clone());
+        let path = paths.root().join(".origin-id");
+        for damage in [&b""[..], b"\xff\0garbage", b"0b1c2d3e-4f50"] {
+            std::fs::write(&path, damage).expect("write the damage");
+            let id = origin_id(&paths).expect("a new identity");
+            assert_eq!(origin_id(&paths).expect("the same identity"), id);
+            assert_eq!(std::fs::read_to_string(&path).expect("read it back"), id.as_str());
         }
     }
 }

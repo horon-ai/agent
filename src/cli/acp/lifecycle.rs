@@ -1075,7 +1075,7 @@ impl AcpRuntime {
             .map_err(|err| internal("Failed to delete the session", &err))?;
         wait_for_done(&mut reply, delete_id)
             .await
-            .map_err(|err| open_elsewhere(&err))
+            .map_err(|err| internal("Failed to delete the session", &err))
     }
 }
 
@@ -1130,13 +1130,6 @@ async fn read_attach_snapshot(
             other => leftovers.push(other),
         }
     }
-}
-
-fn open_elsewhere(err: &anyhow::Error) -> RpcError {
-    RpcError::new(
-        JSONRPC_INTERNAL_ERROR,
-        format!("session is open in another HoronAgent client: {err:#}"),
-    )
 }
 
 /// Send the session's MCP servers to the daemon. A daemon that does not

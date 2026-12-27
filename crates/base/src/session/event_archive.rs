@@ -26,7 +26,7 @@ impl Session {
             .unwrap_or_else(event_store::paths)?;
         let id = store::SessionId::parse(&self.id)?;
         let writer = self.event_writer()?;
-        let origin = super::event_origin::origin(&paths)?;
+        let origin = store::archive::origin_id(&paths)?;
         let selected = event_store::selected(&paths, &id)?;
         let graph = event_store::graph(&paths, &id)?;
         let head = graph.selected_head(selected.as_ref())?;

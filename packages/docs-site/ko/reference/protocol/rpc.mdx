@@ -38,7 +38,7 @@ horon-agent rpc -m <model> --provider-profile <name>   # 세션의 모델 고르
 
 모든 프롬프트에 두 규칙이 적용된다.
 
-- 턴이 완료됐든 중단됐든 실패했든 `prompt_result` 하나와 `session_settled` 하나가 정확히 프롬프트를 끝낸다. `prompt_result`에는 `agentInvoked`, `sessionSettled`와 함께 `status`(`completed`, `aborted`, `error`)가 실리고, 실패한 프롬프트에는 이유가 `error`로 더해진다. 일찍 멈춘 턴은 `notice`로도 이유를 알리고, 그때 끊긴 답변의 `stopReason`은 `aborted`나 `error`다.
+- 턴이 완료됐든 중단됐든 실패했든 `prompt_result` 하나와 `session_settled` 하나가 정확히 프롬프트를 끝낸다. `prompt_result`에는 `agentInvoked`, `sessionSettled`와 함께 `status`(`completed`, `aborted`, `error`)가 실리고, 실패한 프롬프트에는 이유가 `error`로 더해진다. 일찍 멈춘 턴은 `notice`로도 이유를 알리고, 그때 끊긴 답변의 `stopReason`은 `aborted`나 `error`다. 뒤이은 `abort`나 `abort_and_prompt`에 밀려 돌지 못한 대체 프롬프트의 결과는 `aborted`이고 `agentInvoked`는 false다.
 - 도구 실행은 어시스턴트 `message_end` *뒤에* 도착한다. 데몬은 응답이 닫히기 전에 도구 호출 인자를 스트리밍하지만, 호스트의 스텝 경계는 실행과 그 결과 메시지를 메시지 뒤에 둔다. 그래서 어댑터가 메시지가 끝날 때까지 그것을 붙잡아 둔다. 그 뒤 호출마다 `tool_execution_start` 하나, 도는 동안의 `tool_execution_update`, 출력을 실은 `tool_execution_end` 하나가 오고, 마지막 결과 다음에 `turn_end`가 온다. 턴이 끝나면서 잘린 호출은 오류 결과로 알린다.
 
 프롬프트가 도는 동안에도 어댑터는 표준 입력을 계속 읽으므로 `steer`, `follow_up`, `abort_and_prompt`, `abort`, `get_state`, `negotiate_protocol`, 그리고 `a2ui_v1` 협상 시 `a2ui_event`가 턴 중간에 동작한다. 나머지 명령은 대기열에 넣지 않고 `code: "busy"`로 거절한다. 대기시킨 `message`가 진행 중인 턴과 뒤섞이기 때문이다.
@@ -51,26 +51,26 @@ horon-agent rpc -m <model> --provider-profile <name>   # 세션의 모델 고르
 
 | Command | Horon | omp | 판정 |
 | --- | --- | --- | --- |
-| `negotiate_protocol` | `src/cli/rpc/adapter.rs:518`이 `{protocolVersion:1}`(및 `a2ui_v1` 요청 시 `"capabilities":["a2ui_v1"]`)을 응답 | Transport versions, "negotiate_protocol" | 부분 — v1만 지원하고 v2 청킹 없음 |
-| `a2ui_event` | `src/cli/rpc/adapter.rs:591`(유휴), `src/cli/rpc/adapter.rs:775`(턴 중)에서 검증된 렌더러 이벤트를 세션으로 전달 | omp에 없음(선택형 Horon `a2ui_v1` 확장) | 있음 — `a2ui_v1` 협상 필요 |
-| `prompt` | `src/cli/rpc/adapter.rs:313`, turn driven at `src/cli/rpc/adapter.rs:646` | Commands table, `prompt` | 있음 |
-| `steer` | `src/cli/rpc/adapter.rs:747` sends a soft interrupt with `urgent: false` | "Sending work while a turn is active" | 있음 |
+| `negotiate_protocol` | `src/cli/rpc/adapter.rs:535`이 `{protocolVersion:1}`(및 `a2ui_v1` 요청 시 `"capabilities":["a2ui_v1"]`)을 응답 | Transport versions, "negotiate_protocol" | 부분 — v1만 지원하고 v2 청킹 없음 |
+| `a2ui_event` | `src/cli/rpc/adapter.rs:608`(유휴), `src/cli/rpc/adapter.rs:801`(턴 중)에서 검증된 렌더러 이벤트를 세션으로 전달 | omp에 없음(선택형 Horon `a2ui_v1` 확장) | 있음 — `a2ui_v1` 협상 필요 |
+| `prompt` | `src/cli/rpc/adapter.rs:317`, turn driven at `src/cli/rpc/adapter.rs:663` | Commands table, `prompt` | 있음 |
+| `steer` | `src/cli/rpc/adapter.rs:773` sends a soft interrupt with `urgent: false` | "Sending work while a turn is active" | 있음 |
 | `follow_up` | Same arm. Like a steer it waits for the running round and skips no tool call | Same section | 부분 — 스티어링·팔로업 모드가 `all`로 고정이고 `set_steering_mode`, `set_follow_up_mode`가 없음 |
-| `abort` | `src/cli/rpc/adapter.rs:330` while idle, `src/cli/rpc/adapter.rs:723` mid-turn | "Cancel safely" | 있음 — 턴은 이 응답이 아니라 데몬의 인터럽트로 끝남 |
-| `abort_and_prompt` | `src/cli/rpc/adapter.rs:731` | "Cancel safely" | 있음 — 활성 턴을 취소하고 종료 정산까지 기다린 뒤 대체 프롬프트를 보냄 |
+| `abort` | `src/cli/rpc/adapter.rs:334` while idle, `src/cli/rpc/adapter.rs:748` mid-turn | "Cancel safely" | 있음 — 턴은 이 응답이 아니라 데몬의 인터럽트로 끝남 |
+| `abort_and_prompt` | `src/cli/rpc/adapter.rs:756` | "Cancel safely" | 있음 — 활성 턴을 취소하고 종료 정산까지 기다린 뒤 대체 프롬프트를 보냄 |
 | `get_state` | `src/cli/rpc/state.rs:115` | Commands table, `get_state` | 있음 — `todoPhases`에는 모델이 쓴 할 일도 들어가고, `contextUsage`는 이 프로세스의 마지막 모델 호출을 기준으로 하며 첫 호출 전에는 0 |
 | `set_model` | `src/cli/rpc/state.rs:249` | Commands table, `set_model` | 있음 — 응답은 선택된 모델이며 `provider`와 `modelId`를 `modelId` 한 필드에서 읽음 |
 | `get_available_models` | `src/cli/rpc/state.rs:147` | Commands table, `get_available_models` | 있음 — 쓸 수 없는 라우트를 빼서 호스트가 실패할 라우트를 고르지 못함 |
 | `set_thinking_level` | `src/cli/rpc/state.rs:266` | Commands table, `set_thinking_level` | 있음 |
-| `get_available_commands` | `src/cli/rpc/adapter.rs:346` | Commands table, `get_available_commands` | 부분 — `compact`와 `model` 두 항목만 |
+| `get_available_commands` | `src/cli/rpc/adapter.rs:350` | Commands table, `get_available_commands` | 부분 — `compact`와 `model` 두 항목만 |
 | `set_todos` | `src/cli/rpc/state.rs:306` | Commands table, `set_todos` | 있음 — `blocked`와 `blocker`가 이 빌드에 실재하므로 왕복해도 그대로 남음. `phases` 배열이 없는 명령은 `code: "invalid_request"`로 거절하고 아무것도 바꾸지 않음 |
 | `compact` | `src/cli/rpc/state.rs:323` | Commands table, `compact` | 부분 — `CompactionResult`에 `summary`만 실리고 `customInstructions`는 무시 |
 | `get_session_stats` | `src/cli/rpc/state.rs:342` | Commands table, `get_session_stats` | 있음 — 토큰 수는 세션 전체 기준이고 `cost`, `reasoning`, `premiumRequests`는 항상 0 |
 | `get_messages` | `src/cli/rpc/state.rs:377` | Commands table, `get_messages` | 있음 |
 | `set_session_name` | `src/cli/rpc/state.rs:286` | Commands table, `set_session_name` | 있음 |
 | `bash` | `src/cli/rpc/state.rs:512`에서 도구 허용/차단 목록, 계획 모드, 승인, 인터셉터, git guard, 위험 명령 게이트를 검증한 뒤 `sh -c`로 로컬 실행 | Commands table, `bash` | 부분 — 응답 전에 끝까지 돌므로 다른 명령처럼 직렬화됨 |
-| `abort_bash` | `src/cli/rpc/adapter.rs:420` | Commands table, `abort_bash` | 부분 — 이 빌드에서 `bash`가 동시 실행되지 않으므로 미지원으로 응답 |
-| `new_session` | `src/cli/rpc/adapter.rs:334` | Commands table, `new_session` | 없음 — 프로세스당 세션 하나이므로 프로세스를 하나 더 띄움 |
+| `abort_bash` | `src/cli/rpc/adapter.rs:424` | Commands table, `abort_bash` | 부분 — 이 빌드에서 `bash`가 동시 실행되지 않으므로 미지원으로 응답 |
+| `new_session` | `src/cli/rpc/adapter.rs:338` | Commands table, `new_session` | 없음 — 프로세스당 세션 하나이므로 프로세스를 하나 더 띄움 |
 | `switch_session`, `branch`, `get_branch_messages`, `handoff` | Not in `src/cli/rpc/command.rs:122` | Commands table, session rows | 없음 |
 | `get_last_assistant_text` | Absent | Commands table | 없음 — `get_messages`가 전체 기록을 반환 |
 | `get_messages_page` | Absent | Commands table, `get_messages_page` | 없음 — 커서 페이징이 없고 `get_messages`가 전부 반환 |
@@ -100,7 +100,7 @@ JSON 객체가 아니거나 `type`이 없는 줄은 무시한다. 호스트가 �
 | `message_start`, `message_end` | `src/cli/rpc/frame.rs:103`, `src/cli/rpc/frame.rs:107` | Agent lifecycle events | 있음 — `message` 옆에 `messageId`를 더함 |
 | `message_update` | `src/cli/rpc/frame.rs:111` | Agent lifecycle events | 있음 — `text_*`, `thinking_*`, `toolcall_*`만 내보내고 `image_end`, `done`, `error` 이벤트는 없음 |
 | `tool_execution_start`, `tool_execution_update`, `tool_execution_end` | `src/cli/rpc/mapper.rs:689`, `src/cli/rpc/mapper.rs:817`, `src/cli/rpc/mapper.rs:707` | Agent lifecycle events | 있음 — 어시스턴트 `message_end` 뒤에 내보냄 |
-| `available_commands_update` | `src/cli/rpc/adapter.rs:211` | Other stdout frames | 부분 — 시작할 때 한 번 쓰고 갱신하지 않음 |
+| `available_commands_update` | `src/cli/rpc/adapter.rs:215` | Other stdout frames | 부분 — 시작할 때 한 번 쓰고 갱신하지 않음 |
 | `session_info_update` | `src/cli/rpc/mapper.rs:224` | Other stdout frames | 있음 |
 | `model_changed`, `thinking_level_changed` | `src/cli/rpc/mapper.rs:238`, `src/cli/rpc/mapper.rs:241` | Session events | 있음 |
 | `notice` | `src/cli/rpc/frame.rs:99` | Session events, `notice` | 부분 — 멈추거나 실패한 턴과 컴팩션에 쓰고 `source`는 없음 |
@@ -109,7 +109,7 @@ JSON 객체가 아니거나 `type`이 없는 줄은 무시한다. 호스트가 �
 | `rpc_chunk` | Absent by design: `src/cli/rpc/frame.rs:18` pins version 1 | "Transport versions and large frames" | 없음 — 청크 재조립은 v2 전용 |
 | `command_output` | Absent | Other stdout frames | 없음 — 어댑터가 직접 처리하는 슬래시 명령이 텍스트를 내지 않음 |
 | `config_update` | Absent | Other stdout frames | 없음 — 대신 `model_changed`와 `thinking_level_changed`가 변경을 전함 |
-| `extension_ui_request` | `src/cli/rpc/adapter.rs:202` sends one empty `setWidget` | "Extension UI sub-protocol" | 부분 — 이 프레임을 기다리는 호스트가 멈추지 않게 승인만 한 번 보내고 대화상자, `cancel`, 값 응답은 없음 |
+| `extension_ui_request` | `src/cli/rpc/adapter.rs:206` sends one empty `setWidget` | "Extension UI sub-protocol" | 부분 — 이 프레임을 기다리는 호스트가 멈추지 않게 승인만 한 번 보내고 대화상자, `cancel`, 값 응답은 없음 |
 | `extension_error` | Absent | Other stdout frames | 없음 |
 | `host_tool_call`, `host_tool_cancel`, `host_uri_request`, `host_uri_cancel` | Absent | "Host tools and host URIs" | 없음 |
 | `subagent_lifecycle`, `subagent_progress`, `subagent_event` | Absent | "Subagent frames" | 없음 |

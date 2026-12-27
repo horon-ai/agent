@@ -145,7 +145,7 @@ impl Session {
             Some(origin) => origin.clone(),
             None => {
                 let origin_paths = paths.clone();
-                let origin = writer.call(move |_| super::event_origin::origin(&origin_paths))?;
+                let origin = writer.call(move |_| Ok(store::archive::origin_id(&origin_paths)?))?;
                 self.event_state.origin.insert(origin).clone()
             }
         };

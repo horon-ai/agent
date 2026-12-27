@@ -275,7 +275,7 @@ impl Session {
             .count();
         let stored = super::event_compaction::stored_compaction(&payload, count, projection.messages().len());
         let origin_paths = paths.clone();
-        let origin = writer.call(move |_| super::event_origin::origin(&origin_paths))?;
+        let origin = writer.call(move |_| Ok(store::archive::origin_id(&origin_paths)?))?;
         let event = store::EventDraft::new(
             job.session_id.clone(),
             store::EventId::new_v4(),

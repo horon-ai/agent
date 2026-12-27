@@ -1,32 +1,7 @@
 use super::event_actor::Writer;
 use anyhow::{Context, Result, ensure};
 use horon_agent_session_store as store;
-use std::io::Write;
 use std::sync::atomic::Ordering;
-
-pub(super) fn origin(paths: &store::SessionPaths) -> Result<store::OriginId> {
-    let path = paths.root().join(".origin-id");
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    horon_agent_platform::fs::request_owner_only_mode(&mut options);
-    match options.open(&path) {
-        Ok(mut file) => {
-            let id = store::OriginId::new_v4();
-            file.write_all(id.as_str().as_bytes())?;
-            horon_agent_platform::sync_file(&file, paths.sync_mode())?;
-            horon_agent_platform::sync_dir(paths.root(), paths.sync_mode())?;
-            Ok(id)
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-            ensure!(
-                !std::fs::symlink_metadata(&path)?.file_type().is_symlink(),
-                "unsafe origin path"
-            );
-            Ok(store::OriginId::parse(std::fs::read_to_string(path)?)?)
-        }
-        Err(error) => Err(error.into()),
-    }
-}
 
 /// [`validate_sources`] for a save through `writer`, which looks for a
 /// receipt once: only a session's writer puts one into its folder.

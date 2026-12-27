@@ -14,7 +14,7 @@
 //! copies, so a marker is inert for every existing reader and only the scan
 //! below reads the field.
 
-use super::{Session, event_actor::Writer, event_origin, event_store};
+use super::{Session, event_actor::Writer, event_store};
 use anyhow::{Context, Result};
 use horon_agent_session_store as store;
 use horon_agent_time::Timestamp;
@@ -127,7 +127,7 @@ fn append_marker(
         id.clone(),
         store::EventId::new_v4(),
         Some(head),
-        event_origin::origin(paths)?,
+        store::archive::origin_id(paths)?,
         Timestamp::now(),
         store::EventKind::new(store::KnownEventKind::MetadataChanged),
         json!({"metadata": metadata, "resume_key": resume_key}),

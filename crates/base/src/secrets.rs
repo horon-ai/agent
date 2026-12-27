@@ -249,41 +249,53 @@ fn placeholder_key_path() -> std::io::Result<PathBuf> {
 }
 
 /// Read the placeholder key at `path`, creating it with a fresh random key when
-/// it does not exist yet.
+/// it does not exist yet or holds no key.
+///
+/// The new key is published complete: another process starting at the same time
+/// must not read an empty file, and a crash must not leave one that turns every
+/// later start into one with throwaway placeholders.
 ///
 /// Split from [`placeholder_key`] so a test can exercise the file round trip and
 /// the derivation against an explicit key instead of the process-wide one.
 fn load_or_create_key(path: &Path) -> std::io::Result<[u8; 32]> {
     use base64::Engine as _;
 
-    let engine = base64::engine::general_purpose::URL_SAFE_NO_PAD;
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    horon_agent_platform::fs::request_owner_only_mode(&mut options);
-
-    match options.open(path) {
-        Ok(mut file) => {
-            let key = random_key();
-            file.write_all(engine.encode(key).as_bytes())?;
-            file.sync_all()?;
-            horon_agent_platform::fs::set_file_permissions_owner_only(path)?;
-            Ok(key)
-        }
-        Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
-            let encoded = std::fs::read_to_string(path)?;
-            let bytes = engine
-                .decode(encoded.trim())
-                .map_err(|err| std::io::Error::new(std::io::ErrorKind::InvalidData, err))?;
-            let key: [u8; 32] = bytes.as_slice().try_into().map_err(|_| {
-                std::io::Error::new(
-                    std::io::ErrorKind::InvalidData,
-                    "placeholder key file must hold 32 bytes",
-                )
-            })?;
-            Ok(key)
-        }
-        Err(err) => Err(err),
+    let damaged = match read_key(path) {
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => false,
+        Err(err) if err.kind() == std::io::ErrorKind::InvalidData => true,
+        read => return read,
+    };
+    let dir = path.parent().unwrap_or(Path::new("."));
+    let mut file = tempfile::Builder::new().prefix(PLACEHOLDER_KEY_FILE).tempfile_in(dir)?;
+    file.write_all(
+        base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .encode(random_key())
+            .as_bytes(),
+    )?;
+    file.as_file().sync_all()?;
+    horon_agent_platform::fs::set_file_permissions_owner_only(file.path())?;
+    if damaged {
+        file.persist(path)?;
+    } else if let Err(err) = file.persist_noclobber(path)
+        && err.error.kind() != std::io::ErrorKind::AlreadyExists
+    {
+        return Err(err.error);
     }
+    read_key(path)
+}
+
+fn read_key(path: &Path) -> std::io::Result<[u8; 32]> {
+    use base64::Engine as _;
+
+    let invalid = |err: String| std::io::Error::new(std::io::ErrorKind::InvalidData, err);
+    let encoded = std::fs::read_to_string(path)?;
+    let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(encoded.trim())
+        .map_err(|err| invalid(err.to_string()))?;
+    bytes
+        .as_slice()
+        .try_into()
+        .map_err(|_| invalid("placeholder key file must hold 32 bytes".to_string()))
 }
 
 /// The key that makes placeholders stable across restarts.
@@ -936,6 +948,12 @@ mod tests {
         let first = load_or_create_key(&path).expect("create the key file");
         let second = load_or_create_key(&path).expect("re-read the key file");
         assert_eq!(first, second, "a restart must reuse the persisted key");
+
+        for damage in [&b""[..], b"AAAA", b"\xff\0"] {
+            std::fs::write(&path, damage).expect("damage the key file");
+            let renewed = load_or_create_key(&path).expect("replace the damaged key");
+            assert_eq!(load_or_create_key(&path).expect("re-read the new key"), renewed);
+        }
 
         #[cfg(unix)]
         {

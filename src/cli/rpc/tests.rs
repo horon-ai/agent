@@ -361,6 +361,54 @@ async fn cancelled_and_failed_prompts_say_so() {
     host.close().await;
 }
 
+/// An acknowledged replacement is a prompt of its own, so one that is overtaken
+/// before it runs still ends with a result.
+#[tokio::test]
+async fn a_replacement_prompt_that_never_runs_is_reported() {
+    let (connector, mut daemons) = scripted_daemon();
+    let mut host = start_host(connector);
+    let mut daemon = daemons.recv().await.expect("a daemon connection");
+    daemon.handshake().await;
+    host.handshake().await;
+
+    host.send(json!({"id": "p1", "type": "prompt", "message": "go"})).await;
+    let message_id = daemon.recv_type("message").await["id"].clone();
+    for command in [
+        json!({"id": "p2", "type": "abort_and_prompt", "message": "second"}),
+        json!({"id": "p3", "type": "abort_and_prompt", "message": "third"}),
+        json!({"id": "a1", "type": "abort"}),
+    ] {
+        host.send(command).await;
+        daemon.recv_type("cancel").await;
+    }
+    daemon
+        .send(json!({"type": "turn_stopped", "reason": "interrupted", "message": "cancelled"}))
+        .await;
+    daemon.send(json!({"type": "done", "id": message_id})).await;
+
+    let mut results = prompt_frames(&mut host, "p1").await;
+    results.extend([
+        host.recv().await,
+        host.recv().await,
+        host.recv().await,
+        host.recv().await,
+    ]);
+    let ended: Vec<_> = of_type(&results, "prompt_result")
+        .iter()
+        .map(|frame| {
+            (
+                frame["id"].clone(),
+                frame["status"].clone(),
+                frame["agentInvoked"].clone(),
+            )
+        })
+        .collect();
+    let aborted = |id: &str, invoked: bool| (json!(id), json!("aborted"), json!(invoked));
+    assert_eq!(ended, [aborted("p1", true), aborted("p2", false), aborted("p3", false)]);
+    assert_eq!(of_type(&results, "session_settled").len(), 3, "{results:?}");
+    host.close().await;
+}
+
 #[tokio::test]
 async fn a_command_after_the_daemon_went_away_attaches_the_session_again() {
     let (connector, mut daemons) = scripted_daemon();
