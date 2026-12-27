@@ -144,7 +144,18 @@ pub fn config() -> &'static Config {
                 &cache.fingerprint,
                 &fingerprint,
             ));
-            cache.config = leak_config(Config::load_counted());
+            let loaded = Config::load_counted();
+            // A file that stopped parsing while it was edited must not turn the
+            // settings in force, access rules among them, into the defaults.
+            let broken = (cache.fingerprint.path == fingerprint.path)
+                .then(Config::file_error)
+                .flatten();
+            match broken {
+                Some(error) => crate::logging::warn(&format!(
+                    "config.toml cannot be read, the settings from before stay in force: {error}"
+                )),
+                None => cache.config = leak_config(loaded),
+            }
             // Re-fingerprint after the load so the next check compares against
             // the state this reload actually observed.
             cache.fingerprint = ConfigCacheFingerprint::current();

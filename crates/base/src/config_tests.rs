@@ -1,4 +1,4 @@
-use super::{Config, SwarmSpawnMode, ToolConfig};
+use super::{ApprovalMode, Config, SwarmSpawnMode, ToolConfig, config};
 use std::ffi::OsString;
 fn restore_env_var(key: &str, previous: Option<OsString>) {
     if let Some(previous) = previous {
@@ -230,4 +230,26 @@ fn cli_config_save_round_trips_desktop_tables() {
 
     restore_env_var("HORON_HOME", prev_home);
     Config::invalidate_cache();
+}
+
+#[test]
+fn a_file_that_breaks_keeps_the_settings_in_force() {
+    let _guard = crate::storage::lock_test_env();
+    let prev_home = std::env::var_os("HORON_HOME");
+    let dir = tempfile::TempDir::new().expect("tempdir");
+    crate::env::set_var("HORON_HOME", dir.path());
+    let path = dir.path().join("config.toml");
+    let mut modes = Vec::new();
+    for text in [
+        "[tools]\napproval_mode = \"all\"\n",
+        "[tools\napproval_mode = \"all\"\n",
+        "[tools]\napproval_mode = \"write\"\n",
+    ] {
+        std::fs::write(&path, text).unwrap();
+        Config::invalidate_cache();
+        modes.push(config().tools.approval_mode);
+    }
+    restore_env_var("HORON_HOME", prev_home);
+    Config::invalidate_cache();
+    assert_eq!(modes, [ApprovalMode::All, ApprovalMode::All, ApprovalMode::Write]);
 }

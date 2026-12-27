@@ -13,7 +13,7 @@
 | Skills | `<home>/skills/`, project `.horon/skills/` ([skills.md](skills.md)) |
 | Packages | `<home>/packages/` ([packages.md](packages.md)) |
 | Terminal client files | see [tui.md](tui.md) |
-| Daemon sockets | the runtime directory: `HORON_AGENT_RUNTIME_DIR`, else `XDG_RUNTIME_DIR`, else the per-user temp directory (`$TMPDIR` on macOS); named pipes on Windows. `HORON_HOME` does not move them: a command warns when the daemon it reached belongs to another data home, and a separate `HORON_AGENT_RUNTIME_DIR` or `--isolated-profile` keeps two apart |
+| Daemon sockets | the runtime directory: `HORON_AGENT_RUNTIME_DIR`, else `XDG_RUNTIME_DIR`, else the per-user temp directory (`$TMPDIR` on macOS); named pipes on Windows. The first data home to start a daemon uses these sockets; a command of another `HORON_HOME` finds them taken and uses `horon-home-<digest>` below that directory. An explicit `HORON_AGENT_RUNTIME_DIR` or `--socket` is used as given, with a warning when its daemon belongs to another home |
 
 `--isolated-profile <name>` keeps config, sessions, credentials and daemon sockets in a separate local profile.
 
@@ -21,7 +21,7 @@
 
 `horon config check [--json]` exits `1` on malformed TOML, an unknown key, an invalid language or timezone, a tool profile, `approval_mode` or `secrets_mode` this version does not know, or a `[provider] default_provider` that names no profile. `horon config show [--json]` prints the effective configuration, `horon config get <key>` reads one allow-listed effective key (including `language` and `timezone`), and `horon config set <key> <value>` persists writable settings such as `language` (`auto`, `en`, `ko`, `jp`, `zh`, `es`), `timezone` (`auto` or an IANA zone), or `memory.backend`. Commands that save a setting change only that key and keep comments and the rest of the file.
 
-A `config.toml` that cannot be parsed stops every command that starts a session or a daemon, and names the error; `serve` itself starts on the defaults with a warning. An access value nobody defined takes the restrictive choice: an unknown `approval_mode` asks like `all`, an unknown `secrets_mode` blocks, and an unknown tool profile becomes `core` (`acp` for `[acp] tool_profile`). `horon run --config <file>` refuses an unknown key or access value.
+A `config.toml` that cannot be parsed stops every command that starts a session or a daemon, and names the error; `serve` itself starts on the defaults with a warning. A process that is already running keeps the settings from before the file broke. An access value nobody defined takes the restrictive choice: an unknown `approval_mode` asks like `all`, an unknown `secrets_mode` blocks, and an unknown tool profile becomes `core` (`acp` for `[acp] tool_profile`). `horon run --config <file>` refuses an unknown key or access value.
 
 A configuration change is picked up by the next session; a running session keeps its tool tiers until it ends.
 
