@@ -122,6 +122,7 @@ pub(crate) fn rotate_backup(primary: &Path, backup: &Path) -> io::Result<()> {
 
 pub(crate) fn sync_parent_directory(path: &Path) -> io::Result<()> {
     match path.parent() {
+        Some(parent) if parent.as_os_str().is_empty() => File::open(Path::new("."))?.sync_all(),
         Some(parent) => File::open(parent)?.sync_all(),
         None => Ok(()),
     }

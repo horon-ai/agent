@@ -917,6 +917,7 @@ fn redact_memory_entry(entry: &mut memory::MemoryEntry) {
 fn write_private_output_file(path: &std::path::Path, bytes: &[u8]) -> Result<()> {
     use std::io::Write as _;
 
+    crate::restricted_paths::refuse_special_output(path)?;
     if let Some(parent) = path.parent().filter(|parent| !parent.as_os_str().is_empty()) {
         std::fs::create_dir_all(parent)?;
     }

@@ -437,6 +437,92 @@ fn localize_job_words(kind: &str, lang: Language) -> (&str, &'static str) {
     (kind_word, running)
 }
 
+/// Localized description of a [`crate::settings::SettingKind`], preserving exact
+/// English strings for `Language::En`.
+pub(crate) fn format_setting_kind(lang: Language, kind: crate::settings::SettingKind) -> String {
+    use crate::settings::SettingKind;
+    use Language as L;
+    match (lang, kind) {
+        (L::En, other) => other.label(),
+        (L::Ko, SettingKind::Bool) => "참/거짓(boolean)".to_string(),
+        (L::Ko, SettingKind::Text) => "문자열".to_string(),
+        (L::Ko, SettingKind::Enum(values)) => format!("다음 중 하나: {}", values.join(", ")),
+        (L::Ko, SettingKind::Number) => "숫자".to_string(),
+        (L::Ko, SettingKind::Array) => "문자열 목록".to_string(),
+        (L::Jp, SettingKind::Bool) => "真偽値(boolean)".to_string(),
+        (L::Jp, SettingKind::Text) => "文字列".to_string(),
+        (L::Jp, SettingKind::Enum(values)) => format!("次のいずれか: {}", values.join(", ")),
+        (L::Jp, SettingKind::Number) => "数値".to_string(),
+        (L::Jp, SettingKind::Array) => "文字列の配列".to_string(),
+        (L::Zh, SettingKind::Bool) => "布尔值(boolean)".to_string(),
+        (L::Zh, SettingKind::Text) => "字符串".to_string(),
+        (L::Zh, SettingKind::Enum(values)) => format!("以下之一: {}", values.join(", ")),
+        (L::Zh, SettingKind::Number) => "数字".to_string(),
+        (L::Zh, SettingKind::Array) => "字符串列表".to_string(),
+        (L::Es, SettingKind::Bool) => "un booleano".to_string(),
+        (L::Es, SettingKind::Text) => "una cadena".to_string(),
+        (L::Es, SettingKind::Enum(values)) => format!("uno de {}", values.join(", ")),
+        (L::Es, SettingKind::Number) => "un número".to_string(),
+        (L::Es, SettingKind::Array) => "una lista de cadenas".to_string(),
+    }
+}
+
+/// Localized type-mismatch message for `/settings`, keeping English exact.
+pub(crate) fn format_setting_type_error(lang: Language, spec: &crate::settings::SettingSpec) -> String {
+    let label = super::setting_label(lang, spec.id, spec.ui.label);
+    let kind = format_setting_kind(lang, spec.kind);
+    match lang {
+        Language::En => format!("{label} needs {kind}"),
+        Language::Ko => format!("{label} 항목은 {kind} 값이 필요합니다"),
+        Language::Jp => format!("{label} には {kind} が必要です"),
+        Language::Zh => format!("{label} 需要{kind}"),
+        Language::Es => format!("{label} requiere {kind}"),
+    }
+}
+
+/// Localized editor validation error for `/settings`, keeping English exact.
+pub(crate) fn format_setting_edit_error(lang: Language, spec: &crate::settings::SettingSpec) -> String {
+    if !matches!(spec.kind, crate::settings::SettingKind::Number) {
+        return format_setting_type_error(lang, spec);
+    }
+    let label = super::setting_label(lang, spec.id, spec.ui.label);
+    match (lang, spec.range().map(|range| (*range.start(), *range.end()))) {
+        (Language::En, None) => format!("{label} needs a whole number"),
+        (Language::En, Some((min, i64::MAX))) => format!("{label} needs a whole number, {min} or more"),
+        (Language::En, Some((min, max))) => format!("{label} needs a whole number from {min} to {max}"),
+        (Language::Ko, None) => format!("{label} 항목은 정수가 필요합니다"),
+        (Language::Ko, Some((min, i64::MAX))) => format!("{label} 항목은 {min} 이상의 정수가 필요합니다"),
+        (Language::Ko, Some((min, max))) => format!("{label} 항목은 {min}∼{max} 범위의 정수가 필요합니다"),
+        (Language::Jp, None) => format!("{label} には整数が必要です"),
+        (Language::Jp, Some((min, i64::MAX))) => format!("{label} には {min} 以上の整数が必要です"),
+        (Language::Jp, Some((min, max))) => format!("{label} には {min}〜{max} の整数が必要です"),
+        (Language::Zh, None) => format!("{label} 需要整数"),
+        (Language::Zh, Some((min, i64::MAX))) => format!("{label} 需要不小于 {min} 的整数"),
+        (Language::Zh, Some((min, max))) => format!("{label} 需要 {min} 到 {max} 之间的整数"),
+        (Language::Es, None) => format!("{label} requiere un número entero"),
+        (Language::Es, Some((min, i64::MAX))) => format!("{label} requiere un entero de {min} o más"),
+        (Language::Es, Some((min, max))) => format!("{label} requiere un entero entre {min} y {max}"),
+    }
+}
+
+/// Localize daemon-owned setting placeholder strings for display, leaving
+/// real values and English untouched.
+pub(crate) fn format_daemon_placeholder(lang: Language, raw: &str) -> Option<&'static str> {
+    use Language as L;
+    match (lang, raw) {
+        (L::En, _) => None,
+        (L::Ko, "(invalid daemon value)") => Some("(잘못된 데몬 값)"),
+        (L::Ko, "(not reported)") => Some("(보고되지 않음)"),
+        (L::Jp, "(invalid daemon value)") => Some("(無効なデーモン値)"),
+        (L::Jp, "(not reported)") => Some("(未報告)"),
+        (L::Zh, "(invalid daemon value)") => Some("(无效的守护进程值)"),
+        (L::Zh, "(not reported)") => Some("(未报告)"),
+        (L::Es, "(invalid daemon value)") => Some("(valor de daemon no válido)"),
+        (L::Es, "(not reported)") => Some("(no informado)"),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -268,5 +268,23 @@ fn export_transcript_refuses_fifo_output_without_blocking() {
     assert!(err.to_string().contains("not a regular file"), "{err}");
 }
 
+#[test]
+fn memory_export_refuses_fifo_output_without_blocking() {
+    let dir = tempfile::TempDir::new().expect("temp dir");
+    let fifo = dir.path().join("memories.fifo");
+    if !std::process::Command::new("mkfifo")
+        .arg(&fifo)
+        .status()
+        .is_ok_and(|status| status.success())
+    {
+        return;
+    }
+
+    let mut entries = Vec::new();
+    let err = write_redacted_memory_export(&mut entries, &fifo)
+        .expect_err("FIFO memory export target must be refused without blocking");
+    assert!(err.to_string().contains("not a regular file"), "{err}");
+}
+
 #[path = "commands_tests/ndjson_reporting.rs"]
 mod ndjson_reporting;

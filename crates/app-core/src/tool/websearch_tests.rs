@@ -91,4 +91,42 @@ async fn custom_transport_and_json_errors_hide_url_secrets() {
     assert!(!error.contains("private-query"));
 }
 
+#[tokio::test]
+async fn search_custom_clamps_zero_count_to_one() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let mut received = Vec::new();
+        loop {
+            let mut buffer = [0; 1024];
+            let n = stream.read(&mut buffer).await.unwrap();
+            assert!(n > 0);
+            received.extend_from_slice(&buffer[..n]);
+            if received.windows(4).any(|w| w == b"\r\n\r\n") {
+                break;
+            }
+        }
+        let request = String::from_utf8(received).unwrap();
+        assert!(
+            request.starts_with("GET /search?count=1&q=horon HTTP/1.1"),
+            "zero count must clamp to 1, got: {request}"
+        );
+        let body = r#"{"results":[{"title":"Horon","url":"https://horon.ai","snippet":"Agent"}]}"#;
+        let response = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        stream.write_all(response.as_bytes()).await.unwrap();
+    });
+
+    let mut config = custom_config();
+    config.endpoint = format!("http://{address}/search");
+    let results = search_custom(&config, "horon", 0).await.unwrap();
+    assert_eq!(results.len(), 1);
+    assert_eq!(results[0].title, "Horon");
+    server.await.unwrap();
+}
+
 use super::*;
