@@ -238,7 +238,7 @@ fn discover_and_resolve_refuse_restricted_paths_and_fifos() {
     if std::process::Command::new("mkfifo")
         .arg(&fifo)
         .status()
-        .is_ok_and(|status| status.success())
+        .is_ok_and(|status| status.success() && fifo.exists())
         && horon_agent_platform::fs::symlink_file(&fifo, &agents_dir.join("hang.md")).is_ok()
     {
         let discovered = super::discover(Some(ws));

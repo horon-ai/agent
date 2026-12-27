@@ -525,7 +525,7 @@ mod tests {
         if std::process::Command::new("mkfifo")
             .arg(&fifo)
             .status()
-            .is_ok_and(|status| status.success())
+            .is_ok_and(|status| status.success() && fifo.exists())
             && horon_agent_platform::fs::symlink_file(&fifo, &personas.join("hang.toml")).is_ok()
         {
             let hang = Selector::parse("project:hang").expect("hang selector");

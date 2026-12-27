@@ -91,7 +91,7 @@ fn fifo_git_metadata_files_are_skipped_without_blocking() {
     if std::process::Command::new("mkfifo")
         .arg(&head)
         .status()
-        .is_ok_and(|status| status.success())
+        .is_ok_and(|status| status.success() && head.exists())
     {
         assert!(git_state_for_dir(&root).is_none());
     }

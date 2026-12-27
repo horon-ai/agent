@@ -51,7 +51,7 @@ async fn memory_cli_project_import_uses_explicit_directory_and_persists() {
     if std::process::Command::new("mkfifo")
         .arg(&fifo)
         .status()
-        .is_ok_and(|status| status.success())
+        .is_ok_and(|status| status.success() && fifo.exists())
     {
         let err = run_memory_command_for_dir(
             MemorySubcommand::Import {
@@ -258,7 +258,7 @@ fn export_transcript_refuses_fifo_output_without_blocking() {
     if !std::process::Command::new("mkfifo")
         .arg(&fifo)
         .status()
-        .is_ok_and(|status| status.success())
+        .is_ok_and(|status| status.success() && fifo.exists())
     {
         return;
     }
@@ -275,7 +275,7 @@ fn memory_export_refuses_fifo_output_without_blocking() {
     if !std::process::Command::new("mkfifo")
         .arg(&fifo)
         .status()
-        .is_ok_and(|status| status.success())
+        .is_ok_and(|status| status.success() && fifo.exists())
     {
         return;
     }

@@ -138,7 +138,7 @@ fn context_and_prompt_loaders_refuse_restricted_paths_and_fifos() {
     let made_fifo = std::process::Command::new("mkfifo")
         .arg(&fifo)
         .status()
-        .is_ok_and(|s| s.success());
+        .is_ok_and(|s| s.success() && fifo.exists());
     if made_fifo {
         let agents_fifo = "Rules:\n@hang.fifo\n";
         let expanded_fifo = expand_context_imports(agents_fifo, &root.join("AGENTS.md"), root);
