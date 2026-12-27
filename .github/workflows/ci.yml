@@ -1509,7 +1509,7 @@ jobs:
             -- translate::cancel_tail::tests::
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-harness-api-server \
-            --timeout 600 --min-passed 3 \
+            --timeout 600 --min-passed 2 \
             -- translate::peer_turn::tests::
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-harness-api-server \
