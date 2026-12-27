@@ -671,8 +671,11 @@ impl BridgeState {
                 ]
             }
             "send_message" => {
-                let id = self.legacy_id();
                 let no_reply = request["no_reply"].as_bool().unwrap_or(false);
+                if turn_retry::overlaps_a_turn(self, request, no_reply) {
+                    return Self::error_reply(api_id, ErrorCode::Internal, "Already processing a message");
+                }
+                let id = self.legacy_id();
                 turn_retry::track_send(self, request, id, api_id, no_reply);
                 let mut message = json!({
                     "type": "message",
@@ -1754,6 +1757,7 @@ impl BridgeState {
                             self.current_credential = None;
                             self.model_catalog_loaded = false;
                             self.usage.reset_identity();
+                            self.forget_turn();
                         }
                         if self.session_id.as_deref() != Some(&session_id) {
                             self.text_message_id = None;
@@ -1955,8 +1959,8 @@ impl BridgeState {
                 if let Some(api_id) = self.take_simple(id, SimpleKind::Detach) {
                     self.pending_control_done_ids.remove(&id);
                     self.session_id = None;
-                    self.turn_stop_reported = false;
                     self.observed_turn_active = false;
+                    self.forget_turn();
                     self.text_message_id = None;
                     self.text_attempt.clear();
                     return vec![ServerFrame::reply(api_id, ApiEvent::Ok)];

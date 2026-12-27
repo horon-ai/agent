@@ -67,3 +67,32 @@ fn a_continuation_is_answered_by_the_daemon_decision() {
             .all(|frame| !matches!(frame.event, ApiEvent::TurnDone { .. }))
     );
 }
+
+/// A message sent into the connection's own running turn is refused by name,
+/// and the running turn still ends normally.
+#[test]
+fn an_overlapping_message_is_refused_without_touching_the_running_turn() {
+    let mut state = BridgeState {
+        session_id: Some("s1".into()),
+        ..Default::default()
+    };
+    let send = |state: &mut BridgeState, id: u64| {
+        state.api_request_to_legacy(&json!({
+            "req": "send_message", "id": id, "session_id": "s1", "content": "hi",
+        }))
+    };
+    let first = send(&mut state, 7);
+    let [Outbound::Legacy(message)] = &first[..] else {
+        panic!("the first message reaches the daemon");
+    };
+    let second = send(&mut state, 8);
+    let [Outbound::Reply(refusal)] = &second[..] else {
+        panic!("the second message is answered at once");
+    };
+    assert_eq!(refusal.reply_to, Some(8));
+    assert!(matches!(&refusal.event, ApiEvent::Error { .. }));
+
+    let done = state.legacy_event_to_api(&json!({"type": "done", "id": message["id"]}));
+    assert!(matches!(&done[0].event, ApiEvent::TurnDone { .. }));
+    assert!(matches!(&send(&mut state, 9)[..], [Outbound::Legacy(_)]));
+}

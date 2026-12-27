@@ -5,6 +5,7 @@ import os
 import pathlib
 import sys
 import tempfile
+from collections.abc import Callable
 from typing import Any
 
 import pytest
@@ -262,6 +263,44 @@ async def test_send_message_supports_context_only_options_and_waits_for_request_
     await client.send_message("s1", "context", [("image/png", "abc")], no_reply=True)
     assert received["no_reply"] is True
     assert received["images"] == [["image/png", "abc"]]
+    await client.close()
+    await server.close()
+
+
+async def test_run_fails_when_the_connection_closes_before_the_turn_ends() -> None:
+    def on_request(request: dict[str, Any], send) -> None:
+        if request["req"] == "send_message":
+            send({"v": 1, "ev": "message_accepted", "session_id": "s1"})
+            send({"v": 1, "ev": "text_delta", "session_id": "s1", "text": "half an ans"})
+
+    server = await start_mock_harness(on_request=on_request)
+    client = await HoronAgentClient.connect(ConnectOptions(socket_path=server.socket_path))
+    turn = asyncio.create_task(client.run("s1", "hi"))
+    await asyncio.sleep(0.05)
+    await server.close()
+    with pytest.raises(HarnessError) as closed:
+        await turn
+    assert closed.value.code == "disconnected"
+
+
+async def test_a_refused_message_fails_its_own_run_only() -> None:
+    sends: list[Callable[[], None]] = []
+
+    def on_request(request: dict[str, Any], send) -> None:
+        if request["content"] == "first":
+            send({"v": 1, "ev": "message_accepted", "session_id": "s1"})
+            sends.append(lambda: send({"v": 1, "ev": "turn_done", "session_id": "s1"}))
+        else:
+            send({"v": 1, "reply_to": request["id"], "ev": "error", "code": "internal", "message": "busy"})
+
+    server = await start_mock_harness(on_request=on_request)
+    client = await HoronAgentClient.connect(ConnectOptions(socket_path=server.socket_path))
+    first = asyncio.create_task(client.run("s1", "first"))
+    await asyncio.sleep(0.05)
+    with pytest.raises(HarnessError, match="busy"):
+        await client.run("s1", "second")
+    sends[0]()
+    assert (await first).stop_reason is None
     await client.close()
     await server.close()
 

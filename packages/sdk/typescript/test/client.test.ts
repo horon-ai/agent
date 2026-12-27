@@ -170,6 +170,44 @@ test("run() collects a full turn and auto-approves permissions", async () => {
   await server.close();
 });
 
+test("run() fails when the connection closes before the turn ends", async () => {
+  const server = await startMockHarness({
+    onRequest(request, send) {
+      if (request.req !== "send_message") return;
+      send({ v: 1, ev: "message_accepted", session_id: "s1" });
+      send({ v: 1, ev: "text_delta", session_id: "s1", text: "half an ans" });
+    },
+  });
+  const client = await HoronAgentClient.connect({ socketPath: server.socketPath });
+  const closed = assert.rejects(client.run("s1", "hi"), (error: HarnessError) => error.code === "disconnected");
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  await server.close();
+  await closed;
+});
+
+test("a refused message fails its own run only", async () => {
+  let finishFirst = () => {};
+  const server = await startMockHarness({
+    onRequest(request, send) {
+      if (request.req !== "send_message") return;
+      if (request.content === "first") {
+        send({ v: 1, ev: "message_accepted", session_id: "s1" });
+        finishFirst = () => send({ v: 1, ev: "turn_done", session_id: "s1" });
+      } else {
+        send({ v: 1, reply_to: request.id, ev: "error", code: "internal", message: "busy" });
+      }
+    },
+  });
+  const client = await HoronAgentClient.connect({ socketPath: server.socketPath });
+  const first = client.run("s1", "first");
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  await assert.rejects(client.run("s1", "second"), /busy/);
+  finishFirst();
+  assert.equal((await first).stopReason, undefined);
+  void client.close();
+  await server.close();
+});
+
 test("softInterrupt preserves images and the legacy text-only wire shape", async () => {
   const received: any[] = [];
   const server = await startMockHarness({

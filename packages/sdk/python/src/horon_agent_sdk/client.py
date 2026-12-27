@@ -1758,28 +1758,47 @@ class HoronAgentClient:
                 }
             )
             return
-        accepted: asyncio.Task[None] | None = None
-        if wait_for_accept:
-            accepted = asyncio.get_running_loop().create_task(
-                self._wait_for_event(
-                    lambda frame: frame.get("ev") == "message_accepted" and frame.get("session_id") == session_id,
-                    accept_timeout_ms,
-                )
+        await self._send_turn(
+            {
+                "req": "send_message",
+                "session_id": session_id,
+                "content": content,
+                "images": attached_images,
+            },
+            accept_timeout_ms if wait_for_accept else None,
+        )
+
+    async def _send_turn(self, request: dict[str, Any], accept_timeout_ms: float | None) -> None:
+        """Write a message that starts a turn and wait until the agent has it.
+
+        An accepted message gets no reply, so only a refusal answers the request.
+        """
+        if accept_timeout_ms is None:
+            self.notify(request)
+            return
+        session_id = request["session_id"]
+        loop = asyncio.get_running_loop()
+        accepted = loop.create_task(
+            self._wait_for_event(
+                lambda frame: frame.get("ev") == "message_accepted" and frame.get("session_id") == session_id,
+                accept_timeout_ms,
             )
+        )
+        refusal: asyncio.Future[dict[str, Any]] = loop.create_future()
+        refusal.add_done_callback(_consume_future_exception)
+        request_id = self._next_id
+        self._pending[request_id] = _Pending(refusal, None, None)
         try:
-            self.notify(
-                {
-                    "req": "send_message",
-                    "session_id": session_id,
-                    "content": content,
-                    "images": attached_images,
-                }
-            )
-            if accepted is not None:
-                await accepted
+            self.notify(request)
+            waits: set[asyncio.Future[Any]] = {accepted, refusal}
+            await asyncio.wait(waits, return_when=asyncio.FIRST_COMPLETED)
         finally:
-            if accepted is not None and not accepted.done():
-                accepted.cancel()
+            self._pending.pop(request_id, None)
+            accepted.cancel()
+        if refusal.done():
+            frame = refusal.result()
+            if frame.get("ev") == "error":
+                raise HarnessError(str(frame.get("code")), str(frame.get("message")))
 
     async def send_system_reminder(self, session_id: str, reminder: str) -> None:
         """Submit a hidden recovery continuation without awaiting message acceptance."""
@@ -1828,29 +1847,15 @@ class HoronAgentClient:
         The reminder guides the model without appearing in the visible transcript.
         """
         reminder = system_reminder.strip() if system_reminder is not None else ""
-        accepted: asyncio.Task[None] | None = None
-        if wait_for_accept:
-            accepted = asyncio.get_running_loop().create_task(
-                self._wait_for_event(
-                    lambda frame: frame.get("ev") == "message_accepted" and frame.get("session_id") == session_id,
-                    accept_timeout_ms,
-                )
-            )
-        try:
-            request: dict[str, Any] = {
-                "req": "send_message",
-                "session_id": session_id,
-                "content": content,
-                "images": images or [],
-            }
-            if reminder:
-                request["system_reminder"] = reminder
-            self.notify(request)
-            if accepted is not None:
-                await accepted
-        finally:
-            if accepted is not None and not accepted.done():
-                accepted.cancel()
+        request: dict[str, Any] = {
+            "req": "send_message",
+            "session_id": session_id,
+            "content": content,
+            "images": images or [],
+        }
+        if reminder:
+            request["system_reminder"] = reminder
+        await self._send_turn(request, accept_timeout_ms if wait_for_accept else None)
 
     async def cancel(self, session_id: str) -> None:
         await self._request_ok({"req": "cancel", "session_id": session_id})
@@ -3010,7 +3015,11 @@ class HoronAgentClient:
         answer.
         """
         stream = self.events(session_id)
-        await self.send_message(session_id, content, images or [])
+        try:
+            await self.send_message(session_id, content, images or [])
+        except BaseException:
+            await stream.aclose()
+            raise
 
         result = TurnResult()
         parts: list[AssistantTextMessage] = []
@@ -3103,7 +3112,7 @@ class HoronAgentClient:
         finally:
             await stream.aclose()
 
-        return finish()
+        raise self._close_error or HarnessError("disconnected", _PENDING_ERROR)
 
     async def run_structured(
         self,

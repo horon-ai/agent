@@ -978,7 +978,7 @@ impl HoronAgentClient {
         // Subscribe *before* writing: an ack that lands between the write and
         // the subscribe would otherwise be missed and time out a healthy turn.
         let stream = wait_for_accept.map(|_| self.events(Some(session_id)));
-        self.notify(ApiRequest::SendMessage {
+        let request = ApiRequest::SendMessage {
             session_id: session_id.to_string(),
             content: content.to_string(),
             system_reminder: system_reminder
@@ -988,18 +988,45 @@ impl HoronAgentClient {
             images,
             no_reply: false,
             expected_run_id: None,
-        })?;
-        if let (Some(stream), Some(timeout)) = (stream, wait_for_accept) {
-            let deadline = std::time::Instant::now() + timeout;
-            while let Some(remaining) = deadline.checked_duration_since(std::time::Instant::now()) {
-                match stream.next_timeout(remaining) {
-                    // Returning on timeout rather than failing keeps a missing
-                    // ack from failing an otherwise healthy turn: the stream is
-                    // the source of truth.
-                    None => break,
-                    Some(ApiEvent::MessageAccepted { .. }) => break,
-                    Some(_) => continue,
-                }
+        };
+        let (Some(stream), Some(timeout)) = (stream, wait_for_accept) else {
+            return self.notify(request);
+        };
+        // An accepted message gets no reply, so only a refusal answers it.
+        let (tx, refusal) = channel();
+        let id = self.inner.next_id.fetch_add(1, Ordering::Relaxed);
+        self.inner.pending.lock().map_err(poisoned)?.insert(id, tx);
+        let sent = self
+            .write(ClientFrame::new(id, request))
+            .and_then(|()| self.await_acceptance(&stream, &refusal, timeout, session_id));
+        self.inner.pending.lock().map_err(poisoned)?.remove(&id);
+        sent
+    }
+
+    /// Wait until the agent has the message, the harness refuses it, or
+    /// `timeout` passes. Returning on timeout rather than failing keeps a
+    /// missing ack from failing an otherwise healthy turn: the stream is the
+    /// source of truth.
+    fn await_acceptance(
+        &self,
+        stream: &EventStream,
+        refusal: &Receiver<ServerFrame>,
+        timeout: Duration,
+        session_id: &str,
+    ) -> Result<()> {
+        const REFUSAL_CHECK: Duration = Duration::from_millis(50);
+        let deadline = std::time::Instant::now() + timeout;
+        while let Some(remaining) = deadline.checked_duration_since(std::time::Instant::now()) {
+            if let Some(ApiEvent::MessageAccepted { .. }) = stream.next_timeout(remaining.min(REFUSAL_CHECK)) {
+                break;
+            }
+            if let Ok(frame) = refusal.try_recv()
+                && let ApiEvent::Error { code, message, details } = frame.event
+            {
+                return Err(Error::from_frame(code, message, details, Some(session_id)));
+            }
+            if self.is_closed() {
+                return Err(self.disconnect_error());
             }
         }
         Ok(())
