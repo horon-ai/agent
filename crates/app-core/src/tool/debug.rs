@@ -62,7 +62,12 @@ enum Step {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Input {
+    #[serde(rename = "intent", default)]
+    _intent: Option<String>,
+    #[serde(rename = "accept_large_output", default)]
+    _accept_large_output: Option<bool>,
     action: Action,
     program: Option<String>,
     module: Option<String>,
@@ -440,12 +445,12 @@ async fn outcome(active: &Active, ctx: &ToolContext, wait: Duration) -> String {
             format!("The program ended{code}.")
         }
         State::Lost(why) => format!("{} is gone: {why}", active.session.adapter()),
-        State::Stopped(stop) => stopped(active, &stop).await,
+        State::Stopped(stop) => stopped(active, ctx, &stop).await,
     };
     format!("{}{}", text.trim_end(), output(active))
 }
 
-async fn stopped(active: &Active, stop: &Stop) -> String {
+async fn stopped(active: &Active, ctx: &ToolContext, stop: &Stop) -> String {
     let told = match stop.reason.as_str() {
         "exception" => active
             .session
@@ -464,7 +469,7 @@ async fn stopped(active: &Active, stop: &Stop) -> String {
     };
     let Some(top) = frames.first() else { return text };
     text.push_str(&format!(" at {}\n", place(top, &active.base)));
-    text.push_str(&source(top, &active.base));
+    text.push_str(&source(top.path.as_deref(), top.line, &active.base, ctx));
     // The first scope holds the locals. A program without debug info has none.
     if let Ok(scopes) = active.session.variables(0).await
         && let Some((scope, variables)) = scopes.first()
@@ -495,17 +500,25 @@ fn stack(frames: &[Frame], base: &Path) -> String {
     frames.join("\n")
 }
 
-/// The lines around a frame. Only a file of the workspace is opened: the path
-/// comes from the program, which could name any.
-fn source(frame: &Frame, base: &Path) -> String {
-    let current = usize::try_from(frame.line).unwrap_or(0);
-    let path = frame.path.as_deref().map(canonical);
-    let text = match path {
-        Some(Ok(path)) if current > 0 && path.starts_with(base) => std::fs::read_to_string(path),
+/// The lines around a frame. Only a regular, unrestricted workspace file is
+/// opened: the path comes from the debuggee, which could stop inside a
+/// `[tools] restricted_paths` or session-denied file.
+fn source(frame_path: Option<&Path>, frame_line: u32, base: &Path, ctx: &ToolContext) -> String {
+    let current = usize::try_from(frame_line).unwrap_or(0);
+    let path = match frame_path.map(canonical) {
+        Some(Ok(path)) if current > 0 && path.starts_with(base) => path,
         _ => return String::new(),
     };
+    if super::path_policy::refuse_special_file(&path).is_err()
+        || super::path_policy::enforce_path("read", &path, ctx).is_err()
+        || crate::approval_grants::restricted_path_match(&path, Some(base)).is_some()
+    {
+        return String::new();
+    }
     // A source that was moved or is not text leaves the place without lines.
-    let Ok(text) = text else { return String::new() };
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return String::new();
+    };
     let first = current.saturating_sub(SOURCE_AROUND).max(1);
     let mut shown = String::new();
     for (index, line) in text

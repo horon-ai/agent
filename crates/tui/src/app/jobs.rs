@@ -155,7 +155,7 @@ impl App {
                 // jobs share a command line.
                 Row::new(job_label(job), index.to_string())
                     .with_detail(format!("{} · running", job.kind))
-                    .with_preview(job_preview(job))
+                    .with_preview(job_preview(job, self.language))
                     .with_search(job_search(job))
             })
             .collect()
@@ -187,7 +187,7 @@ fn job_label(job: &BackgroundJobRow) -> String {
 /// Kind, state and the ids share one line, and the output keeps at most the
 /// four lines the pane has room for, so the last line — the key that acts on
 /// the row — is never the one cut off.
-fn job_preview(job: &BackgroundJobRow) -> Vec<String> {
+fn job_preview(job: &BackgroundJobRow, lang: horon_agent_tool_types::Language) -> Vec<String> {
     let mut lines = Vec::with_capacity(OUTPUT_LINES + 4);
     if let Some(command) = &job.command {
         lines.push(format!("command: {}", cut(command, FIELD_CHARS)));
@@ -208,11 +208,12 @@ fn job_preview(job: &BackgroundJobRow) -> Vec<String> {
             lines.push(format!("  {line}"));
         }
     }
-    lines.push(if job.cancellable() {
-        "delete cancels this terminal; the session and other jobs keep running".to_string()
+    let hint_key = if job.cancellable() {
+        crate::i18n::ScreenKey::JobsHintCancel
     } else {
-        "a tool-call job cannot be cancelled from this list".to_string()
-    });
+        crate::i18n::ScreenKey::JobsHintNoCancel
+    };
+    lines.push(crate::i18n::screen(lang, hint_key).to_string());
     lines
 }
 

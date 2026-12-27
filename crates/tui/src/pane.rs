@@ -309,6 +309,21 @@ impl<'a> Walk<'a> {
         block_count(self.transcript.items().len(), self.reasoning, self.answer)
     }
 
+    /// How many wrapped rows the block at `index` takes, without building them.
+    fn height(&self, cache: &mut RenderCache, index: usize) -> usize {
+        let items = self.transcript.items();
+        let Some(block) = block_at(items, self.reasoning, self.answer, index) else {
+            return 0;
+        };
+        let first = index == 0;
+        match block {
+            Block::Answer(text) if self.notes.at(index).is_none() => cache.answer_height(text, &self.look, first),
+            _ => {
+                block_source(&block, &self.look, Some(&self.expand), first, &self.notes, index).height(self.look.width)
+            }
+        }
+    }
+
     /// The rows of the block at `index` that `want` names, pushed onto `out`
     /// with the newest rows first; how many rows that is.
     ///
@@ -390,14 +405,16 @@ fn held_rows(app: &App, cache: &mut RenderCache, width: u16, offset: usize, capa
     let mut taken = 0;
     let mut below = offset;
     for index in (0..count).rev() {
-        // Wholly below the view: its height is known, so it is skipped without
-        // wrapping a single line of it.
-        if let Some(height) = heights.and_then(|heights| heights.get(index))
-            && below >= height
-            && height > 0
-        {
-            below -= height;
-            continue;
+        // Wholly below the view: skip the block and subtract its wrapped height
+        // before descending into the block that actually crosses the bottom edge.
+        if below > 0 {
+            let height = heights
+                .and_then(|heights| heights.get(index))
+                .unwrap_or_else(|| walk.height(cache, index));
+            if below >= height {
+                below -= height;
+                continue;
+            }
         }
         if taken >= capacity {
             break;

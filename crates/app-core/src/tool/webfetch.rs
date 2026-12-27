@@ -259,7 +259,12 @@ impl Default for WebFetchTool {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct WebFetchInput {
+    #[serde(rename = "intent", default)]
+    _intent: Option<String>,
+    #[serde(rename = "accept_large_output", default)]
+    _accept_large_output: Option<bool>,
     url: String,
     #[serde(default)]
     format: Option<String>,
@@ -311,7 +316,14 @@ impl Tool for WebFetchTool {
         let initial_url = validate_url_syntax(&params.url)?;
 
         let timeout = params.timeout.unwrap_or(DEFAULT_TIMEOUT).min(MAX_TIMEOUT);
-        let format = params.format.as_deref().unwrap_or("markdown");
+        let format = match params.format.as_deref().unwrap_or("markdown") {
+            f @ ("text" | "markdown" | "html") => f,
+            other => {
+                return Err(anyhow::anyhow!(
+                    "Invalid format '{other}'; expected one of: text, markdown, html"
+                ));
+            }
+        };
 
         let client = webfetch_http_client()?;
         let (_final_url, response) = send_validated_get(client, initial_url, timeout, |url| {
@@ -362,24 +374,19 @@ impl Tool for WebFetchTool {
             body.push_str(&format!("...\n\n(truncated, showing first {} bytes)", MAX_SIZE));
         }
 
+        let is_html = content_type.to_ascii_lowercase().contains("text/html");
         // Format output
         let output = match format {
             "html" => body,
             "text" => html_to_text(&body),
             "markdown" => {
-                if content_type.contains("text/html") {
+                if is_html {
                     html_to_markdown(&body)
                 } else {
                     body
                 }
             }
-            _ => {
-                if content_type.contains("text/html") {
-                    html_to_markdown(&body)
-                } else {
-                    body
-                }
-            }
+            _ => unreachable!("format validated above"),
         };
 
         let full_len = output.len();
@@ -767,5 +774,30 @@ mod tests {
         assert_eq!(secret_hits.load(Ordering::SeqCst), 0);
         redirect_task.abort();
         secret_task.abort();
+    }
+
+    #[tokio::test]
+    async fn rejects_invalid_format_and_unknown_fields() {
+        let tool = WebFetchTool::new();
+        let ctx = ToolContext {
+            session_id: "wf-validate".into(),
+            message_id: "m".into(),
+            tool_call_id: "c".into(),
+            working_dir: None,
+            stdin_request_tx: None,
+            graceful_shutdown_signal: None,
+            execution_mode: super::super::ToolExecutionMode::Direct,
+        };
+        let bad_fmt = tool
+            .execute(json!({"url": "https://example.com", "format": "pdf"}), ctx.clone())
+            .await
+            .expect_err("invalid format must fail");
+        assert!(bad_fmt.to_string().contains("Invalid format 'pdf'"), "{bad_fmt}");
+
+        let unknown = tool
+            .execute(json!({"url": "https://example.com", "headers": {"X-Test": "1"}}), ctx)
+            .await
+            .expect_err("unknown field must fail");
+        assert!(unknown.to_string().contains("unknown field"), "{unknown}");
     }
 }

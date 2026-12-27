@@ -171,7 +171,8 @@ impl Tool for SkillTool {
                 _ => Ok(ToolOutput::new(format!(
                     "Unknown action: {}. Use 'load', 'list', 'reload', 'reload_all', 'read', 'create', 'update', 'delete', or 'install'.",
                     params.action
-                ))),
+                ))
+                .with_verdict(horon_agent_tool_types::ToolVerdict::Failed)),
             }
         })
         .await

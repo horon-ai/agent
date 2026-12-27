@@ -37,3 +37,40 @@ fn a_date_filter_refuses_what_was_never_read() {
         );
     }
 }
+
+#[tokio::test]
+async fn validation_refusals_set_failed_verdict_and_reject_unknown_fields() {
+    let tool = SessionSearchTool::new();
+    let ctx = ToolContext {
+        session_id: "s-validate".to_string(),
+        message_id: "m".to_string(),
+        tool_call_id: "c".to_string(),
+        working_dir: None,
+        stdin_request_tx: None,
+        graceful_shutdown_signal: None,
+        execution_mode: super::super::ToolExecutionMode::Direct,
+    };
+
+    for invalid in [
+        json!({"query": ""}),
+        json!({"query": "database", "role": "bogus"}),
+        json!({"query": "database", "after": "not-a-date"}),
+        json!({"query": "database", "limit": 9999}),
+    ] {
+        let out = tool
+            .execute(invalid.clone(), ctx.clone())
+            .await
+            .expect("validation refusal returns structured output");
+        assert_eq!(
+            out.verdict,
+            Some(horon_agent_tool_types::ToolVerdict::Failed),
+            "expected Failed verdict for {invalid}, got {out:?}"
+        );
+    }
+
+    let err = tool
+        .execute(json!({"query": "database", "from": "2026-01-01"}), ctx)
+        .await
+        .expect_err("unknown field must fail deserialization");
+    assert!(err.to_string().contains("unknown field"), "{err}");
+}

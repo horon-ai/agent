@@ -227,7 +227,15 @@ impl Tool for MemoryTool {
                     .unwrap_or("fact")
                     .parse()
                     .map_err(|err| anyhow::anyhow!("invalid memory category: {}", err))?;
-                let scope = input.scope.as_deref().unwrap_or("project");
+                let scope = match input.scope.as_deref() {
+                    None | Some("project") => "project",
+                    Some("global") => "global",
+                    Some(other) => {
+                        return Err(anyhow::anyhow!(
+                            "Unknown scope: {other}. remember stores to project or global"
+                        ));
+                    }
+                };
                 memory::set_state(MemoryState::ToolAction {
                     action: "remember".into(),
                     detail: truncate_for_widget(&content, 40),

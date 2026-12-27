@@ -710,10 +710,25 @@ impl Tool for McpManagementTool {
             _ => Ok(ToolOutput::new(format!(
                 "Unknown action: {}. Use 'list', 'connect', 'disconnect', 'reload', 'status', 'logout', 'resources', 'read_resource', 'prompts', or 'get_prompt'.",
                 params.action
-            ))),
+            ))
+            .with_verdict(horon_agent_tool_types::ToolVerdict::Failed)),
         };
 
         match &result {
+            Ok(output) if output.verdict == Some(horon_agent_tool_types::ToolVerdict::Failed) => {
+                crate::logging::event_warn(
+                    "MCP_LIFECYCLE",
+                    vec![
+                        ("phase", "management_done".to_string()),
+                        ("action", action),
+                        ("server", server),
+                        ("session_id", ctx.session_id),
+                        ("tool_call_id", ctx.tool_call_id),
+                        ("status", "error".to_string()),
+                        ("elapsed_ms", started.elapsed().as_millis().to_string()),
+                    ],
+                )
+            }
             Ok(_) => crate::logging::event_info(
                 "MCP_LIFECYCLE",
                 vec![

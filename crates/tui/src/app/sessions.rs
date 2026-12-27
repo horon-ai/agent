@@ -19,13 +19,6 @@ use horon_agent_sdk::RuntimeCommand;
 use super::{Action, App};
 use crate::overlays::picker::{Kind, Picker};
 
-/// The line a session list says when the directory holds nothing.
-const NO_SESSIONS: &str = "no sessions in this directory";
-
-/// What the `/swarm` list says when the harness reports no child. A child of the
-/// `task` tool is not a swarm member, and is looked for here all the same.
-const NO_SWARM: &str = "no swarm children; for `task` ones see the Subagents panel";
-
 impl App {
     /// Start a new session in the directory the client is working in.
     pub(crate) fn start_new_session(&mut self) -> Option<Action> {
@@ -92,7 +85,8 @@ impl App {
         if !id.is_empty() {
             return Some(Action::Attach(id.to_string()));
         }
-        self.picker = Some(Picker::loading(Kind::Sessions, title, NO_SESSIONS).with_language(self.language));
+        let empty = crate::i18n::screen(self.language, crate::i18n::ScreenKey::PickerEmptySessions);
+        self.picker = Some(Picker::loading(Kind::Sessions, title, empty).with_language(self.language));
         Some(Action::Sessions)
     }
 
@@ -136,7 +130,8 @@ impl App {
             });
         }
         let title = crate::i18n::ui(self.language, crate::i18n::UiKey::PickerTitleSwarm);
-        self.picker = Some(Picker::loading(Kind::Swarm, title, NO_SWARM).with_language(self.language));
+        let empty = crate::i18n::screen(self.language, crate::i18n::ScreenKey::PickerEmptySwarm);
+        self.picker = Some(Picker::loading(Kind::Swarm, title, empty).with_language(self.language));
         Some(Action::Swarm)
     }
 

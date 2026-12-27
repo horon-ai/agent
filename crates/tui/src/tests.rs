@@ -255,6 +255,69 @@ fn copied_ascii_text_keeps_a_tables_left_border() {
     assert!(copied.lines().any(|line| line == "head -n 5 |"), "{copied:?}");
 }
 
+/// Selecting an earlier turn while un-scrolled copies that exact row, and
+/// wide Korean or macOS NFD Hangul boundaries keep full clusters intact.
+#[test]
+fn mouse_selection_copies_earlier_turns_and_preserves_korean_wide_and_nfd_clusters() {
+    use crate::selection::Selection;
+    let mut app = app_with(None);
+    app.transcript.push_user("first");
+    app.transcript.push_assistant(
+        "FIRST_ROW_ALPHA\n가나다라마바\n\u{1112}\u{1161}\u{11AB}\u{1100}\u{1173}\u{11AF}.txt".to_string(),
+    );
+    app.transcript.push_user("second");
+    app.transcript.push_assistant("LAST_ROW_OMEGA".to_string());
+    let screen = draw_to_string(&mut app);
+    let rows: Vec<&str> = screen.lines().collect();
+    let find_row = |needle: &str| {
+        rows.iter()
+            .position(|line| line.contains(needle))
+            .unwrap_or_else(|| panic!("missing {needle:?} in:\n{screen}")) as u16
+    };
+
+    // 1. Earlier turn row (distance > 0 while un-scrolled) must not shift down.
+    let first_y = find_row("FIRST_ROW_ALPHA");
+    let (start, _) = app.pane.locate(0, first_y);
+    let (end, _) = app.pane.locate(14, first_y);
+    let mut sel = Selection::start(start);
+    sel.extend(end, None);
+    sel.finish();
+    app.selection = Some(sel);
+    assert!(app.copy_mouse_selection());
+    assert_eq!(app.take_copy().expect("copy").text, "FIRST_ROW_ALPHA");
+
+    // 2. Starting on the right half of wide Korean '가' (col 1..=5) keeps '가나다'.
+    let ko_y = find_row("가나다라마바");
+    let (start, _) = app.pane.locate(1, ko_y);
+    let (end, _) = app.pane.locate(5, ko_y);
+    let mut sel = Selection::start(start);
+    sel.extend(end, None);
+    sel.finish();
+    app.selection = Some(sel);
+    assert!(app.copy_mouse_selection());
+    assert_eq!(app.take_copy().expect("copy").text, "가나다");
+
+    // 3. NFD Hangul: cols 0..=1 keep full '한' (ᄒ+ᅡ+ᆫ); cols 2..=3 keep full '글' (ᄀ+ᅳ+ᆯ) with no orphan Jamo.
+    let nfd_y = find_row(".txt");
+    let (start, _) = app.pane.locate(0, nfd_y);
+    let (end, _) = app.pane.locate(1, nfd_y);
+    let mut sel = Selection::start(start);
+    sel.extend(end, None);
+    sel.finish();
+    app.selection = Some(sel);
+    assert!(app.copy_mouse_selection());
+    assert_eq!(app.take_copy().expect("copy").text, "\u{1112}\u{1161}\u{11AB}");
+
+    let (start, _) = app.pane.locate(2, nfd_y);
+    let (end, _) = app.pane.locate(3, nfd_y);
+    let mut sel = Selection::start(start);
+    sel.extend(end, None);
+    sel.finish();
+    app.selection = Some(sel);
+    assert!(app.copy_mouse_selection());
+    assert_eq!(app.take_copy().expect("copy").text, "\u{1100}\u{1173}\u{11AF}");
+}
+
 /// A writer that keeps what it was given where the test can read it.
 #[derive(Clone, Default)]
 struct Tap(std::rc::Rc<std::cell::RefCell<Vec<u8>>>);

@@ -64,7 +64,12 @@ impl Action {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct LspInput {
+    #[serde(rename = "intent", default)]
+    _intent: Option<String>,
+    #[serde(rename = "accept_large_output", default)]
+    _accept_large_output: Option<bool>,
     action: Action,
     #[serde(default)]
     file: Option<String>,

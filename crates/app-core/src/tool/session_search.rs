@@ -55,7 +55,12 @@ const INDEX_SCORE_CANDIDATE_MULTIPLIER: usize = 2;
 const LEGACY_INDEX_FILE_NAME: &str = "session_search_recent_index_v1.json";
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct SearchInput {
+    #[serde(rename = "intent", default)]
+    _intent: Option<String>,
+    #[serde(rename = "accept_large_output", default)]
+    _accept_large_output: Option<bool>,
     query: String,
     #[serde(default)]
     working_dir: Option<String>,
@@ -437,101 +442,16 @@ impl Tool for SessionSearchTool {
 
     async fn execute(&self, input: Value, ctx: ToolContext) -> Result<ToolOutput> {
         let params: SearchInput = serde_json::from_value(input)?;
-        let limit = match validate_bounded_usize(params.limit, DEFAULT_LIMIT, 1, MAX_LIMIT, "limit") {
-            Ok(limit) => limit,
-            Err(message) => return Ok(ToolOutput::new(message).with_title("session_search")),
-        };
-        let max_per_session = match validate_bounded_usize(
-            params.max_per_session,
-            DEFAULT_MAX_PER_SESSION,
-            1,
-            MAX_MAX_PER_SESSION,
-            "max_per_session",
-        ) {
-            Ok(max_per_session) => max_per_session.min(limit),
-            Err(message) => return Ok(ToolOutput::new(message).with_title("session_search")),
-        };
-        let context_before =
-            match validate_bounded_usize(params.context_before, 0, 0, MAX_CONTEXT_MESSAGES, "context_before") {
-                Ok(value) => value,
-                Err(message) => return Ok(ToolOutput::new(message).with_title("session_search")),
-            };
-        let context_after =
-            match validate_bounded_usize(params.context_after, 0, 0, MAX_CONTEXT_MESSAGES, "context_after") {
-                Ok(value) => value,
-                Err(message) => return Ok(ToolOutput::new(message).with_title("session_search")),
-            };
-        let exhaustive = params.exhaustive.unwrap_or(false);
-        let max_scan_sessions = match validate_bounded_usize(
-            params.max_scan_sessions,
-            DEFAULT_MAX_SCAN_SESSIONS,
-            1,
-            MAX_MAX_SCAN_SESSIONS,
-            "max_scan_sessions",
-        ) {
-            Ok(value) => {
-                if exhaustive {
-                    usize::MAX
-                } else {
-                    value
-                }
+        let (query, options) = match build_search_options(&params, &ctx.session_id) {
+            Ok(parsed) => parsed,
+            Err(message) => {
+                return Ok(ToolOutput::new(message.into_string())
+                    .with_title("session_search")
+                    .with_verdict(horon_agent_tool_types::ToolVerdict::Failed));
             }
-            Err(message) => return Ok(ToolOutput::new(message).with_title("session_search")),
         };
-        let role_filter = match parse_role_filter(params.role.as_deref()) {
-            Ok(value) => value,
-            Err(message) => return Ok(ToolOutput::new(message).with_title("session_search")),
-        };
-        let source_filter = match normalize_source_filter(params.source.as_deref()) {
-            Ok(value) => value,
-            Err(message) => return Ok(ToolOutput::new(message).with_title("session_search")),
-        };
-        let after = match parse_datetime_filter(params.after.as_deref(), "after") {
-            Ok(value) => value,
-            Err(message) => return Ok(ToolOutput::new(message).with_title("session_search")),
-        };
-        let before = match parse_datetime_filter(params.before.as_deref(), "before") {
-            Ok(value) => value,
-            Err(message) => return Ok(ToolOutput::new(message).with_title("session_search")),
-        };
-
-        let query = QueryProfile::new(&params.query);
-        if query.is_empty() {
-            return Ok(ToolOutput::new("Query cannot be empty.").with_title("session_search"));
-        }
-        if !query.is_actionable() {
-            return Ok(ToolOutput::new(format!(
-                "Query '{}' is too generic after removing common stop words. Add at least one distinctive keyword.",
-                params.query.trim()
-            ))
-            .with_title("session_search"));
-        }
 
         let sessions_dir = storage::horon_agent_dir()?.join("sessions");
-
-        let options = SearchOptions {
-            current_session_id: ctx.session_id.clone(),
-            working_dir_filter: params.working_dir.clone(),
-            limit,
-            max_per_session,
-            include_current: params.include_current.unwrap_or(false),
-            include_tools: params.include_tools.unwrap_or(false),
-            include_system: params.include_system.unwrap_or(false),
-            include_external: params.include_external.unwrap_or(true),
-            role_filter,
-            provider_filter: normalize_optional_filter(params.provider),
-            model_filter: normalize_optional_filter(params.model),
-            source_filter,
-            saved_filter: params.saved,
-            debug_filter: params.debug,
-            after,
-            before,
-            context_before,
-            context_after,
-            max_scan_sessions,
-            exhaustive,
-        };
-
         let report = tokio::task::spawn_blocking({
             let session_id = ctx.session_id.clone();
             let query = query.clone();
@@ -546,6 +466,73 @@ impl Tool for SessionSearchTool {
 
         Ok(ToolOutput::new(format_results(&params.query, &report, &options)).with_title("session_search"))
     }
+}
+
+fn build_search_options(
+    params: &SearchInput,
+    session_id: &str,
+) -> std::result::Result<(QueryProfile, SearchOptions), Box<str>> {
+    let limit = validate_bounded_usize(params.limit, DEFAULT_LIMIT, 1, MAX_LIMIT, "limit")?;
+    let max_per_session = validate_bounded_usize(
+        params.max_per_session,
+        DEFAULT_MAX_PER_SESSION,
+        1,
+        MAX_MAX_PER_SESSION,
+        "max_per_session",
+    )?
+    .min(limit);
+    let context_before = validate_bounded_usize(params.context_before, 0, 0, MAX_CONTEXT_MESSAGES, "context_before")?;
+    let context_after = validate_bounded_usize(params.context_after, 0, 0, MAX_CONTEXT_MESSAGES, "context_after")?;
+    let exhaustive = params.exhaustive.unwrap_or(false);
+    let max_scan_sessions = validate_bounded_usize(
+        params.max_scan_sessions,
+        DEFAULT_MAX_SCAN_SESSIONS,
+        1,
+        MAX_MAX_SCAN_SESSIONS,
+        "max_scan_sessions",
+    )?;
+    let max_scan_sessions = if exhaustive { usize::MAX } else { max_scan_sessions };
+    let role_filter = parse_role_filter(params.role.as_deref())?;
+    let source_filter = normalize_source_filter(params.source.as_deref())?;
+    let after = parse_datetime_filter(params.after.as_deref(), "after")?;
+    let before = parse_datetime_filter(params.before.as_deref(), "before")?;
+
+    let query = QueryProfile::new(&params.query);
+    if query.is_empty() {
+        return Err("Query cannot be empty.".into());
+    }
+    if !query.is_actionable() {
+        return Err(format!(
+            "Query '{}' is too generic after removing common stop words. Add at least one distinctive keyword.",
+            params.query.trim()
+        )
+        .into_boxed_str());
+    }
+    Ok((
+        query,
+        SearchOptions {
+            current_session_id: session_id.to_string(),
+            working_dir_filter: params.working_dir.clone(),
+            limit,
+            max_per_session,
+            include_current: params.include_current.unwrap_or(false),
+            include_tools: params.include_tools.unwrap_or(false),
+            include_system: params.include_system.unwrap_or(false),
+            include_external: params.include_external.unwrap_or(true),
+            role_filter,
+            provider_filter: normalize_optional_filter(params.provider.clone()),
+            model_filter: normalize_optional_filter(params.model.clone()),
+            source_filter,
+            saved_filter: params.saved,
+            debug_filter: params.debug,
+            after,
+            before,
+            context_before,
+            context_after,
+            max_scan_sessions,
+            exhaustive,
+        },
+    ))
 }
 
 fn validate_bounded_usize(

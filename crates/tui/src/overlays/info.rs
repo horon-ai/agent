@@ -109,7 +109,7 @@ impl InfoOverlay {
                     Some(text) => {
                         self.selection = None;
                         Outcome::Copy {
-                            label: "the selection",
+                            label: crate::i18n::screen(self.lang, crate::i18n::ScreenKey::CopyLabelSelection),
                             text,
                         }
                     }
@@ -118,7 +118,7 @@ impl InfoOverlay {
             }
             KeyCode::Char('c') => {
                 return Outcome::Copy {
-                    label: "the session report",
+                    label: crate::i18n::screen(self.lang, crate::i18n::ScreenKey::CopyLabelSessionReport),
                     text: self.text.clone(),
                 };
             }

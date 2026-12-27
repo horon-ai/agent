@@ -444,6 +444,17 @@ pub(crate) fn named_path_texts<'a>(tool: &str, input: &'a Value) -> Vec<&'a str>
     if tool == "generate_image" {
         push_string_or_array(object.get("input"), &mut named);
     }
+    if tool == "debug" {
+        for key in ["breakpoints", "remove"] {
+            if let Some(items) = object.get(key).and_then(Value::as_array) {
+                for spec in items.iter().filter_map(Value::as_str) {
+                    if let Some(path) = debug_breakpoint_path(spec) {
+                        named.push(path);
+                    }
+                }
+            }
+        }
+    }
     // Only this kind of address names a file.
     if tool == "browser"
         && let Some(Value::String(url)) = object.get("url")
@@ -458,6 +469,17 @@ pub(crate) fn named_path_texts<'a>(tool: &str, input: &'a Value) -> Vec<&'a str>
 
     named.retain(|path| !is_local_uri(path));
     named
+}
+
+fn debug_breakpoint_path(spec: &str) -> Option<&str> {
+    let place = match spec.split_once(" if ") {
+        Some((place, _)) => place.trim(),
+        None => spec.trim(),
+    };
+    let (path, line) = place.rsplit_once(':')?;
+    let positive_line =
+        !line.is_empty() && line.bytes().all(|byte| byte.is_ascii_digit()) && line.bytes().any(|byte| byte != b'0');
+    (positive_line && !path.is_empty()).then_some(path)
 }
 
 fn push_string_or_array<'a>(value: Option<&'a Value>, out: &mut Vec<&'a str>) {
@@ -977,5 +999,17 @@ mod path_policy_tests {
             );
         });
         let _ = temp;
+    }
+
+    #[test]
+    fn debug_breakpoints_extract_file_paths_for_policy_and_restricted_paths() {
+        let input = json!({
+            "action": "start",
+            "program": "app.py",
+            "breakpoints": ["secrets/auth.py:12 if token", "Store::open", "total"],
+            "remove": ["secrets/key.py:3"]
+        });
+        let paths = named_path_texts("debug", &input);
+        assert_eq!(paths, vec!["app.py", "secrets/auth.py", "secrets/key.py"]);
     }
 }

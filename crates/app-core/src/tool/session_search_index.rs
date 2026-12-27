@@ -30,10 +30,11 @@ pub const MAX_INDEX_TOKEN_LEN: usize = 32;
 /// treated as candidates.
 pub const MAX_TOKENS_PER_FILE: usize = 200_000;
 const MAGIC: &[u8; 4] = b"JSIX";
-/// Version 2 switched per-entry token storage from exact sorted hash sets to
-/// Bloom filters. Version-1 files fail to load and are rebuilt from scratch,
-/// which is the standard refresh path for this index.
-const VERSION: u32 = 2;
+/// Version 3 adds CJK/Hangul 2-character bigrams to the Bloom filter so
+/// indexed searches match Korean/Japanese/Chinese stems and compound substrings
+/// without false negatives. Earlier index files fail to load and are rebuilt
+/// from scratch on first search.
+const VERSION: u32 = 3;
 const INDEX_THREADS: usize = 8;
 
 /// Bloom sizing: bits per distinct token. 8 bits/token with [`BLOOM_HASHES`]
@@ -164,15 +165,54 @@ pub fn hash_token(token: &str) -> u32 {
     hash
 }
 
+/// Whether `ch` belongs to a script whose words attach particles or form
+/// compounds without whitespace (Hangul, CJK ideographs, Hiragana, Katakana).
+fn is_cjk_or_hangul(ch: char) -> bool {
+    matches!(
+        ch as u32,
+        0x1100..=0x11FF
+            | 0x3040..=0x30FF
+            | 0x3130..=0x318F
+            | 0x3400..=0x4DBF
+            | 0x4E00..=0x9FFF
+            | 0xAC00..=0xD7A3
+    )
+}
+
+/// FNV-1a 32-bit hash over a 2-character CJK/Hangul bigram with a domain prefix
+/// byte so bigrams do not collide with whole-word hashes.
+fn hash_bigram(first: char, second: char) -> u32 {
+    let mut buf = [0u8; 9];
+    buf[0] = 0x01;
+    let first_len = first.encode_utf8(&mut buf[1..5]).len();
+    let second_len = second.encode_utf8(&mut buf[1 + first_len..5 + first_len]).len();
+    let mut hash: u32 = 0x811c_9dc5;
+    for &byte in &buf[..1 + first_len + second_len] {
+        hash ^= u32::from(byte);
+        hash = hash.wrapping_mul(0x0100_0193);
+    }
+    hash
+}
+
 /// Tokenize searchable text into sorted unique hashes. Returns `(hashes,
 /// overflowed)`.
 pub fn hash_tokens_for_text(text: &str) -> (Vec<u32>, bool) {
     let tokens = horon_agent_session_types::tokenize_session_search_query(&text.to_lowercase());
-    let mut hashes: Vec<u32> = tokens
-        .iter()
-        .filter(|token| token.len() <= MAX_INDEX_TOKEN_LEN)
-        .map(|token| hash_token(token))
-        .collect();
+    let mut hashes: Vec<u32> = Vec::with_capacity(tokens.len());
+    for token in &tokens {
+        if token.len() <= MAX_INDEX_TOKEN_LEN {
+            hashes.push(hash_token(token));
+        }
+        if token.chars().any(is_cjk_or_hangul) {
+            let mut chars = token.chars();
+            if let Some(mut prev) = chars.next() {
+                for next in chars {
+                    hashes.push(hash_bigram(prev, next));
+                    prev = next;
+                }
+            }
+        }
+    }
     hashes.sort_unstable();
     hashes.dedup();
     let overflow = hashes.len() > MAX_TOKENS_PER_FILE;
@@ -182,14 +222,40 @@ pub fn hash_tokens_for_text(text: &str) -> (Vec<u32>, bool) {
     (hashes, overflow)
 }
 
+enum TermProbe {
+    AlwaysMatch,
+    Whole(u32),
+    Bigrams(Vec<u32>),
+}
+
 impl TokenHashIndex {
     /// Return spec indices that plausibly match `terms` under the
     /// `min_term_matches` threshold. Overflowed and unreadable entries are
     /// always candidates so recall never regresses.
     pub fn candidate_slots(&self, terms: &[String], min_term_matches: usize) -> Vec<usize> {
-        let term_hashes: Vec<Option<u32>> = terms
+        let term_probes: Vec<TermProbe> = terms
             .iter()
-            .map(|term| (term.len() <= MAX_INDEX_TOKEN_LEN).then(|| hash_token(term)))
+            .map(|term| {
+                if term.chars().any(is_cjk_or_hangul) {
+                    let mut chars = term.chars();
+                    if let Some(mut prev) = chars.next() {
+                        let mut bigrams = Vec::new();
+                        for next in chars {
+                            bigrams.push(hash_bigram(prev, next));
+                            prev = next;
+                        }
+                        if !bigrams.is_empty() {
+                            return TermProbe::Bigrams(bigrams);
+                        }
+                    }
+                }
+                if term.len() <= MAX_INDEX_TOKEN_LEN {
+                    TermProbe::Whole(hash_token(term))
+                } else {
+                    // Query term too long to be indexed: assume present.
+                    TermProbe::AlwaysMatch
+                }
+            })
             .collect();
 
         self.entries
@@ -199,12 +265,12 @@ impl TokenHashIndex {
                 if entry.overflow {
                     return true;
                 }
-                let matched = term_hashes
+                let matched = term_probes
                     .iter()
-                    .filter(|hash| match hash {
-                        // Query term too long to be indexed: assume present.
-                        None => true,
-                        Some(hash) => entry.tokens.contains(*hash),
+                    .filter(|probe| match probe {
+                        TermProbe::AlwaysMatch => true,
+                        TermProbe::Whole(hash) => entry.tokens.contains(*hash),
+                        TermProbe::Bigrams(bigrams) => bigrams.iter().all(|hash| entry.tokens.contains(*hash)),
                     })
                     .count();
                 matched >= min_term_matches.max(1)
@@ -486,5 +552,35 @@ pub fn stat_ms_size(path: &Path) -> (u64, u64) {
             (mtime_ms, meta.len())
         }
         Err(_) => (0, 0),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cjk_and_hangul_bigrams_match_particles_and_compounds() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let index_path = dir.path().join("idx.bin");
+        let docs = [
+            "데이터베이스에서 발생한 치명적 오류를 수정했습니다. 쿠버네티스배포파이프라인 점검 완료.",
+            "設定ファイルから認証情報を読み込みました。",
+            "unrelated english architecture notes only",
+        ];
+        let specs: Vec<IndexFileSpec> = (0..docs.len())
+            .map(|i| IndexFileSpec {
+                key: format!("s{i}"),
+                mtime_ms: 1000,
+                size: docs[i].len() as u64,
+            })
+            .collect();
+        let index = build_or_update(&index_path, &specs, &|slot| Some(docs[slot].to_string())).expect("build index");
+
+        assert_eq!(index.candidate_slots(&["데이터베이스".to_string()], 1), vec![0]);
+        assert_eq!(index.candidate_slots(&["배포파이프라인".to_string()], 1), vec![0]);
+        assert_eq!(index.candidate_slots(&["오류".to_string()], 1), vec![0]);
+        assert_eq!(index.candidate_slots(&["設定".to_string()], 1), vec![1]);
+        assert!(index.candidate_slots(&["결제시스템".to_string()], 1).is_empty());
     }
 }

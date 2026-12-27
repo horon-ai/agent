@@ -272,10 +272,8 @@ impl App {
 
     pub(crate) fn open_archived_sessions(&mut self) -> Option<Action> {
         let title = crate::i18n::ui(self.language, crate::i18n::UiKey::PickerTitleArchived);
-        self.picker = Some(
-            Picker::loading(Kind::ArchivedSessions, title, "no archived sessions in this directory")
-                .with_language(self.language),
-        );
+        let empty = crate::i18n::screen(self.language, crate::i18n::ScreenKey::PickerEmptyArchived);
+        self.picker = Some(Picker::loading(Kind::ArchivedSessions, title, empty).with_language(self.language));
         Some(Action::ArchivedSessions)
     }
 
@@ -304,9 +302,8 @@ impl App {
         } else {
             crate::i18n::ui(self.language, crate::i18n::UiKey::PickerTitleTools)
         };
-        self.picker = Some(
-            Picker::loading(Kind::Tools, title, "no tools are enabled for this session").with_language(self.language),
-        );
+        let empty = crate::i18n::screen(self.language, crate::i18n::ScreenKey::PickerEmptyTools);
+        self.picker = Some(Picker::loading(Kind::Tools, title, empty).with_language(self.language));
         Some(Action::Tools)
     }
 

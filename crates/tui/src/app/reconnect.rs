@@ -10,13 +10,6 @@
 use super::App;
 use crate::sdk_bridge::AttachedSession;
 
-/// The line the transcript keeps for the return.
-pub(crate) const RECONNECTED: &str = "reconnected: the server restarted and this session continues";
-
-/// The line for a session the restarted server no longer knew.
-pub(crate) const REPLACED: &str =
-    "reconnected: the server restarted; the session had stored nothing yet, so a new one started in the same directory";
-
 impl App {
     /// The bridge is dialling the server again: the banner says so until the
     /// connection comes back or the bridge gives up.
@@ -58,8 +51,13 @@ impl App {
         self.reconnecting = false;
         self.banner = None;
         self.exit_code = 0;
-        let line = if replaced { REPLACED } else { RECONNECTED };
-        self.transcript.push_live_notice(line.to_string());
+        let key = if replaced {
+            crate::i18n::ScreenKey::NoticeReconnectedReplaced
+        } else {
+            crate::i18n::ScreenKey::NoticeReconnected
+        };
+        self.transcript
+            .push_live_notice(crate::i18n::screen(self.language, key).to_owned());
         // The same session: what the restarted harness still holds of this
         // client's steers is taken back and sent again, or handed to the
         // editor when the user had stopped the turn.

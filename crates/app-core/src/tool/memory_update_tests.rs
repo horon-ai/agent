@@ -108,3 +108,22 @@ async fn memory_update_redacts_secret_content() {
         stored.content
     );
 }
+
+#[tokio::test]
+async fn memory_remember_rejects_invalid_scope() {
+    let _isolated = IsolatedHome::new();
+    let project = tempfile::tempdir().expect("project");
+    let ctx = test_ctx(project.path().to_path_buf());
+    let tool = MemoryTool::new();
+
+    for scope in ["all", "bogus_scope"] {
+        let err = tool
+            .execute(
+                json!({"action": "remember", "content": "fact", "scope": scope}),
+                ctx.clone(),
+            )
+            .await
+            .expect_err("remember must reject non-target scope");
+        assert!(err.to_string().contains("Unknown scope"), "{err}");
+    }
+}

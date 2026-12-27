@@ -443,3 +443,61 @@ fn local_shell_effort_export_and_record_notices_localize_in_korean() {
         ]
     );
 }
+
+#[test]
+fn reconnect_picker_empty_and_copy_notices_localize_in_korean() {
+    let mut app = app();
+    app.language = horon_agent_tool_types::Language::Ko;
+
+    app.reconnected(
+        crate::sdk_bridge::AttachedSession {
+            description: "socket · s-re".to_string(),
+            session_id: "s-re".to_string(),
+            status: "idle".to_string(),
+            model: None,
+            effort: None,
+            history: Vec::new(),
+            title: None,
+        },
+        None,
+        true,
+    );
+    let last_notice = app
+        .transcript
+        .items()
+        .iter()
+        .rev()
+        .find_map(|item| match item {
+            crate::transcript::Item::Notice(text) => Some(text.as_str()),
+            _ => None,
+        })
+        .expect("reconnect notice");
+    assert_eq!(
+        last_notice,
+        "다시 연결되었습니다: 서버가 재시작되었고 저장된 내용이 없어 같은 디렉터리에서 새 세션을 시작했습니다"
+    );
+
+    app.open_archived_sessions();
+    app.show_archived_sessions(Vec::new());
+    use ratatui::buffer::CellWidth;
+    let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 14)).expect("terminal");
+    crate::draw(&mut terminal, &mut app).expect("draw");
+    let buffer = terminal.backend().buffer();
+    let rendered: String = (0..14)
+        .map(|y| {
+            let mut row = String::new();
+            let mut x = 0u16;
+            while x < 80 {
+                let sym = buffer[(x, y)].symbol();
+                row.push_str(sym);
+                x += sym.cell_width().max(1);
+            }
+            row
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        rendered.contains("이 디렉터리에 보관된 세션이 없습니다"),
+        "archived picker empty text must localize:\n{rendered}"
+    );
+}

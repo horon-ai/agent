@@ -116,8 +116,8 @@ pub(crate) fn drain_events(app: &mut App) -> Redraw {
                 // The panel covers the conversation, so a range marked there
                 // must not answer the panel's own copy key.
                 app.selection = None;
-                app.info =
-                    Some(crate::overlays::info::InfoOverlay::new("Session Info", report).with_language(app.language));
+                let title = crate::i18n::screen(app.language, crate::i18n::ScreenKey::SessionInfoTitle);
+                app.info = Some(crate::overlays::info::InfoOverlay::new(title, report).with_language(app.language));
             }
             Incoming::Context(report) => app.transcript.push_context(*report),
             Incoming::Report(report) => app.transcript.push_report(*report),
@@ -631,7 +631,7 @@ pub(crate) fn flush_copy(app: &mut App, out: &mut impl std::io::Write, env: impl
     };
     match clipboard::write(out, &sequence) {
         Ok(()) => {
-            let notice = copy_notice(&request.label, &prepared);
+            let notice = copy_notice(app.language, &request.label, &prepared);
             note_on_panel(app, &notice);
             app.transcript.push_notice(notice);
         }
@@ -653,17 +653,19 @@ fn note_on_panel(app: &mut App, message: &str) {
 }
 
 /// The line the transcript keeps after a copy left the client.
-fn copy_notice(label: &str, prepared: &Prepared) -> String {
+fn copy_notice(lang: horon_agent_tool_types::Language, label: &str, prepared: &Prepared) -> String {
     let characters = prepared.text.chars().count();
-    let mut line = format!("asked the terminal to copy {label} ({characters} characters");
+    let mut extra = String::new();
     if prepared.truncated {
-        line.push_str(&format!(", cut from {} bytes", prepared.total));
+        extra.push_str(&format!(", cut from {} bytes", prepared.total));
     }
     if prepared.dropped > 0 {
-        line.push_str(&format!(", {} control characters left out", prepared.dropped));
+        extra.push_str(&format!(", {} control characters left out", prepared.dropped));
     }
-    line.push(')');
-    line
+    crate::i18n::screen(lang, crate::i18n::ScreenKey::NoticeCopied)
+        .replace("{label}", label)
+        .replace("{characters}", &characters.to_string())
+        .replace("{extra}", &extra)
 }
 
 /// Draw the one frame this pass owes, if any.

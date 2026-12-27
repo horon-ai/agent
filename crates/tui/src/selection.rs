@@ -13,7 +13,7 @@
 //! the pane scrolls it and keeps extending the range, and the copy reads rows
 //! that have scrolled off screen as well as those on it.
 
-use ratatui::buffer::Buffer;
+use ratatui::buffer::{Buffer, CellWidth};
 use ratatui::style::Modifier;
 use ratatui::text::Line;
 use unicode_width::UnicodeWidthChar;
@@ -220,8 +220,14 @@ impl Selection {
             if row >= area.bottom() {
                 continue;
             }
-            let from = from.saturating_add(geometry.left);
-            let to = to.saturating_add(geometry.left).min(area.right().saturating_sub(1));
+            let mut from = from.saturating_add(geometry.left);
+            let mut to = to.saturating_add(geometry.left).min(area.right().saturating_sub(1));
+            if from > geometry.left && buffer[(from - 1, row)].symbol().cell_width() == 2 {
+                from -= 1;
+            }
+            if to + 1 < area.right() && buffer[(to, row)].symbol().cell_width() == 2 {
+                to += 1;
+            }
             for column in from..=to {
                 buffer[(column, row)].modifier.insert(Modifier::REVERSED);
             }
@@ -277,15 +283,28 @@ fn push_sliced_columns(out: &mut String, row: &Line<'static>, from: u16, to: u16
         _ if railed => 1,
         _ => 0,
     };
+    let mut last_included = false;
     'spans: for (index, span) in row.spans.iter().enumerate() {
         for character in span.content.chars() {
             let width = UnicodeWidthChar::width(character).unwrap_or(0);
+            if width == 0 {
+                // Zero-width marks (combining accents, macOS NFD Hangul vowels/codas,
+                // variation selectors, ZWJ) belong to the preceding base character:
+                // keep them when that character was selected, and drop them otherwise.
+                if last_included {
+                    out.push(character);
+                }
+                continue;
+            }
             if column > to {
                 break 'spans;
             }
-            if column >= from && index >= skipped {
+            let overlaps = column + width > from;
+            let included = overlaps && index >= skipped;
+            if included {
                 out.push(character);
             }
+            last_included = included;
             column += width;
         }
     }
@@ -325,7 +344,8 @@ impl crate::app::App {
         let rows = crate::pane::rows_ending_at(self, width, newest, count);
         let decor = [self.symbols.rail, self.symbols.rail_thin];
         let text = selection.text(&rows, width, &decor);
-        self.request_copy("the selection", text);
+        let label = crate::i18n::screen(self.language, crate::i18n::ScreenKey::CopyLabelSelection);
+        self.request_copy(label, text);
         true
     }
 }

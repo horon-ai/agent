@@ -225,6 +225,30 @@ pub enum ScreenKey {
     NoticeReplayTurnRunning,
     /// Warning when `/replay` is run while an approval or question prompt is open.
     NoticeReplayPromptOpen,
+    /// Title of the `/session` report panel.
+    SessionInfoTitle,
+    /// Empty-list message for `/resume` / `/switch`.
+    PickerEmptySessions,
+    /// Empty-list message for `/archived`.
+    PickerEmptyArchived,
+    /// Empty-list message for `/swarm`.
+    PickerEmptySwarm,
+    /// Empty-list message for `/tools`.
+    PickerEmptyTools,
+    /// Transcript notice when the client reconnects to the same session.
+    NoticeReconnected,
+    /// Transcript notice when the client reconnects to a fresh replacement session.
+    NoticeReconnectedReplaced,
+    /// Transcript notice when text is sent to the terminal clipboard; `{label}`, `{characters}`, `{extra}`.
+    NoticeCopied,
+    /// Label used for mouse selection copies.
+    CopyLabelSelection,
+    /// Label used for `/session` full report copies.
+    CopyLabelSessionReport,
+    /// `/jobs` preview hint for a cancellable background terminal.
+    JobsHintCancel,
+    /// `/jobs` preview hint for a non-cancellable tool-call job.
+    JobsHintNoCancel,
     // lane: gallery (add keys for this lane below this line)
 }
 
@@ -341,6 +365,18 @@ impl ScreenKey {
         Self::NoticeReplayAlreadyPlaying,
         Self::NoticeReplayTurnRunning,
         Self::NoticeReplayPromptOpen,
+        Self::SessionInfoTitle,
+        Self::PickerEmptySessions,
+        Self::PickerEmptyArchived,
+        Self::PickerEmptySwarm,
+        Self::PickerEmptyTools,
+        Self::NoticeReconnected,
+        Self::NoticeReconnectedReplaced,
+        Self::NoticeCopied,
+        Self::CopyLabelSelection,
+        Self::CopyLabelSessionReport,
+        Self::JobsHintCancel,
+        Self::JobsHintNoCancel,
         // lane: gallery
     ];
 }
@@ -1007,6 +1043,90 @@ pub const fn lookup(lang: Language, key: ScreenKey) -> Option<&'static str> {
         (L::Jp, K::NoticeReplayPromptOpen) => "再生する前に表示中のプロンプトに回答してください",
         (L::Zh, K::NoticeReplayPromptOpen) => "请先回应当前提示再回放录制",
         (L::Es, K::NoticeReplayPromptOpen) => "responde al aviso antes de reproducir una grabación",
+
+        (L::En, K::SessionInfoTitle) => "Session Info",
+        (L::Ko, K::SessionInfoTitle) => "세션 정보",
+        (L::Jp, K::SessionInfoTitle) => "セッション情報",
+        (L::Zh, K::SessionInfoTitle) => "会话信息",
+        (L::Es, K::SessionInfoTitle) => "Información de la sesión",
+
+        (L::En, K::PickerEmptySessions) => "no sessions in this directory",
+        (L::Ko, K::PickerEmptySessions) => "이 디렉터리에 세션이 없습니다",
+        (L::Jp, K::PickerEmptySessions) => "このディレクトリにセッションはありません",
+        (L::Zh, K::PickerEmptySessions) => "此目录中没有会话",
+        (L::Es, K::PickerEmptySessions) => "no hay sesiones en este directorio",
+
+        (L::En, K::PickerEmptyArchived) => "no archived sessions in this directory",
+        (L::Ko, K::PickerEmptyArchived) => "이 디렉터리에 보관된 세션이 없습니다",
+        (L::Jp, K::PickerEmptyArchived) => "このディレクトリにアーカイブ済みセッションはありません",
+        (L::Zh, K::PickerEmptyArchived) => "此目录中没有已归档会话",
+        (L::Es, K::PickerEmptyArchived) => "no hay sesiones archivadas en este directorio",
+
+        (L::En, K::PickerEmptySwarm) => "no swarm children; for `task` ones see the Subagents panel",
+        (L::Ko, K::PickerEmptySwarm) => "스웜 하위 세션이 없습니다. `task` 하위 작업은 Subagents 패널을 확인하세요",
+        (L::Jp, K::PickerEmptySwarm) => {
+            "スウォーム子セッションはありません。`task` は Subagents パネルを確認してください"
+        }
+        (L::Zh, K::PickerEmptySwarm) => "没有集群子会话；`task` 子任务请查看 Subagents 面板",
+        (L::Es, K::PickerEmptySwarm) => "no hay sesiones hijas de swarm; para `task` consulta el panel Subagents",
+
+        (L::En, K::PickerEmptyTools) => "no tools are enabled for this session",
+        (L::Ko, K::PickerEmptyTools) => "이 세션에서 활성화된 도구가 없습니다",
+        (L::Jp, K::PickerEmptyTools) => "このセッションで有効なツールはありません",
+        (L::Zh, K::PickerEmptyTools) => "此会话未启用任何工具",
+        (L::Es, K::PickerEmptyTools) => "no hay herramientas habilitadas para esta sesión",
+
+        (L::En, K::NoticeReconnected) => "reconnected: the server restarted and this session continues",
+        (L::Ko, K::NoticeReconnected) => "다시 연결되었습니다: 서버가 재시작되어 이 세션을 이어갑니다",
+        (L::Jp, K::NoticeReconnected) => "再接続しました: サーバーが再起動され、このセッションを続行します",
+        (L::Zh, K::NoticeReconnected) => "已重新连接：服务器已重启，当前会话继续",
+        (L::Es, K::NoticeReconnected) => "reconectado: el servidor se reinició y esta sesión continúa",
+
+        (L::En, K::NoticeReconnectedReplaced) => {
+            "reconnected: the server restarted; the session had stored nothing yet, so a new one started in the same directory"
+        }
+        (L::Ko, K::NoticeReconnectedReplaced) => {
+            "다시 연결되었습니다: 서버가 재시작되었고 저장된 내용이 없어 같은 디렉터리에서 새 세션을 시작했습니다"
+        }
+        (L::Jp, K::NoticeReconnectedReplaced) => {
+            "再接続しました: サーバーが再起動され保存済み内容がなかったため、同じディレクトリで新しいセッションを開始しました"
+        }
+        (L::Zh, K::NoticeReconnectedReplaced) => {
+            "已重新连接：服务器已重启且会话尚无已保存内容，已在同一目录中启动新会话"
+        }
+        (L::Es, K::NoticeReconnectedReplaced) => {
+            "reconectado: el servidor se reinició; la sesión no había guardado nada, así que se inició una nueva en el mismo directorio"
+        }
+
+        (L::En, K::NoticeCopied) => "asked the terminal to copy {label} ({characters} characters{extra})",
+        (L::Ko, K::NoticeCopied) => "터미널에 {label} 복사를 요청했습니다 ({characters}자{extra})",
+        (L::Jp, K::NoticeCopied) => "端末に{label}のコピーを要求しました ({characters}文字{extra})",
+        (L::Zh, K::NoticeCopied) => "已请求终端复制{label}（{characters} 个字符{extra}）",
+        (L::Es, K::NoticeCopied) => "se solicitó al terminal copiar {label} ({characters} caracteres{extra})",
+
+        (L::En, K::CopyLabelSelection) => "the selection",
+        (L::Ko, K::CopyLabelSelection) => "선택 영역",
+        (L::Jp, K::CopyLabelSelection) => "選択範囲",
+        (L::Zh, K::CopyLabelSelection) => "所选内容",
+        (L::Es, K::CopyLabelSelection) => "la selección",
+
+        (L::En, K::CopyLabelSessionReport) => "the session report",
+        (L::Ko, K::CopyLabelSessionReport) => "세션 보고서",
+        (L::Jp, K::CopyLabelSessionReport) => "セッションレポート",
+        (L::Zh, K::CopyLabelSessionReport) => "会话报告",
+        (L::Es, K::CopyLabelSessionReport) => "el informe de la sesión",
+
+        (L::En, K::JobsHintCancel) => "delete cancels this terminal; the session and other jobs keep running",
+        (L::Ko, K::JobsHintCancel) => "delete 키로 이 터미널을 취소합니다. 세션과 다른 작업은 계속 실행됩니다",
+        (L::Jp, K::JobsHintCancel) => "delete キーでこの端末をキャンセルします。セッションと他のジョブは続行します",
+        (L::Zh, K::JobsHintCancel) => "按 delete 取消此终端；会话和其他任务继续运行",
+        (L::Es, K::JobsHintCancel) => "delete cancela este terminal; la sesión y otros trabajos siguen ejecutándose",
+
+        (L::En, K::JobsHintNoCancel) => "a tool-call job cannot be cancelled from this list",
+        (L::Ko, K::JobsHintNoCancel) => "도구 호출 작업은 이 목록에서 취소할 수 없습니다",
+        (L::Jp, K::JobsHintNoCancel) => "ツール呼び出しジョブはこの一覧からキャンセルできません",
+        (L::Zh, K::JobsHintNoCancel) => "无法从此列表中取消工具调用任务",
+        (L::Es, K::JobsHintNoCancel) => "un trabajo de llamada a herramienta no puede cancelarse desde esta lista",
         // lane: gallery
     };
     Some(value)

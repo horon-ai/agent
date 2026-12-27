@@ -95,6 +95,54 @@ async fn invalid_arguments_surface_serde_detail_in_display_error() {
     );
 }
 
+#[test]
+fn debug_source_omits_restricted_files_and_rejects_unknown_fields() {
+    let _lock = crate::storage::lock_test_env();
+    let temp = tempfile::tempdir().expect("tempdir");
+    let home = temp.path().join("home");
+    let workspace = temp.path().join("ws");
+    std::fs::create_dir_all(&home).expect("home");
+    std::fs::create_dir_all(workspace.join("secrets")).expect("secrets");
+    std::fs::write(
+        home.join("config.toml"),
+        "[tools]\nrestricted_paths = [\"secrets/*\"]\n",
+    )
+    .expect("config");
+    let prev = std::env::var_os("HORON_HOME");
+    crate::env::set_var("HORON_HOME", &home);
+    crate::config::invalidate_config_cache();
+    struct Restore(Option<std::ffi::OsString>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            match self.0.take() {
+                Some(val) => crate::env::set_var("HORON_HOME", val),
+                None => crate::env::remove_var("HORON_HOME"),
+            }
+            crate::config::invalidate_config_cache();
+        }
+    }
+    let _restore = Restore(prev);
+
+    let base = canonical(&workspace).expect("base");
+    let secret = base.join("secrets/auth.py");
+    let public = base.join("app.py");
+    std::fs::write(&secret, "SECRET = 'TOP_SECRET_DEBUG_999'\n").expect("secret");
+    std::fs::write(&public, "VALUE = 'PUBLIC_OK'\n").expect("public");
+    let ctx = context("debug-restricted-src", &base);
+
+    assert_eq!(source(Some(&secret), 1, &base, &ctx), "");
+    assert!(source(Some(&public), 1, &base, &ctx).contains("PUBLIC_OK"));
+
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("rt");
+    let err = rt
+        .block_on(DebugTool.execute(json!({"action": "stop", "bogus_key": 1}), ctx))
+        .expect_err("unknown field must be rejected");
+    assert!(err.to_string().contains("unknown field"), "{err}");
+}
+
 const PROGRAM: &str = "\
 import os, sys
 def total(items):
