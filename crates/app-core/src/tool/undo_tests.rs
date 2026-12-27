@@ -101,3 +101,32 @@ async fn an_undo_that_cannot_finish_changes_nothing_and_can_run_again() {
     undo().await.expect("the same undo succeeds later");
     assert_eq!((read(&first), read(&second)), ("before".into(), "before".into()));
 }
+
+#[tokio::test]
+async fn undo_and_redo_reject_unknown_or_mistyped_arguments() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let file = dir.path().join("kept.txt");
+    std::fs::write(&file, "v1\n").expect("seed");
+    let ctx = context(dir.path(), "undo-reject-bad-args", "write-1");
+    WriteTool::new()
+        .execute(write_input("kept.txt", "v2\n"), ctx.clone())
+        .await
+        .expect("write");
+
+    let undo_err = UndoTool::new()
+        .execute(serde_json::json!({"file_path": "other.txt"}), ctx.clone())
+        .await
+        .expect_err("unknown field must fail instead of silently undoing");
+    assert!(format!("{undo_err:#}").contains("unknown field"), "{undo_err:#}");
+    assert_eq!(
+        std::fs::read_to_string(&file).expect("read"),
+        "v2\n",
+        "rejected undo must not touch disk"
+    );
+
+    let redo_err = super::RedoTool::new()
+        .execute(serde_json::json!({"force": "yes"}), ctx)
+        .await
+        .expect_err("wrong type for force must fail");
+    assert!(format!("{redo_err:#}").contains("invalid type"), "{redo_err:#}");
+}

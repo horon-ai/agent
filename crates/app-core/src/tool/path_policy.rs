@@ -407,6 +407,7 @@ pub(crate) fn named_path_texts<'a>(tool: &str, input: &'a Value) -> Vec<&'a str>
         "agentgrep" => &["path", "file", "file_path"],
         "lsp" => &["file"],
         "debug" => &["program", "cwd"],
+        "monitor" => &["path", "cwd"],
         "apply_patch" => &["file_path", "path"],
         _ => &[],
     };
@@ -851,6 +852,13 @@ mod path_policy_tests {
                 &json!({"prompt": "edit", "input": ["secrets/private.png", "photo.png"]})
             ),
             vec!["secrets/private.png", "photo.png"]
+        );
+        assert_eq!(
+            named_path_texts(
+                "monitor",
+                &json!({"action": "create", "kind": "file", "path": "secrets/auth.py", "cwd": "subdir"})
+            ),
+            vec!["secrets/auth.py", "subdir"]
         );
 
         let (temp, workspace) = workspace();

@@ -1082,18 +1082,10 @@ fn unknown_skill(name: &str) -> String {
 /// The invocation a `!` line asks for, or the error an empty one earns.
 fn shell_invocation(command: &str, form: Local) -> Invocation {
     let command = command.trim();
-    if command.is_empty() {
-        return Invocation::Error(shell_usage());
-    }
     Invocation::Local {
         command: form,
         arguments: command.to_string(),
     }
-}
-
-/// The line an empty `!` or `!!` leaves instead of running anything.
-pub(crate) fn shell_usage() -> String {
-    "a local shell command needs text: `!command` runs it, `!!command` runs it without keeping the command or its output".to_string()
 }
 
 /// Whether a name can be a skill's bare address.

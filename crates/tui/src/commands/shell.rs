@@ -487,34 +487,37 @@ impl App {
     /// shows where the command runs and that it was local before any output can
     /// arrive. A command that cannot start is a warning and nothing else.
     pub(crate) fn run_local_shell(&mut self, command: &str, excluded: bool) {
+        let lang = self.language;
         let command = command.trim();
         if command.is_empty() {
-            self.warn(super::shell_usage());
+            self.warn(crate::i18n::screen(lang, crate::i18n::ScreenKey::LocalShellUsage));
             return;
         }
         {
             let state = state();
             if state.busy || state.pending.is_some() || !state.done.is_empty() {
                 drop(state);
-                self.warn("local shell: a command is already running; wait for it to finish");
+                self.warn(crate::i18n::screen(lang, crate::i18n::ScreenKey::LocalShellBusy));
                 return;
             }
         }
         let Some(cwd) = local_directory(self.cwd.as_deref()) else {
             let named = self.cwd.clone().unwrap_or_else(|| "the working directory".to_string());
-            self.warn(format!("local shell: {named} is not a working directory; nothing ran"));
+            self.warn(crate::i18n::screen(lang, crate::i18n::ScreenKey::LocalShellBadDir).replace("{dir}", &named));
             return;
         };
         let location = cwd.display().to_string();
         if excluded {
-            self.transcript.push_live_notice(format!(
-                "local shell (excluded) · {location} · runs in this terminal, not the agent session"
-            ));
+            self.transcript.push_live_notice(
+                crate::i18n::screen(lang, crate::i18n::ScreenKey::LocalShellHeaderExcluded).replace("{dir}", &location),
+            );
         } else {
             let line = command.replace('\n', " ⏎ ");
-            self.transcript.push_live_notice(format!(
-                "local shell · {location} · runs in this terminal, not the agent session\n$ {line}"
-            ));
+            self.transcript.push_live_notice(
+                crate::i18n::screen(lang, crate::i18n::ScreenKey::LocalShellHeaderIncluded)
+                    .replace("{dir}", &location)
+                    .replace("{cmd}", &line),
+            );
         }
         let mut state = state();
         state.pending = Some(Launch {
@@ -526,9 +529,11 @@ impl App {
 
     /// Draw one finished local command.
     fn finish_local_shell(&mut self, excluded: bool, result: Result<Run, ShellError>) {
+        let lang = self.language;
         match result {
             Ok(done) if excluded => {
-                let line = format!("local shell: {}; the command and its output were not kept", done.status);
+                let line = crate::i18n::screen(lang, crate::i18n::ScreenKey::LocalShellDoneExcluded)
+                    .replace("{status}", &done.status);
                 if done.ok {
                     self.transcript.push_live_notice(line);
                 } else {
@@ -537,17 +542,23 @@ impl App {
             }
             Ok(done) => {
                 if !done.output.is_empty() {
-                    self.transcript
-                        .push_live_notice(format!("local shell output:\n{}", done.output));
+                    self.transcript.push_live_notice(
+                        crate::i18n::screen(lang, crate::i18n::ScreenKey::LocalShellOutput)
+                            .replace("{output}", &done.output),
+                    );
                 }
-                let line = format!("local shell: {}", done.status);
+                let line = crate::i18n::screen(lang, crate::i18n::ScreenKey::LocalShellDoneIncluded)
+                    .replace("{status}", &done.status);
                 if done.ok {
                     self.transcript.push_live_notice(line);
                 } else {
                     self.warn(line);
                 }
             }
-            Err(message) => self.warn(format!("local shell: {message}")),
+            Err(message) => self.warn(
+                crate::i18n::screen(lang, crate::i18n::ScreenKey::LocalShellDoneIncluded)
+                    .replace("{status}", &message.to_string()),
+            ),
         }
         self.scroll.to_bottom();
     }

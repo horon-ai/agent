@@ -37,7 +37,10 @@ impl App {
     /// Start a recording at `path`, or say why it cannot.
     pub(crate) fn start_recording(&mut self, path: PathBuf) {
         if self.recorder.is_some() {
-            self.warn("a recording is already running; /record stop ends it");
+            self.warn(crate::i18n::screen(
+                self.language,
+                crate::i18n::ScreenKey::NoticeRecordAlreadyRunning,
+            ));
             return;
         }
         match Recorder::create(&path, recording::MAX_BYTES) {
@@ -63,13 +66,19 @@ impl App {
     /// Stop the recording in force and say where it went.
     pub(crate) fn stop_recording(&mut self) {
         let Some(recorder) = self.recorder.take() else {
-            self.transcript.push_notice("no recording is running");
+            self.transcript.push_notice(crate::i18n::screen(
+                self.language,
+                crate::i18n::ScreenKey::NoticeRecordNone,
+            ));
             return;
         };
         let path = recorder.path().display().to_string();
         let events = recorder.events();
-        self.transcript
-            .push_notice(format!("recording saved to {path} ({events} events)"));
+        self.transcript.push_notice(
+            crate::i18n::screen(self.language, crate::i18n::ScreenKey::NoticeRecordSaved)
+                .replace("{path}", &path)
+                .replace("{events}", &events.to_string()),
+        );
     }
 
     /// Answer the recorder's questions: what it is writing, or that nothing is.
@@ -80,7 +89,7 @@ impl App {
                 recorder.path().display(),
                 recorder.events()
             ),
-            None => "no recording is running".to_string(),
+            None => crate::i18n::screen(self.language, crate::i18n::ScreenKey::NoticeRecordNone).to_string(),
         };
         self.transcript.push_notice(status);
     }
@@ -180,19 +189,28 @@ impl App {
             return;
         }
         if self.replay.is_some() {
-            self.warn("a replay is already playing; /replay stop ends it");
+            self.warn(crate::i18n::screen(
+                self.language,
+                crate::i18n::ScreenKey::NoticeReplayAlreadyPlaying,
+            ));
             return;
         }
         // A turn that is still running would end the replay on its first event,
         // which reads as a failure rather than as "not now".
         if self.pending_turn {
-            self.warn("the turn is still running; /replay works once it ends");
+            self.warn(crate::i18n::screen(
+                self.language,
+                crate::i18n::ScreenKey::NoticeReplayTurnRunning,
+            ));
             return;
         }
         // A prompt is a decision about the live session: a replay that covered it
         // would leave it unanswered and unreachable until the replay stopped.
         if self.prompt.is_some() {
-            self.warn("answer the prompt before replaying a recording");
+            self.warn(crate::i18n::screen(
+                self.language,
+                crate::i18n::ScreenKey::NoticeReplayPromptOpen,
+            ));
             return;
         }
         let path = if argument.is_empty() {

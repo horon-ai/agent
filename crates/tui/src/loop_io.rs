@@ -93,7 +93,9 @@ pub(crate) fn drain_events(app: &mut App) -> Redraw {
                 {
                     if app.session_id.as_deref() == Some(session_id.as_str()) {
                         app.session_title = Some(display_title);
-                        app.transcript.push_notice("session title updated".to_owned());
+                        app.transcript.push_notice(
+                            crate::i18n::screen(app.language, crate::i18n::ScreenKey::NoticeSessionRenamed).to_owned(),
+                        );
                     } else {
                         changed = previously_changed;
                     }

@@ -137,3 +137,47 @@ fn monitor_tool_restores_a_file_monitor_from_the_journal() {
         assert!(queued[0].content.contains("changed"), "got {}", queued[0].content);
     });
 }
+
+#[test]
+fn monitor_resolves_relative_cwd_against_session_dir_and_marks_refusals_failed() {
+    let _env = crate::storage::lock_test_env();
+    let _guard = HomeGuard::new();
+    let workdir = tempfile::tempdir().expect("workdir");
+    let subdir = workdir.path().join("nested_sub");
+    std::fs::create_dir_all(&subdir).expect("create subdir");
+
+    runtime().block_on(async {
+        let tool = MonitorTool::new();
+        let ctx = context("monitor-rel-cwd", Some(workdir.path().to_path_buf()));
+
+        let refused = tool
+            .execute(json!({"action": "bogus"}), ctx.clone())
+            .await
+            .expect("refusal returns ToolOutput");
+        assert_eq!(
+            refused.verdict,
+            Some(horon_agent_tool_types::ToolVerdict::Failed),
+            "refused monitor call must report Failed verdict"
+        );
+
+        let created = tool
+            .execute(
+                json!({
+                    "action": "create",
+                    "kind": "command",
+                    "command": "echo ok",
+                    "cwd": "nested_sub",
+                }),
+                ctx,
+            )
+            .await
+            .expect("create command monitor");
+        assert!(
+            created.verdict != Some(horon_agent_tool_types::ToolVerdict::Failed),
+            "relative cwd inside session working_dir must succeed: {}",
+            created.output
+        );
+        assert!(created.output.contains("created monitor"), "{}", created.output);
+        monitor::forget_session("monitor-rel-cwd");
+    });
+}

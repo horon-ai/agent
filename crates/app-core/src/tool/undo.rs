@@ -310,8 +310,13 @@ impl UndoTool {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct UndoInput {
+    #[serde(default, rename = "intent")]
+    _intent: Option<String>,
+    #[serde(default, rename = "accept_large_output")]
+    _accept_large_output: Option<bool>,
     #[serde(default)]
     force: bool,
 }
@@ -340,7 +345,11 @@ impl Tool for UndoTool {
     }
 
     async fn execute(&self, input: Value, ctx: ToolContext) -> Result<ToolOutput> {
-        let params: UndoInput = serde_json::from_value(input).unwrap_or(UndoInput { force: false });
+        let params: UndoInput = if input.is_null() {
+            UndoInput::default()
+        } else {
+            serde_json::from_value(input)?
+        };
         let journal = session(&ctx.session_id);
 
         let (unit_id, recorded) = {
@@ -382,7 +391,7 @@ impl Tool for UndoTool {
         let mut body = format!("Undid {unit_id}: {} file(s)\n", entry.files.len());
         for file in &entry.files {
             body.push_str(&match &file.before {
-                FileContent::Bytes(bytes) => format!("  - {} ({}) bytes restored\n", file.path.display(), bytes.len()),
+                FileContent::Bytes(bytes) => format!("  - {} ({} bytes restored)\n", file.path.display(), bytes.len()),
                 _ => format!("  - {} (removed)\n", file.path.display()),
             });
         }
@@ -405,8 +414,13 @@ impl RedoTool {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct RedoInput {
+    #[serde(default, rename = "intent")]
+    _intent: Option<String>,
+    #[serde(default, rename = "accept_large_output")]
+    _accept_large_output: Option<bool>,
     #[serde(default)]
     force: bool,
 }
@@ -435,7 +449,11 @@ impl Tool for RedoTool {
     }
 
     async fn execute(&self, input: Value, ctx: ToolContext) -> Result<ToolOutput> {
-        let params: RedoInput = serde_json::from_value(input).unwrap_or(RedoInput { force: false });
+        let params: RedoInput = if input.is_null() {
+            RedoInput::default()
+        } else {
+            serde_json::from_value(input)?
+        };
         let journal = session(&ctx.session_id);
 
         let entry = {

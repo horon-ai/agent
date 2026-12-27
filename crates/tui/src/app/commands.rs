@@ -168,7 +168,10 @@ impl App {
             // client only carries the path.
             Local::Export => match arguments.trim() {
                 "" => {
-                    self.warn("export: name the file to write, as /export <path>");
+                    self.warn(crate::i18n::screen(
+                        self.language,
+                        crate::i18n::ScreenKey::NoticeExportUsage,
+                    ));
                     None
                 }
                 path => {

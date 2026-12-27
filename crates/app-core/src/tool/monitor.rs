@@ -52,7 +52,12 @@ impl CommandPolicy for BashCommandPolicy {
     }
 
     fn working_dir(&self, requested: Option<&Path>, _session_id: &str) -> Option<PathBuf> {
-        requested.map(Path::to_path_buf).or_else(|| self.working_dir.clone())
+        match (requested, self.working_dir.as_deref()) {
+            (Some(path), Some(base)) if path.is_relative() => Some(base.join(path)),
+            (Some(path), _) => Some(path.to_path_buf()),
+            (None, Some(base)) => Some(base.to_path_buf()),
+            (None, None) => None,
+        }
     }
 
     fn confine(&self, command: std::process::Command, session_id: &str) -> Result<std::process::Command, MonitorError> {
@@ -368,6 +373,8 @@ async fn create(runtime: Arc<Mutex<MonitorRuntime>>, ctx: &ToolContext, params: 
                 return Ok(refusal(MonitorError::invalid("a file monitor needs a path")));
             };
             let resolved = ctx.resolve_path(Path::new(&path));
+            super::path_policy::enforce_path("read", &resolved, ctx)?;
+            super::path_policy::refuse_special_file(&resolved)?;
             MonitorSpec::file(resolved.to_string_lossy().to_string())
         }
         MonitorKind::Command => {
@@ -375,7 +382,10 @@ async fn create(runtime: Arc<Mutex<MonitorRuntime>>, ctx: &ToolContext, params: 
                 return Ok(refusal(MonitorError::invalid("a command monitor needs a command")));
             };
             let mut spec = MonitorSpec::command(command);
-            spec.cwd = params.cwd.clone();
+            spec.cwd = params
+                .cwd
+                .as_deref()
+                .map(|cwd| ctx.resolve_path(Path::new(cwd)).to_string_lossy().into_owned());
             spec
         }
     };
@@ -432,10 +442,12 @@ async fn create(runtime: Arc<Mutex<MonitorRuntime>>, ctx: &ToolContext, params: 
 }
 
 fn refusal(error: MonitorError) -> ToolOutput {
-    ToolOutput::new(format!("monitor: {}\n", error.message())).with_metadata(json!({
-        "error": error.kind().as_str(),
-        "message": error.message(),
-    }))
+    ToolOutput::new(format!("monitor: {}\n", error.message()))
+        .with_metadata(json!({
+            "error": error.kind().as_str(),
+            "message": error.message(),
+        }))
+        .with_verdict(horon_agent_tool_types::ToolVerdict::Failed)
 }
 
 fn record_value(record: &MonitorRecord) -> Value {

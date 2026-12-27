@@ -44,3 +44,17 @@ async fn a_session_id_that_could_escape_the_notes_directory_is_refused() {
         .to_string();
     assert!(error.contains("Invalid session id for context notes"), "{error}");
 }
+
+#[tokio::test]
+async fn unknown_fields_are_rejected_instead_of_silently_reading() {
+    let _guard = crate::storage::lock_test_env();
+    let _home = temp_home();
+    let tool = ContextNotesTool::new();
+
+    let error = tool
+        .execute(json!({"action": "add", "content": "note"}), context("ctx-unknown"))
+        .await
+        .expect_err("unknown fields must not silently degrade to a read")
+        .to_string();
+    assert!(error.contains("unknown field"), "{error}");
+}

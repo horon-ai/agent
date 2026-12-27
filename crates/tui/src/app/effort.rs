@@ -122,16 +122,20 @@ impl App {
     /// request deadline would report a failure the daemon applies later anyway.
     pub(crate) fn ask_effort(&mut self, level: &str) -> Option<Action> {
         if self.disconnected {
-            self.warn("the harness connection is gone; the reasoning effort cannot change");
+            self.warn(crate::i18n::screen(
+                self.language,
+                crate::i18n::ScreenKey::NoticeEffortDisconnected,
+            ));
             return None;
         }
         if self.pending_turn {
             // A notice, like every other answer to a command during a turn: the
             // level was accepted, it is the sending that waits.
             self.effort_after_turn = Some(level.to_string());
-            self.transcript.push_notice(format!(
-                "the turn is still running; the reasoning effort changes to {level} once it ends"
-            ));
+            self.transcript.push_notice(
+                crate::i18n::screen(self.language, crate::i18n::ScreenKey::NoticeEffortDeferred)
+                    .replace("{level}", level),
+            );
             return None;
         }
         self.effort_requested = Some(level.to_string());
@@ -148,9 +152,9 @@ impl App {
     pub(crate) fn ask_model(&mut self, name: &str) -> Option<Action> {
         if self.pending_turn {
             self.model_after_turn = Some(name.to_string());
-            self.transcript.push_notice(format!(
-                "the turn is still running; the model changes to {name} once it ends"
-            ));
+            self.transcript.push_notice(
+                crate::i18n::screen(self.language, crate::i18n::ScreenKey::NoticeModelDeferred).replace("{name}", name),
+            );
             return None;
         }
         // The cycle keys step from here until an answer names the model: the
@@ -167,7 +171,10 @@ impl App {
     /// instead.
     pub(crate) fn pick_model(&mut self) -> Option<Action> {
         if self.disconnected {
-            self.warn("the harness connection is gone; there is no model to pick");
+            self.warn(crate::i18n::screen(
+                self.language,
+                crate::i18n::ScreenKey::NoticeModelDisconnected,
+            ));
             return None;
         }
         self.open_models()
@@ -227,7 +234,9 @@ impl App {
             if self.effort_requested.as_deref() == Some(level.as_str()) {
                 self.effort_requested = None;
             }
-            self.transcript.push_notice(format!("reasoning effort set to {level}"));
+            self.transcript.push_notice(
+                crate::i18n::screen(self.language, crate::i18n::ScreenKey::NoticeEffortSet).replace("{level}", &level),
+            );
         }
     }
 }

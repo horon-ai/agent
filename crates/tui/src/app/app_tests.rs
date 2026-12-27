@@ -413,3 +413,33 @@ fn fork_preview_and_session_notices_follow_active_ui_language() {
         ["저장된 세션에 메시지가 없습니다", "세션을 재개했습니다: s-empty"]
     );
 }
+
+#[test]
+fn local_shell_effort_export_and_record_notices_localize_in_korean() {
+    let mut app = app();
+    app.language = horon_agent_tool_types::Language::Ko;
+
+    app.submit("!");
+    app.submit("/export");
+    app.submit("/record stop");
+    app.runtime_info(None, None, Some("high".into()), Some("high".into()));
+
+    let messages: Vec<&str> = app
+        .transcript
+        .items()
+        .iter()
+        .filter_map(|item| match item {
+            crate::transcript::Item::Notice(text) | crate::transcript::Item::Warning(text) => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        messages,
+        [
+            "로컬 셸 명령 내용을 입력하세요: `!명령`은 출력을 남기고 실행하며, `!!명령`은 명령과 출력을 남기지 않고 실행합니다",
+            "내보내기: 저장할 파일 경로를 지정하세요 (/export <경로>)",
+            "실행 중인 녹화가 없습니다",
+            "추론 강도를 high(으)로 설정했습니다",
+        ]
+    );
+}

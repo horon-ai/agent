@@ -183,6 +183,48 @@ pub enum ScreenKey {
     ForkReturnPreviewSession,
     /// `/fork` return-row preview persistence line.
     ForkReturnPreviewKept,
+    /// Warning when `!` or `!!` is submitted with no command text.
+    LocalShellUsage,
+    /// Warning when a second `!` command is submitted while one is running.
+    LocalShellBusy,
+    /// Warning when the local shell directory does not exist; `{dir}` is its path.
+    LocalShellBadDir,
+    /// Transcript header when `!!command` starts; `{dir}` is its working directory.
+    LocalShellHeaderExcluded,
+    /// Transcript header when `!command` starts; `{dir}` and `{cmd}` are substituted.
+    LocalShellHeaderIncluded,
+    /// Transcript label before `!command` output; `{output}` is the output text.
+    LocalShellOutput,
+    /// Transcript footer when `!!command` finishes; `{status}` is the exit status.
+    LocalShellDoneExcluded,
+    /// Transcript footer when `!command` finishes; `{status}` is the exit status.
+    LocalShellDoneIncluded,
+    /// Warning when `/export` is invoked without a destination path.
+    NoticeExportUsage,
+    /// Transcript confirmation after `/rename` updates the title.
+    NoticeSessionRenamed,
+    /// Warning when `/effort` is invoked while disconnected.
+    NoticeEffortDisconnected,
+    /// Transcript notice when `/effort` is deferred until the running turn ends; `{level}`.
+    NoticeEffortDeferred,
+    /// Transcript confirmation when `/effort` takes effect; `{level}`.
+    NoticeEffortSet,
+    /// Warning when `/model` is opened while disconnected.
+    NoticeModelDisconnected,
+    /// Transcript notice when `/model` is deferred until the running turn ends; `{name}`.
+    NoticeModelDeferred,
+    /// Warning when `/record start` is run while already recording.
+    NoticeRecordAlreadyRunning,
+    /// Transcript notice when `/record stop` or `/record status` finds no active recording.
+    NoticeRecordNone,
+    /// Transcript confirmation when `/record stop` finishes; `{path}`, `{events}`.
+    NoticeRecordSaved,
+    /// Warning when `/replay` is run while a replay is active.
+    NoticeReplayAlreadyPlaying,
+    /// Warning when `/replay` is run during an active turn.
+    NoticeReplayTurnRunning,
+    /// Warning when `/replay` is run while an approval or question prompt is open.
+    NoticeReplayPromptOpen,
     // lane: gallery (add keys for this lane below this line)
 }
 
@@ -278,6 +320,27 @@ impl ScreenKey {
         Self::ForkReturnPreviewTitle,
         Self::ForkReturnPreviewSession,
         Self::ForkReturnPreviewKept,
+        Self::LocalShellUsage,
+        Self::LocalShellBusy,
+        Self::LocalShellBadDir,
+        Self::LocalShellHeaderExcluded,
+        Self::LocalShellHeaderIncluded,
+        Self::LocalShellOutput,
+        Self::LocalShellDoneExcluded,
+        Self::LocalShellDoneIncluded,
+        Self::NoticeExportUsage,
+        Self::NoticeSessionRenamed,
+        Self::NoticeEffortDisconnected,
+        Self::NoticeEffortDeferred,
+        Self::NoticeEffortSet,
+        Self::NoticeModelDisconnected,
+        Self::NoticeModelDeferred,
+        Self::NoticeRecordAlreadyRunning,
+        Self::NoticeRecordNone,
+        Self::NoticeRecordSaved,
+        Self::NoticeReplayAlreadyPlaying,
+        Self::NoticeReplayTurnRunning,
+        Self::NoticeReplayPromptOpen,
         // lane: gallery
     ];
 }
@@ -790,6 +853,160 @@ pub const fn lookup(lang: Language, key: ScreenKey) -> Option<&'static str> {
         (L::Jp, K::ForkReturnPreviewKept) => "この分岐と元のセッションはどちらも保存されたまま残ります",
         (L::Zh, K::ForkReturnPreviewKept) => "此分支和原始会话都会保持保存状态",
         (L::Es, K::ForkReturnPreviewKept) => "tanto esta rama como la original permanecen guardadas",
+
+        (L::En, K::LocalShellUsage) => {
+            "a local shell command needs text: `!command` runs it, `!!command` runs it without keeping the command or its output"
+        }
+        (L::Ko, K::LocalShellUsage) => {
+            "로컬 셸 명령 내용을 입력하세요: `!명령`은 출력을 남기고 실행하며, `!!명령`은 명령과 출력을 남기지 않고 실행합니다"
+        }
+        (L::Jp, K::LocalShellUsage) => {
+            "ローカルシェルコマンドを入力してください: `!command` は出力を残して実行、`!!command` はコマンドと出力を残さず実行します"
+        }
+        (L::Zh, K::LocalShellUsage) => {
+            "本地 Shell 命令不能为空：`!command` 运行并保留输出，`!!command` 运行且不保留命令与输出"
+        }
+        (L::Es, K::LocalShellUsage) => {
+            "el comando de shell local necesita texto: `!command` lo ejecuta y guarda la salida, `!!command` no guarda el comando ni su salida"
+        }
+
+        (L::En, K::LocalShellBusy) => "local shell: a command is already running; wait for it to finish",
+        (L::Ko, K::LocalShellBusy) => "로컬 셸: 이미 실행 중인 명령이 있습니다. 끝난 뒤 다시 시도하세요",
+        (L::Jp, K::LocalShellBusy) => "ローカルシェル: すでに別のコマンドを実行中です。終了を待ってください",
+        (L::Zh, K::LocalShellBusy) => "本地 Shell：已有命令正在运行，请等待其完成",
+        (L::Es, K::LocalShellBusy) => "shell local: ya hay un comando en ejecución; espera a que termine",
+
+        (L::En, K::LocalShellBadDir) => "local shell: {dir} is not a working directory; nothing ran",
+        (L::Ko, K::LocalShellBadDir) => "로컬 셸: {dir}은 작업 디렉터리가 아니므로 실행하지 않았습니다",
+        (L::Jp, K::LocalShellBadDir) => "ローカルシェル: {dir} は作業ディレクトリではないため実行しませんでした",
+        (L::Zh, K::LocalShellBadDir) => "本地 Shell：{dir} 不是有效的工作目录，未执行任何命令",
+        (L::Es, K::LocalShellBadDir) => "shell local: {dir} no es un directorio de trabajo; no se ejecutó nada",
+
+        (L::En, K::LocalShellHeaderExcluded) => {
+            "local shell (excluded) · {dir} · runs in this terminal, not the agent session"
+        }
+        (L::Ko, K::LocalShellHeaderExcluded) => "로컬 셸 (비저장) · {dir} · 에이전트 세션이 아닌 이 터미널에서 실행됨",
+        (L::Jp, K::LocalShellHeaderExcluded) => {
+            "ローカルシェル (非保存) · {dir} · エージェントセッションではなくこの端末で実行"
+        }
+        (L::Zh, K::LocalShellHeaderExcluded) => "本地 Shell (不保留) · {dir} · 在此终端运行，不进入代理会话",
+        (L::Es, K::LocalShellHeaderExcluded) => {
+            "shell local (excluido) · {dir} · se ejecuta en este terminal, no en la sesión del agente"
+        }
+
+        (L::En, K::LocalShellHeaderIncluded) => {
+            "local shell · {dir} · runs in this terminal, not the agent session\n$ {cmd}"
+        }
+        (L::Ko, K::LocalShellHeaderIncluded) => "로컬 셸 · {dir} · 에이전트 세션이 아닌 이 터미널에서 실행됨\n$ {cmd}",
+        (L::Jp, K::LocalShellHeaderIncluded) => {
+            "ローカルシェル · {dir} · エージェントセッションではなくこの端末で実行\n$ {cmd}"
+        }
+        (L::Zh, K::LocalShellHeaderIncluded) => "本地 Shell · {dir} · 在此终端运行，不进入代理会话\n$ {cmd}",
+        (L::Es, K::LocalShellHeaderIncluded) => {
+            "shell local · {dir} · se ejecuta en este terminal, no en la sesión del agente\n$ {cmd}"
+        }
+
+        (L::En, K::LocalShellOutput) => "local shell output:\n{output}",
+        (L::Ko, K::LocalShellOutput) => "로컬 셸 출력:\n{output}",
+        (L::Jp, K::LocalShellOutput) => "ローカルシェル出力:\n{output}",
+        (L::Zh, K::LocalShellOutput) => "本地 Shell 输出:\n{output}",
+        (L::Es, K::LocalShellOutput) => "salida de shell local:\n{output}",
+
+        (L::En, K::LocalShellDoneExcluded) => "local shell: {status}; the command and its output were not kept",
+        (L::Ko, K::LocalShellDoneExcluded) => "로컬 셸: {status}. 명령과 출력을 남기지 않았습니다",
+        (L::Jp, K::LocalShellDoneExcluded) => "ローカルシェル: {status}。コマンドと出力は保存しませんでした",
+        (L::Zh, K::LocalShellDoneExcluded) => "本地 Shell：{status}；未保留命令及输出",
+        (L::Es, K::LocalShellDoneExcluded) => "shell local: {status}; no se guardaron el comando ni su salida",
+
+        (L::En, K::LocalShellDoneIncluded) => "local shell: {status}",
+        (L::Ko, K::LocalShellDoneIncluded) => "로컬 셸: {status}",
+        (L::Jp, K::LocalShellDoneIncluded) => "ローカルシェル: {status}",
+        (L::Zh, K::LocalShellDoneIncluded) => "本地 Shell：{status}",
+        (L::Es, K::LocalShellDoneIncluded) => "shell local: {status}",
+
+        (L::En, K::NoticeExportUsage) => "export: name the file to write, as /export <path>",
+        (L::Ko, K::NoticeExportUsage) => "내보내기: 저장할 파일 경로를 지정하세요 (/export <경로>)",
+        (L::Jp, K::NoticeExportUsage) => "エクスポート: 出力ファイルパスを指定してください (/export <path>)",
+        (L::Zh, K::NoticeExportUsage) => "导出：请指定输出文件路径，例如 /export <路径>",
+        (L::Es, K::NoticeExportUsage) => "exportar: indica el archivo de destino, como /export <ruta>",
+
+        (L::En, K::NoticeSessionRenamed) => "session title updated",
+        (L::Ko, K::NoticeSessionRenamed) => "세션 제목이 변경되었습니다",
+        (L::Jp, K::NoticeSessionRenamed) => "セッションタイトルを更新しました",
+        (L::Zh, K::NoticeSessionRenamed) => "会话标题已更新",
+        (L::Es, K::NoticeSessionRenamed) => "título de sesión actualizado",
+
+        (L::En, K::NoticeEffortDisconnected) => "the harness connection is gone; the reasoning effort cannot change",
+        (L::Ko, K::NoticeEffortDisconnected) => "하네스 연결이 끊어져 추론 강도를 바꿀 수 없습니다",
+        (L::Jp, K::NoticeEffortDisconnected) => "ハーネス接続が切れているため推論レベルを変更できません",
+        (L::Zh, K::NoticeEffortDisconnected) => "与后端的连接已断开，无法更改推理强度",
+        (L::Es, K::NoticeEffortDisconnected) => {
+            "se perdió la conexión con el harness; no se puede cambiar el esfuerzo de razonamiento"
+        }
+
+        (L::En, K::NoticeEffortDeferred) => {
+            "the turn is still running; the reasoning effort changes to {level} once it ends"
+        }
+        (L::Ko, K::NoticeEffortDeferred) => "턴이 실행 중입니다. 끝나면 추론 강도를 {level}(으)로 바꿉니다",
+        (L::Jp, K::NoticeEffortDeferred) => "ターン実行中です。終了後に推論レベルを {level} に変更します",
+        (L::Zh, K::NoticeEffortDeferred) => "当前轮次仍在运行，结束后将把推理强度更改为 {level}",
+        (L::Es, K::NoticeEffortDeferred) => {
+            "el turno sigue en curso; el esfuerzo de razonamiento cambiará a {level} al terminar"
+        }
+
+        (L::En, K::NoticeEffortSet) => "reasoning effort set to {level}",
+        (L::Ko, K::NoticeEffortSet) => "추론 강도를 {level}(으)로 설정했습니다",
+        (L::Jp, K::NoticeEffortSet) => "推論レベルを {level} に設定しました",
+        (L::Zh, K::NoticeEffortSet) => "推理强度已设为 {level}",
+        (L::Es, K::NoticeEffortSet) => "esfuerzo de razonamiento establecido en {level}",
+
+        (L::En, K::NoticeModelDisconnected) => "the harness connection is gone; there is no model to pick",
+        (L::Ko, K::NoticeModelDisconnected) => "하네스 연결이 끊어져 모델을 선택할 수 없습니다",
+        (L::Jp, K::NoticeModelDisconnected) => "ハーネス接続が切れているためモデルを選択できません",
+        (L::Zh, K::NoticeModelDisconnected) => "与后端的连接已断开，无法选择模型",
+        (L::Es, K::NoticeModelDisconnected) => "se perdió la conexión con el harness; no hay modelo para elegir",
+
+        (L::En, K::NoticeModelDeferred) => "the turn is still running; the model changes to {name} once it ends",
+        (L::Ko, K::NoticeModelDeferred) => "턴이 실행 중입니다. 끝나면 모델을 {name}(으)로 바꿉니다",
+        (L::Jp, K::NoticeModelDeferred) => "ターン実行中です。終了後にモデルを {name} に変更します",
+        (L::Zh, K::NoticeModelDeferred) => "当前轮次仍在运行，结束后将把模型切换为 {name}",
+        (L::Es, K::NoticeModelDeferred) => "el turno sigue en curso; el modelo cambiará a {name} al terminar",
+
+        (L::En, K::NoticeRecordAlreadyRunning) => "a recording is already running; /record stop ends it",
+        (L::Ko, K::NoticeRecordAlreadyRunning) => "이미 녹화 중입니다. /record stop으로 종료하세요",
+        (L::Jp, K::NoticeRecordAlreadyRunning) => "すでに録画中です。/record stop で終了します",
+        (L::Zh, K::NoticeRecordAlreadyRunning) => "已在录制中；使用 /record stop 结束",
+        (L::Es, K::NoticeRecordAlreadyRunning) => "ya hay una grabación en curso; /record stop la detiene",
+
+        (L::En, K::NoticeRecordNone) => "no recording is running",
+        (L::Ko, K::NoticeRecordNone) => "실행 중인 녹화가 없습니다",
+        (L::Jp, K::NoticeRecordNone) => "実行中の録画はありません",
+        (L::Zh, K::NoticeRecordNone) => "当前没有正在进行的录制",
+        (L::Es, K::NoticeRecordNone) => "no hay ninguna grabación en curso",
+
+        (L::En, K::NoticeRecordSaved) => "recording saved to {path} ({events} events)",
+        (L::Ko, K::NoticeRecordSaved) => "녹화를 저장했습니다: {path} ({events}개 이벤트)",
+        (L::Jp, K::NoticeRecordSaved) => "録画を保存しました: {path} ({events} 件のイベント)",
+        (L::Zh, K::NoticeRecordSaved) => "录制已保存至 {path}（{events} 个事件）",
+        (L::Es, K::NoticeRecordSaved) => "grabación guardada en {path} ({events} eventos)",
+
+        (L::En, K::NoticeReplayAlreadyPlaying) => "a replay is already playing; /replay stop ends it",
+        (L::Ko, K::NoticeReplayAlreadyPlaying) => "이미 재생 중입니다. /replay stop으로 중지하세요",
+        (L::Jp, K::NoticeReplayAlreadyPlaying) => "すでに再生中です。/replay stop で停止します",
+        (L::Zh, K::NoticeReplayAlreadyPlaying) => "已在回放中；使用 /replay stop 停止",
+        (L::Es, K::NoticeReplayAlreadyPlaying) => "ya hay una reproducción en curso; /replay stop la detiene",
+
+        (L::En, K::NoticeReplayTurnRunning) => "the turn is still running; /replay works once it ends",
+        (L::Ko, K::NoticeReplayTurnRunning) => "턴이 실행 중입니다. 끝난 뒤 /replay를 사용할 수 있습니다",
+        (L::Jp, K::NoticeReplayTurnRunning) => "ターン実行中です。終了後に /replay を使用できます",
+        (L::Zh, K::NoticeReplayTurnRunning) => "当前轮次仍在运行，结束后才能使用 /replay",
+        (L::Es, K::NoticeReplayTurnRunning) => "el turno sigue en curso; /replay funciona cuando termine",
+
+        (L::En, K::NoticeReplayPromptOpen) => "answer the prompt before replaying a recording",
+        (L::Ko, K::NoticeReplayPromptOpen) => "진행 중인 요청에 먼저 응답한 뒤 재생하세요",
+        (L::Jp, K::NoticeReplayPromptOpen) => "再生する前に表示中のプロンプトに回答してください",
+        (L::Zh, K::NoticeReplayPromptOpen) => "请先回应当前提示再回放录制",
+        (L::Es, K::NoticeReplayPromptOpen) => "responde al aviso antes de reproducir una grabación",
         // lane: gallery
     };
     Some(value)
