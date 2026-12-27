@@ -25,8 +25,9 @@ const NO_SESSIONS: &str = "no sessions in this directory";
 /// The title the `/swarm` list is drawn with.
 const SWARM_TITLE: &str = "Swarm children";
 
-/// What the `/swarm` list says when the harness reports no child.
-const NO_SWARM: &str = "no swarm children reported for this session";
+/// What the `/swarm` list says when the harness reports no child. A child of the
+/// `task` tool is not a swarm member, and is looked for here all the same.
+const NO_SWARM: &str = "no swarm children; for `task` ones see the Subagents panel";
 
 impl App {
     /// Start a new session in the directory the client is working in.
