@@ -81,6 +81,16 @@ impl OwnedJobs<'_> {
     }
 }
 
+/// The prompt a wake starts the next turn with, waiting for the ones still due.
+///
+/// A run that failed, or submitted the answer its output schema asked for, ends.
+pub(super) async fn next_wake(agent: &crate::agent::Agent, wakes: &mut crate::agent::ProcessWakes) -> Option<String> {
+    if agent.owes_structured_output() || agent.one_shot_incomplete_failure().is_some() {
+        return None;
+    }
+    wakes.next().await
+}
+
 pub(super) fn print_statuses(jobs: &[JobReport]) {
     for job in jobs {
         eprintln!("background job {}: {:?}", job.task_id, job.status);
@@ -121,7 +131,7 @@ pub(in crate::cli) async fn run_single_message_with_agent(
     emit_ndjson: bool,
     limits: RunLimits,
 ) -> Result<()> {
-    crate::tool::wake_note::mark_process_without_delivery();
+    let mut wakes = crate::agent::ProcessWakes::start(agent, limits.max_time.is_some());
     let started = std::time::Instant::now();
     let elapsed = AtomicBool::new(false);
     let cancel = agent.graceful_shutdown_signal();
@@ -132,7 +142,7 @@ pub(in crate::cli) async fn run_single_message_with_agent(
             let msg_start = agent.messages().len();
             let (text, approval_requests) = crate::tool::run_approval::capture_receipts(
                 agent.session_id().to_string(),
-                run_single_message_command_capture_with_auto_poke(agent, message),
+                run_single_message_command_capture_with_auto_poke(agent, message, &mut wakes),
             )
             .await;
             let text = text?;
@@ -164,19 +174,25 @@ pub(in crate::cli) async fn run_single_message_with_agent(
             // A closed reader is an error here, so the session below still closes.
             writeln!(std::io::stdout(), "{}", serde_json::to_string_pretty(&report)?)?;
         } else if emit_ndjson {
-            run_single_message_command_ndjson(agent, provider, message, &elapsed, jobs.as_mut()).await?;
+            run_single_message_command_ndjson(agent, provider, message, &elapsed, &mut wakes, jobs.as_mut()).await?;
         } else {
             let msg_start = agent.messages().len();
             let session_id = agent.session_id().to_string();
             let (ran, held) = crate::tool::run_approval::capture_receipts(session_id, async {
                 if agent.owes_structured_output() {
                     // Standard output carries the answer and nothing else.
-                    run_single_message_command_capture_with_auto_poke(agent, message)
+                    run_single_message_command_capture_with_auto_poke(agent, message, &mut wakes)
                         .await
                         .map(|_| ())
                 } else {
-                    run_single_message_command_plain_with_auto_poke(agent, message, limits.print_thoughts, &elapsed)
-                        .await
+                    run_single_message_command_plain_with_auto_poke(
+                        agent,
+                        message,
+                        limits.print_thoughts,
+                        &elapsed,
+                        &mut wakes,
+                    )
+                    .await
                 }
             })
             .await;

@@ -67,7 +67,8 @@ async fn run_auto_poke_stops_on_identical_incomplete_todos() {
     )
     .expect("save todos");
 
-    let output = run_single_message_command_capture_with_auto_poke(&mut agent, "go")
+    let mut wakes = crate::agent::ProcessWakes::start(&agent, false);
+    let output = run_single_message_command_capture_with_auto_poke(&mut agent, "go", &mut wakes)
         .await
         .expect("stalled auto_poke finishes cleanly");
     assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 2);

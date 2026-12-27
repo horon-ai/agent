@@ -38,15 +38,32 @@ impl BackgroundProgress {
     }
 }
 
-/// Translate live process output for the session still attached to this connection.
+/// Translate live process output, or a monitor's report, for the session still
+/// attached to this connection.
 pub(crate) fn output_notice(event: &serde_json::Value, attached: Option<&str>) -> Option<ApiEvent> {
     let owner = event["from_session"].as_str()?;
-    if Some(owner) != attached || event["from_name"] != "bash" || event["notification_type"]["kind"] != "message" {
+    if Some(owner) != attached
+        || !matches!(event["from_name"].as_str(), Some("bash" | "monitor"))
+        || event["notification_type"]["kind"] != "message"
+    {
         return None;
     }
+    background_output(owner, event["message"].as_str()?)
+}
+
+/// Translate what an awaited swarm child brought back: the outcome when the agent
+/// goes on with it, or the whole report when only the user is told.
+pub(crate) fn report_notice(event: &serde_json::Value, attached: &str) -> Option<ApiEvent> {
+    let text = event["notification_type"]["tldr"]
+        .as_str()
+        .or(event["message"].as_str())?;
+    background_output(attached, text)
+}
+
+fn background_output(owner: &str, text: &str) -> Option<ApiEvent> {
     Some(ApiEvent::BackgroundOutput {
         session_id: owner.to_owned(),
-        text: event["message"].as_str()?.to_owned(),
+        text: text.to_owned(),
     })
 }
 

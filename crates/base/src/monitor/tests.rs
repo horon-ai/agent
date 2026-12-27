@@ -237,3 +237,53 @@ fn persistent_monitor_unacked_wake_is_redelivered_after_a_restart() {
     assert!(second.is_empty(), "the ack makes the second pass a no-op");
     assert_eq!(sink_again.summaries().len(), 1, "the wake is delivered exactly once");
 }
+
+#[test]
+fn persistent_monitor_command_stops_at_its_exit_and_still_reports_it() {
+    let root = temp_root();
+    let clock = Arc::new(ManualClock::new());
+    let sink = RecordingSink::new();
+    let mut runtime = runtime_with(root.path(), "exit", Arc::clone(&clock), Arc::clone(&sink));
+    let id = runtime
+        .create(MonitorSpec::command("echo working; sleep 1; echo last; exit 3"), None)
+        .expect("create")
+        .id;
+    runtime.start_command(&id).expect("start");
+    for _ in 0..2000 {
+        runtime.tick().expect("tick");
+        if runtime.inspect(&id).expect("monitor").status == MonitorStatus::Stopped {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    let record = runtime.inspect(&id).expect("monitor");
+    assert_eq!(
+        record.status,
+        MonitorStatus::Stopped,
+        "a command that ended is not running"
+    );
+    assert_eq!(
+        sink.summaries().len(),
+        1,
+        "the pacer holds the exit back: {:?}",
+        sink.summaries()
+    );
+    assert!(runtime.owes_wake(&id), "the exit is still to be delivered");
+
+    clock.advance(Duration::from_secs(30));
+    runtime.tick().expect("tick without a new change");
+    let summaries = sink.summaries();
+    assert!(
+        summaries[1].contains("exited with status 3, last output: [stdout] last"),
+        "got {summaries:?}"
+    );
+    assert!(!runtime.owes_wake(&id));
+
+    drop(runtime);
+    let reopened = runtime_with(root.path(), "exit", clock, sink);
+    assert!(
+        reopened.list().is_empty(),
+        "an ended command does not ask to be rearmed"
+    );
+}

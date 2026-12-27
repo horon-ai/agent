@@ -30,7 +30,7 @@ pub(crate) use session_move::run_session_move_command;
 pub(crate) use session_rename::run_session_rename_command;
 
 pub(crate) use super::sessions::run_session_command;
-pub(super) use run_deadline::{RunDeadlineExceeded, RunInterrupted, parse_run_duration};
+pub(super) use run_deadline::{RunDeadlineExceeded, RunInterrupted, parse_run_cost, parse_run_duration};
 
 pub(crate) use config_cli::ConfigCommand;
 pub(crate) use early_commands::{Early, run_early_command};
@@ -971,14 +971,6 @@ fn run_report_provider_name(provider: &dyn crate::provider::Provider, session_pr
 mod run_jobs;
 pub(super) use run_jobs::{RunLimits, run_single_message_with_agent};
 
-/// A positive, finite US dollar amount for `run --warn-cost` and `--max-cost`.
-pub(super) fn parse_run_cost(raw: &str) -> Result<f64, &'static str> {
-    match raw.parse::<f64>() {
-        Ok(usd) if usd.is_finite() && usd > 0.0 => Ok(usd),
-        _ => Err("expected a positive amount in US dollars"),
-    }
-}
-
 use auto_poke::{
     AutoPokeStallGuard, RunAutoPokeFollowUp, build_run_auto_poke_follow_up_from_todos, run_command_auto_poke_enabled,
     run_command_auto_poke_limit_reached, run_command_auto_poke_max_turns as ndjson_auto_poke_max_turns,
@@ -1081,6 +1073,7 @@ async fn run_single_message_command_ndjson(
     provider: std::sync::Arc<dyn crate::provider::Provider>,
     message: &str,
     deadline_elapsed: &AtomicBool,
+    wakes: &mut crate::agent::ProcessWakes,
     jobs: Option<&mut run_jobs::OwnedJobs<'_>>,
 ) -> Result<()> {
     let (event_tx, mut event_rx) = tokio::sync::mpsc::unbounded_channel();
@@ -1148,6 +1141,14 @@ async fn run_single_message_command_ndjson(
         if let Err(err) = turn_result {
             result = Err(err);
             break;
+        }
+        if let Some(wake) = run_jobs::next_wake(agent, wakes).await {
+            next_message = wake;
+            write_json_line(
+                &mut stdout,
+                &serde_json::json!({ "type": "wake", "session_id": session_id, "message": next_message }),
+            )?;
+            continue;
         }
         turns_completed += 1;
         if !run_command_auto_poke_enabled() {

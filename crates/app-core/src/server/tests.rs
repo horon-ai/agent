@@ -1,10 +1,11 @@
 #![cfg_attr(test, allow(clippy::await_holding_lock))]
 
 use super::{
-    Server, SessionInterruptQueues, SwarmMember, dispatch_background_task_completion, persist_swarm_state_snapshot,
+    Server, SessionInterruptQueues, SwarmMember, dispatch_background_task_completion, dispatch_monitor_wake,
+    dispatch_swarm_await_completion, persist_swarm_state_snapshot,
 };
 use crate::agent::Agent;
-use crate::bus::{BackgroundTaskCompleted, BackgroundTaskStatus};
+use crate::bus::{BackgroundTaskCompleted, BackgroundTaskStatus, Bus, BusEvent, SwarmAwaitCompleted};
 use crate::message::{Message, Role, StreamEvent, ToolDefinition};
 use crate::protocol::{NotificationType, ServerEvent};
 use crate::provider::{EventStream, Provider};
@@ -12,6 +13,7 @@ use crate::server::reload_recovery::ReloadContext;
 use crate::tool::Registry;
 use anyhow::Result;
 use async_trait::async_trait;
+use horon_agent_base::monitor::{SoftInterruptWakeSink, WakeSink};
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::sync::{Arc, Mutex as StdMutex};
@@ -216,11 +218,13 @@ async fn background_task_wake_runs_live_session_immediately_when_idle() {
         &task,
         &sessions,
         &soft_interrupt_queues,
-        &swarm_members,
-        &swarms_by_id,
-        &event_history,
-        &event_counter,
-        &swarm_event_tx,
+        &super::live_turn::LiveTurnSwarmContext::new(
+            &swarm_members,
+            &swarms_by_id,
+            &event_history,
+            &event_counter,
+            &swarm_event_tx,
+        ),
     )
     .await;
 
@@ -267,6 +271,82 @@ async fn background_task_wake_runs_live_session_immediately_when_idle() {
     assert!(guard.messages().iter().any(|message| {
         message.role == Role::User && message.content_preview().contains("**Background task** `bgwake`")
     }));
+}
+
+/// A monitor's wake starts a turn in an idle session and is closed in the input
+/// journal, and a report its agent did not ask to be woken by joins the
+/// conversation without a turn.
+#[tokio::test(flavor = "multi_thread")]
+async fn monitor_wakes_and_quiet_reports_reach_an_idle_session() -> Result<()> {
+    let _env_guard = crate::storage::lock_test_env();
+    let temp = tempfile::TempDir::new()?;
+    let _env = configure_test_env(&temp);
+    let provider = StreamingMockProvider::default();
+    provider.queue_response(vec![
+        StreamEvent::TextDelta("Change reviewed.".to_string()),
+        StreamEvent::MessageEnd { stop_reason: None },
+    ]);
+    let agent = test_agent(Arc::new(provider)).await;
+    let session_id = agent.lock().await.session_id().to_string();
+    let sessions = Arc::new(RwLock::new(HashMap::from([(session_id.clone(), agent.clone())])));
+    let queues: SessionInterruptQueues = Arc::new(RwLock::new(HashMap::new()));
+    let (event_tx, mut events) = mpsc::unbounded_channel();
+    let members = Arc::new(RwLock::new(HashMap::from([(
+        session_id.clone(),
+        attached_swarm_member(&session_id, event_tx),
+    )])));
+    let (swarms, history, counter, swarm_event_tx) = empty_swarm_status_state();
+    let swarm = super::live_turn::LiveTurnSwarmContext::new(&members, &swarms, &history, &counter, &swarm_event_tx);
+
+    let mut bus = Bus::global().subscribe();
+    SoftInterruptWakeSink::new(&session_id)
+        .enqueue("wake-1", "monitor m1: the file changed")
+        .expect("the journal takes the wake");
+    let message = loop {
+        if let BusEvent::MonitorWake {
+            session_id: woken,
+            message,
+        } = bus.recv().await?
+            && woken == session_id
+        {
+            break message;
+        }
+    };
+    dispatch_monitor_wake(&session_id, message, &sessions, &queues, &swarm).await;
+    timeout(Duration::from_secs(10), async {
+        while !matches!(events.recv().await, Some(ServerEvent::Done { .. }) | None) {}
+    })
+    .await
+    .expect("the wake runs a turn");
+    let recovery = crate::durable_input_runtime::recover_blocking(&session_id).expect("the journal opens");
+    assert!(recovery.pending.is_empty(), "a delivered wake is not queued again");
+
+    let report = SwarmAwaitCompleted {
+        session_id: session_id.clone(),
+        completed: true,
+        summary: "Review finished".to_string(),
+        notification: "Review finished\n\n[P1] a.rs:1".to_string(),
+        notify: true,
+        wake: false,
+    };
+    // The turn hands its lock over just after `Done`.
+    drop(agent.lock().await);
+    dispatch_swarm_await_completion(&report, &sessions, &queues, &swarm).await;
+    let shown = timeout(Duration::from_secs(2), async {
+        loop {
+            if let ServerEvent::Notification { message, .. } = events.recv().await.expect("the member stream is open") {
+                return message;
+            }
+        }
+    })
+    .await
+    .expect("the user is shown the report");
+    assert!(shown.contains("[P1] a.rs:1"), "{shown}");
+    let messages = agent.lock().await.messages().to_vec();
+    let said: Vec<String> = messages.iter().map(|message| message.content_preview()).collect();
+    assert!(said.iter().any(|text| text.contains("the file changed")), "{said:?}");
+    assert!(said.last().is_some_and(|text| text.contains("[P1] a.rs:1")), "{said:?}");
+    Ok(())
 }
 
 #[tokio::test]

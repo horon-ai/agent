@@ -947,7 +947,7 @@ jobs:
         # monitor and two MCP registrations, for 1750.
         run: |
           python3 scripts/ci/run_lib_tests.py --artifacts "$TEST_ARTIFACTS" \
-            --package horon-agent-base --min-passed 154 --timeout 1200
+            --package horon-agent-base --min-passed 155 --timeout 1200
 
       - name: Run horon-agent-base lib tests (macOS)
         if: runner.os == 'macOS'
@@ -964,7 +964,7 @@ jobs:
         # accounting adds fourteen, for 1736.
         run: |
           python3 scripts/ci/run_lib_tests.py --artifacts "$TEST_ARTIFACTS" \
-            --package horon-agent-base --min-passed 154 --timeout 1200
+            --package horon-agent-base --min-passed 155 --timeout 1200
 
       - name: Remove the reflink filesystem (Linux)
         if: always() && runner.os == 'Linux' && env.HORON_AGENT_CLONE_TEST_ROOT != ''
@@ -2625,8 +2625,10 @@ jobs:
       - name: Run field QA runtime and CLI cohorts
         shell: bash
         # `auto_poke` CLI tests moved from `cli::commands_tests` into
-        # `cli::commands::auto_poke::tests`, and REPL EOF handling tests live in
-        # `agent::repl::tests`; both crates only run through cohort filters here.
+        # `cli::commands::auto_poke::tests`, and the tests of REPL EOF handling and
+        # of the work a run waits for live in `agent::repl::tests`; both crates
+        # only run through cohort filters here. The wake a daemon gives an idle
+        # session is one test of `server::tests`.
         run: |
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent \
@@ -2634,8 +2636,12 @@ jobs:
             -- cli::commands::auto_poke::tests:: --nocapture
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
-            --timeout 600 --min-passed 1 \
+            --timeout 600 --min-passed 2 \
             -- agent::repl::tests:: --nocapture
+          python3 scripts/ci/run_lib_tests.py \
+            --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
+            --timeout 600 --min-passed 1 \
+            -- server::tests::monitor_wakes_and_quiet_reports_reach_an_idle_session --nocapture
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
             --timeout 600 --min-passed 1 \

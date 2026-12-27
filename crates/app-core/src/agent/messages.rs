@@ -14,6 +14,16 @@ impl Agent {
         id
     }
 
+    /// Add what background work brought back to a conversation no turn is running in.
+    pub(crate) fn add_background_report(&mut self, text: &str) {
+        let content = vec![ContentBlock::Text {
+            text: text.to_string(),
+            cache_control: None,
+        }];
+        self.add_message_with_display_role(Role::User, content, Some(StoredDisplayRole::BackgroundTask));
+        self.persist_session_best_effort("background report");
+    }
+
     pub(crate) fn add_message_with_display_role(
         &mut self,
         role: Role,

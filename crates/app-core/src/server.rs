@@ -5,6 +5,7 @@ mod available_models_dedup;
 mod await_members_state;
 mod background_tasks;
 pub(crate) mod background_work;
+mod child_reports;
 mod client_actions;
 mod client_api;
 mod client_ask;
@@ -93,9 +94,9 @@ mod util;
 pub(super) use self::await_members_state::AwaitMembersRuntime;
 use self::background_tasks::{
     dispatch_background_output, dispatch_background_task_completion, dispatch_background_task_progress,
-    dispatch_background_task_stalled, dispatch_swarm_await_completion, dispatch_swarm_batch_progress,
-    dispatch_swarm_output_tail, dispatch_swarm_runtime_status, dispatch_swarm_todo_progress,
-    dispatch_swarm_tool_activity, dispatch_ui_activity,
+    dispatch_background_task_stalled, dispatch_monitor_wake, dispatch_swarm_await_completion,
+    dispatch_swarm_batch_progress, dispatch_swarm_output_tail, dispatch_swarm_runtime_status,
+    dispatch_swarm_todo_progress, dispatch_swarm_tool_activity, dispatch_ui_activity,
 };
 use self::debug::ClientConnectionInfo;
 use self::debug_jobs::DebugJob;
@@ -588,10 +589,11 @@ pub(crate) use self::state::register_session_event_sink;
 pub(crate) use self::state::{EmitOutcome, emit_session_event, unregister_session_event_sink};
 pub use self::state::{FileAccess, SessionControlHandle, SwarmEvent, SwarmEventType, SwarmMember, SwarmState};
 use self::state::{
-    SessionInterruptQueues, fanout_live_client_event, fanout_session_event, queue_soft_interrupt_for_session,
-    register_background_tool_signal, register_session_event_sender, register_session_interrupt_queue,
-    remove_background_tool_signal, remove_session_interrupt_queue, rename_background_tool_signal,
-    rename_session_interrupt_queue, session_event_fanout_sender, unregister_session_event_sender,
+    SessionInterruptQueues, fanout_live_client_event, fanout_session_event, queue_accepted_input_for_session,
+    queue_soft_interrupt_for_session, register_background_tool_signal, register_session_event_sender,
+    register_session_interrupt_queue, remove_background_tool_signal, remove_session_interrupt_queue,
+    rename_background_tool_signal, rename_session_interrupt_queue, session_event_fanout_sender,
+    unregister_session_event_sender,
 };
 pub use crate::plan::{SwarmTaskProgress, VersionedPlan};
 
@@ -1894,6 +1896,13 @@ impl Server {
         event_counter: Arc<std::sync::atomic::AtomicU64>,
         swarm_event_tx: broadcast::Sender<SwarmEvent>,
     ) {
+        let swarm = live_turn::LiveTurnSwarmContext::new(
+            &swarm_members,
+            &swarms_by_id,
+            &event_history,
+            &event_counter,
+            &swarm_event_tx,
+        );
         let mut receiver = Bus::global().subscribe();
         let mut last_cleanup = Instant::now();
         const TOUCH_EXPIRY: Duration = Duration::from_secs(30 * 60); // 30 min
@@ -2122,46 +2131,19 @@ impl Server {
                     }
                 }
                 Ok(BusEvent::BackgroundTaskCompleted(task)) => {
-                    dispatch_background_task_completion(
-                        &task,
-                        &sessions,
-                        &soft_interrupt_queues,
-                        &swarm_members,
-                        &swarms_by_id,
-                        &event_history,
-                        &event_counter,
-                        &swarm_event_tx,
-                    )
-                    .await;
+                    dispatch_background_task_completion(&task, &sessions, &soft_interrupt_queues, &swarm).await;
                 }
                 Ok(BusEvent::BackgroundTaskProgress(task)) => {
                     dispatch_background_task_progress(&task, &swarm_members).await;
                 }
                 Ok(BusEvent::BackgroundTaskStalled(task)) => {
-                    dispatch_background_task_stalled(
-                        &task,
-                        &sessions,
-                        &soft_interrupt_queues,
-                        &swarm_members,
-                        &swarms_by_id,
-                        &event_history,
-                        &event_counter,
-                        &swarm_event_tx,
-                    )
-                    .await;
+                    dispatch_background_task_stalled(&task, &sessions, &soft_interrupt_queues, &swarm).await;
                 }
                 Ok(BusEvent::SwarmAwaitCompleted(event)) => {
-                    dispatch_swarm_await_completion(
-                        &event,
-                        &sessions,
-                        &soft_interrupt_queues,
-                        &swarm_members,
-                        &swarms_by_id,
-                        &event_history,
-                        &event_counter,
-                        &swarm_event_tx,
-                    )
-                    .await;
+                    dispatch_swarm_await_completion(&event, &sessions, &soft_interrupt_queues, &swarm).await;
+                }
+                Ok(BusEvent::MonitorWake { session_id, message }) => {
+                    dispatch_monitor_wake(&session_id, message, &sessions, &soft_interrupt_queues, &swarm).await;
                 }
                 Ok(BusEvent::UiActivity(activity)) => {
                     dispatch_ui_activity(&activity, &swarm_members).await;

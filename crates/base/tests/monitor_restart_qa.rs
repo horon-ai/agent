@@ -68,7 +68,8 @@ fn command_monitor_restore_keeps_one_line_and_reports_needs_rearm() {
     let journal = TempDir::new().expect("journal");
     let work = TempDir::new().expect("work");
     let counter = work.path().join("qa-counter.txt");
-    let command = format!("printf 'started\\n' >> {}", counter.display());
+    // Still running when the runtime goes away: an ended command is not restored.
+    let command = format!("printf 'started\\n' >> {}; sleep 600", counter.display());
     let session = "ses_qa_command_monitor";
 
     let monitor_id = {
@@ -87,7 +88,6 @@ fn command_monitor_restore_keeps_one_line_and_reports_needs_rearm() {
             }
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
-        runtime.wait_command(&created.id).expect("wait for the exit");
         created.id
     };
 

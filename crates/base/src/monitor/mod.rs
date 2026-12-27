@@ -661,7 +661,7 @@ impl MonitorRuntime {
             let stopped: Vec<String> = self
                 .monitors
                 .iter()
-                .filter(|(_, monitor)| !monitor.record.is_live())
+                .filter(|(_, monitor)| !monitor.record.is_live() && monitor.pending.is_none())
                 .map(|(id, _)| id.clone())
                 .collect();
             for id in stopped {
@@ -754,6 +754,19 @@ impl MonitorRuntime {
         if monitor.record.status == MonitorStatus::Stopped {
             return Ok(monitor.record.clone());
         }
+        self.stop(id, reason)?;
+        if let Some(monitor) = self.monitors.get_mut(id) {
+            // Nobody asked to hear about a monitor they cancelled.
+            monitor.pending = None;
+        }
+        self.inspect(id)
+    }
+
+    /// Journal the end of a monitor and give back what it held.
+    ///
+    /// A wake it still owes stays pending: the end of a watched command is the
+    /// news its monitor was created for.
+    fn stop(&mut self, id: &str, reason: &str) -> MonitorResult<()> {
         let payload = crate::durable_runtime::Payload::MonitorStopped(crate::durable_runtime::MonitorStopped {
             reason: reason.to_string(),
         });
@@ -763,11 +776,9 @@ impl MonitorRuntime {
             command.cancel();
         }
         monitor.record.status = MonitorStatus::Stopped;
-        monitor.pending = None;
         // A stopped monitor keeps no process and no spool bytes. The watcher
         // handle itself stays: `rearm` restarts the same command through it, and
         // it holds no live process once `cancel` has run.
-        let record = monitor.record.clone();
         process_release(1);
         self.acquired = self.acquired.saturating_sub(1);
         let spool = self.spool_dir(id);
@@ -776,7 +787,20 @@ impl MonitorRuntime {
         {
             crate::logging::warn(&format!("could not remove the spool for monitor {id}: {error}"));
         }
-        Ok(record)
+        Ok(())
+    }
+
+    /// Whether a monitor still owes its agent a wake: news that waits for the
+    /// pacer, a command that has not ended, or a file that has not changed yet.
+    ///
+    /// A file that already reported once is watched on, but nothing says it will
+    /// change again, so it does not count.
+    pub fn owes_wake(&self, id: &str) -> bool {
+        self.monitors.get(id).is_some_and(|monitor| {
+            monitor.pending.is_some()
+                || (monitor.record.status == MonitorStatus::Running
+                    && (monitor.body.command.is_some() || monitor.record.wakes == 0))
+        })
     }
 
     /// Bring a stopped, paused, or restored monitor back into service.
@@ -789,11 +813,27 @@ impl MonitorRuntime {
             .get(id)
             .ok_or_else(|| MonitorError::not_found(format!("no monitor {id} in this session")))?;
         let spec = monitor.record.spec.clone();
+        let stopped = !monitor.record.is_live();
+        if stopped {
+            // Its slot was given back when it stopped.
+            process_acquire(1)?;
+        }
         let payload = crate::durable_runtime::Payload::MonitorUpsert(crate::durable_runtime::MonitorUpsert {
             monitor_kind: spec.kind.as_str().to_string(),
             spec: spec.to_value(),
         });
-        let row = self.store.append(id, payload)?;
+        let row = match self.store.append(id, payload) {
+            Ok(row) => row,
+            Err(error) => {
+                if stopped {
+                    process_release(1);
+                }
+                return Err(error.into());
+            }
+        };
+        if stopped {
+            self.acquired += 1;
+        }
         let monitor = self.monitors.get_mut(id).expect("monitor still present");
         monitor.record.created_seq = row.seq;
         monitor.record.status = MonitorStatus::Running;
@@ -827,43 +867,20 @@ impl MonitorRuntime {
     /// pacer allows.
     pub fn tick(&mut self) -> MonitorResult<Vec<String>> {
         let ids: Vec<String> = self.monitors.keys().cloned().collect();
-        let mut changed = false;
         for id in ids {
-            changed |= self.observe(&id)?;
+            self.observe(&id)?;
         }
-        if !changed {
-            return Ok(Vec::new());
-        }
+        // Also without a new change: a wake the pacer held back is due on a later
+        // tick, and what it watches may never change again.
         self.deliver()
     }
 
-    /// Block until a command monitor's child exits, then journal and deliver what
-    /// it produced. This is the barrier a caller uses when it wants the terminal
-    /// state now instead of sampling ticks.
-    pub fn wait_command(&mut self, id: &str) -> MonitorResult<Vec<String>> {
-        let changes = {
-            let monitor = self
-                .monitors
-                .get_mut(id)
-                .ok_or_else(|| MonitorError::not_found(format!("no monitor {id} in this session")))?;
-            match monitor.body.command.as_mut() {
-                Some(command) => command.wait(),
-                None => Vec::new(),
-            }
-        };
-        if changes.is_empty() {
-            return Ok(Vec::new());
-        }
-        self.record_changes(id, changes)?;
-        self.deliver()
-    }
-
-    fn observe(&mut self, id: &str) -> MonitorResult<bool> {
+    fn observe(&mut self, id: &str) -> MonitorResult<()> {
         let Some(monitor) = self.monitors.get(id) else {
-            return Ok(false);
+            return Ok(());
         };
         if !monitor.record.is_live() {
-            return Ok(false);
+            return Ok(());
         }
         let baselined = monitor.baselined;
         let changes = {
@@ -881,10 +898,9 @@ impl MonitorRuntime {
             if !baselined {
                 self.checkpoint_baseline(id)?;
             }
-            return Ok(false);
+            return Ok(());
         }
-        self.record_changes(id, changes)?;
-        Ok(true)
+        self.record_changes(id, changes)
     }
 
     fn checkpoint_baseline(&mut self, id: &str) -> MonitorResult<()> {
@@ -918,6 +934,7 @@ impl MonitorRuntime {
     fn record_changes(&mut self, id: &str, changes: Vec<MonitorChange>) -> MonitorResult<()> {
         let latest = changes.last().map(|change| change.summary.clone()).unwrap_or_default();
         let pause = changes.last().and_then(|change| change.pause);
+        let ended = changes.iter().any(|change| change.kind == ChangeKind::Exited);
         let detail = self.checkpoint_detail(id, &changes);
         let Some(monitor) = self.monitors.get_mut(id) else {
             return Ok(());
@@ -950,6 +967,10 @@ impl MonitorRuntime {
             None => monitor.pending = Some(CoalescedWake::new(seq, latest)),
         }
         monitor.record.coalesced = monitor.pending.as_ref().map(|pending| pending.changes).unwrap_or(0);
+        if ended {
+            // A command runs once, so its monitor has nothing left to watch.
+            self.stop(id, "the command ended")?;
+        }
         Ok(())
     }
 
@@ -966,9 +987,6 @@ impl MonitorRuntime {
             let Some(pending) = self.monitors.get(&id).and_then(|monitor| monitor.pending.clone()) else {
                 continue;
             };
-            if !self.monitors.get(&id).is_some_and(|monitor| monitor.record.is_live()) {
-                continue;
-            }
             let now = self.clock.now();
             if self.pacer.decide(&id, now) == WakeDecision::Coalesce {
                 continue;

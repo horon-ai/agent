@@ -767,6 +767,24 @@ In NDJSON, each `tool_input` carries its tool call ID when the provider supplied
 
 With `--wait-async`, the deadline also covers waiting for background jobs owned by the current invocation and session. Text mode prints one status per job to stderr. A successful `--json` run includes a `background_jobs` array, and `--ndjson` sends a `background_job` record for each job before `done`. On timeout, observed job statuses are printed to stderr. The structured deadline error carries the same typed `background_jobs` list when `--wait-async` is set. Turn completion does not mean every background job succeeded.
 
+## Background work that wakes a run
+
+The daemon hands the end of background work to the session that started it (`crates/app-core/src/server/background_tasks.rs`). `horon run` and `horon repl` drive their agent without the daemon, so `ProcessWakes` (`crates/app-core/src/agent/process_wakes.rs`) does it for that one agent. A result that arrives while a turn runs is a soft interrupt and enters the turn at its next step boundary. One that is still due when the model ends its answer becomes the prompt of another turn.
+
+| Work | Holds the run |
+|---|---|
+| A background task with `wake`, which includes `swarm run_plan` and `swarm await_members` | Until it ends |
+| A task with `stall_wake_seconds` and no `wake` | Until it ends or its watchdog fires once |
+| A command monitor | Until its command ended and that wake was delivered |
+| A file monitor | Until its first change |
+| A task without `wake`, `notify_pattern` included | Never; it stops with the process |
+
+- The waits of one run add up to 30 minutes at most. With `--max-time` that limit counts instead. SIGINT and SIGTERM end a wait like a turn.
+- A run whose turn failed or stopped early, and one that submitted its `--output-schema` value, does not wait.
+- Waiting comes before the todo follow-ups, and a turn started by a wake does not count toward their limit.
+- stderr names the work a run waits for. `--ndjson` writes a `wake` record with the `message` that starts the next turn; a result that enters a running turn is a `soft_interrupt_injected` record. `--json` joins the answers in `text`.
+- `horon repl` waits at its prompt and starts the turn when the result comes. After the end of piped input it waits as a run does.
+
 ## Visible reasoning in text mode
 
 `horon run --print-thoughts "..."` prints reasoning that the provider returns as visible text to stderr under a `[thinking]` label, ahead of the answer. The answer stays on stdout, so piped output is unchanged. Without the option, text output is byte-for-byte the same. Reasoning the provider does not return as visible text is not shown, and the option cannot be combined with `--json` or `--ndjson`, whose formats are unchanged.

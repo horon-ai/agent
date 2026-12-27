@@ -171,6 +171,13 @@ async fn background_output_requires_opt_in_on_the_attached_session() {
             .await
             .unwrap();
         }
+        // A woken agent answers with the reports, so its user reads the outcome.
+        write_json_line(
+            &mut daemon_write,
+            &json!({"type":"notification","from_session":"swarm","notification_type":{"kind":"message","scope":"swarm_await","tldr":"All 2 members are done"},"message":"long reports"}),
+        )
+        .await
+        .unwrap();
         write_json_line(&mut daemon_write, &json!({"type":"text_delta","text":"normal stream"}))
             .await
             .unwrap();
@@ -190,7 +197,10 @@ async fn background_output_requires_opt_in_on_the_attached_session() {
         .await
         .expect("the ordinary stream continues even when the notice is filtered");
         let expected = if negotiated {
-            vec![(json!("owner"), json!("matched line"))]
+            vec![
+                (json!("owner"), json!("matched line")),
+                (json!("owner"), json!("All 2 members are done")),
+            ]
         } else {
             Vec::new()
         };

@@ -1,5 +1,5 @@
 use super::state::{MAX_EVENT_HISTORY, fanout_session_event};
-use super::{SwarmEvent, SwarmEventType, SwarmMember, SwarmState, VersionedPlan};
+use super::{SwarmEvent, SwarmEventType, SwarmMember, SwarmState, VersionedPlan, child_reports::child_ended};
 use super::{persist_swarm_state_for, remove_persisted_swarm_state_for};
 use crate::agent::Agent;
 use crate::plan::{PlanItem, newly_ready_item_ids};
@@ -7,7 +7,7 @@ use crate::protocol::{NotificationType, ServerEvent};
 use crate::session::Session;
 use anyhow::Result;
 use futures::future::try_join_all;
-use horon_agent_swarm_core::{completion_notification_message, normalize_completion_report, truncate_detail};
+use horon_agent_swarm_core::{normalize_completion_report, truncate_detail};
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -1628,7 +1628,7 @@ pub(super) async fn update_member_status_with_report_tldr(
                 .or(fallback_coordinator_id);
             if let Some(recipient_session_id) = recipient_session_id {
                 let name = agent_name.as_deref().unwrap_or(&session_id[..8.min(session_id.len())]);
-                let msg = completion_notification_message(name, status, completion_report.as_deref());
+                let msg = child_ended(session_id, name, status, &detail, &completion_report);
                 let _ = fanout_session_event(
                     swarm_members,
                     &recipient_session_id,

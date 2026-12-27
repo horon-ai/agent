@@ -141,6 +141,8 @@ pub(super) async fn execute(
                 _ => agent.subagent_model().or(config.agents.swarm_model.clone()),
             };
             let model = explicit_model.or_else(|| agent.session_for_split().effective_agent_model(role, global));
+            // Before the spawn: a short job can end before its id is known here.
+            let events = crate::bus::Bus::global().subscribe();
             let output = agent
                 // The spawn runs for this session, so the overflow guard must
                 // read the session's budget, not a fresh clone's default one.
@@ -162,9 +164,22 @@ pub(super) async fn execute(
             let metadata = output
                 .metadata
                 .ok_or_else(|| anyhow::anyhow!("Spawn returned no structured session metadata"))?;
+            if let Some(child) = metadata["session_id"].as_str() {
+                let title = match command {
+                    RuntimeCommand::Review => "Review",
+                    RuntimeCommand::Judge => "Judgement",
+                    _ => "Work",
+                };
+                tokio::spawn(super::child_reports::report_back(
+                    events,
+                    agent.session_id().to_string(),
+                    child.to_string(),
+                    title,
+                ));
+            }
             return Ok((
                 json!({"spawned_session_id": metadata["session_id"], "role": role, "model": model}),
-                output.output,
+                format!("{}. Its report comes here when it is done.", output.output),
             ));
         }
         RuntimeCommand::RefreshModelList

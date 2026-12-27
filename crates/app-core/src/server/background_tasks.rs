@@ -1,16 +1,15 @@
 use super::live_turn::{LiveTurnSwarmContext, run_live_turn_if_idle};
 use super::session_notes::{NoteKind, record, record_work};
-use super::state::SwarmEvent;
 use super::{
-    SessionAgents, SessionInterruptQueues, SwarmMember, fanout_session_event, queue_soft_interrupt_for_session,
+    SessionAgents, SessionInterruptQueues, SwarmMember, fanout_session_event, queue_accepted_input_for_session,
+    queue_soft_interrupt_for_session,
 };
 use crate::message::{format_background_task_notification_markdown, format_background_task_progress_markdown};
 use crate::protocol::{NotificationType, ServerEvent};
 use horon_agent_agent_runtime::SoftInterruptSource;
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use std::sync::atomic::AtomicU64;
-use tokio::sync::{RwLock, broadcast};
+use tokio::sync::RwLock;
 
 async fn emit_external_wake(
     session_id: &str,
@@ -34,19 +33,11 @@ async fn emit_external_wake(
     true
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "background task completion needs session, interrupt, and swarm status state"
-)]
 pub(super) async fn dispatch_background_task_completion(
     task: &crate::bus::BackgroundTaskCompleted,
     sessions: &SessionAgents,
     soft_interrupt_queues: &SessionInterruptQueues,
-    swarm_members: &Arc<RwLock<HashMap<String, SwarmMember>>>,
-    swarms_by_id: &Arc<RwLock<HashMap<String, HashSet<String>>>>,
-    event_history: &Arc<RwLock<VecDeque<SwarmEvent>>>,
-    event_counter: &Arc<AtomicU64>,
-    swarm_event_tx: &broadcast::Sender<SwarmEvent>,
+    swarm: &LiveTurnSwarmContext,
 ) {
     record_work(&task.session_id, "background_task_completed", || {
         format!(
@@ -59,7 +50,7 @@ pub(super) async fn dispatch_background_task_completion(
 
     if task.notify
         && fanout_session_event(
-            swarm_members,
+            &swarm.members,
             &task.session_id,
             ServerEvent::Notification {
                 from_session: "background_task".to_string(),
@@ -85,7 +76,7 @@ pub(super) async fn dispatch_background_task_completion(
             &task.session_id,
             "background_task_completed",
             &notification,
-            swarm_members,
+            &swarm.members,
         )
         .await
         && !run_live_turn_if_idle(
@@ -96,13 +87,7 @@ pub(super) async fn dispatch_background_task_completion(
                     .to_string(),
             ),
             sessions,
-            LiveTurnSwarmContext::new(
-                swarm_members,
-                swarms_by_id,
-                event_history,
-                event_counter,
-                swarm_event_tx,
-            ),
+            swarm.clone(),
         )
         .await
         && !queue_soft_interrupt_for_session(
@@ -127,19 +112,11 @@ pub(super) async fn dispatch_background_task_completion(
 /// Mirrors completion delivery: optionally notify attached clients, then wake
 /// an idle agent or queue a soft interrupt for a busy one. The task is still
 /// running; the message tells the agent to inspect and decide.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "background task stall delivery needs session, interrupt, and swarm status state"
-)]
 pub(super) async fn dispatch_background_task_stalled(
     task: &crate::bus::BackgroundTaskStalled,
     sessions: &SessionAgents,
     soft_interrupt_queues: &SessionInterruptQueues,
-    swarm_members: &Arc<RwLock<HashMap<String, SwarmMember>>>,
-    swarms_by_id: &Arc<RwLock<HashMap<String, HashSet<String>>>>,
-    event_history: &Arc<RwLock<VecDeque<SwarmEvent>>>,
-    event_counter: &Arc<AtomicU64>,
-    swarm_event_tx: &broadcast::Sender<SwarmEvent>,
+    swarm: &LiveTurnSwarmContext,
 ) {
     record_work(&task.session_id, "background_task_stalled", || {
         format!(
@@ -153,7 +130,7 @@ pub(super) async fn dispatch_background_task_stalled(
 
     if task.notify
         && fanout_session_event(
-            swarm_members,
+            &swarm.members,
             &task.session_id,
             ServerEvent::Notification {
                 from_session: "background_task".to_string(),
@@ -179,7 +156,7 @@ pub(super) async fn dispatch_background_task_stalled(
             &task.session_id,
             "background_task_stalled",
             &notification,
-            swarm_members,
+            &swarm.members,
         )
         .await
         && !run_live_turn_if_idle(
@@ -190,13 +167,7 @@ pub(super) async fn dispatch_background_task_stalled(
                     .to_string(),
             ),
             sessions,
-            LiveTurnSwarmContext::new(
-                swarm_members,
-                swarms_by_id,
-                event_history,
-                event_counter,
-                swarm_event_tx,
-            ),
+            swarm.clone(),
         )
         .await
         && !queue_soft_interrupt_for_session(
@@ -216,34 +187,51 @@ pub(super) async fn dispatch_background_task_stalled(
     }
 }
 
+/// Let a session's agent know what its user was shown, without starting a turn.
+async fn add_to_conversation(
+    session_id: &str,
+    text: &str,
+    sessions: &SessionAgents,
+    soft_interrupt_queues: &SessionInterruptQueues,
+) {
+    let agent = sessions.read().await.get(session_id).cloned();
+    if let Some(Ok(mut agent)) = agent.map(|agent| agent.try_lock_owned()) {
+        agent.add_background_report(text);
+    } else if !queue_soft_interrupt_for_session(
+        session_id,
+        text.to_string(),
+        false,
+        SoftInterruptSource::BackgroundTask,
+        soft_interrupt_queues,
+        sessions,
+    )
+    .await
+    {
+        crate::logging::warn(&format!("Failed to hand a finished report to session {session_id}"));
+    }
+}
+
 /// Deliver the result of a backgrounded `swarm await_members` watcher to the
 /// requesting session. Mirrors background-task completion delivery: optionally
 /// notify attached clients, then wake an idle agent or queue a soft interrupt
 /// for a busy one.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "swarm await completion needs session, interrupt, and swarm status state"
-)]
 pub(super) async fn dispatch_swarm_await_completion(
     event: &crate::bus::SwarmAwaitCompleted,
     sessions: &SessionAgents,
     soft_interrupt_queues: &SessionInterruptQueues,
-    swarm_members: &Arc<RwLock<HashMap<String, SwarmMember>>>,
-    swarms_by_id: &Arc<RwLock<HashMap<String, HashSet<String>>>>,
-    event_history: &Arc<RwLock<VecDeque<SwarmEvent>>>,
-    event_counter: &Arc<AtomicU64>,
-    swarm_event_tx: &broadcast::Sender<SwarmEvent>,
+    swarm: &LiveTurnSwarmContext,
 ) {
     if event.notify
         && fanout_session_event(
-            swarm_members,
+            &swarm.members,
             &event.session_id,
             ServerEvent::Notification {
                 from_session: "swarm".to_string(),
                 from_name: Some("swarm await".to_string()),
                 notification_type: NotificationType::Message {
-                    scope: Some("swarm_await".to_string()),
-                    tldr: None,
+                    scope: Some(SWARM_AWAIT_SCOPE.to_string()),
+                    // The agent answers a wake, so its user needs only the outcome.
+                    tldr: event.wake.then(|| event.summary.clone()),
                 },
                 message: event.notification.clone(),
             },
@@ -258,6 +246,9 @@ pub(super) async fn dispatch_swarm_await_completion(
     }
 
     if !event.wake {
+        if event.notify {
+            add_to_conversation(&event.session_id, &event.notification, sessions, soft_interrupt_queues).await;
+        }
         return;
     }
 
@@ -265,7 +256,7 @@ pub(super) async fn dispatch_swarm_await_completion(
         &event.session_id,
         "swarm_await_completed",
         &event.notification,
-        swarm_members,
+        &swarm.members,
     )
     .await
     {
@@ -277,13 +268,7 @@ pub(super) async fn dispatch_swarm_await_completion(
         &event.notification,
         Some("A swarm await you started just resolved. Review the result and continue if useful.".to_string()),
         sessions,
-        LiveTurnSwarmContext::new(
-            swarm_members,
-            swarms_by_id,
-            event_history,
-            event_counter,
-            swarm_event_tx,
-        ),
+        swarm.clone(),
     )
     .await
         && !queue_soft_interrupt_for_session(
@@ -299,6 +284,53 @@ pub(super) async fn dispatch_swarm_await_completion(
         crate::logging::warn(&format!(
             "Failed to deliver swarm await completion to session {}",
             event.session_id
+        ));
+    }
+}
+
+/// Deliver what a `monitor` reported: show it to the session's clients, then
+/// start a turn with it, or hand it to the running one.
+///
+/// The input journal holds the wake already, so it is closed there once a turn
+/// starts with it and stays pending when no live session can take it.
+pub(super) async fn dispatch_monitor_wake(
+    session_id: &str,
+    message: horon_agent_agent_runtime::SoftInterruptMessage,
+    sessions: &SessionAgents,
+    soft_interrupt_queues: &SessionInterruptQueues,
+    swarm: &LiveTurnSwarmContext,
+) {
+    let text = message.content.clone();
+    record_work(session_id, "monitor_wake", || text.clone());
+    fanout_session_event(
+        &swarm.members,
+        session_id,
+        ServerEvent::Notification {
+            from_session: session_id.to_string(),
+            from_name: Some("monitor".to_string()),
+            notification_type: NotificationType::Message {
+                scope: Some(BACKGROUND_OUTPUT_SCOPE.to_string()),
+                tldr: None,
+            },
+            message: text.clone(),
+        },
+    )
+    .await;
+
+    if emit_external_wake(session_id, "monitor_wake", &text, &swarm.members).await
+        || run_live_turn_if_idle(
+            session_id,
+            &text,
+            Some("A monitor of this session reported a change. Review it and continue if useful.".to_string()),
+            sessions,
+            swarm.clone(),
+        )
+        .await
+    {
+        crate::durable_input_runtime::settle(session_id, message.input_id.into_iter().collect()).await;
+    } else if !queue_accepted_input_for_session(session_id, message, soft_interrupt_queues, sessions).await {
+        crate::logging::info(&format!(
+            "Monitor wake for session {session_id} waits in the input journal"
         ));
     }
 }
@@ -580,6 +612,9 @@ fn cap_chars(s: &str, cap: usize) -> String {
 /// One stable string for the daemon, the bridge and every server, so the bridge
 /// can recognise the scope without matching on prose.
 pub(crate) const BACKGROUND_OUTPUT_SCOPE: &str = "background_output";
+
+/// The notification scope of what an awaited swarm child brought back.
+const SWARM_AWAIT_SCOPE: &str = "swarm_await";
 
 /// Forward one matched `bash` output line to the session that owns the job.
 ///

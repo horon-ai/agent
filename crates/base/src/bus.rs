@@ -341,6 +341,13 @@ pub enum BusEvent {
     /// The background artifact budget sweep reclaimed files, or found the
     /// protected set alone over budget.
     BackgroundArtifactsReclaimed(BackgroundCleanupResult),
+    /// A swarm child ended the work its parent gave it.
+    SwarmChildEnded {
+        session_id: String,
+        name: String,
+        status: String,
+        report: Option<String>,
+    },
     /// A backgrounded `swarm await_members` watcher reached a terminal result.
     SwarmAwaitCompleted(SwarmAwaitCompleted),
     /// Usage report fetched from providers
@@ -387,6 +394,13 @@ pub enum BusEvent {
         parent_session_id: String,
         session_id: String,
         status: String,
+    },
+    /// A monitor reported a change. The input journal already holds `message`, so
+    /// whoever runs the session has to take it from there: into a new turn when
+    /// the session is idle, else into the running one.
+    MonitorWake {
+        session_id: String,
+        message: horon_agent_agent_runtime::SoftInterruptMessage,
     },
     /// Input was queued for a session that is busy, so a `wait action=wait` on the
     /// `messages` source can return instead of sleeping to its deadline.
