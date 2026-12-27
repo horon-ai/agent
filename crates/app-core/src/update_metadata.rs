@@ -165,13 +165,20 @@ fn prune_stale_temp_files(parent: &std::path::Path, max_age: Duration) {
         if !metadata.is_file() {
             continue;
         }
-        let is_stale = metadata
-            .modified()
-            .ok()
-            .and_then(|modified| modified.elapsed().ok())
-            .is_some_and(|age| age >= max_age);
-        if is_stale {
-            let _ = fs::remove_file(entry.path());
+        let Ok(modified) = metadata.modified() else {
+            continue;
+        };
+        let Ok(age) = modified.elapsed() else {
+            continue;
+        };
+        if age >= max_age
+            && let Err(error) = fs::remove_file(entry.path())
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
+            crate::logging::debug(&format!(
+                "update_metadata: failed to prune stale temp file {}: {error}",
+                entry.path().display()
+            ));
         }
     }
 }

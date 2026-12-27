@@ -158,7 +158,9 @@ static RESOURCE_PROBE: OnceLock<fn() -> ProcessMemoryFacts> = OnceLock::new();
 /// `watchdog.stall` report real RSS, thread count, and open-fd counts on
 /// macOS and Windows as well as Linux. The first registration wins.
 pub fn set_resource_probe(probe: fn() -> ProcessMemoryFacts) {
-    let _ = RESOURCE_PROBE.set(probe);
+    if RESOURCE_PROBE.set(probe).is_err() {
+        // First registration wins across startup and tests.
+    }
 }
 
 /// Snapshot of cheap process-level resource counters.
@@ -186,14 +188,14 @@ fn snapshot_from_facts(facts: ProcessMemoryFacts) -> ResourceSnapshot {
             .rss_bytes
             .map(|bytes| bytes / (1024 * 1024))
             .unwrap_or_else(read_rss_mb),
-        threads: facts
-            .thread_count
-            .and_then(|count| usize::try_from(count).ok())
-            .unwrap_or_else(|| count_entries("/proc/self/task")),
-        open_fds: facts
-            .fd_count
-            .and_then(|count| usize::try_from(count).ok())
-            .unwrap_or_else(|| count_entries("/proc/self/fd")),
+        threads: match facts.thread_count.map(usize::try_from) {
+            Some(Ok(count)) => count,
+            Some(Err(_)) | None => count_entries("/proc/self/task"),
+        },
+        open_fds: match facts.fd_count.map(usize::try_from) {
+            Some(Ok(count)) => count,
+            Some(Err(_)) | None => count_entries("/proc/self/fd"),
+        },
     }
 }
 

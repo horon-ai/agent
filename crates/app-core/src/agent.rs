@@ -483,11 +483,7 @@ pub struct Agent {
     /// Idle background compaction only starts here; a one-shot `run` leaves it
     /// false so it never compacts a transcript nobody will resume.
     persistent_runtime: bool,
-    /// `(provider_context_cache_key, compaction_generation, context_budget)` for
-    /// which an idle compaction pre-check already refused due to transcript
-    /// usage being below the threshold. Memoized so the 60s idle sweep does not
-    /// re-materialize hibernated provider caches or repeat the refusal log while
-    /// the transcript is unchanged.
+    /// Memoized `(cache_key, generation, threshold)` for idle compaction refusals (see `agent/compaction.rs`).
     idle_compaction_refused_fingerprint: Option<(u64, u64, Option<usize>)>,
     /// Opted-in advisor worker, created on the first completed tool round; `None` before that, after a disable, or when off.
     advisor: Option<advisor::Handle>,
@@ -507,13 +503,10 @@ pub struct Agent {
 
 impl Agent {
     fn should_track_client_cache(&self) -> bool {
-        match std::env::var("HORON_AGENT_TRACK_CLIENT_CACHE") {
-            Ok(value) => {
-                let value = value.trim();
-                !value.is_empty() && value != "0" && !value.eq_ignore_ascii_case("false")
-            }
-            Err(_) => false,
-        }
+        std::env::var("HORON_AGENT_TRACK_CLIENT_CACHE").is_ok_and(|value| {
+            let value = value.trim();
+            !value.is_empty() && value != "0" && !value.eq_ignore_ascii_case("false")
+        })
     }
 
     /// Drop the dispatcher from a session that cannot use it.
