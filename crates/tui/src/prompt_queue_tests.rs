@@ -31,6 +31,7 @@ fn done(session: &str) -> ApiEvent {
     ApiEvent::TurnDone {
         session_id: session.to_string(),
         pending_soft_interrupts: None,
+        message_pending: false,
     }
 }
 

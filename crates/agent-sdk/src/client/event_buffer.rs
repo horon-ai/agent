@@ -224,6 +224,16 @@ impl SubscriptionBuffer {
         self.state.lock().map(|state| state.queue.len()).unwrap_or(0)
     }
 
+    /// How many buffered events came before the first acceptance of a message.
+    /// Zero when no acceptance is buffered.
+    pub(super) fn events_before_acceptance(&self) -> usize {
+        let accepted = |queued: &QueuedEvent| matches!(queued.event, ApiEvent::MessageAccepted { .. });
+        self.state
+            .lock()
+            .map(|state| state.queue.iter().position(accepted).unwrap_or(0))
+            .unwrap_or(0)
+    }
+
     pub(super) fn buffered_bytes(&self) -> usize {
         self.state
             .lock()

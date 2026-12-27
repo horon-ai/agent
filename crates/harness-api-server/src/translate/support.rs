@@ -43,6 +43,33 @@ pub(crate) struct PendingAttach {
     pub(crate) create_dir: Option<String>,
 }
 
+/// Why this connection cannot carry a request for the session it names.
+///
+/// The daemon applies a request to the session its connection is on when the
+/// request arrives. A create or an attach that is still on the wire moves the
+/// connection first, so a request for the old session would reach the new one.
+pub(crate) fn misaddressed(state: &BridgeState, request: &Value) -> Option<String> {
+    let requested = request["session_id"].as_str().filter(|id| !id.is_empty())?;
+    let attached = state.session_id.as_deref();
+    if let Some(attached) = attached.filter(|attached| *attached != requested) {
+        return Some(format!(
+            "this connection is attached to `{attached}`, not `{requested}`; attach to it first or use another connection"
+        ));
+    }
+    state
+        .pending_attaches
+        .iter()
+        .find_map(|attach| match &attach.requested_session {
+            Some(next) if next != requested => Some(format!("`{next}`")),
+            // A client may send its first message without waiting for the id.
+            None if attached.is_some() => Some("a new session".to_string()),
+            _ => None,
+        })
+        .map(|next| {
+            format!("this connection is moving to {next}; use one connection for each session you run at the same time")
+        })
+}
+
 /// Why `create_session` cannot work in the directory it names.
 ///
 /// The daemon would accept the path and every tool of the session would then

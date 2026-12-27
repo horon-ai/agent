@@ -308,6 +308,7 @@ fn run_collects_a2ui_envelopes_and_drops_unnegotiated_envelopes() {
                     &ServerFrame::event(ApiEvent::TurnDone {
                         session_id: session_id.clone(),
                         pending_soft_interrupts: None,
+                        message_pending: false,
                     }),
                 )
                 .unwrap();
@@ -372,6 +373,7 @@ fn run_collects_a2ui_envelopes_and_drops_unnegotiated_envelopes() {
                 &ServerFrame::event(ApiEvent::TurnDone {
                     session_id: session_id.clone(),
                     pending_soft_interrupts: None,
+                    message_pending: false,
                 }),
             )
             .unwrap();

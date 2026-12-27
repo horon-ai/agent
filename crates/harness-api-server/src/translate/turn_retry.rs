@@ -46,6 +46,11 @@ pub(super) fn track_send(state: &mut BridgeState, request: &Value, id: u64, api_
         state.pending_simple.push((id, api_id, SimpleKind::ContinueRun));
     } else {
         state.pending_message_id = Some(id);
+        state.peer_turn = if state.observed_turn_active {
+            peer_turn::PeerTurn::Ahead
+        } else {
+            peer_turn::PeerTurn::None
+        };
     }
 }
 
@@ -82,6 +87,7 @@ impl BridgeState {
     pub(super) fn forget_turn(&mut self) {
         self.pending_message_id = None;
         self.turn_stop_reported = false;
+        self.peer_turn = peer_turn::PeerTurn::None;
         self.cancel_tail = Default::default();
         self.pending_soft_interrupt_ids.clear();
     }

@@ -221,6 +221,45 @@ fn a_control_frame_survives_an_overflowing_ordinary_flood() {
     assert_eq!(error.kind, horon_agent_sdk::ErrorKind::EventBufferOverflow);
 }
 
+/// A message sent during another client's turn is answered by the turn after it.
+#[test]
+fn run_skips_the_turn_of_another_client_that_ran_first() {
+    let client = fake_harness(|frame, writer| {
+        let ApiRequest::SendMessage { session_id, .. } = &frame.request else {
+            return;
+        };
+        let session_id = || session_id.clone();
+        for (text, message_pending) in [("earlier", false), ("theirs", true), ("ours", false)] {
+            if text == "theirs" {
+                push(
+                    ApiEvent::MessageAccepted {
+                        session_id: session_id(),
+                    },
+                    writer,
+                );
+            }
+            push(
+                ApiEvent::TextDelta {
+                    session_id: session_id(),
+                    text: text.to_string(),
+                    message_id: None,
+                },
+                writer,
+            );
+            push(
+                ApiEvent::TurnDone {
+                    session_id: session_id(),
+                    pending_soft_interrupts: None,
+                    message_pending,
+                },
+                writer,
+            );
+        }
+    });
+    let turn = client.run("s1", "hi", Default::default()).expect("the last turn");
+    assert_eq!(turn.text, "ours");
+}
+
 /// A refusal answers the message it names, so the turn that is already running
 /// neither fails nor loses its end.
 #[test]
@@ -248,6 +287,7 @@ fn a_refused_message_fails_its_own_run_only() {
                 ApiEvent::TurnDone {
                     session_id: "s1".to_string(),
                     pending_soft_interrupts: None,
+                    message_pending: false,
                 },
                 writer,
             );
@@ -322,6 +362,7 @@ fn run_collects_one_turn() {
                 ApiEvent::TurnDone {
                     session_id: s,
                     pending_soft_interrupts: None,
+                    message_pending: false,
                 },
                 writer,
             );
@@ -380,6 +421,7 @@ fn auto_approve_answers_a_parked_approval() {
                 ApiEvent::TurnDone {
                     session_id: session_id.clone(),
                     pending_soft_interrupts: None,
+                    message_pending: false,
                 },
                 writer,
             );

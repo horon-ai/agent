@@ -185,6 +185,27 @@ test("run() fails when the connection closes before the turn ends", async () => 
   await closed;
 });
 
+test("run() skips the turn of another client that ran first", async () => {
+  const server = await startMockHarness({
+    onRequest(request, send) {
+      if (request.req !== "send_message") return;
+      send({ v: 1, ev: "text_delta", session_id: "s1", text: "earlier" });
+      send({ v: 1, ev: "turn_done", session_id: "s1" });
+      send({ v: 1, ev: "message_accepted", session_id: "s1" });
+      send({ v: 1, ev: "text_delta", session_id: "s1", text: "theirs" });
+      send({ v: 1, ev: "turn_stopped", session_id: "s1", reason: "interrupted", message: "stopped" });
+      send({ v: 1, ev: "turn_done", session_id: "s1", message_pending: true });
+      send({ v: 1, ev: "text_delta", session_id: "s1", text: "ours" });
+      send({ v: 1, ev: "turn_done", session_id: "s1" });
+    },
+  });
+  const client = await HoronAgentClient.connect({ socketPath: server.socketPath });
+  const turn = await client.run("s1", "hi");
+  assert.deepEqual([turn.text, turn.finalText, turn.stopReason], ["ours", "ours", undefined]);
+  void client.close();
+  await server.close();
+});
+
 test("a refused message fails its own run only", async () => {
   let finishFirst = () => {};
   const server = await startMockHarness({

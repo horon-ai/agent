@@ -283,6 +283,29 @@ async def test_run_fails_when_the_connection_closes_before_the_turn_ends() -> No
     assert closed.value.code == "disconnected"
 
 
+async def test_run_skips_the_turn_of_another_client_that_ran_first() -> None:
+    def on_request(request: dict[str, Any], send) -> None:
+        if request["req"] == "send_message":
+            for frame in (
+                {"ev": "text_delta", "text": "earlier"},
+                {"ev": "turn_done"},
+                {"ev": "message_accepted"},
+                {"ev": "text_delta", "text": "theirs"},
+                {"ev": "turn_stopped", "reason": "interrupted", "message": "stopped"},
+                {"ev": "turn_done", "message_pending": True},
+                {"ev": "text_delta", "text": "ours"},
+                {"ev": "turn_done"},
+            ):
+                send({"v": 1, "session_id": "s1", **frame})
+
+    server = await start_mock_harness(on_request=on_request)
+    client = await HoronAgentClient.connect(ConnectOptions(socket_path=server.socket_path))
+    turn = await client.run("s1", "hi")
+    assert (turn.text, turn.final_text, turn.stop_reason) == ("ours", "ours", None)
+    await client.close()
+    await server.close()
+
+
 async def test_a_refused_message_fails_its_own_run_only() -> None:
     sends: list[Callable[[], None]] = []
 

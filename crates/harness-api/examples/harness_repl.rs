@@ -149,6 +149,7 @@ fn run_demo() {
                     reply(&ServerFrame::event(ApiEvent::TurnDone {
                         session_id: "demo-1".into(),
                         pending_soft_interrupts: None,
+                        message_pending: false,
                     }));
                     return;
                 }

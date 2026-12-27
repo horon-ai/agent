@@ -78,6 +78,7 @@ fn turn_with(tool_done_lines: Vec<String>) -> TurnResult {
                     let done = ApiEvent::TurnDone {
                         session_id,
                         pending_soft_interrupts: None,
+                        message_pending: false,
                     };
                     send_line(&mut writer, &frame_line(&done));
                 }

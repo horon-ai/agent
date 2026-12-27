@@ -1088,8 +1088,12 @@ export type ApiEvent =
       message: string;
     }
   | { ev: "turn_stopped"; session_id: string; reason: TurnStopReason; message: string; provider_stop_reason?: string }
-  /** `pending_soft_interrupts`: queued messages this turn never saw (only when nonzero). */
-  | { ev: "turn_done"; session_id: string; pending_soft_interrupts?: number }
+  /**
+   * A turn ended. `pending_soft_interrupts`: queued messages this turn never saw
+   * (only when nonzero). `message_pending` marks the end of another client's turn while
+   * a message this connection sent still waits: its own turn comes next.
+   */
+  | { ev: "turn_done"; session_id: string; pending_soft_interrupts?: number; message_pending?: boolean }
   /**
    * Queued soft interrupts reached the model. Output after this event was written
    * having seen them. Several queued messages arrive as one user message, so

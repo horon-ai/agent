@@ -95,6 +95,7 @@ fn send_turn(writer: &mut dyn Write, session_id: &str, text: &str) {
         ApiEvent::TurnDone {
             session_id: session_id.to_string(),
             pending_soft_interrupts: None,
+            message_pending: false,
         },
         writer,
     );

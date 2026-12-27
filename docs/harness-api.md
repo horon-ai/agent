@@ -46,6 +46,8 @@ Create, resume and delete sessions; send messages and soft interrupts; receive s
 
 | Case | Result |
 | --- | --- |
+| Run several sessions at the same time | One connection for each: a connection is on one session, and a create or an attach moves it. A request for another session is `unknown_session` |
+| Send a message while another client's turn runs | It waits. The end of the other turn arrives as `turn_done` with `message_pending: true`; the turn of your message follows with its own `turn_done`. `run()` returns that one |
 | Delete a session a client is attached to | Refused as open; delete it after detaching (a reconnect grace of about 30 s applies) |
 | A session id that stored nothing | `unknown session` |
 | Read a stored session without attaching | `peek_session` returns its last messages; `get_history_page` pages through all of them |

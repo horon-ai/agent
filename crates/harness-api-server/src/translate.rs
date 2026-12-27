@@ -10,6 +10,7 @@ mod credentials;
 pub(crate) mod effective_settings;
 mod model_list;
 pub(crate) mod package_control;
+mod peer_turn;
 mod runtime_identity;
 mod search_artifacts;
 mod session_delete;
@@ -41,7 +42,7 @@ use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read, Seek, SeekFrom};
 use std::sync::{
-    Mutex, MutexGuard, OnceLock,
+    LazyLock, Mutex, MutexGuard, OnceLock,
     atomic::{AtomicU64, Ordering},
 };
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -122,8 +123,12 @@ type SessionFileStatus = (bool, String, Option<u64>, Option<u64>);
 type SessionFileStatusResult = Result<SessionFileStatus, (ErrorCode, String)>;
 
 // Daemon replies reach every connection, so request ids must be unique across
-// bridge connections to keep each reply with the request that caused it.
-static NEXT_LEGACY_ID: AtomicU64 = AtomicU64::new(1);
+// bridge connections to keep each reply with the request that caused it. Two
+// bridges on one daemon start at different points for the same reason.
+static NEXT_LEGACY_ID: LazyLock<AtomicU64> = LazyLock::new(|| {
+    let since = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+    AtomicU64::new((u64::from(since.subsec_nanos()) << 20) | 1)
+});
 static NEXT_TEXT_ID: AtomicU64 = AtomicU64::new(1);
 
 /// Per-connection translation state.
@@ -177,6 +182,7 @@ pub struct BridgeState {
     text_response_ended: bool,
     /// A turn can belong to another attachment or a server-initiated wake.
     observed_turn_active: bool,
+    peer_turn: peer_turn::PeerTurn,
     /// Deduplicate specific limit/cancel notices from the subsequent failure.
     turn_stop_reported: bool,
     /// Frames of a cancelled turn that arrive after its end.
@@ -457,22 +463,10 @@ impl BridgeState {
         // silently applied to the attached session, because the legacy
         // protocol has no session field: `clear` on a typo'd id would wipe the
         // wrong transcript. Refuse rather than destroy the wrong thing.
-        if let Some(attached) = self.session_id.as_deref()
-            && REQUIRES_ATTACH.contains(&req)
-            && let Some(requested) = request["session_id"].as_str()
-            && !requested.is_empty()
-            && requested != attached
+        if REQUIRES_ATTACH.contains(&req)
+            && let Some(message) = support::misaddressed(self, request)
         {
-            return vec![Outbound::Reply(ServerFrame::reply(
-                api_id,
-                ApiEvent::Error {
-                    code: ErrorCode::UnknownSession,
-                    message: format!(
-                        "this connection is attached to `{attached}`, not `{requested}`; attach to it first or use another connection"
-                    ),
-                    details: None,
-                },
-            ))];
+            return Self::error_reply(api_id, ErrorCode::UnknownSession, &message);
         }
 
         if req == "runtime_command" {
@@ -497,6 +491,10 @@ impl BridgeState {
             }
             let id = self.legacy_id();
             self.pending_simple.push((id, api_id, SimpleKind::RuntimeCommand));
+            // A reload answers twice; its `done` ends no turn.
+            if matches!(command, horon_agent_harness_api::RuntimeCommand::ServerReload) {
+                self.pending_control_done_ids.insert(id);
+            }
             return vec![Outbound::Legacy(
                 json!({"type": "runtime_command", "id": id, "command": command, "args": args}),
             )];
@@ -1603,7 +1601,8 @@ impl BridgeState {
 
     /// Translate one legacy server event (raw JSON) into API frames.
     pub fn legacy_event_to_api(&mut self, event: &Value) -> Vec<ServerFrame> {
-        let frames = self.translate_legacy_event(event);
+        let mut frames = self.end_cancelled_peer_turn(event);
+        frames.extend(self.translate_legacy_event(event));
         self.observe_pending_requests();
         frames
     }
@@ -1974,6 +1973,9 @@ impl BridgeState {
                 let completed_message = self.pending_message_id == Some(id);
                 let completed_idle_interrupt = self.pending_soft_interrupt_ids.contains(&id);
                 let control_done = self.pending_control_done_ids.remove(&id);
+                if !completed_idle_interrupt && !control_done && self.ends_a_peer_turn(id) {
+                    return self.end_peer_turn();
+                }
                 let observed_done = self.observed_turn_active && !control_done && self.session_id.is_some();
                 if completed_message || completed_idle_interrupt || observed_done {
                     self.observed_turn_active = false;
@@ -1990,6 +1992,7 @@ impl BridgeState {
                     frames.push(ServerFrame::event(ApiEvent::TurnDone {
                         session_id: session(self),
                         pending_soft_interrupts: self.pending_soft_interrupts_at_done.take(),
+                        message_pending: false,
                     }));
                     frames
                 } else {
@@ -1999,6 +2002,9 @@ impl BridgeState {
             "turn_stopped" | "provider_guardrail" => {
                 if event["reason"] == "interrupted" {
                     self.cancel_tail.turn_cancelled();
+                    if self.peer_turn == peer_turn::PeerTurn::Ahead {
+                        self.peer_turn = peer_turn::PeerTurn::Cancelled;
+                    }
                 }
                 if self.session_id.is_none() || self.turn_stop_reported {
                     return vec![];
@@ -2541,6 +2547,7 @@ impl BridgeState {
                         },
                     )];
                 }
+                let peer_failed = self.turn_stop_reported && self.ends_a_peer_turn(id);
                 self.activity_version += 1;
                 self.observed_turn_active = false;
                 self.pending_control_done_ids.remove(&id);
@@ -2599,6 +2606,9 @@ impl BridgeState {
                         .position(|(legacy_id, _, _)| *legacy_id == id)
                         .map(|index| self.pending_simple.remove(index).1)
                 });
+                if peer_failed && reply_to.is_none() {
+                    return self.end_peer_turn();
+                }
                 let frame_event = ApiEvent::Error {
                     code: ErrorCode::Internal,
                     message,
@@ -2617,6 +2627,7 @@ impl BridgeState {
                     frames.push(ServerFrame::event(ApiEvent::TurnDone {
                         session_id: session(self),
                         pending_soft_interrupts: self.pending_soft_interrupts_at_done.take(),
+                        message_pending: false,
                     }));
                 }
                 frames

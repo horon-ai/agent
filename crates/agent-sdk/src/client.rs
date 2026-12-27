@@ -2020,9 +2020,16 @@ impl HoronAgentClient {
         )?;
         let mut result = TurnResult::default();
         let mut text_stream = TextCollector::default();
+        // The end of a turn before this one may still have been on its way when
+        // the message was sent. It answers nothing here.
+        let mut stale = stream.buffer.events_before_acceptance();
         while let Some(event) = stream.next() {
             if let Some(on_event) = &options.on_event {
                 on_event(&event);
+            }
+            if stale > 0 {
+                stale -= 1;
+                continue;
             }
             match event {
                 ApiEvent::TextDelta { text, message_id, .. } => {
@@ -2083,6 +2090,13 @@ impl HoronAgentClient {
                     ..
                 } => {
                     crate::a2ui::push_envelope(&mut result, tool_call_id, sequence, envelope, fallback_text);
+                }
+                // Another client's turn ran first: none of it answers this message.
+                ApiEvent::TurnDone {
+                    message_pending: true, ..
+                } => {
+                    result = TurnResult::default();
+                    text_stream = TextCollector::default();
                 }
                 ApiEvent::TurnDone { .. } => {
                     text_stream.finish(&mut result);

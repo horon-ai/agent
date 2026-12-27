@@ -18,6 +18,7 @@ class ScriptedTransport implements Transport {
   private readonly dataListeners: ((chunk: Buffer | string) => void)[] = [];
   private readonly drainListeners: (() => void)[] = [];
   private blocked = false;
+  fail: (error?: Error) => void = () => {};
 
   onDrain?: (listener: () => void) => void;
 
@@ -49,7 +50,9 @@ class ScriptedTransport implements Transport {
     this.dataListeners.push(listener);
   }
 
-  onClose(): void {}
+  onClose(listener: (error?: Error) => void): void {
+    this.fail = listener;
+  }
 
   close(): void {}
 
@@ -84,6 +87,18 @@ async function connectWith(transport: ScriptedTransport, maxPendingRequests?: nu
   transport.deliver({ v: 1, reply_to: 1, ev: "hello_ok", version: 1, server: "scripted/1", capabilities: [] });
   return connecting;
 }
+
+test("a transport error reaches a waiting request as `disconnected`, with its cause", async () => {
+  const transport = new ScriptedTransport(undefined);
+  const client = await connectWith(transport);
+  const waiting = client.request({ req: "ping" });
+  const broken = new Error("write EPIPE");
+  transport.fail(broken);
+  await assert.rejects(
+    waiting,
+    (error: HarnessError) => error.code === "disconnected" && error.message.includes("EPIPE") && error.cause === broken,
+  );
+});
 
 test("a blocked transport holds frames and releases them on drain, in order", async () => {
   const transport = new ScriptedTransport(2);

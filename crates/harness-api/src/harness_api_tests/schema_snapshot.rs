@@ -185,6 +185,7 @@ fn soft_interrupt_ids_requests_and_events_wire_shape() {
     let done = ServerFrame::event(ApiEvent::TurnDone {
         session_id: "s1".into(),
         pending_soft_interrupts: None,
+        message_pending: false,
     });
     assert_eq!(
         serde_json::to_string(&done).unwrap(),

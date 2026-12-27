@@ -230,6 +230,11 @@ pub enum ApiEvent {
         /// when nonzero and the bridge advertises `soft_interrupt_ids`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pending_soft_interrupts: Option<u32>,
+        /// Another client's turn ended while a message this connection sent
+        /// still waits: the turn of that message comes next, with its own
+        /// `turn_done`. Absent otherwise.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        message_pending: bool,
     },
 
     /// Queued soft interrupts were delivered to the model. Everything the

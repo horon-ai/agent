@@ -382,6 +382,9 @@ export interface EventBufferStats {
   bytes: number;
 }
 
+/** How many buffered events came before the first acceptance of a message; 0 without one. */
+const eventsBeforeAcceptance = Symbol("eventsBeforeAcceptance");
+
 /**
  * The iterator `events()` returns.
  *
@@ -659,7 +662,12 @@ export class HoronAgentClient extends EventEmitter {
     this.emit(event, payload);
   }
 
-  private handleClose(error?: Error): void {
+  private handleClose(cause?: Error): void {
+    let error = cause;
+    if (cause && !(cause instanceof HarnessError)) {
+      error = new HarnessError("disconnected", `harness connection closed: ${cause.message}`);
+      error.cause = cause;
+    }
     this.closed = true;
     this.toolCallbacks.close();
     this.closeError = error ?? new HarnessError("disconnected", "harness connection closed");
@@ -2197,6 +2205,13 @@ export class HoronAgentClient extends EventEmitter {
    * `isKnownEvent` if you need to prove the distinction.
    */
   events(sessionId?: string, options: EventsOptions = {}): EventStream {
+    return this.bufferedEvents(sessionId, options);
+  }
+
+  private bufferedEvents(
+    sessionId?: string,
+    options: EventsOptions = {},
+  ): EventStream & { [eventsBeforeAcceptance](): number } {
     const maxBufferedEvents = options.maxBufferedEvents ?? 10_000;
     const maxBufferedBytes = options.maxBufferedBytes ?? 8 * 1024 * 1024;
     if (!Number.isInteger(maxBufferedEvents) || maxBufferedEvents < 1) {
@@ -2363,6 +2378,10 @@ export class HoronAgentClient extends EventEmitter {
       },
       get buffered() {
         return buffered();
+      },
+      [eventsBeforeAcceptance]: () => {
+        const accepted = queue.findIndex((entry, index) => index >= head && entry.event.ev === "message_accepted");
+        return accepted < 0 ? 0 : accepted - head;
       },
       next: () => {
         if (head < queue.length) {
@@ -2614,14 +2633,14 @@ export class HoronAgentClient extends EventEmitter {
    * `events()` instead.
    */
   async run(sessionId: string, content: string, options: RunOptions = {}): Promise<TurnResult> {
-    const stream = this.events(sessionId);
+    const stream = this.bufferedEvents(sessionId);
     try {
       await this.sendMessage(sessionId, content, options.images ?? []);
     } catch (error) {
       await stream.return?.(undefined);
       throw error;
     }
-    const result: TurnResult = {
+    const emptyTurn = (): TurnResult => ({
       text: "",
       finalText: "",
       messages: [],
@@ -2629,7 +2648,11 @@ export class HoronAgentClient extends EventEmitter {
       toolCalls: [],
       usage: undefined,
       a2uiEnvelopes: [],
-    };
+    });
+    let result = emptyTurn();
+    // The end of a turn before this one may still have been on its way when the
+    // message was sent. It answers nothing here.
+    let stale = stream[eventsBeforeAcceptance]();
     const parts: AssistantTextMessage[] = [];
     const messagesById = new Map<string, AssistantTextMessage>();
     const completed = new Set<AssistantTextMessage>();
@@ -2652,6 +2675,10 @@ export class HoronAgentClient extends EventEmitter {
     };
     for await (const event of stream) {
       options.onEvent?.(event);
+      if (stale > 0) {
+        stale -= 1;
+        continue;
+      }
       switch (event.ev) {
         // No casts here: the event union narrows on `ev`. That is the point
         // of keeping the unknown-kind catch-all out of `ApiEvent`, and it is
@@ -2724,6 +2751,14 @@ export class HoronAgentClient extends EventEmitter {
           break;
         }
         case "turn_done":
+          if (event.message_pending) {
+            // Another client's turn ran first: none of it answers this message.
+            result = emptyTurn();
+            parts.length = 0;
+            messagesById.clear();
+            completed.clear();
+            break;
+          }
           await stream.return?.(undefined);
           return finish();
         case "error":

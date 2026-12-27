@@ -60,6 +60,7 @@ fn streams_text_and_finishes_turn() {
     app.apply_event(&ApiEvent::TurnDone {
         session_id: "s1".into(),
         pending_soft_interrupts: None,
+        message_pending: false,
     });
 
     let screen = draw_to_string(&mut app);

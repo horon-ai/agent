@@ -511,6 +511,58 @@ fn requests_for_another_session_do_not_hit_the_attached_one() {
     }
 }
 
+/// A create or an attach on the wire moves the connection before the next
+/// request arrives, so a message for the old session would run in the new one.
+#[test]
+fn a_message_sent_while_the_connection_moves_does_not_run_in_the_new_session() {
+    for moving in [
+        json!({"req": "create_session", "id": 1}),
+        json!({"req": "attach_session", "id": 1, "session_id": "s2"}),
+    ] {
+        let mut state = state_with_session();
+        let sent = state.api_request_to_legacy(&moving);
+        assert!(matches!(sent[0], Outbound::Legacy(_)), "{sent:?}");
+        let out = state.api_request_to_legacy(&json!({
+            "req": "send_message", "id": 2, "session_id": "s1", "content": "for s1",
+        }));
+        assert!(
+            matches!(
+                only_reply_event(out),
+                ApiEvent::Error { code: ErrorCode::UnknownSession, message, .. } if message.contains("one connection")
+            ),
+            "{moving}"
+        );
+    }
+
+    // The first message may follow a create without waiting for the answer.
+    let mut state = BridgeState::default();
+    state.api_request_to_legacy(&json!({"req": "create_session", "id": 1}));
+    let out = state.api_request_to_legacy(&json!({"req": "send_message", "id": 2, "session_id": "", "content": "hi"}));
+    assert!(matches!(out[0], Outbound::Legacy(_)), "{out:?}");
+}
+
+/// A reload answers with its result and a `done`, and neither ends the turn
+/// this connection is watching.
+#[test]
+fn the_done_of_a_reload_ends_no_turn() {
+    let mut state = state_with_session();
+    state.runtime_commands_supported = true;
+    state.legacy_event_to_api(&json!({"type": "text_delta", "text": "working"}));
+    let sent = state.api_request_to_legacy(&json!({
+        "req": "runtime_command", "id": 1, "session_id": "s1", "command": "server_reload",
+    }));
+    let Outbound::Legacy(request) = &sent[0] else {
+        panic!("{sent:?}");
+    };
+    let id = request["id"].clone();
+    assert!(state.legacy_event_to_api(&json!({"type": "done", "id": id})).is_empty());
+    let end = state.legacy_event_to_api(&json!({"type": "done", "id": 0}));
+    assert!(
+        matches!(end.last().map(|frame| &frame.event), Some(ApiEvent::TurnDone { .. })),
+        "{end:?}"
+    );
+}
+
 // --- Capabilities added to close the API coverage gaps --------------------
 
 /// A session id becomes a filesystem path, so it must be treated as untrusted.

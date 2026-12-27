@@ -671,6 +671,13 @@ class EventStream:
 
     # --- internals ----------------------------------------------------------
 
+    def _events_before_acceptance(self) -> int:
+        """Buffered frames ahead of the first ``message_accepted``, or 0 without one."""
+        for index, (event, _, _) in enumerate(self._queue):
+            if event.get("ev") == "message_accepted":
+                return index
+        return 0
+
     def _take(self) -> dict[str, Any]:
         event, control, size = self._queue.popleft()
         if control:
@@ -1266,6 +1273,10 @@ class HoronAgentClient:
             return
         self._closed = True
         self._tool_callbacks.close()
+        if error is not None and not isinstance(error, HarnessError):
+            lost = HarnessError("disconnected", f"{_PENDING_ERROR}: {error}")
+            lost.__cause__ = error
+            error = lost
         self._close_error = error or HarnessError("disconnected", _PENDING_ERROR)
         for waiter in list(self._pending.values()):
             if waiter.handle is not None:
@@ -3021,6 +3032,9 @@ class HoronAgentClient:
             await stream.aclose()
             raise
 
+        # The end of a turn before this one may still have been on its way when
+        # the message was sent. It answers nothing here.
+        stale = stream._events_before_acceptance()
         result = TurnResult()
         parts: list[AssistantTextMessage] = []
         messages_by_id: dict[str, AssistantTextMessage] = {}
@@ -3046,6 +3060,9 @@ class HoronAgentClient:
             async for event in stream:
                 if on_event is not None:
                     on_event(event)
+                if stale:
+                    stale -= 1
+                    continue
                 kind = event.get("ev")
                 if kind == "text_delta":
                     text = str(event.get("text", ""))
@@ -3103,6 +3120,14 @@ class HoronAgentClient:
                         )
                     )
                 elif kind == "turn_done":
+                    if event.get("message_pending") is True:
+                        # Another client's turn ran first: none of it answers
+                        # this message.
+                        result = TurnResult()
+                        parts.clear()
+                        messages_by_id.clear()
+                        completed.clear()
+                        continue
                     return finish()
                 elif kind == "error":
                     raise HarnessError(

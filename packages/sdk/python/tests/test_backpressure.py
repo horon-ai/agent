@@ -47,7 +47,7 @@ class ScriptedTransport(Transport):
         self._data_listeners.append(listener)
 
     def on_close(self, listener) -> None:
-        pass
+        self.fail = listener
 
     def close(self) -> None:
         pass
@@ -88,6 +88,19 @@ async def connect_with(transport: ScriptedTransport, max_pending_requests: int |
         {"v": 1, "reply_to": 1, "ev": "hello_ok", "version": 1, "server": "scripted/1", "capabilities": []}
     )
     return await connecting
+
+
+async def test_a_transport_error_reaches_a_waiting_request_as_disconnected() -> None:
+    transport = ScriptedTransport(None)
+    client = await connect_with(transport)
+    waiting = asyncio.create_task(client.request({"req": "ping"}))
+    await asyncio.sleep(0)
+    broken = BrokenPipeError(32, "Broken pipe")
+    transport.fail(broken)
+    with pytest.raises(HarnessError, match="Broken pipe") as lost:
+        await waiting
+    assert lost.value.code == "disconnected"
+    assert lost.value.__cause__ is broken
 
 
 async def test_a_blocked_transport_holds_frames_and_releases_them_on_drain_in_order() -> None:
