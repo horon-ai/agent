@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use crate::{gateway, memory, storage};
 
 pub(super) mod a2ui_run;
+mod ambient_cli;
 mod auto_poke;
 pub(super) mod config_cli;
 mod early_commands;
@@ -25,6 +26,7 @@ mod skills_cli;
 mod thoughts;
 mod tool_preview;
 
+pub use ambient_cli::{AmbientSubcommand, run_ambient_command, run_permissions_command};
 pub(crate) use session_delete::run_session_delete_command;
 pub(crate) use session_move::run_session_move_command;
 pub(crate) use session_rename::run_session_rename_command;
@@ -39,24 +41,6 @@ pub(crate) use persona_cli::PersonaCommand;
 pub(crate) use provider_setup::{ProviderAddOptions, run_provider_add_command, run_provider_diagnose_command};
 pub(crate) use skills_cli::run_skills_command;
 pub(crate) use tool_preview::run_preview_command;
-
-pub enum AmbientSubcommand {
-    Status,
-    Log,
-    Trigger,
-    Stop,
-}
-
-pub async fn run_ambient_command(cmd: AmbientSubcommand) -> Result<()> {
-    let debug_cmd = match cmd {
-        AmbientSubcommand::Status => "ambient:status",
-        AmbientSubcommand::Log => "ambient:log",
-        AmbientSubcommand::Trigger => "ambient:trigger",
-        AmbientSubcommand::Stop => "ambient:stop",
-    };
-
-    super::debug::run_debug_command(debug_cmd, "", None, None, false).await
-}
 
 pub enum MemorySubcommand {
     List {

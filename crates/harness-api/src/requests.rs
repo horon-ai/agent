@@ -96,6 +96,9 @@ pub enum ApiRequest {
     },
 
     /// Create a new session (optionally in a working directory) and attach.
+    ///
+    /// `working_dir` is an absolute path of an existing directory on the
+    /// server's machine; anything else is refused with `invalid_request`.
     CreateSession {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         working_dir: Option<String>,

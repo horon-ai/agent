@@ -777,3 +777,21 @@ async fn long_bash_output_spills_to_a_readable_artifact() {
         read.output
     );
 }
+
+#[tokio::test]
+async fn a_missing_session_directory_is_named_instead_of_the_command() {
+    let missing = std::env::temp_dir().join(format!("horon-agent-gone-{}", std::process::id()));
+    let ctx = gate_ctx("session_missing_dir", missing.to_str().unwrap());
+    for background in [false, true] {
+        let error = BashTool::new()
+            .execute(
+                json!({ "command": "true", "run_in_background": background }),
+                ctx.clone(),
+            )
+            .await
+            .expect_err("nothing can start there")
+            .to_string();
+        assert!(error.contains("working directory does not exist"), "{error}");
+        assert!(error.contains(missing.to_str().unwrap()), "{error}");
+    }
+}

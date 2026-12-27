@@ -11,7 +11,7 @@
 use horon_agent_harness_api::{
     API_VERSION_MAJOR, ApiEvent, ApiRequest, ClientFrame, ServerFrame, SessionInfo, read_frame, write_frame,
 };
-use horon_agent_sdk::{ConnectOptions, HoronAgentClient, Transport};
+use horon_agent_sdk::{ConnectOptions, HoronAgentClient, PermissionDecision, RunOptions, Transport};
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::time::Duration;
@@ -297,4 +297,58 @@ fn run_collects_one_turn() {
     assert_eq!(usage.output, 5);
     assert_eq!(usage.cache_read_input, Some(2));
     assert_eq!(usage.cache_creation_input, Some(3));
+}
+
+/// The daemon asks with `approval_pending`, so that is what `auto_approve` has
+/// to answer. The turn ends only once the answer arrived.
+#[test]
+fn auto_approve_answers_a_parked_approval() {
+    let client = fake_harness(|frame, writer| match &frame.request {
+        ApiRequest::SendMessage { session_id, .. } => {
+            let session_id = session_id.clone();
+            push(
+                ApiEvent::MessageAccepted {
+                    session_id: session_id.clone(),
+                },
+                writer,
+            );
+            push(
+                ApiEvent::ApprovalPending {
+                    session_id,
+                    request_id: "req_1".to_string(),
+                    action: "bash".to_string(),
+                    expires_at: None,
+                    tool_call_id: None,
+                    summary: None,
+                },
+                writer,
+            );
+        }
+        ApiRequest::PermissionResponse {
+            session_id,
+            request_id,
+            decision,
+        } => {
+            assert_eq!((request_id.as_str(), *decision), ("req_1", PermissionDecision::Allow));
+            reply(frame, ApiEvent::Ok, writer);
+            push(
+                ApiEvent::TurnDone {
+                    session_id: session_id.clone(),
+                    pending_soft_interrupts: None,
+                },
+                writer,
+            );
+        }
+        _ => {}
+    });
+    let options = RunOptions {
+        auto_approve: true,
+        ..Default::default()
+    };
+    let (done, finished) = std::sync::mpsc::channel();
+    std::thread::spawn(move || done.send(client.run("s1", "hi", options)));
+    finished
+        .recv_timeout(Duration::from_secs(5))
+        .expect("the parked approval must be answered")
+        .expect("the turn must complete");
 }

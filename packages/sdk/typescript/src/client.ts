@@ -403,10 +403,11 @@ export interface RunOptions {
   images?: ImageAttachment[];
   onEvent?: (event: ApiEvent) => void;
   /**
-   * Auto-answer permission prompts.
+   * Allow every tool call of this turn that waits for approval, once each.
    *
-   * Only meaningful when the server advertises the `permissions` capability;
-   * otherwise no prompt is ever issued and this is a no-op.
+   * The daemon holds a call for an answer only on a connection opened with
+   * `supportsPermissionRequests: true`. On any other connection it refuses the
+   * call at once, and this option has nothing to answer.
    */
   autoApprove?: boolean;
 }
@@ -2675,7 +2676,10 @@ export class HoronAgentClient extends EventEmitter {
           result.usage = usage;
           break;
         }
+        // The daemon asks with `approval_pending`; `permission_request` is the
+        // older frame.
         case "permission_request":
+        case "approval_pending":
           if (options.autoApprove) {
             await this.respondToPermission(sessionId, event.request_id, "allow");
           }

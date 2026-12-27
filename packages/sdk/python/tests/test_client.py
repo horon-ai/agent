@@ -116,6 +116,7 @@ async def test_run_collects_a_full_turn_and_auto_approves_permissions() -> None:
                     "description": "ls",
                 }
             )
+            send({"v": 1, "ev": "approval_pending", "session_id": s, "request_id": "p2", "action": "write"})
             send({"v": 1, "ev": "text_delta", "session_id": s, "text": "hello "})
             send({"v": 1, "ev": "text_delta", "session_id": s, "text": "world"})
             send({"v": 1, "ev": "tool_done", "session_id": s, "call_id": "c1", "name": "bash", "output": "ok"})
@@ -124,11 +125,14 @@ async def test_run_collects_a_full_turn_and_auto_approves_permissions() -> None:
             send({"v": 1, "ev": "text_delta", "session_id": "other", "text": "IGNORE"})
             send({"v": 1, "ev": "turn_done", "session_id": s})
         if request["req"] == "permission_response":
+            answered.append((request["request_id"], request["decision"]))
             send({"v": 1, "reply_to": request["id"], "ev": "ok"})
 
+    answered: list[tuple[str, str]] = []
     server = await start_mock_harness(on_request=on_request)
     client = await HoronAgentClient.connect(ConnectOptions(socket_path=server.socket_path))
     turn = await client.run("s1", "hi", auto_approve=True)
+    assert answered == [("p1", "allow"), ("p2", "allow")]
     assert turn.text == "hello world"
     assert turn.reasoning == "think"
     assert [(call.call_id, call.name, call.output, call.error) for call in turn.tool_calls] == [

@@ -874,3 +874,33 @@ fn pending_request_gauge_rises_on_a_request_and_falls_on_its_reply() {
         "the daemon reply drains the outstanding request"
     );
 }
+
+/// A path the daemon would accept and every tool would then fail on is refused
+/// up front, and a directory that exists still reaches the daemon.
+#[test]
+fn create_session_refuses_a_directory_it_cannot_work_in() {
+    let root = std::env::temp_dir().join(format!("harness-create-dir-{}", std::process::id()));
+    std::fs::create_dir_all(&root).unwrap();
+    let file = root.join("file.txt");
+    std::fs::write(&file, "x").unwrap();
+    let create = |dir: &Path| {
+        BridgeState::default()
+            .api_request_to_legacy(&json!({"req": "create_session", "id": 7, "working_dir": dir.to_str().unwrap()}))
+    };
+    for (dir, why) in [
+        (root.join("missing"), "does not exist"),
+        (file, "is not a directory"),
+        (PathBuf::from("relative/dir"), "must be an absolute path"),
+    ] {
+        let out = create(&dir);
+        let [Outbound::Reply(frame)] = out.as_slice() else {
+            panic!("expected one refusal for {dir:?}");
+        };
+        let frame = serde_json::to_value(frame).unwrap();
+        assert_eq!(frame["code"], "invalid_request", "{frame}");
+        assert!(frame["message"].as_str().unwrap().contains(why), "{frame}");
+    }
+    let accepted = create(&root);
+    std::fs::remove_dir_all(&root).unwrap();
+    assert!(matches!(&accepted[0], Outbound::Legacy(subscribe) if subscribe["type"] == "subscribe"));
+}

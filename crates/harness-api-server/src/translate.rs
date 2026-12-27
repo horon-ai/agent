@@ -617,6 +617,11 @@ impl BridgeState {
                 }
             }
             "create_session" | "attach_session" => {
+                if req == "create_session"
+                    && let Some(message) = support::refused_working_dir(request)
+                {
+                    return Self::error_reply(api_id, ErrorCode::InvalidRequest, &message);
+                }
                 let id = self.legacy_id();
                 let state_id = self.legacy_id();
                 let catalog_id = self.legacy_id();
