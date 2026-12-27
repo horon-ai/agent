@@ -16,6 +16,7 @@ use horon_agent_base::storage::horon_agent_dir;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Directory under `HORON_HOME` that holds the credential store.
 pub const CREDENTIALS_DIRECTORY: &str = "harness-api";
@@ -238,11 +239,27 @@ fn find_index(records: &[CredentialRecord], selector: &str) -> Result<usize, Cre
     }
 }
 
+fn sanitize_display(raw: &str) -> String {
+    if !raw.chars().any(char::is_control) {
+        return raw.to_string();
+    }
+    let mut out = String::with_capacity(raw.len());
+    for ch in raw.chars() {
+        if ch.is_control() {
+            out.extend(ch.escape_default());
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
 fn normalise_label(label: Option<&str>) -> Result<String, CredentialError> {
     let raw = label.unwrap_or(DEFAULT_LABEL).trim();
+    let safe = sanitize_display(raw);
     let error = |reason: &str| CredentialError::Store {
         path: PathBuf::from(CREDENTIALS_DIRECTORY).join(CREDENTIALS_FILE),
-        reason: format!("the credential label '{raw}' {reason}"),
+        reason: format!("the credential label '{safe}' {reason}"),
     };
     if raw.is_empty() {
         return Err(error("is empty; give --label a name"));
@@ -417,11 +434,13 @@ fn atomic_owner_write(path: &Path, bytes: &[u8]) -> Result<(), CredentialError> 
         .ok_or_else(|| refused(path, "it has no parent directory"))?;
     ensure_private_directory(directory)?;
     validate_owner_file_if_exists(path)?;
+    static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
+    let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_err(|error| store_error(path, "stamp", error))?
         .as_nanos();
-    let temporary = path.with_extension(format!("tmp-{}-{nanos}", std::process::id()));
+    let temporary = path.with_extension(format!("tmp-{}-{nanos}-{seq}", std::process::id()));
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
     horon_agent_platform::fs::request_owner_only_mode(&mut options);
@@ -483,11 +502,13 @@ impl std::fmt::Display for CredentialError {
             ),
             Self::Unknown { selector } => write!(
                 formatter,
-                "no harness API credential matches '{selector}'; `horon-agent api-credentials list` shows every id and label"
+                "no harness API credential matches '{}'; `horon-agent api-credentials list` shows every id and label",
+                sanitize_display(selector)
             ),
             Self::Ambiguous { selector, matches } => write!(
                 formatter,
-                "the label '{selector}' matches {} credentials ({}); name one by id instead",
+                "the label '{}' matches {} credentials ({}); name one by id instead",
+                sanitize_display(selector),
                 matches.len(),
                 matches.join(", ")
             ),

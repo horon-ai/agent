@@ -559,7 +559,7 @@ fn push_usage(chunk: &Value, out: &mut VecDeque<StreamEvent>) {
     // separately; a missing one simply contributes nothing.
     let output_tokens = match (candidates, thoughts) {
         (None, None) => None,
-        (candidates, thoughts) => Some(candidates.unwrap_or(0) + thoughts.unwrap_or(0)),
+        (candidates, thoughts) => Some(candidates.unwrap_or(0).saturating_add(thoughts.unwrap_or(0))),
     };
     if input_tokens.is_none() && output_tokens.is_none() && cache_read_input_tokens.is_none() {
         return;

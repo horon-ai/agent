@@ -533,3 +533,90 @@ async fn gemini_tool_round_trip_addresses_the_output_by_function_name() {
 
 // ---------------------------------------------------------------------------
 // (h) The Chat Completions wire is unchanged by the switch
+
+#[test]
+fn gemini_parser_saturates_overflowing_token_counts_without_panicking() {
+    use super::gemini::GeminiParser;
+    use super::sse::WireParser;
+    use std::collections::VecDeque;
+
+    let mut parser = GeminiParser::new();
+    let mut out = VecDeque::new();
+    let payload = json!({
+        "candidates": [{"content": {"parts": [{"text": "ok"}]}, "finishReason": "STOP"}],
+        "usageMetadata": {
+            "promptTokenCount": 10,
+            "candidatesTokenCount": u64::MAX,
+            "thoughtsTokenCount": 5
+        }
+    })
+    .to_string();
+
+    parser.parse(&payload, &mut out);
+    parser.finish(&mut out);
+
+    assert!(
+        out.iter().any(|event| matches!(
+            event,
+            StreamEvent::TokenUsage {
+                input_tokens: Some(10),
+                output_tokens: Some(u64::MAX),
+                ..
+            }
+        )),
+        "expected saturated output_tokens=u64::MAX, got {out:?}"
+    );
+    assert!(
+        out.iter()
+            .any(|event| matches!(event, StreamEvent::TextDelta(text) if text == "ok")),
+        "{out:?}"
+    );
+}
+
+#[test]
+fn anthropic_parser_closes_unterminated_block_when_index_is_reused() {
+    use super::anthropic::AnthropicParser;
+    use super::sse::WireParser;
+    use std::collections::VecDeque;
+
+    let mut parser = AnthropicParser::new("test-anthropic");
+    let mut out = VecDeque::new();
+
+    parser.parse(
+        &json!({
+            "type": "content_block_start",
+            "index": 0,
+            "content_block": {"type": "thinking", "thinking": "step 1"}
+        })
+        .to_string(),
+        &mut out,
+    );
+    // Reuse index 0 for a text block without an intervening content_block_stop.
+    parser.parse(
+        &json!({
+            "type": "content_block_start",
+            "index": 0,
+            "content_block": {"type": "text", "text": "answer"}
+        })
+        .to_string(),
+        &mut out,
+    );
+    parser.parse(
+        r#"{"type":"message_delta","delta":{"stop_reason":"end_turn"}}"#,
+        &mut out,
+    );
+    parser.parse(r#"{"type":"message_stop"}"#, &mut out);
+
+    let thinking_end = out
+        .iter()
+        .position(|event| matches!(event, StreamEvent::ThinkingEnd))
+        .expect("previous thinking block must close before index reuse");
+    let text_delta = out
+        .iter()
+        .position(|event| matches!(event, StreamEvent::TextDelta(text) if text == "answer"))
+        .expect("replacement text block must stream");
+    assert!(
+        thinking_end < text_delta,
+        "ThinkingEnd must precede reused-index TextDelta: {out:?}"
+    );
+}

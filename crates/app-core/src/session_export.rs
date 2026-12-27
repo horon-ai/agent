@@ -14,6 +14,7 @@
 //! ([`crate::session_export_html`]) shows exactly the text the Markdown export
 //! does, escaped for its own format instead of turned into Markdown.
 
+use std::borrow::Cow;
 use std::io::Write as _;
 
 use crate::message::{ContentBlock, Role};
@@ -103,14 +104,19 @@ impl ExportSink for MarkdownSink {
     }
 
     fn tool_result(&mut self, label: &'static str, content: &str, truncated_total: Option<usize>) {
+        let fence_len = markdown_fence_len(content);
         self.0.extend_from_slice(b"**");
         self.0.extend_from_slice(label.as_bytes());
-        self.0.extend_from_slice(b":**\n```\n");
+        self.0.extend_from_slice(b":**\n");
+        self.0.resize(self.0.len() + fence_len, b'`');
+        self.0.push(b'\n');
         self.0.extend_from_slice(content.as_bytes());
         if let Some(total) = truncated_total {
             let _write_res = write!(self.0, "\n… (truncated, {total} bytes total)");
         }
-        self.0.extend_from_slice(b"\n```\n\n");
+        self.0.push(b'\n');
+        self.0.resize(self.0.len() + fence_len, b'`');
+        self.0.extend_from_slice(b"\n\n");
     }
 
     fn placeholder(&mut self, label: &'static str) {
@@ -159,6 +165,32 @@ fn block_renders(role: &Role, block: &ContentBlock) -> bool {
     }
 }
 
+/// Strip terminal escape sequences before secret redaction and rendering so
+/// exported Markdown and HTML transcripts never contain raw ESC/CSI/OSC bytes.
+fn strip_export_ansi(text: &str) -> Cow<'_, str> {
+    if text.as_bytes().iter().any(|&byte| byte == 0x1b || byte == 0xc2) {
+        Cow::Owned(crate::message::strip_ansi_escape_sequences(text))
+    } else {
+        Cow::Borrowed(text)
+    }
+}
+
+/// Fence width for a Markdown fenced block that safely encloses `content` even
+/// when `content` itself contains triple backticks (e.g. `write`/`edit` diffs).
+fn markdown_fence_len(content: &str) -> usize {
+    let mut longest = 0usize;
+    let mut run = 0usize;
+    for byte in content.bytes() {
+        if byte == b'`' {
+            run += 1;
+            longest = longest.max(run);
+        } else {
+            run = 0;
+        }
+    }
+    longest.saturating_add(1).max(3)
+}
+
 /// Stream the redacted, truncated transcript directly into `sink`.
 pub(crate) fn stream_export(messages: &[StoredMessage], sink: &mut impl ExportSink) {
     let mut summary_scratch = String::new();
@@ -179,11 +211,13 @@ pub(crate) fn stream_export(messages: &[StoredMessage], sink: &mut impl ExportSi
                 ContentBlock::Text { text, .. }
                 | ContentBlock::Reasoning { text }
                 | ContentBlock::ReasoningTrace { text } => {
-                    let redacted = crate::message::redact_secrets(text);
+                    let clean = strip_export_ansi(text);
+                    let redacted = crate::message::redact_secrets(&clean);
                     sink.text(&redacted);
                 }
                 ContentBlock::AnthropicThinking { thinking, .. } => {
-                    let redacted = crate::message::redact_secrets(thinking);
+                    let clean = strip_export_ansi(thinking);
+                    let redacted = crate::message::redact_secrets(&clean);
                     sink.thinking(&redacted);
                 }
                 ContentBlock::OpenAIReasoning { summary, .. } => {
@@ -192,18 +226,21 @@ pub(crate) fn stream_export(messages: &[StoredMessage], sink: &mut impl ExportSi
                         if index > 0 {
                             summary_scratch.push('\n');
                         }
-                        summary_scratch.push_str(&crate::message::redact_secrets(item));
+                        let clean = strip_export_ansi(item);
+                        summary_scratch.push_str(&crate::message::redact_secrets(&clean));
                     }
                     if !summary_scratch.is_empty() {
                         sink.thinking(&summary_scratch);
                     }
                 }
                 ContentBlock::ToolUse { name, input, .. } => {
-                    sink.tool_call(name, input);
+                    let clean_name = strip_export_ansi(name);
+                    sink.tool_call(&clean_name, input);
                 }
                 ContentBlock::ToolResult { content, .. } => {
                     let label = if block.tool_result_failed() { "Error" } else { "Result" };
-                    let redacted = crate::message::redact_secrets(content);
+                    let clean = strip_export_ansi(content);
+                    let redacted = crate::message::redact_secrets(&clean);
                     if redacted.len() > MAX_TOOL_RESULT_BYTES {
                         sink.tool_result(
                             label,
@@ -220,7 +257,8 @@ pub(crate) fn stream_export(messages: &[StoredMessage], sink: &mut impl ExportSi
                 ContentBlock::ToolReference { .. } | ContentBlock::ProviderNative { .. } => {}
                 a2ui @ ContentBlock::A2ui { .. } => {
                     if let Some(card) = a2ui.a2ui_text_card() {
-                        sink.text(&crate::message::redact_secrets(&card));
+                        let clean = strip_export_ansi(&card);
+                        sink.text(&crate::message::redact_secrets(&clean));
                     }
                 }
             }

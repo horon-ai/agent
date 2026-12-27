@@ -651,6 +651,14 @@ impl AnthropicParser {
         }
     }
 
+    /// Close an already-open block at `index` if the server reused the index
+    /// without an intervening `content_block_stop`.
+    fn close_if_open(&mut self, index: u64, out: &mut VecDeque<StreamEvent>) {
+        if let Some(previous) = self.blocks.remove(&index) {
+            self.close_block(previous, out);
+        }
+    }
+
     /// Close every block still open, in index order.
     fn close_all(&mut self, out: &mut VecDeque<StreamEvent>) {
         let blocks = std::mem::take(&mut self.blocks);
@@ -694,6 +702,7 @@ impl WireParser for AnthropicParser {
                 let Some(index) = parsed.get("index").and_then(Value::as_u64) else {
                     return;
                 };
+                self.close_if_open(index, out);
                 let content_block = &parsed["content_block"];
                 match content_block.get("type").and_then(Value::as_str) {
                     Some("text") => {

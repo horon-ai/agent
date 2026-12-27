@@ -90,3 +90,35 @@ fn the_store_file_and_directory_are_owner_only() {
         assert_eq!(bits & 0o777, 0o700, "the credential directory must be owner-only");
     }
 }
+
+#[test]
+fn control_char_labels_and_selectors_escape_control_bytes_in_errors_while_keeping_korean() {
+    let scratch = Scratch::new("ctrl");
+    let store = scratch.store();
+
+    let err = store
+        .issue(Some("evil\x1b[31mred\x07\nnext"))
+        .expect_err("control characters in label must be refused");
+    let rendered = err.to_string();
+    assert!(
+        !rendered.chars().any(char::is_control),
+        "error message leaked raw control bytes: {rendered:?}"
+    );
+    assert!(rendered.contains("contains a control character"), "{rendered}");
+
+    let unknown = store
+        .revoke("bad\x1b[32mselector")
+        .expect_err("unknown selector must error");
+    let rendered_unknown = unknown.to_string();
+    assert!(
+        !rendered_unknown.chars().any(char::is_control),
+        "unknown-selector error leaked raw control bytes: {rendered_unknown:?}"
+    );
+
+    // Valid Korean labels issue cleanly even in tight consecutive writes.
+    let first = store.issue(Some("한글-토큰-1")).expect("first korean issue");
+    let second = store.issue(Some("한글-토큰-2")).expect("second korean issue");
+    assert_eq!(first.record.label, "한글-토큰-1");
+    assert_eq!(second.record.label, "한글-토큰-2");
+    assert_eq!(store.records().expect("records").len(), 2);
+}
