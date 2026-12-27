@@ -4,6 +4,7 @@
 //! model request and changes no state: the plan stays pending until the user (or
 //! the configured approval policy) answers it. Every review names the revision
 //! of the plan it looked at, so a verdict can be tied to exactly that text.
+use horon_agent_tool_types::Language;
 use sha2::{Digest, Sha256};
 
 use crate::plan_mode::SubmittedPlan;
@@ -106,27 +107,64 @@ pub fn review(plan: &SubmittedPlan) -> PlanReview {
 }
 
 pub fn render(review: &PlanReview) -> String {
+    render_in(review, Language::En)
+}
+
+pub fn render_in(review: &PlanReview, lang: Language) -> String {
     use std::fmt::Write as _;
 
     let mut text = String::with_capacity(160 + review.findings.len() * 80);
-    if writeln!(text, "Review of plan revision {}.", review.revision).is_err() {
+    let header = match lang {
+        Language::En => format!("Review of plan revision {}.", review.revision),
+        Language::Ko => format!("계획 수정본 {} 검토 결과입니다.", review.revision),
+        Language::Jp => format!("プラン改訂 {} のレビュー結果です。", review.revision),
+        Language::Zh => format!("计划修订版 {} 的审查结果。", review.revision),
+        Language::Es => format!("Revisión de la versión del plan {}.", review.revision),
+    };
+    if writeln!(text, "{header}").is_err() {
         return text;
     }
     if review.findings.is_empty() {
-        text.push_str("No findings.\n");
+        text.push_str(match lang {
+            Language::En => "No findings.\n",
+            Language::Ko => "지적 사항이 없습니다.\n",
+            Language::Jp => "指摘事項はありません。\n",
+            Language::Zh => "未发现问题。\n",
+            Language::Es => "Sin hallazgos.\n",
+        });
     }
     for finding in &review.findings {
-        let label = match finding.severity {
-            Severity::Concern => "concern ",
-            Severity::Advisory => "advisory",
+        let label = match (lang, finding.severity) {
+            (Language::En, Severity::Concern) => "concern ",
+            (Language::En, Severity::Advisory) => "advisory",
+            (Language::Ko, Severity::Concern) => "주의",
+            (Language::Ko, Severity::Advisory) => "권고",
+            (Language::Jp, Severity::Concern) => "懸念",
+            (Language::Jp, Severity::Advisory) => "助言",
+            (Language::Zh, Severity::Concern) => "关注",
+            (Language::Zh, Severity::Advisory) => "建议",
+            (Language::Es, Severity::Concern) => "aviso",
+            (Language::Es, Severity::Advisory) => "nota",
         };
         if writeln!(text, "- [{label}] {}: {}", finding.code, finding.detail).is_err() {
             return text;
         }
     }
-    text.push_str(
-        "\nThis review decided nothing. The plan is still waiting: use `/plan approve` or `/plan reject` once you have read it.",
-    );
+    text.push_str(match lang {
+        Language::En => {
+            "\nThis review decided nothing. The plan is still waiting: use `/plan approve` or `/plan reject [reason]` once you have read it."
+        }
+        Language::Ko => {
+            "\n이 검토는 승인을 결정하지 않습니다. 계획은 계속 대기 중입니다. 확인 후 `/plan approve` 또는 `/plan reject [사유]`를 실행하세요."
+        }
+        Language::Jp => {
+            "\nこのレビューでは決定は行われません。プランは承認待ちのままです。確認後に `/plan approve` または `/plan reject [理由]` を実行してください。"
+        }
+        Language::Zh => "\n此次审查未做决定，计划仍在等待审批。阅读后请使用 `/plan approve` 或 `/plan reject [原因]`。",
+        Language::Es => {
+            "\nEsta revisión no decide nada. El plan sigue pendiente: usa `/plan approve` o `/plan reject [motivo]` tras leerlo."
+        }
+    });
     text
 }
 

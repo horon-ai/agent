@@ -530,6 +530,207 @@ pub(crate) fn format_daemon_placeholder(lang: Language, raw: &str) -> Option<&'s
     }
 }
 
+/// Localize `/swarm` picker row label, state detail, and preview field labels
+/// while keeping `Language::En` identical.
+pub(crate) fn localize_swarm_row(lang: Language, row: &crate::sdk_bridge::SwarmRow) -> (String, String, Vec<String>) {
+    use Language as L;
+    if lang == L::En {
+        return (row.label.clone(), row.detail.clone(), row.preview.clone());
+    }
+
+    let label = if row.parent {
+        if let Some(rest) = row.label.strip_prefix("parent: ") {
+            let prefix = match lang {
+                L::Ko => "상위: ",
+                L::Jp => "親: ",
+                L::Zh => "父会话: ",
+                L::Es => "padre: ",
+                L::En => "parent: ",
+            };
+            format!("{prefix}{rest}")
+        } else {
+            row.label.clone()
+        }
+    } else {
+        row.label.clone()
+    };
+
+    let detail = localize_swarm_state_value(lang, &row.detail).into_owned();
+    let preview = row
+        .preview
+        .iter()
+        .map(|line| localize_swarm_preview_line(lang, line))
+        .collect();
+    (label, detail, preview)
+}
+
+fn localize_swarm_state_value<'a>(lang: Language, raw: &'a str) -> std::borrow::Cow<'a, str> {
+    use Language as L;
+    let mapped = match (lang, raw) {
+        (L::Ko, "(state not reported)") => Some("(상태 미보고)"),
+        (L::Ko, "not listed") => Some("목록에 없음"),
+        (L::Ko, "not listed in this session list") => Some("이 세션 목록에 없음"),
+        (L::Jp, "(state not reported)") => Some("(状態未報告)"),
+        (L::Jp, "not listed") => Some("一覧になし"),
+        (L::Jp, "not listed in this session list") => Some("このセッション一覧にありません"),
+        (L::Zh, "(state not reported)") => Some("(未报告状态)"),
+        (L::Zh, "not listed") => Some("未列出"),
+        (L::Zh, "not listed in this session list") => Some("未在此会话列表中"),
+        (L::Es, "(state not reported)") => Some("(estado no informado)"),
+        (L::Es, "not listed") => Some("no listado"),
+        (L::Es, "not listed in this session list") => Some("no aparece en esta lista de sesiones"),
+        _ => None,
+    };
+    match mapped {
+        Some(text) => std::borrow::Cow::Borrowed(text),
+        None => std::borrow::Cow::Borrowed(raw),
+    }
+}
+
+fn localize_swarm_preview_line(lang: Language, line: &str) -> String {
+    use Language as L;
+    if let Some(rest) = line.strip_prefix("state: ") {
+        let key = match lang {
+            L::Ko => "상태",
+            L::Jp => "状態",
+            L::Zh => "状态",
+            L::Es => "estado",
+            L::En => "state",
+        };
+        return format!("{key}: {}", localize_swarm_state_value(lang, rest));
+    }
+    if let Some(rest) = line.strip_prefix("task: ") {
+        let key = match lang {
+            L::Ko => "작업",
+            L::Jp => "タスク",
+            L::Zh => "任务",
+            L::Es => "tarea",
+            L::En => "task",
+        };
+        return format!("{key}: {rest}");
+    }
+    if let Some(rest) = line.strip_prefix("reported: ") {
+        let key = match lang {
+            L::Ko => "보고",
+            L::Jp => "報告",
+            L::Zh => "报告",
+            L::Es => "informado",
+            L::En => "reported",
+        };
+        return format!("{key}: {rest}");
+    }
+    if let Some(rest) = line.strip_prefix("last active: ") {
+        let key = match lang {
+            L::Ko => "최근 활동",
+            L::Jp => "最終アクティブ",
+            L::Zh => "最近活跃",
+            L::Es => "última actividad",
+            L::En => "last active",
+        };
+        let value = format_daemon_placeholder(lang, rest).unwrap_or(rest);
+        return format!("{key}: {value}");
+    }
+    if let Some(rest) = line.strip_prefix("directory: ") {
+        let key = match lang {
+            L::Ko => "디렉터리",
+            L::Jp => "ディレクトリ",
+            L::Zh => "目录",
+            L::Es => "directorio",
+            L::En => "directory",
+        };
+        let value = match (lang, rest) {
+            (L::Ko, "(no directory)") => "(디렉터리 없음)",
+            (L::Jp, "(no directory)") => "(ディレクトリなし)",
+            (L::Zh, "(no directory)") => "(无目录)",
+            (L::Es, "(no directory)") => "(sin directorio)",
+            _ => rest,
+        };
+        return format!("{key}: {value}");
+    }
+    if let Some(rest) = line.strip_prefix("session: ") {
+        let key = match lang {
+            L::Ko => "세션",
+            L::Jp => "セッション",
+            L::Zh => "会话",
+            L::Es => "sesión",
+            L::En => "session",
+        };
+        return format!("{key}: {rest}");
+    }
+    match (lang, line) {
+        (L::Ko, "enter attaches to this child; /swarm there lists its own children") => {
+            "enter로 이 하위 세션에 연결합니다. 연결 후 /swarm으로 그 하위 목록을 봅니다".to_string()
+        }
+        (L::Jp, "enter attaches to this child; /swarm there lists its own children") => {
+            "enter でこの子セッションに接続します。接続先で /swarm を使うとさらに子一覧を表示します".to_string()
+        }
+        (L::Zh, "enter attaches to this child; /swarm there lists its own children") => {
+            "按 enter 连接到此子会话；连接后执行 /swarm 可查看其子会话".to_string()
+        }
+        (L::Es, "enter attaches to this child; /swarm there lists its own children") => {
+            "enter conecta a este hijo; /swarm allí lista sus propios hijos".to_string()
+        }
+        (L::Ko, "enter returns to the parent session") => "enter로 상위 세션으로 돌아갑니다".to_string(),
+        (L::Jp, "enter returns to the parent session") => "enter で親セッションに戻ります".to_string(),
+        (L::Zh, "enter returns to the parent session") => "按 enter 返回父会话".to_string(),
+        (L::Es, "enter returns to the parent session") => "enter vuelve a la sesión padre".to_string(),
+        (L::Ko, "enter still asks the harness to attach to it") => {
+            "enter로 하네스에 이 세션 연결을 요청합니다".to_string()
+        }
+        (L::Jp, "enter still asks the harness to attach to it") => {
+            "enter でハーネスにこのセッションへの接続を要求します".to_string()
+        }
+        (L::Zh, "enter still asks the harness to attach to it") => "按 enter 仍会请求 harness 连接到此会话".to_string(),
+        (L::Es, "enter still asks the harness to attach to it") => {
+            "enter igualmente pide al harness conectarse a ella".to_string()
+        }
+        _ => line.to_string(),
+    }
+}
+
+/// Localize `/switch` and `/resume` session picker detail (`attached`) and
+/// preview speaker prefixes (`you:`, `assistant:`) while keeping English exact.
+pub(crate) fn localize_session_picker_parts(lang: Language, detail: &str, preview: &[String]) -> (String, Vec<String>) {
+    use Language as L;
+    if lang == L::En {
+        return (detail.to_string(), preview.to_vec());
+    }
+    let detail = match (lang, detail) {
+        (L::Ko, "attached") => "연결됨".to_string(),
+        (L::Jp, "attached") => "接続中".to_string(),
+        (L::Zh, "attached") => "已连接".to_string(),
+        (L::Es, "attached") => "conectada".to_string(),
+        _ => detail.to_string(),
+    };
+    let preview = preview
+        .iter()
+        .map(|line| {
+            if let Some(rest) = line.strip_prefix("you: ") {
+                let prefix = match lang {
+                    L::Ko => "나: ",
+                    L::Jp => "あなた: ",
+                    L::Zh => "你: ",
+                    L::Es => "tú: ",
+                    L::En => "you: ",
+                };
+                format!("{prefix}{rest}")
+            } else if let Some(rest) = line.strip_prefix("assistant: ") {
+                let prefix = match lang {
+                    L::Ko => "어시스턴트: ",
+                    L::Jp => "アシスタント: ",
+                    L::Zh => "助手: ",
+                    L::Es => "asistente: ",
+                    L::En => "assistant: ",
+                };
+                format!("{prefix}{rest}")
+            } else {
+                line.clone()
+            }
+        })
+        .collect();
+    (detail, preview)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -576,5 +777,71 @@ mod tests {
                 "터미널 · 실행 중 · 호출 bg1 · 작업 t1"
             ]
         );
+    }
+
+    #[test]
+    fn swarm_and_session_picker_preview_labels_preserve_english_and_localize_korean() {
+        let child = crate::sdk_bridge::SwarmRow {
+            id: "child-1".to_string(),
+            label: "워커A".to_string(),
+            detail: "(state not reported)".to_string(),
+            task: Some("테스트 작업".to_string()),
+            report: Some("완료 보고".to_string()),
+            preview: vec![
+                "state: (state not reported)".to_string(),
+                "task: 테스트 작업".to_string(),
+                "reported: 완료 보고".to_string(),
+                "last active: (not reported)".to_string(),
+                "directory: (no directory)".to_string(),
+                "session: child-1".to_string(),
+                "enter attaches to this child; /swarm there lists its own children".to_string(),
+            ],
+            parent: false,
+        };
+        let (en_label, en_detail, en_preview) = localize_swarm_row(Language::En, &child);
+        assert_eq!(en_label, "워커A");
+        assert_eq!(en_detail, "(state not reported)");
+        assert_eq!(en_preview, child.preview);
+
+        let (_ko_label, ko_detail, ko_preview) = localize_swarm_row(Language::Ko, &child);
+        assert_eq!(ko_detail, "(상태 미보고)");
+        assert_eq!(ko_preview[0], "상태: (상태 미보고)");
+        assert_eq!(ko_preview[1], "작업: 테스트 작업");
+        assert_eq!(ko_preview[2], "보고: 완료 보고");
+        assert_eq!(ko_preview[3], "최근 활동: (보고되지 않음)");
+        assert_eq!(ko_preview[4], "디렉터리: (디렉터리 없음)");
+        assert_eq!(ko_preview[5], "세션: child-1");
+        assert!(ko_preview[6].contains("하위 세션에 연결"), "{:?}", ko_preview[6]);
+
+        let parent = crate::sdk_bridge::SwarmRow {
+            id: "root-1".to_string(),
+            label: "parent: 루트".to_string(),
+            detail: "not listed".to_string(),
+            task: None,
+            report: None,
+            preview: vec![
+                "state: not listed in this session list".to_string(),
+                "session: root-1".to_string(),
+                "enter still asks the harness to attach to it".to_string(),
+            ],
+            parent: true,
+        };
+        let (ko_plabel, ko_pdetail, ko_ppreview) = localize_swarm_row(Language::Ko, &parent);
+        assert_eq!(ko_plabel, "상위: 루트");
+        assert_eq!(ko_pdetail, "목록에 없음");
+        assert_eq!(ko_ppreview[0], "상태: 이 세션 목록에 없음");
+
+        let (ko_sdetail, ko_spreview) = localize_session_picker_parts(
+            Language::Ko,
+            "attached",
+            &[
+                "/tmp/repo · 12-28 06:40".to_string(),
+                "you: 안녕".to_string(),
+                "assistant: 반갑습니다".to_string(),
+            ],
+        );
+        assert_eq!(ko_sdetail, "연결됨");
+        assert_eq!(ko_spreview[1], "나: 안녕");
+        assert_eq!(ko_spreview[2], "어시스턴트: 반갑습니다");
     }
 }

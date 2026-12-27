@@ -288,16 +288,18 @@ impl App {
     }
 
     fn fill_session_rows(&mut self, kind: Kind, sessions: Vec<SessionRow>) {
+        let lang = self.language;
         let rows = sessions
             .into_iter()
             .map(|session| {
-                let preview = session.preview;
                 let mut search = Vec::new();
-                if let Some((_head, conversation)) = preview.split_first() {
+                if let Some((_head, conversation)) = session.preview.split_first() {
                     search.extend_from_slice(conversation);
                 }
+                let (detail, preview) =
+                    crate::i18n::session_format::localize_session_picker_parts(lang, &session.detail, &session.preview);
                 Row::new(session.label, session.id)
-                    .with_detail(session.detail)
+                    .with_detail(detail)
                     .marked(session.current)
                     .with_preview(preview)
                     .with_search(search)
@@ -345,7 +347,7 @@ impl App {
                     .rows
                     .iter()
                     .filter(|session| self.pins.store.is_pinned(&session.id) == pinned)
-                    .map(|session| session_row(session, pinned)),
+                    .map(|session| session_row(session, pinned, self.language)),
             );
         }
         rows
@@ -379,9 +381,11 @@ impl App {
     /// child by what it was told to do, what it said it did, or whether it is
     /// still working.
     pub fn show_swarm(&mut self, rows: Vec<SwarmRow>) {
+        let lang = self.language;
         let rows = rows
             .into_iter()
             .map(|row| {
+                let (label, detail, preview) = crate::i18n::session_format::localize_swarm_row(lang, &row);
                 let mut search: Vec<String> = Vec::with_capacity(2);
                 if let Some(task) = row.task {
                     search.push(task);
@@ -389,9 +393,9 @@ impl App {
                 if let Some(report) = row.report {
                     search.push(report);
                 }
-                Row::new(row.label, row.id)
-                    .with_detail(row.detail)
-                    .with_preview(row.preview)
+                Row::new(label, row.id)
+                    .with_detail(detail)
+                    .with_preview(preview)
                     .with_search(search)
             })
             .collect();
@@ -1083,16 +1087,18 @@ impl App {
 /// The preview's first line is the directory and time every row of one
 /// directory shares, so only the conversation lines are searchable; a filter
 /// on the path would otherwise keep the whole list.
-fn session_row(session: &SessionRow, pinned: bool) -> Row {
+fn session_row(session: &SessionRow, pinned: bool, lang: horon_agent_tool_types::Language) -> Row {
     let mut search = Vec::new();
     if let Some((_head, conversation)) = session.preview.split_first() {
         search.extend_from_slice(conversation);
     }
+    let (detail, preview) =
+        crate::i18n::session_format::localize_session_picker_parts(lang, &session.detail, &session.preview);
     Row::new(session.label.clone(), session.id.clone())
-        .with_detail(session.detail.clone())
+        .with_detail(detail)
         .marked(session.current)
         .pinned(pinned)
-        .with_preview(session.preview.clone())
+        .with_preview(preview)
         .with_search(search)
 }
 
