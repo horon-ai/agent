@@ -136,7 +136,18 @@ pub fn draw(frame: &mut Frame<'_>, area: Rect, picker: &mut Picker, theme: &Them
     // drawn on the blank area.
     frame.render_widget(Clear, area);
     let rows = picker.visible_indices().len();
-    let (rect, preview) = panel_shape(area, rows, wanted_preview(picker));
+    let empty_content = if rows == 0 {
+        let panel_width = area.width.saturating_sub(4).min(78);
+        let body_width = usize::from(panel_width.saturating_sub(2 + PREVIEW_INDENT));
+        Some(wrap_empty_lines(
+            empty_line(picker, theme, &symbols, lang),
+            body_width.max(1),
+        ))
+    } else {
+        None
+    };
+    let layout_rows = empty_content.as_ref().map_or(rows, |lines| lines.len().max(1));
+    let (rect, preview) = panel_shape(area, layout_rows, wanted_preview(picker));
     frame.render_widget(Clear, rect);
     let hints = footer_hints(picker, lang);
     let inner = frame::draw(frame, rect, picker.title(), &hints, theme, &symbols);
@@ -145,7 +156,7 @@ pub fn draw(frame: &mut Frame<'_>, area: Rect, picker: &mut Picker, theme: &Them
     }
     // A pane that came up shorter than the preview was sized for gives the
     // preview up before it gives up a list row.
-    let preview = preview.min(usize::from(inner.height).saturating_sub(1 + rows.clamp(1, MIN_LIST_ROWS)));
+    let preview = preview.min(usize::from(inner.height).saturating_sub(1 + layout_rows.clamp(1, MIN_LIST_ROWS)));
     let list_rows = usize::from(inner.height).saturating_sub(1 + preview);
     let [filter_area, list_area, preview_area] = Layout::vertical([
         Constraint::Length(1),
@@ -154,30 +165,54 @@ pub fn draw(frame: &mut Frame<'_>, area: Rect, picker: &mut Picker, theme: &Them
     ])
     .areas(inner);
 
+    let filter_label = i18n::ui(lang, UiKey::PickerFilterLabel);
+    let filter_room = usize::from(filter_area.width).saturating_sub(UnicodeWidthStr::width(filter_label));
     let (filter, style) = if picker.filter().is_empty() {
         (
-            i18n::ui(lang, UiKey::PickerFilterPlaceholder).to_string(),
+            look::truncate_text(
+                i18n::ui(lang, UiKey::PickerFilterPlaceholder),
+                filter_room,
+                symbols.ellipsis,
+            )
+            .into_owned(),
             Style::default().fg(theme.core.muted),
         )
     } else {
-        (picker.filter().to_string(), Style::default().fg(theme.core.text))
+        (
+            truncate_tail(picker.filter(), filter_room, symbols.ellipsis),
+            Style::default().fg(theme.core.text),
+        )
     };
     frame.render_widget(
         Paragraph::new(Line::from(vec![
-            Span::styled(
-                i18n::ui(lang, UiKey::PickerFilterLabel),
-                Style::default().fg(theme.core.muted),
-            ),
+            Span::styled(filter_label, Style::default().fg(theme.core.muted)),
             Span::styled(filter, style),
         ])),
         filter_area,
     );
 
     picker.set_page(list_area.height as usize);
-    if picker.visible_indices().is_empty() {
+    if let Some(mut empty_lines) = empty_content {
         // An empty result says why it is empty; the preview is not drawn at
         // all, so no row that the filter removed can leave its words behind.
-        frame.render_widget(Paragraph::new(empty_line(picker, theme, &symbols, lang)), list_area);
+        // Wrap across the available list rows with the same 1-cell left margin
+        // the preview pane uses so narrow terminals never chop messages mid-word.
+        let inset = PREVIEW_INDENT.min(list_area.width);
+        let body = Rect::new(
+            list_area.x.saturating_add(inset),
+            list_area.y,
+            list_area.width.saturating_sub(inset),
+            list_area.height,
+        );
+        if body.width > 0 && body.height > 0 {
+            let width = usize::from(body.width);
+            let cut = empty_lines.len() > usize::from(body.height);
+            empty_lines.truncate(usize::from(body.height));
+            if cut && let Some(last) = empty_lines.pop() {
+                empty_lines.push(cut_row(last, width, symbols.ellipsis));
+            }
+            frame.render_widget(Paragraph::new(empty_lines), body);
+        }
     } else {
         let height = list_area.height as usize;
         let start = picker.window_start(height);
@@ -225,8 +260,48 @@ fn footer_hints(picker: &Picker, lang: horon_agent_tool_types::Language) -> Stri
     i18n::ui(lang, key).replace("{i}", &index).replace("{n}", &total)
 }
 
-/// The one row drawn where the rows would be when there are none: the turning
+/// Keep the trailing characters of a typed filter visible inside `max_width`
+/// cells, prefixed with `ellipsis` when overflowed, so typing in a narrow
+/// picker never disappears off the right edge.
+fn truncate_tail(text: &str, max_width: usize, ellipsis: &str) -> String {
+    if max_width == 0 {
+        return String::new();
+    }
+    if UnicodeWidthStr::width(text) <= max_width {
+        return text.to_string();
+    }
+    let ellipsis_width = UnicodeWidthStr::width(ellipsis);
+    if max_width <= ellipsis_width {
+        return look::truncate_text(ellipsis, max_width, "").into_owned();
+    }
+    let budget = max_width - ellipsis_width;
+    let mut used = 0usize;
+    let mut kept: Vec<char> = Vec::new();
+    for ch in text.chars().rev() {
+        let width = UnicodeWidthChar::width(ch).unwrap_or(0);
+        if used + width > budget {
+            break;
+        }
+        used += width;
+        kept.push(ch);
+    }
+    kept.reverse();
+    let mut out = String::with_capacity(ellipsis.len() + kept.len() * 4);
+    out.push_str(ellipsis);
+    out.extend(kept);
+    out
+}
+
+/// Wrap the empty/loading/error line to `width` cells.
+fn wrap_empty_lines(line: Line<'static>, width: usize) -> Vec<Line<'static>> {
+    wrap_line(&line, width)
+}
+
+/// The content drawn where the rows would be when there are none: the turning
 /// mark while they load, the failure in the error colour, or why it is empty.
+///
+/// Rendered inside a 1-cell inset body, so it carries no leading space of its
+/// own and wrapped continuation rows align cleanly under the first column.
 fn empty_line(
     picker: &Picker,
     theme: &Theme,
@@ -237,7 +312,7 @@ fn empty_line(
     if let Some(message) = picker.error() {
         return Line::from(vec![
             Span::styled(
-                format!(" {} ", symbols.tool_error),
+                format!("{} ", symbols.tool_error),
                 Style::default().fg(theme.core.error),
             ),
             Span::styled(message.to_string(), Style::default().fg(theme.core.error)),
@@ -250,7 +325,7 @@ fn empty_line(
             picker.spin()
         };
         return Line::from(vec![
-            Span::styled(format!(" {spin} "), Style::default().fg(theme.core.accent)),
+            Span::styled(format!("{spin} "), Style::default().fg(theme.core.accent)),
             Span::styled(i18n::screen(lang, ScreenKey::PickerLoading), muted),
         ]);
     }
@@ -261,7 +336,7 @@ fn empty_line(
     } else {
         picker.empty_text()
     };
-    Line::from(Span::styled(format!(" {text}"), muted))
+    Line::from(Span::styled(text.to_string(), muted))
 }
 
 /// The longest preview the visible rows carry, capped at what the pane shows.
@@ -639,5 +714,58 @@ mod tests {
         let top = rows.iter().find(|row| row.contains("Models")).expect("title row");
         assert!(top.starts_with("  +- Models "), "{top:?}");
         assert!(rows.iter().any(|row| row.contains("|| claude-sonnet")), "{rows:?}");
+    }
+
+    #[test]
+    fn narrow_picker_wraps_korean_empty_text_and_keeps_long_filter_tail_visible() {
+        let render_visible = |picker: &mut Picker, width: u16, height: u16| -> Vec<String> {
+            let theme = Theme::default();
+            let mut terminal = Terminal::new(TestBackend::new(width, height)).expect("terminal");
+            terminal
+                .draw(|frame| draw(frame, frame.area(), picker, &theme, SymbolPreset::Unicode.symbols()))
+                .expect("draw");
+            let buffer = terminal.backend().buffer().clone();
+            (0..height)
+                .map(|y| {
+                    let mut line = String::new();
+                    let mut x = 0;
+                    while x < width {
+                        let symbol = buffer[(x, y)].symbol();
+                        let cell_w = UnicodeWidthStr::width(symbol).max(1);
+                        line.push_str(symbol);
+                        x = x.saturating_add(u16::try_from(cell_w).unwrap_or(1));
+                    }
+                    line
+                })
+                .collect()
+        };
+
+        let empty_msg = "스웜 하위 세션이 없습니다. `task` 하위 작업은 Subagents 패널을 확인하세요";
+        let mut empty = Picker::new(Kind::Swarm, "Swarm", Vec::new(), empty_msg);
+        empty.set_language(Language::Ko);
+        let rows = render_visible(&mut empty, 42, 16);
+        let joined = rows.join("\n");
+        assert!(
+            joined.contains("스웜 하위 세션이 없습니다") && joined.contains("확인하세요"),
+            "narrow empty state must wrap without chopping the tail:\n{joined}"
+        );
+
+        let mut filtered = models();
+        filtered.set_language(Language::Ko);
+        for character in "아주긴한국어필터문자열테스트1234567890끝표시".chars() {
+            filtered.on_key(crossterm::event::KeyEvent::new(
+                crossterm::event::KeyCode::Char(character),
+                crossterm::event::KeyModifiers::NONE,
+            ));
+        }
+        let frows = render_visible(&mut filtered, 42, 12);
+        let filter_row = frows
+            .iter()
+            .find(|row| row.contains("필터:"))
+            .expect("filter row present");
+        assert!(
+            filter_row.contains("…") && filter_row.contains("끝표시"),
+            "narrow filter row must keep typed tail visible with leading ellipsis: {filter_row:?}"
+        );
     }
 }

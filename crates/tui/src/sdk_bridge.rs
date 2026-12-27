@@ -1149,17 +1149,22 @@ fn same_path(left: &str, right: &str) -> bool {
 
 /// The title a row shows, when the record has one worth showing.
 fn title_of(session: &SessionInfo) -> Option<String> {
-    let title = session
-        .title
-        .as_deref()
-        .map(str::trim)
-        .filter(|title| !title.is_empty())?;
-    Some(cut(title))
+    let title = session.title.as_deref()?;
+    let cleaned = cut(title);
+    (!cleaned.is_empty()).then_some(cleaned)
 }
 
-/// A label cut to what a row can carry.
+/// A label stripped of ANSI/control characters and cut to what a row can carry.
 pub(super) fn cut(text: &str) -> String {
-    text.chars().take(LABEL_CHARS).collect()
+    let stripped = crate::look::strip_ansi_escapes(text);
+    stripped
+        .trim()
+        .chars()
+        .filter(|ch| !ch.is_control())
+        .take(LABEL_CHARS)
+        .collect::<String>()
+        .trim()
+        .to_string()
 }
 
 /// Whether the failure means the connection itself is gone.

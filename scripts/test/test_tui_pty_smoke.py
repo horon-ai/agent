@@ -104,6 +104,16 @@ class TerminalScreenTests(unittest.TestCase):
         # Alt screen itself does not carry main-screen text into its cells.
         self.assertNotIn("Continuing session", screen.render())
 
+    def test_overwriting_wide_characters_clears_orphaned_continuation_cells(self) -> None:
+        """Overwriting Korean wide glyphs with spaces (e.g. ratatui Clear) keeps column alignment."""
+        screen = SMOKE.TerminalScreen(rows=5, cols=20)
+        screen.feed("\x1b[?1049h\x1b[1;1H한글테스트입니다")
+        # Ratatui diffs a Clear over wide chars by writing a space to each lead column
+        # and relying on the terminal to clear the trailing half of the wide glyph.
+        screen.feed("\x1b[1;1H \x1b[1;3H \x1b[1;5H|OK|")
+        rendered = screen.render().splitlines()[0]
+        self.assertEqual(rendered, "    |OK|트입니다")
+
     def test_live_contains_rejects_overwritten_pre_turn_idle_echo_until_post_turn_idle(self) -> None:
         screen = SMOKE.TerminalScreen(rows=40, cols=120)
         initial = "\x1b[?1049h\x1b[40;1Hidle · mock/mock-model · ~/work"

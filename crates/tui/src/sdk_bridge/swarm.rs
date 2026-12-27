@@ -117,7 +117,7 @@ fn list(listed: &[SessionInfo], current: &str) -> Vec<SwarmRow> {
         .iter()
         .filter(|session| session.session_id != current)
         .filter(|session| session.parent_session_id.as_deref().map(str::trim) == Some(current))
-        .map(|session| (group(recorded(session)), activity(session), session))
+        .map(|session| (group(recorded(session).as_deref()), activity(session), session))
         .collect();
     // Live work first, finished work after it, an unrecognised state last so a
     // newer harness's word is visible rather than hidden or mistaken for done.
@@ -138,16 +138,14 @@ fn list(listed: &[SessionInfo], current: &str) -> Vec<SwarmRow> {
     rows
 }
 
-/// The lifecycle word the harness recorded for a session, trimmed.
+/// The lifecycle word the harness recorded for a session, sanitized and trimmed.
 ///
-/// A record that names no state, or only whitespace, has none: the row then
-/// says so and sorts with the states this build does not know.
-fn recorded(session: &SessionInfo) -> Option<&str> {
-    session
-        .swarm_status
-        .as_deref()
-        .map(str::trim)
-        .filter(|word| !word.is_empty())
+/// A record that names no state, or only whitespace/escapes, has none: the row
+/// then says so and sorts with the states this build does not know.
+fn recorded(session: &SessionInfo) -> Option<String> {
+    let raw = session.swarm_status.as_deref()?;
+    let clean = collapse(raw, LABEL_CHARS);
+    (!clean.is_empty()).then_some(clean)
 }
 
 /// The state a row's second column says.
@@ -157,10 +155,7 @@ fn recorded(session: &SessionInfo) -> Option<&str> {
 /// used here. A state this client does not know is shown as the harness wrote
 /// it, because a newer daemon may have a word this build has never seen.
 fn state(session: &SessionInfo) -> String {
-    match recorded(session) {
-        Some(word) => word.to_string(),
-        None => NO_STATE.to_string(),
-    }
+    recorded(session).unwrap_or_else(|| NO_STATE.to_string())
 }
 
 /// Whether the state says the child is still producing an answer.
@@ -189,47 +184,51 @@ fn group(state: Option<&str>) -> u8 {
 
 /// The task the harness recorded for what the child was told to do.
 fn task(session: &SessionInfo) -> Option<String> {
-    let text = session
+    session
         .agent_label
         .as_deref()
-        .map(str::trim)
+        .map(|value| collapse(value, PREVIEW_CHARS))
         .filter(|value| !value.is_empty())
         .or_else(|| {
             session
                 .title
                 .as_deref()
-                .map(str::trim)
+                .map(|value| collapse(value, PREVIEW_CHARS))
                 .filter(|value| !value.is_empty())
-        })?;
-    Some(collapse(text, PREVIEW_CHARS))
+        })
 }
 
 /// The task label a row starts with: the record's, the title, or the id.
 fn label(session: &SessionInfo) -> String {
-    let text = session
+    session
         .agent_label
         .as_deref()
-        .map(str::trim)
+        .map(|value| collapse(value, LABEL_CHARS))
         .filter(|value| !value.is_empty())
         .or_else(|| {
             session
                 .title
                 .as_deref()
-                .map(str::trim)
+                .map(|value| collapse(value, LABEL_CHARS))
                 .filter(|value| !value.is_empty())
         })
-        .unwrap_or(&session.session_id);
-    collapse(text, LABEL_CHARS)
+        .unwrap_or_else(|| collapse(&session.session_id, LABEL_CHARS))
 }
 
-/// One line of text, whitespace collapsed and cut on a character boundary.
+/// One line of text, ANSI escapes stripped, control characters and whitespace
+/// collapsed, and cut on a character boundary.
 ///
-/// A stored label or report may hold a whole prompt's line breaks, and a row
-/// that carried them would be drawn as a paragraph the list never planned for.
-/// The cut ends in an ellipsis so a shortened text does not read as the whole
-/// one.
+/// A stored label or report may hold terminal escapes or a whole prompt's line
+/// breaks, and a row that carried them would skew character caps, break fuzzy
+/// filtering, or draw unintended control sequences. The cut ends in an ellipsis
+/// so a shortened text does not read as the whole one.
 fn collapse(text: &str, max: usize) -> String {
-    let mut words = text.split_whitespace();
+    let stripped = crate::look::strip_ansi_escapes(text);
+    let sanitized: String = stripped
+        .chars()
+        .map(|ch| if ch.is_control() { ' ' } else { ch })
+        .collect();
+    let mut words = sanitized.split_whitespace();
     let Some(first) = words.next() else {
         return String::new();
     };
@@ -383,4 +382,62 @@ fn apply_report(row: &mut SwarmRow, report: &str) {
     let at = at.min(row.preview.len().saturating_sub(1));
     row.preview.insert(at, format!("reported: {report}"));
     row.report = Some(report);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn child(
+        id: &str,
+        parent: &str,
+        agent_label: Option<&str>,
+        title: Option<&str>,
+        status: Option<&str>,
+    ) -> SessionInfo {
+        serde_json::from_value(serde_json::json!({
+            "session_id": id,
+            "title": title,
+            "working_dir": "/tmp/work",
+            "status": "idle",
+            "parent_session_id": parent,
+            "agent_label": agent_label,
+            "swarm_status": status,
+        }))
+        .expect("valid SessionInfo fixture")
+    }
+
+    #[test]
+    fn swarm_rows_strip_ansi_in_labels_reports_and_fall_back_from_escape_only_labels() {
+        let listed = vec![
+            child(
+                "child-ansi",
+                "root-1",
+                Some("\x1b[31mANSI워커\x1b[0m\x07작업"),
+                None,
+                Some("\x1b[32mready\x1b[0m"),
+            ),
+            child(
+                "child-blank",
+                "root-1",
+                Some("\x1b[31m\x1b[0m"),
+                Some("정상 제목"),
+                Some("completed"),
+            ),
+        ];
+        let mut rows = list(&listed, "root-1");
+        let ansi_row = rows.iter_mut().find(|r| r.id == "child-ansi").expect("ansi child");
+        apply_report(ansi_row, "\x1b[33m보고서\x1b[0m\n완료");
+        assert_eq!(ansi_row.label, "ANSI워커 작업");
+        assert_eq!(ansi_row.detail, "ready");
+        assert_eq!(ansi_row.task.as_deref(), Some("ANSI워커 작업"));
+        assert_eq!(ansi_row.report.as_deref(), Some("보고서 완료"));
+        assert!(ansi_row.preview.iter().all(|line| !line.contains('\x1b')));
+
+        let fallback_row = rows.iter().find(|r| r.id == "child-blank").expect("fallback child");
+        assert_eq!(
+            fallback_row.label, "정상 제목",
+            "ANSI-only agent_label must fall back to title"
+        );
+    }
 }

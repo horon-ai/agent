@@ -259,6 +259,15 @@ class TerminalScreen:
             self._col = 0
             self._line_feed()
         row_cells = self._grid[self._row]
+        # Overwriting the trailing continuation cell of a previous wide glyph
+        # clears its lead cell, and overwriting a wide glyph's lead cell clears
+        # its old trailing continuation cell so later redraws keep exact width.
+        if row_cells[self._col] == "" and self._col > 0:
+            row_cells[self._col - 1] = " "
+        if self._col + 1 < self.cols and row_cells[self._col + 1] == "":
+            row_cells[self._col + 1] = " "
+        if width == 2 and self._col + 2 < self.cols and row_cells[self._col + 2] == "":
+            row_cells[self._col + 2] = " "
         row_cells[self._col] = ch
         if width == 2 and self._col + 1 < self.cols:
             row_cells[self._col + 1] = ""
@@ -280,6 +289,10 @@ class TerminalScreen:
             start, end = 0, self.cols
         else:
             return
+        if start > 0 and start < self.cols and row_cells[start] == "":
+            row_cells[start - 1] = " "
+        if end < self.cols and row_cells[end] == "":
+            row_cells[end] = " "
         for c in range(start, end):
             row_cells[c] = " "
         self._touched.add(self._row)
