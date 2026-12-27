@@ -379,3 +379,45 @@ fn intraword_underscores_stay_literal_while_word_bounded_emphasis_still_applies(
             .contains(Modifier::BOLD)
     );
 }
+
+#[test]
+fn spaced_math_operators_stay_literal_while_tight_emphasis_applies() {
+    for literal in ["2 * 3 * 4", "2 ** 3 ** 4", "a * b + c * d", "~~ spaced ~~"] {
+        let rows = unicode(&format!("{literal}\n"), 80);
+        assert_eq!(plain(&rows[0]).trim_end(), literal, "{literal:?}");
+    }
+    let rows = unicode("run *italic* and **bold** and ~~gone~~\n", 80);
+    assert_eq!(plain(&rows[0]).trim_end(), "run italic and bold and gone");
+    assert!(
+        span_with(&rows[0], "italic")
+            .style
+            .add_modifier
+            .contains(Modifier::ITALIC)
+    );
+    assert!(span_with(&rows[0], "bold").style.add_modifier.contains(Modifier::BOLD));
+    assert!(
+        span_with(&rows[0], "gone")
+            .style
+            .add_modifier
+            .contains(Modifier::CROSSED_OUT)
+    );
+}
+
+#[test]
+fn deep_blockquotes_and_ultra_narrow_tables_keep_text_visible() {
+    let quote_rows = unicode(">>>>>>>>>>>> 한글 인용문\n", 14);
+    let quote_joined: String = quote_rows.iter().map(plain).collect();
+    assert!(quote_joined.contains("한글"), "deep quote hid text: {quote_joined:?}");
+    assert!(
+        quote_rows.iter().all(|row| wrap::drawn_width(&plain(row)) <= 14),
+        "{:?}",
+        quote_rows.iter().map(plain).collect::<Vec<_>>()
+    );
+
+    let table_rows = unicode("| 항목 | 값 |\n|---|---|\n| 사과 | 3 |\n\n", 6);
+    let table_joined: String = table_rows.iter().map(plain).collect();
+    assert!(
+        table_joined.contains("사과") && table_joined.contains('3'),
+        "ultra-narrow table vanished instead of falling back to source: {table_joined:?}"
+    );
+}

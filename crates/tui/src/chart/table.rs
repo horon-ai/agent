@@ -273,7 +273,7 @@ fn opening_emphasis(rest: &str, prev: Option<char>) -> Option<(&'static str, boo
 }
 
 fn find_closing_emphasis(after_open: &str, marker: &str, word_bounded: bool) -> Option<usize> {
-    if marker.len() == 1 && after_open.chars().next()?.is_whitespace() {
+    if after_open.chars().next()?.is_whitespace() {
         return None;
     }
     let mut search_from = 0usize;
@@ -282,7 +282,7 @@ fn find_closing_emphasis(after_open: &str, marker: &str, word_bounded: bool) -> 
         if pos > 0 {
             let inner = after_open.get(..pos)?;
             let after_close = after_open.get(pos + marker.len()..).and_then(|rem| rem.chars().next());
-            let flank_ok = marker.len() > 1 || !inner.chars().last().is_some_and(char::is_whitespace);
+            let flank_ok = !inner.chars().last().is_some_and(char::is_whitespace);
             let word_ok = !word_bounded || !after_close.is_some_and(char::is_alphanumeric);
             if flank_ok && word_ok {
                 return Some(pos);
@@ -295,10 +295,26 @@ fn find_closing_emphasis(after_open: &str, marker: &str, word_bounded: bool) -> 
 
 fn parse_inline_link(rest: &str) -> Option<(&str, usize)> {
     let after_open = rest.strip_prefix('[')?;
-    let bracket_end = after_open.find("](")?;
+    let bracket_end = after_open.find(']')?;
     let label = after_open.get(..bracket_end)?;
-    let paren_end = after_open.get(bracket_end + 2..)?.find(')')?;
-    (!label.is_empty()).then_some((label, 1 + bracket_end + 2 + paren_end + 1))
+    if label.is_empty() || label.contains('[') {
+        return None;
+    }
+    let after_url_open = after_open.get(bracket_end + 1..)?.strip_prefix('(')?;
+    let mut depth = 0usize;
+    let paren_end = after_url_open.char_indices().find_map(|(i, c)| match c {
+        '(' => {
+            depth += 1;
+            None
+        }
+        ')' if depth == 0 => Some(i),
+        ')' => {
+            depth -= 1;
+            None
+        }
+        _ => None,
+    })?;
+    Some((label, 1 + bracket_end + 2 + paren_end + 1))
 }
 
 /// Parse one raw Markdown cell into a [`ParsedCell`].

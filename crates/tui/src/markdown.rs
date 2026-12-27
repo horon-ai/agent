@@ -288,7 +288,7 @@ pub(crate) fn render_settling(text: &str, theme: &Theme, symbols: Symbols, width
         }
         if let Some((depth, text)) = quote(body) {
             flush_table(&mut table_buf, true, &tctx, &mut rows);
-            rows.push(quote_line(depth, text, &palette));
+            rows.push(quote_line(depth, text, width, &palette));
             continue;
         }
         if let Some((marker, text)) = list_marker(body) {
@@ -427,21 +427,19 @@ fn flush_table(buf: &mut Vec<(usize, &str)>, settled: bool, ctx: &TableCtx<'_>, 
     if settled {
         let raw_lines: Vec<&str> = buf.iter().map(|(_, body)| *body).collect();
         if let Some(parsed) = crate::chart::parse_table(&raw_lines) {
-            rows.extend(crate::chart::render_table_rows(
-                &parsed,
-                ctx.theme,
-                ctx.symbols,
-                ctx.width,
-            ));
-            if ctx.options.charts
-                && let Some(spec) = crate::chart::plan_table_chart(&parsed)
-                && let Some(chart_out) = crate::chart::render_chart(&spec, ctx.theme, ctx.symbols, ctx.width)
-            {
-                rows.push(Indented::plain(Line::default()));
-                rows.extend(chart_out);
+            let rendered = crate::chart::render_table_rows(&parsed, ctx.theme, ctx.symbols, ctx.width);
+            if !rendered.is_empty() {
+                rows.extend(rendered);
+                if ctx.options.charts
+                    && let Some(spec) = crate::chart::plan_table_chart(&parsed)
+                    && let Some(chart_out) = crate::chart::render_chart(&spec, ctx.theme, ctx.symbols, ctx.width)
+                {
+                    rows.push(Indented::plain(Line::default()));
+                    rows.extend(chart_out);
+                }
+                buf.clear();
+                return;
             }
-            buf.clear();
-            return;
         }
     }
     for (indent, body) in buf.drain(..) {
@@ -648,15 +646,22 @@ fn rule(palette: &Palette, width: u16) -> Indented {
 }
 
 /// One row of a block quote, with a thin bar per level of nesting.
-fn quote_line(depth: usize, text: &str, palette: &Palette) -> Indented {
+///
+/// Nesting is capped both by [`MAX_NEST`] and by the pane width (leaving at
+/// least [`MIN_TEXT_COLUMNS`] for the quoted text) so deeply nested quotes
+/// never crush text out of a narrow pane.
+fn quote_line(depth: usize, text: &str, width: u16, palette: &Palette) -> Indented {
     let bar = format!("{} ", palette.symbols.rail_thin);
-    let bar_width = UnicodeWidthStr::width(bar.as_str());
-    let mut spans: Vec<Span<'static>> = Vec::with_capacity(depth + 2);
-    for _ in 0..depth {
+    let bar_width = UnicodeWidthStr::width(bar.as_str()).max(1);
+    let room = usize::from(width).saturating_sub(MIN_TEXT_COLUMNS);
+    let max_by_width = (room / bar_width).max(1);
+    let drawn_depth = depth.clamp(1, MAX_NEST).min(max_by_width);
+    let mut spans: Vec<Span<'static>> = Vec::with_capacity(drawn_depth + 2);
+    for _ in 0..drawn_depth {
         spans.push(Span::styled(bar.clone(), palette.dim));
     }
     spans.extend(inline(text, palette.quote, palette, 0));
-    Indented::new(Line::from(spans), depth * bar_width)
+    Indented::new(Line::from(spans), drawn_depth * bar_width)
 }
 
 /// One row of a list item, aligned under its own text and nested by its indent.
@@ -793,37 +798,36 @@ fn emphasis(rest: &str, previous: Option<char>, style: Style) -> Option<(&'stati
     let bold = style.add_modifier(Modifier::BOLD);
     let italic = style.add_modifier(Modifier::ITALIC);
     let boundary = !previous.is_some_and(is_word_char);
+    let starts_tight = |after: &str| !after.starts_with(char::is_whitespace);
     if rest.starts_with("**") {
-        Some(("**", bold, false))
-    } else if rest.starts_with("~~") {
+        starts_tight(rest.trim_start_matches('*')).then_some(("**", bold, false))
+    } else if rest.starts_with("~~") && starts_tight(&rest[2..]) {
         Some(("~~", style.add_modifier(Modifier::CROSSED_OUT), false))
-    } else if rest.starts_with("__") && boundary && !rest[2..].starts_with(['_', ' ', '\t']) {
+    } else if rest.starts_with("__") && boundary && starts_tight(&rest[2..]) && !rest[2..].starts_with('_') {
         Some(("__", bold, true))
-    } else if rest.starts_with('*') {
+    } else if rest.starts_with('*') && starts_tight(&rest[1..]) {
         Some(("*", italic, false))
-    } else if rest.starts_with('_') && boundary && !rest[1..].starts_with(['_', ' ', '\t']) {
+    } else if rest.starts_with('_') && boundary && starts_tight(&rest[1..]) && !rest[1..].starts_with('_') {
         Some(("_", italic, true))
     } else {
         None
     }
 }
 
-/// Find the closing `marker` in `body`, skipping intraword `_` / `__` when
-/// `bounded` is true so identifiers like `_private_field` and `foo__bar__baz`
-/// stay intact.
+/// Find the closing `marker` in `body`, requiring a non-whitespace preceding
+/// character for every delimiter and skipping intraword `_` / `__` when
+/// `bounded` is true so math (`2 * 3 * 4`, `2 ** 3 ** 4`) and identifiers
+/// (`_private_field`, `foo__bar__baz`) stay intact.
 fn close_emphasis(body: &str, marker: &str, bounded: bool) -> Option<usize> {
     let mut from = 0;
     while let Some(rel) = body[from..].find(marker) {
         let end = from + rel;
         let before = &body[..end];
         let after = &body[end + marker.len()..];
+        let prev_char = before.chars().next_back();
         let valid_close = end > 0
-            && (!bounded
-                || (!after.chars().next().is_some_and(is_word_char)
-                    && !before
-                        .chars()
-                        .next_back()
-                        .is_some_and(|c| c.is_whitespace() || c == '_')));
+            && !prev_char.is_some_and(char::is_whitespace)
+            && (!bounded || (!after.chars().next().is_some_and(is_word_char) && prev_char != Some('_')));
         if valid_close {
             return Some(end);
         }

@@ -213,6 +213,9 @@ impl InfoOverlay {
         {
             return;
         }
+        if self.cache.width != width {
+            self.selection = None;
+        }
         let muted = Style::default().fg(theme.core.muted);
         let text = Style::default().fg(theme.core.text);
         let wrap_width = usize::from(width);
@@ -261,6 +264,8 @@ pub fn draw(
         height: panel.height.saturating_sub(2),
     };
     if body.width < 4 || body.height < 1 {
+        overlay.geometry = Geometry::default();
+        overlay.selection = None;
         frame::draw(frame, panel, &overlay.title, "", theme, &symbols);
         return;
     }
@@ -355,5 +360,24 @@ mod tests {
         let mut overlay = InfoOverlay::new("Session", text);
         let rows = render(&mut overlay, 80, 10, SymbolPreset::Ascii);
         assert!(rows[9].starts_with("+- 1-8 of 30 | "), "{:?}", rows[9]);
+    }
+
+    #[test]
+    fn resizing_info_overlay_clears_stale_selection_and_tiny_pane_resets_geometry() {
+        let mut overlay = InfoOverlay::new("Session", "summary: 한글 긴 보고서 내용입니다 alpha beta gamma delta");
+        let _ = render(&mut overlay, 80, 10, SymbolPreset::Unicode);
+        overlay.press(2, 1);
+        overlay.drag(20, 1);
+        overlay.release();
+        assert!(overlay.selected_text().is_some());
+
+        // Changing width invalidates wrapped coordinates and must clear stale selection.
+        let _ = render(&mut overlay, 30, 10, SymbolPreset::Unicode);
+        assert!(overlay.selected_text().is_none());
+
+        // Shrinking below minimum body size must clear geometry so clicks do not hit stale coordinates.
+        let _ = render(&mut overlay, 6, 4, SymbolPreset::Unicode);
+        assert_eq!(overlay.geometry.width, 0);
+        assert_eq!(overlay.geometry.rows, 0);
     }
 }

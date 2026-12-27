@@ -280,4 +280,17 @@ mod tests {
         assert!(rows.iter().any(|row| row.contains('…')), "{rows:?}");
         assert!(rows.iter().all(|row| wrap::drawn_width(row) <= 20), "{rows:?}");
     }
+
+    #[test]
+    fn table_cells_keep_balanced_link_parens_and_spaced_power_operators() {
+        assert_eq!(
+            strip_inline_marks("[Rust](https://en.wikipedia.org/wiki/Rust_(programming_language))"),
+            ("Rust".to_string(), false)
+        );
+        assert_eq!(
+            strip_inline_marks("[a] and [b](https://e.com)"),
+            ("[a] and b".to_string(), false)
+        );
+        assert_eq!(strip_inline_marks("2 ** 3 ** 4"), ("2 ** 3 ** 4".to_string(), false));
+    }
 }
