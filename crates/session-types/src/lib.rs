@@ -515,8 +515,9 @@ pub fn session_search_raw_matches_query(raw: &[u8], query: &SessionSearchQueryPr
         return matched_terms >= query.min_term_matches;
     }
 
-    let Ok(raw_text) = std::str::from_utf8(raw) else {
-        return false;
+    let raw_text = match std::str::from_utf8(raw) {
+        Ok(valid) => std::borrow::Cow::Borrowed(valid),
+        Err(_) => String::from_utf8_lossy(raw),
     };
     normalized_session_search_text_matches(&raw_text.to_lowercase(), query)
 }

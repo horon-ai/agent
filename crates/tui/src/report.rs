@@ -15,6 +15,7 @@ use horon_agent_sdk::RuntimeCommand;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use serde_json::Value;
+use unicode_width::UnicodeWidthStr;
 
 use crate::item_lines::Look;
 use crate::wrap::Indented;
@@ -253,7 +254,7 @@ pub(crate) fn lines(report: &Report, look: &Look<'_>) -> Vec<Indented> {
             if widths.len() <= *depth {
                 widths.resize(*depth + 1, 0);
             }
-            let columns = label.chars().count();
+            let columns = label.width();
             widths[*depth] = widths[*depth].max(columns);
         }
     }
@@ -283,7 +284,7 @@ pub(crate) fn lines(report: &Report, look: &Look<'_>) -> Vec<Indented> {
                     Span::styled(format!("{} ", look.symbols.bullet), accent),
                     Span::styled(label.clone(), strong),
                 ]);
-                lines.push(Indented::new(line, pad + look.symbols.bullet.chars().count() + 1));
+                lines.push(Indented::new(line, pad + look.symbols.bullet.width() + 1));
             }
             Row::Field {
                 depth,
@@ -293,7 +294,7 @@ pub(crate) fn lines(report: &Report, look: &Look<'_>) -> Vec<Indented> {
             } => {
                 let pad = depth * LEVEL_INDENT;
                 let label_width = widths.get(*depth).copied().unwrap_or(0);
-                let columns = label.chars().count();
+                let columns = label.width();
                 let gap = " ".repeat(label_width.saturating_sub(columns) + GAP);
                 let value_style = match tone {
                     Tone::Plain => plain,

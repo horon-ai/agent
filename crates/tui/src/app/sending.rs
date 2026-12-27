@@ -5,7 +5,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use super::{Action, App, Message};
 use crate::commands::Invocation;
-use crate::i18n::{self, ScreenKey, UiKey};
+use crate::i18n::{self, NoticeKey, ScreenKey, UiKey};
 use crate::overlays::picker::{Kind, Outcome, Picker, Row};
 
 impl App {
@@ -236,7 +236,7 @@ impl App {
             // The list covers the transcript, so the only way the reason can
             // be read is with the list closed; the queue itself is unchanged.
             self.picker = None;
-            self.warn("the editor already holds a draft; send or clear it before editing the queue");
+            self.warn(i18n::notice(self.language, NoticeKey::QueueEditDraftCollision));
             return;
         }
         let Some(index) = self.selected_queue_index() else {
@@ -359,7 +359,14 @@ impl App {
             // A command file sends the body it expands to, while the line the
             // user typed stays in the transcript as the message they sent.
             Invocation::Expanded { display, text } => self.send_or_queue(text, Some(display)),
-            Invocation::Local { command, arguments } => self.run_local(command, &arguments),
+            Invocation::Local { command, arguments } => {
+                let before = self.transcript.items().len();
+                let action = self.run_local(command, &arguments);
+                if self.transcript.items().len() > before {
+                    self.scroll.hold_newest();
+                }
+                action
+            }
             Invocation::Server { command, arguments } => {
                 if self.disconnected {
                     self.refuse(text);
@@ -389,6 +396,7 @@ impl App {
             }
             Invocation::Error(message) => {
                 self.warn(message);
+                self.scroll.to_bottom();
                 None
             }
         }

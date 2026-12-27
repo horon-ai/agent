@@ -1,10 +1,12 @@
+mod lossy_lines;
+pub use lossy_lines::LossyLines;
+
 use horon_agent_time::Timestamp;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap};
 use std::fs::File;
-use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 
 pub type ImportCoreResult<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
@@ -548,9 +550,8 @@ pub fn load_claude_external_messages(path: &Path, include_tools: bool) -> Vec<Ex
     let Ok(file) = File::open(path) else {
         return Vec::new();
     };
-    BufReader::new(file)
-        .lines()
-        .map_while(|line| line.ok())
+    LossyLines::new(file)
+        .map_while(Result::ok)
         .filter_map(|line| serde_json::from_str::<serde_json::Value>(line.trim()).ok())
         .filter_map(|value| {
             let entry_type = value.get("type").and_then(|v| v.as_str()).unwrap_or_default();
@@ -585,7 +586,7 @@ pub fn load_codex_external_session(
     include_tools: bool,
 ) -> ImportCoreResult<Option<ExternalSessionRecord>> {
     let file = File::open(path)?;
-    let mut lines = BufReader::new(file).lines();
+    let mut lines = LossyLines::new(file);
     let Some(first_line) = lines.next() else {
         return Ok(None);
     };
@@ -605,7 +606,7 @@ pub fn load_codex_external_session(
     let mut updated_at = file_modified_datetime(path).unwrap_or(created_at);
     let working_dir = meta.get("cwd").and_then(|v| v.as_str()).map(str::to_string);
     let mut messages = Vec::new();
-    for line in lines.map_while(|line| line.ok()) {
+    for line in lines.map_while(Result::ok) {
         let Ok(value) = serde_json::from_str::<serde_json::Value>(line.trim()) else {
             continue;
         };
@@ -664,7 +665,7 @@ pub fn load_codex_external_session(
 
 pub fn load_pi_external_session(path: &Path, include_tools: bool) -> ImportCoreResult<Option<ExternalSessionRecord>> {
     let file = File::open(path)?;
-    let mut lines = BufReader::new(file).lines();
+    let mut lines = LossyLines::new(file);
     let Some(first_line) = lines.next() else {
         return Ok(None);
     };
@@ -682,7 +683,7 @@ pub fn load_pi_external_session(path: &Path, include_tools: bool) -> ImportCoreR
     let mut provider_key = Some("pi".to_string());
     let mut model = None;
     let mut messages = Vec::new();
-    for line in lines.map_while(|line| line.ok()) {
+    for line in lines.map_while(Result::ok) {
         let Ok(value) = serde_json::from_str::<serde_json::Value>(line.trim()) else {
             continue;
         };
@@ -949,7 +950,7 @@ pub fn load_cursor_external_session(
     }
     let file = File::open(path)?;
     let mut messages = Vec::new();
-    for line in BufReader::new(file).lines().map_while(|line| line.ok()) {
+    for line in LossyLines::new(file).map_while(Result::ok) {
         let trimmed = line.trim();
         if trimmed.is_empty() {
             continue;

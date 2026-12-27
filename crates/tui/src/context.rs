@@ -11,7 +11,9 @@
 
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
+use unicode_width::UnicodeWidthStr;
 
+use crate::i18n::{self, NoticeKey};
 use crate::item_lines::Look;
 use crate::statusline::compact;
 use crate::wrap::Indented;
@@ -80,36 +82,38 @@ impl ContextReport {
     }
 
     /// The rows under the header, in the order the pane draws them.
-    fn rows(&self) -> Vec<Row> {
+    fn rows(&self, lang: horon_agent_tool_types::Language) -> Vec<Row> {
         let mut rows = vec![
             Row {
-                label: "system prompt".to_string(),
+                label: i18n::notice(lang, NoticeKey::ContextSystemPrompt).to_string(),
                 tokens: self.system,
                 free: false,
             },
             Row {
                 label: match self.tool_count {
-                    0 => "tools".to_string(),
-                    count => format!("tools · {count}"),
+                    0 => i18n::notice(lang, NoticeKey::ContextTools).to_string(),
+                    count => format!("{} · {count}", i18n::notice(lang, NoticeKey::ContextTools)),
                 },
                 tokens: self.tools,
                 free: false,
             },
             Row {
                 label: match self.message_count {
-                    0 => "messages".to_string(),
-                    count => format!("messages · {count}"),
+                    0 => i18n::notice(lang, NoticeKey::ContextMessages).to_string(),
+                    count => format!("{} · {count}", i18n::notice(lang, NoticeKey::ContextMessages)),
                 },
                 tokens: self.messages,
                 free: false,
             },
         ];
         if let Some(deferred) = Some(self.deferred_count).filter(|count| *count > 0) {
-            rows[1].label.push_str(&format!(" ({deferred} deferred)"));
+            rows[1]
+                .label
+                .push_str(&i18n::notice(lang, NoticeKey::ContextDeferred).replace("{n}", &deferred.to_string()));
         }
         if self.window > 0 {
             rows.push(Row {
-                label: "free".to_string(),
+                label: i18n::notice(lang, NoticeKey::ContextFree).to_string(),
                 tokens: self.window.saturating_sub(self.used()),
                 free: true,
             });
@@ -128,10 +132,10 @@ struct Row {
 /// The lines the report is drawn with.
 pub(crate) fn lines(report: &ContextReport, look: &Look<'_>) -> Vec<Indented> {
     let muted = look.theme.core.muted;
-    let rows = report.rows();
-    let label_width = rows.iter().map(|row| row.label.chars().count()).max().unwrap_or(0);
+    let rows = report.rows(look.language);
+    let label_width = rows.iter().map(|row| row.label.width()).max().unwrap_or(0);
     let counts: Vec<String> = rows.iter().map(|row| compact(row.tokens)).collect();
-    let count_width = counts.iter().map(|count| count.chars().count()).max().unwrap_or(0);
+    let count_width = counts.iter().map(|count| count.width()).max().unwrap_or(0);
     let width = usize::from(look.width);
     let bar_width = width.saturating_sub(INDENT + label_width + GAP + count_width + GAP);
     let bar_width = if bar_width >= MIN_BAR { bar_width } else { 0 };
@@ -139,14 +143,16 @@ pub(crate) fn lines(report: &ContextReport, look: &Look<'_>) -> Vec<Indented> {
     let mut lines: Vec<Indented> = Vec::with_capacity(rows.len() + 1);
     lines.push(Indented::plain(header(report, look)));
     for (row, count) in rows.iter().zip(counts) {
+        let label_pad = label_width.saturating_sub(row.label.width()) + GAP;
+        let count_pad = count_width.saturating_sub(count.width());
         let mut spans = vec![
             Span::raw(" ".repeat(INDENT)),
             Span::styled(
-                format!("{:<label_width$}{}", row.label, " ".repeat(GAP)),
+                format!("{}{}", row.label, " ".repeat(label_pad)),
                 Style::default().fg(muted),
             ),
             Span::styled(
-                format!("{count:>count_width$}"),
+                format!("{}{count}", " ".repeat(count_pad)),
                 Style::default().fg(look.theme.core.text),
             ),
         ];
@@ -179,12 +185,19 @@ fn header(report: &ContextReport, look: &Look<'_>) -> Line<'static> {
     let accent = Style::default().fg(look.theme.core.accent).add_modifier(Modifier::BOLD);
     let separator = look.symbols.separator;
     let used = compact(report.used());
-    let mut spans = vec![Span::styled("context", accent)];
+    let mut spans = vec![Span::styled(
+        i18n::notice(look.language, NoticeKey::ContextTitle),
+        accent,
+    )];
     let near = report.percent().is_some_and(|percent| percent >= WARN_PERCENT);
-    let summary = match report.percent() {
-        Some(percent) => format!(" {separator} ~{used} of {} tokens ({percent}%)", compact(report.window)),
-        None => format!(" {separator} ~{used} tokens in play"),
+    let summary_body = match report.percent() {
+        Some(percent) => i18n::notice(look.language, NoticeKey::ContextSummaryOf)
+            .replace("{used}", &used)
+            .replace("{window}", &compact(report.window))
+            .replace("{percent}", &percent.to_string()),
+        None => i18n::notice(look.language, NoticeKey::ContextSummaryInPlay).replace("{used}", &used),
     };
+    let summary = format!(" {separator} {summary_body}");
     let summary_style = if near {
         Style::default().fg(pressure(report, look))
     } else {
@@ -193,7 +206,10 @@ fn header(report: &ContextReport, look: &Look<'_>) -> Line<'static> {
     spans.push(Span::styled(summary, summary_style));
     if near {
         spans.push(Span::styled(
-            format!(" {separator} near the limit"),
+            format!(
+                " {separator} {}",
+                i18n::notice(look.language, NoticeKey::ContextNearLimit)
+            ),
             Style::default().fg(pressure(report, look)).add_modifier(Modifier::BOLD),
         ));
     }
@@ -308,5 +324,38 @@ mod tests {
     fn an_unknown_window_says_so_and_never_warns() {
         let rows = drawn(&report(900, 0), SymbolPreset::Unicode);
         assert_eq!(text(&rows[0]), "context · ~1.1k tokens in play");
+    }
+
+    #[test]
+    fn korean_labels_align_count_and_bar_columns_by_display_width() {
+        let theme = Theme::default();
+        let look = Look {
+            theme: &theme,
+            symbols: SymbolPreset::Unicode.symbols(),
+            width: 80,
+            markdown: true,
+            visual_blocks: true,
+            charts: true,
+            language: horon_agent_tool_types::Language::Ko,
+            spin: "-",
+        };
+        let rows: Vec<Line<'static>> = lines(&report(300, 1000), &look)
+            .iter()
+            .map(|row| row.line().clone())
+            .collect();
+        assert_eq!(text(&rows[0]), "컨텍스트 · 전체 1.0k 토큰 중 ~500 (50%)");
+        let bar_starts: Vec<usize> = rows[1..]
+            .iter()
+            .map(|row| {
+                row.spans[..row.spans.len() - 1]
+                    .iter()
+                    .map(|span| span.content.as_ref().width())
+                    .sum()
+            })
+            .collect();
+        assert!(
+            bar_starts.windows(2).all(|pair| pair[0] == pair[1]),
+            "bar columns should match across Korean rows: {bar_starts:?}"
+        );
     }
 }

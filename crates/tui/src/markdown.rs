@@ -711,6 +711,21 @@ fn inline(text: &str, style: Style, palette: &Palette, depth: usize) -> Vec<Span
     let mut rest = text;
     let mut previous: Option<char> = None;
     while let Some(character) = rest.chars().next() {
+        if character == '`' {
+            let ticks = rest.bytes().take_while(|&byte| byte == b'`').count();
+            let after_open = &rest[ticks..];
+            if let Some((body, after_close)) = close_code_span(after_open, ticks) {
+                push_plain(&mut spans, &mut plain, style);
+                spans.push(Span::styled(body.to_string(), style.patch(palette.code)));
+                rest = after_close;
+                previous = Some('`');
+                continue;
+            }
+            plain.push_str(&rest[..ticks]);
+            rest = after_open;
+            previous = Some('`');
+            continue;
+        }
         if let Some((label, url, taken)) = link(rest) {
             push_plain(&mut spans, &mut plain, style);
             spans.extend(inline(label, style.patch(palette.link), palette, depth + 1));
@@ -722,7 +737,7 @@ fn inline(text: &str, style: Style, palette: &Palette, depth: usize) -> Vec<Span
             previous = Some(')');
             continue;
         }
-        if let Some((marker, inner)) = emphasis(rest, previous, style, palette) {
+        if let Some((marker, inner)) = emphasis(rest, previous, style) {
             let body = &rest[marker.len()..];
             match body.find(marker) {
                 Some(end) if end > 0 => {
@@ -761,7 +776,7 @@ fn inline(text: &str, style: Style, palette: &Palette, depth: usize) -> Vec<Span
 ///
 /// `_` inside a word is part of the word — `snake_case` is an identifier, not
 /// emphasis — so it only opens one at a word boundary.
-fn emphasis(rest: &str, previous: Option<char>, style: Style, palette: &Palette) -> Option<(&'static str, Style)> {
+fn emphasis(rest: &str, previous: Option<char>, style: Style) -> Option<(&'static str, Style)> {
     // Emphasis adds a modifier rather than replacing the style: a heading's
     // own colour stays its own when a word inside it is bold.
     let bold = style.add_modifier(Modifier::BOLD);
@@ -772,8 +787,6 @@ fn emphasis(rest: &str, previous: Option<char>, style: Style, palette: &Palette)
         Some(("~~", style.add_modifier(Modifier::CROSSED_OUT)))
     } else if rest.starts_with("__") {
         Some(("__", bold))
-    } else if rest.starts_with('`') {
-        Some(("`", style.patch(palette.code)))
     } else if rest.starts_with('*') {
         Some(("*", italic))
     } else if rest.starts_with('_') && !previous.is_some_and(char::is_alphanumeric) {
@@ -783,11 +796,25 @@ fn emphasis(rest: &str, previous: Option<char>, style: Style, palette: &Palette)
     }
 }
 
-/// The text, address and byte length of the `[text](address)` link `rest`
-/// starts with.
-///
-/// A title after the address (`[a](b "c")`) is dropped; a label that holds
-/// another bracket is not a link.
+/// Body and trailing slice of a backtick code span opened by `ticks` backticks.
+fn close_code_span(after_open: &str, ticks: usize) -> Option<(&str, &str)> {
+    let bytes = after_open.as_bytes();
+    let mut index = 0;
+    while let Some(offset) = bytes[index..].iter().position(|&b| b == b'`') {
+        let start = index + offset;
+        let run = bytes[start..].iter().take_while(|&&b| b == b'`').count();
+        if run == ticks {
+            let raw = &after_open[..start];
+            let trim = raw.len() >= 2 && raw.starts_with(' ') && raw.ends_with(' ') && raw.bytes().any(|b| b != b' ');
+            let body = if trim { &raw[1..raw.len() - 1] } else { raw };
+            return Some((body, &after_open[start + run..]));
+        }
+        index = start + run;
+    }
+    None
+}
+
+/// Text, address and byte length of `[text](address)` with balanced parens in address.
 fn link(rest: &str) -> Option<(&str, &str, usize)> {
     let inner = rest.strip_prefix('[')?;
     let close = inner.find(']')?;
@@ -796,7 +823,19 @@ fn link(rest: &str) -> Option<(&str, &str, usize)> {
         return None;
     }
     let after = inner.get(close + 1..)?.strip_prefix('(')?;
-    let end = after.find(')')?;
+    let mut depth = 0usize;
+    let end = after.char_indices().find_map(|(i, c)| match c {
+        '(' => {
+            depth += 1;
+            None
+        }
+        ')' if depth == 0 => Some(i),
+        ')' => {
+            depth -= 1;
+            None
+        }
+        _ => None,
+    })?;
     let url = after[..end].split_whitespace().next()?;
     Some((label, url, 1 + close + 2 + end + 1))
 }
@@ -1038,6 +1077,34 @@ mod tests {
             let rows = unicode(&format!("{source}\n"), 40);
             assert_eq!(plain(&rows[0]).trim_end(), source, "{source:?}");
         }
+    }
+
+    #[test]
+    fn inline_code_preserves_markdown_characters_and_nested_backticks() {
+        let theme = Theme::default();
+        let rows = unicode("`a * b + c * d` and `arr[0](x)` and ``use `read` tool``\n", 80);
+        assert_eq!(
+            plain(&rows[0]).trim_end(),
+            "a * b + c * d and arr[0](x) and use `read` tool"
+        );
+        assert_eq!(span_with(&rows[0], "a * b + c * d").style.fg, Some(theme.surface.code));
+        assert_eq!(span_with(&rows[0], "arr[0](x)").style.fg, Some(theme.surface.code));
+        assert_eq!(
+            span_with(&rows[0], "use `read` tool").style.fg,
+            Some(theme.surface.code)
+        );
+    }
+
+    #[test]
+    fn link_keeps_balanced_parentheses_in_address() {
+        let rows = unicode(
+            "[Rust](https://en.wikipedia.org/wiki/Rust_(programming_language)) ok\n",
+            100,
+        );
+        assert_eq!(
+            plain(&rows[0]).trim_end(),
+            "Rust (https://en.wikipedia.org/wiki/Rust_(programming_language)) ok"
+        );
     }
 
     #[test]

@@ -34,11 +34,18 @@ impl LsTool {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct LsInput {
     #[serde(default)]
     path: Option<String>,
     #[serde(default)]
     ignore: Option<Vec<String>>,
+    #[serde(default)]
+    #[allow(dead_code)]
+    intent: Option<String>,
+    #[serde(default)]
+    #[allow(dead_code)]
+    accept_large_output: Option<bool>,
 }
 
 struct DirEntry {

@@ -170,7 +170,14 @@ fn scaled_side(side: u32, fit: f64, cap: u32) -> u32 {
 
 /// The band a frame drew, with what it was drawn from: the anchors in order,
 /// the width, the glyph preset and the theme the chips are coloured by.
-type DrawnBand = (Vec<char>, u16, Symbols, Box<Theme>, Vec<Line<'static>>);
+type DrawnBand = (
+    Vec<char>,
+    u16,
+    Symbols,
+    horon_agent_tool_types::Language,
+    Box<Theme>,
+    Vec<Line<'static>>,
+);
 
 #[derive(Debug, Default)]
 struct RenderCache {
@@ -363,14 +370,17 @@ impl Attachments {
         width: u16,
         symbols: Symbols,
         theme: &Theme,
+        language: horon_agent_tool_types::Language,
     ) -> Vec<Line<'static>> {
         if self.band_rows(numbers, width) == 0 {
             return Vec::new();
         }
-        if let Some((order, cached_width, cached_symbols, cached_theme, lines)) = self.cache.band.borrow().as_ref()
+        if let Some((order, cached_width, cached_symbols, cached_lang, cached_theme, lines)) =
+            self.cache.band.borrow().as_ref()
             && order.as_slice() == numbers.order()
             && *cached_width == width
             && *cached_symbols == symbols
+            && *cached_lang == language
             && **cached_theme == *theme
         {
             return lines.clone();
@@ -382,7 +392,7 @@ impl Attachments {
             if drawn == fits {
                 break;
             }
-            let Some(card) = self.card(numbers, *anchor, &symbols, theme) else {
+            let Some(card) = self.card(numbers, *anchor, &symbols, theme, language) else {
                 continue;
             };
             for (row, spans) in rows[1..].iter_mut().zip(card) {
@@ -398,6 +408,7 @@ impl Attachments {
             numbers.order().to_vec(),
             width,
             symbols,
+            language,
             Box::new(theme.clone()),
             built.clone(),
         ));
@@ -411,6 +422,7 @@ impl Attachments {
         anchor: char,
         symbols: &Symbols,
         theme: &Theme,
+        language: horon_agent_tool_types::Language,
     ) -> Option<Vec<Vec<Span<'static>>>> {
         let (kind, number) = numbers.number(anchor)?;
         let (_, id) = crate::anchor::decode(anchor)?;
@@ -427,7 +439,7 @@ impl Attachments {
             }
             crate::anchor::Kind::Text => {
                 let pasted = self.texts.get(&id)?;
-                (text_rows(pasted), text_caption(pasted))
+                (text_rows(pasted), text_caption(pasted, language))
             }
         };
         let mut rows = Vec::with_capacity(THUMB_ROWS as usize + 2);
@@ -538,12 +550,13 @@ fn text_rows(pasted: &str) -> Vec<Vec<Span<'static>>> {
 }
 
 /// A text card's caption: how many lines it has, or how long its one line is.
-fn text_caption(pasted: &str) -> String {
+fn text_caption(pasted: &str, language: horon_agent_tool_types::Language) -> String {
     let lines = pasted.split('\n').count();
     if lines > 1 {
-        format!("+{lines} lines")
+        crate::i18n::notice(language, crate::i18n::NoticeKey::PasteMoreLines).replace("{n}", &lines.to_string())
     } else {
-        format!("{} chars", pasted.chars().count())
+        crate::i18n::notice(language, crate::i18n::NoticeKey::PasteChars)
+            .replace("{n}", &pasted.chars().count().to_string())
     }
 }
 

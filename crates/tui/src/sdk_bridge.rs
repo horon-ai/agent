@@ -869,7 +869,7 @@ fn serve(client: &HoronAgentClient, session_id: &str, command: Command) -> Resul
         Command::BackgroundJobs => jobs::read(client, session_id).map(Some),
         // The report is the harness's own renderer output, so `/export` asks it
         // for the document and only writes the file here.
-        Command::Export { path } => export::run(client, session_id, &path).map(|message| Some(Incoming::Info(message))),
+        Command::Export { path } => export::run(client, session_id, &path).map(|path| Some(Incoming::Exported(path))),
         Command::CancelBackgroundTerminal(call_id) => jobs::cancel(client, session_id, &call_id).map(Some),
         // The daemon's allow-listed settings, read when the screen asks. A
         // server too old to answer is a state the screen explains, never an

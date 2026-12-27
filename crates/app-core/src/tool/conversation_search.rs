@@ -8,12 +8,14 @@ use crate::message::{Message, Role};
 use crate::session::Session;
 use anyhow::Result;
 use async_trait::async_trait;
+use horon_agent_tool_types::ToolVerdict;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::sync::Arc;
 use tokio::sync::RwLock;
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct SearchInput {
     /// Search query (keyword search)
     #[serde(default)]
@@ -26,9 +28,18 @@ struct SearchInput {
     /// Get stats about conversation
     #[serde(default)]
     stats: Option<bool>,
+
+    #[serde(default)]
+    #[allow(dead_code)]
+    intent: Option<String>,
+
+    #[serde(default)]
+    #[allow(dead_code)]
+    accept_large_output: Option<bool>,
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct TurnRange {
     start: usize,
     end: usize,
@@ -115,17 +126,23 @@ impl Tool for ConversationSearchTool {
 
         // Handle keyword search
         if let Some(query) = params.query {
+            let trimmed = query.trim();
+            if trimmed.is_empty() {
+                return Ok(ToolOutput::new("Query cannot be empty.")
+                    .with_title("conversation_search")
+                    .with_verdict(ToolVerdict::Failed));
+            }
             let results = session_messages
                 .as_deref()
-                .map(|messages| search_messages(messages, &query))
+                .map(|messages| search_messages(messages, trimmed))
                 .unwrap_or_default();
 
             if results.is_empty() {
-                output.push_str(&format!("## Search Results\n\nNo results found for '{}'\n", query));
+                output.push_str(&format!("## Search Results\n\nNo results found for '{}'\n", trimmed));
             } else {
                 output.push_str(&format!(
                     "## Search Results for '{}'\n\nFound {} matches:\n\n",
-                    query,
+                    trimmed,
                     results.len()
                 ));
 
@@ -228,9 +245,12 @@ impl Tool for ConversationSearchTool {
         }
 
         if output.is_empty() {
-            output = "Please provide a 'query' to search, 'turns' range to retrieve, \
-                      or 'stats': true to see conversation statistics."
-                .to_string();
+            return Ok(ToolOutput::new(
+                "Please provide a 'query' to search, 'turns' range to retrieve, \
+                 or 'stats': true to see conversation statistics.",
+            )
+            .with_title("conversation_search")
+            .with_verdict(ToolVerdict::Failed));
         }
 
         Ok(ToolOutput::new(output).with_title("conversation_search"))

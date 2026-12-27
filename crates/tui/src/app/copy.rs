@@ -12,6 +12,7 @@
 use std::borrow::Cow;
 
 use super::{Action, App};
+use crate::i18n::{self, Language, NoticeKey};
 use crate::overlays::picker::{Kind, Picker, Row};
 use crate::transcript::{Item, Transcript};
 
@@ -53,13 +54,15 @@ impl App {
             // this line gets here: a `/copy draft` would copy the command line
             // that replaced the draft. The key is the explicit copy action for
             // the draft, and the sentence names it as the map in force spells it.
-            "draft" => self.warn(self.draft_hint(crate::keys::ids::APP_COPY_DRAFT, "the draft")),
-            "line" | "current" => {
-                self.warn(self.draft_hint(crate::keys::ids::APP_COPY_LINE, "the line under the cursor"))
-            }
-            other => self.warn(format!(
-                "copy: unknown choice `{other}`; try /copy, /copy last or /copy code"
+            "draft" => self.warn(self.draft_hint(
+                crate::keys::ids::APP_COPY_DRAFT,
+                i18n::notice(self.language, NoticeKey::CopyLabelDraft),
             )),
+            "line" | "current" => self.warn(self.draft_hint(
+                crate::keys::ids::APP_COPY_LINE,
+                i18n::notice(self.language, NoticeKey::CopyLabelLine),
+            )),
+            other => self.warn(i18n::notice(self.language, NoticeKey::CopyUnknownChoice).replace("{other}", other)),
         }
         None
     }
@@ -72,10 +75,10 @@ impl App {
     /// shipped one, so a rebound copy key is the key it tells the user to press.
     fn draft_hint(&self, action: &str, what: &str) -> String {
         match self.bindings.first_key(action) {
-            Some(key) => {
-                format!("copy: the command line replaced the draft, so {key} copies {what}")
-            }
-            None => format!("copy: the command line replaced the draft, and the copy key for {what} is unbound"),
+            Some(key) => i18n::notice(self.language, NoticeKey::CopyDraftReplacedKey)
+                .replace("{key}", &key.to_string())
+                .replace("{what}", what),
+            None => i18n::notice(self.language, NoticeKey::CopyDraftReplacedUnbound).replace("{what}", what),
         }
     }
 
@@ -85,14 +88,14 @@ impl App {
     /// as omp copies a draft.
     pub(crate) fn copy_draft(&mut self) {
         let text = self.attachments.plain(&self.input.text()).into_owned();
-        self.request_copy("the draft", text);
+        self.request_copy(i18n::notice(self.language, NoticeKey::CopyLabelDraft), text);
     }
 
     /// Copy the line the cursor is on, attachments as [`Self::copy_draft`]
     /// copies them.
     pub(crate) fn copy_line(&mut self) {
         let text = self.attachments.plain(&self.input.current_line()).into_owned();
-        self.request_copy("the line under the cursor", text);
+        self.request_copy(i18n::notice(self.language, NoticeKey::CopyLabelLine), text);
     }
 
     /// Copy the newest answer, streamed or finished.
@@ -114,9 +117,12 @@ impl App {
             last.map(|(start, end, cap)| materialize_block(&answer, start, end, cap))
         });
         match outcome {
-            None => self.warn("copy: there is no answer to copy from yet"),
-            Some(Some(text)) => self.request_copy("the newest code block", text),
-            Some(None) => self.warn(format!("copy: {} has no code block", answer_name(0))),
+            None => self.warn(i18n::notice(self.language, NoticeKey::CopyNoAnswerFrom)),
+            Some(Some(text)) => self.request_copy(i18n::notice(self.language, NoticeKey::CopyLabelNewestCode), text),
+            Some(None) => self.warn(
+                i18n::notice(self.language, NoticeKey::CopyNoCodeBlock)
+                    .replace("{name}", &answer_name(self.language, 0)),
+            ),
         }
     }
 
@@ -126,9 +132,9 @@ impl App {
     /// Enter took the draft, so the list always opens with an empty editor. The
     /// draft's own copy is the key, which needs no list to name one thing.
     pub(crate) fn open_copy_picker(&mut self) {
-        let rows = build_copy_rows(&self.transcript);
+        let rows = build_copy_rows(&self.transcript, self.language);
         if rows.is_empty() {
-            self.warn("copy: nothing to copy yet; the answers are empty");
+            self.warn(i18n::notice(self.language, NoticeKey::CopyNothingYet));
             return;
         }
         let title = crate::i18n::ui(self.language, crate::i18n::UiKey::PickerTitleCopy);
@@ -177,7 +183,7 @@ impl App {
     pub(crate) fn request_copy(&mut self, label: impl Into<String>, text: String) {
         let label = label.into();
         if text.trim().is_empty() {
-            self.warn(format!("copy: {label} holds nothing to copy"));
+            self.warn(i18n::notice(self.language, NoticeKey::CopyHoldsNothing).replace("{label}", &label));
             return;
         }
         self.pending_copy = Some(CopyRequest { label, text });
@@ -185,11 +191,11 @@ impl App {
 
     /// Copy one answer back, or one of its code blocks.
     fn copy_answer(&mut self, back: usize, block: Option<usize>) {
-        let name = answer_name(back);
+        let name = answer_name(self.language, back);
         match block {
             None => match self.answer_at(back).map(Cow::into_owned) {
                 Some(owned) => self.request_copy(name, owned),
-                None => self.warn("copy: there is no answer to copy yet"),
+                None => self.warn(i18n::notice(self.language, NoticeKey::CopyNoAnswer)),
             },
             Some(index) => {
                 let outcome = self.answer_at(back).map(|answer| {
@@ -206,11 +212,18 @@ impl App {
                     target.map(|(start, end, cap)| materialize_block(&answer, start, end, cap))
                 });
                 match outcome {
-                    None => self.warn("copy: there is no answer to copy yet"),
+                    None => self.warn(i18n::notice(self.language, NoticeKey::CopyNoAnswer)),
                     Some(Some(text)) => {
-                        self.request_copy(format!("code block {} of {name}", index + 1), text);
+                        let label = i18n::notice(self.language, NoticeKey::CopyLabelCodeBlockOf)
+                            .replace("{n}", &(index + 1).to_string())
+                            .replace("{name}", &name);
+                        self.request_copy(label, text);
                     }
-                    Some(None) => self.warn(format!("copy: {name} has no code block {}", index + 1)),
+                    Some(None) => self.warn(
+                        i18n::notice(self.language, NoticeKey::CopyNoCodeBlockIndex)
+                            .replace("{name}", &name)
+                            .replace("{n}", &(index + 1).to_string()),
+                    ),
                 }
             }
         }
@@ -246,7 +259,7 @@ fn answer_in_transcript(transcript: &Transcript, back: usize) -> Option<std::bor
     None
 }
 
-fn build_copy_rows(transcript: &Transcript) -> Vec<Row> {
+fn build_copy_rows(transcript: &Transcript, lang: Language) -> Vec<Row> {
     let mut rows = Vec::new();
     for back in 0..ANSWERS {
         if rows.len() >= MAX_ROWS {
@@ -255,7 +268,7 @@ fn build_copy_rows(transcript: &Transcript) -> Vec<Row> {
         let Some(answer) = answer_in_transcript(transcript, back) else {
             break;
         };
-        let name = answer_name(back);
+        let name = answer_name(lang, back);
         let mut index = 0;
         scan_code_blocks(&answer, |span| {
             if rows.len() >= MAX_ROWS {
@@ -266,8 +279,12 @@ fn build_copy_rows(transcript: &Transcript) -> Vec<Row> {
             } else {
                 span.language
             };
-            let detail = format!("{language} · {} lines", span.line_count);
-            let label = format!("code block {} of {name}", index + 1);
+            let detail = i18n::notice(lang, NoticeKey::CopyDetailCodeLines)
+                .replace("{lang}", language)
+                .replace("{lines}", &span.line_count.to_string());
+            let label = i18n::notice(lang, NoticeKey::CopyLabelCodeBlockOf)
+                .replace("{n}", &(index + 1).to_string())
+                .replace("{name}", &name);
             let value = format!("code:{back}:{index}");
             rows.push(
                 Row::new(label, value)
@@ -278,30 +295,30 @@ fn build_copy_rows(transcript: &Transcript) -> Vec<Row> {
             rows.len() < MAX_ROWS
         });
         if rows.len() < MAX_ROWS {
-            rows.push(row(name.as_ref(), &format!("answer:{back}"), &answer));
+            rows.push(row(lang, name.as_ref(), &format!("answer:{back}"), &answer));
         }
     }
     rows
 }
 
 /// What the transcript calls the `back`-th newest answer.
-fn answer_name(back: usize) -> Cow<'static, str> {
+fn answer_name(lang: Language, back: usize) -> Cow<'static, str> {
     match back {
-        0 => Cow::Borrowed("the last answer"),
-        1 => Cow::Borrowed("the answer before it"),
-        other => Cow::Owned(format!("answer {other} back")),
+        0 => Cow::Borrowed(i18n::notice(lang, NoticeKey::CopyLabelLastAnswer)),
+        1 => Cow::Borrowed(i18n::notice(lang, NoticeKey::CopyLabelPrevAnswer)),
+        other => Cow::Owned(i18n::notice(lang, NoticeKey::CopyLabelAnswerBack).replace("{n}", &other.to_string())),
     }
 }
 
 /// One row of the list: the name, the value, and the head of the text.
-fn row(label: &str, value: &str, text: &str) -> Row {
+fn row(lang: Language, label: &str, value: &str, text: &str) -> Row {
     Row::new(label.to_string(), value.to_string())
-        .with_detail(detail(text))
+        .with_detail(detail(lang, text))
         .with_preview(preview(text))
 }
 
 /// The short second column: how much text the choice carries.
-fn detail(text: &str) -> String {
+fn detail(lang: Language, text: &str) -> String {
     let lines = text.lines().count();
     let characters = if text.is_ascii() {
         text.len()
@@ -309,9 +326,11 @@ fn detail(text: &str) -> String {
         text.chars().count()
     };
     if lines > 1 {
-        format!("{lines} lines · {characters} characters")
+        i18n::notice(lang, NoticeKey::CopyDetailLinesChars)
+            .replace("{lines}", &lines.to_string())
+            .replace("{chars}", &characters.to_string())
     } else {
-        format!("{characters} characters")
+        i18n::notice(lang, NoticeKey::CopyDetailChars).replace("{chars}", &characters.to_string())
     }
 }
 

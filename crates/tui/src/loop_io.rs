@@ -111,7 +111,16 @@ pub(crate) fn drain_events(app: &mut App) -> Redraw {
             }
             Incoming::Notice(message) => app.warn(message),
             Incoming::SendFailed { text, message, lost } => app.send_failed(&text, &message, lost),
-            Incoming::Info(message) => app.transcript.push_notice(message),
+            Incoming::Info(message) => {
+                app.transcript.push_notice(message);
+                app.scroll.hold_newest();
+            }
+            Incoming::Exported(path) => {
+                app.transcript.push_notice(
+                    crate::i18n::notice(app.language, crate::i18n::NoticeKey::ExportDone).replace("{path}", &path),
+                );
+                app.scroll.hold_newest();
+            }
             Incoming::SessionInfo(report) => {
                 // The panel covers the conversation, so a range marked there
                 // must not answer the panel's own copy key.
@@ -119,8 +128,14 @@ pub(crate) fn drain_events(app: &mut App) -> Redraw {
                 let title = crate::i18n::screen(app.language, crate::i18n::ScreenKey::SessionInfoTitle);
                 app.info = Some(crate::overlays::info::InfoOverlay::new(title, report).with_language(app.language));
             }
-            Incoming::Context(report) => app.transcript.push_context(*report),
-            Incoming::Report(report) => app.transcript.push_report(*report),
+            Incoming::Context(report) => {
+                app.transcript.push_context(*report);
+                app.scroll.hold_newest();
+            }
+            Incoming::Report(report) => {
+                app.transcript.push_report(*report);
+                app.scroll.hold_newest();
+            }
             Incoming::Todos {
                 session_id,
                 items,
@@ -612,36 +627,56 @@ pub(crate) fn flush_copy(app: &mut App, out: &mut impl std::io::Write, env: impl
     let Some(request) = app.take_copy() else {
         return false;
     };
+    let lang = app.language;
     if let Err(refusal) = clipboard::support(&env) {
-        let message = format!(
-            "copy: {}; {} stays on screen to select with the terminal",
-            refusal.reason(),
-            request.label
-        );
+        let reason = localized_copy_refusal(lang, refusal);
+        let message = crate::i18n::notice(lang, crate::i18n::NoticeKey::CopyTerminalUnsupported)
+            .replace("{reason}", reason)
+            .replace("{label}", &request.label);
         note_on_panel(app, &message);
         app.warn(message);
+        app.scroll.hold_newest();
         return true;
     }
     let prepared = clipboard::prepare(&request.text);
     let Some(sequence) = clipboard::sequence(&prepared) else {
-        let message = format!("copy: {} holds nothing to copy", request.label);
+        let message =
+            crate::i18n::notice(lang, crate::i18n::NoticeKey::CopyHoldsNothing).replace("{label}", &request.label);
         note_on_panel(app, &message);
         app.warn(message);
+        app.scroll.hold_newest();
         return true;
     };
     match clipboard::write(out, &sequence) {
         Ok(()) => {
-            let notice = copy_notice(app.language, &request.label, &prepared);
+            let notice = copy_notice(lang, &request.label, &prepared);
             note_on_panel(app, &notice);
             app.transcript.push_notice(notice);
+            app.scroll.hold_newest();
         }
         Err(error) => {
-            let message = format!("copy: the terminal did not take the sequence: {error}");
+            let message = crate::i18n::notice(lang, crate::i18n::NoticeKey::CopyWriteFailed)
+                .replace("{error}", &error.to_string());
             note_on_panel(app, &message);
             app.warn(message);
+            app.scroll.hold_newest();
         }
     }
     true
+}
+
+/// Localize a clipboard OSC 52 refusal reason.
+fn localized_copy_refusal(lang: horon_agent_tool_types::Language, refusal: clipboard::Refusal) -> &'static str {
+    use crate::i18n::{self, NoticeKey};
+    match refusal.reason() {
+        "copying through the terminal is off (HORON_TUI_OSC52)" => i18n::notice(lang, NoticeKey::CopyRefusalDisabled),
+        "tmux forwards no OSC 52 unless its clipboard passthrough is on" => {
+            i18n::notice(lang, NoticeKey::CopyRefusalTmux)
+        }
+        "screen forwards no OSC 52" => i18n::notice(lang, NoticeKey::CopyRefusalScreen),
+        "this terminal has not declared OSC 52 support" => i18n::notice(lang, NoticeKey::CopyRefusalUndeclared),
+        other => other,
+    }
 }
 
 /// Repeat a copy's outcome in the `/session` panel's footer while it is open:
@@ -657,10 +692,16 @@ fn copy_notice(lang: horon_agent_tool_types::Language, label: &str, prepared: &P
     let characters = prepared.text.chars().count();
     let mut extra = String::new();
     if prepared.truncated {
-        extra.push_str(&format!(", cut from {} bytes", prepared.total));
+        extra.push_str(
+            &crate::i18n::notice(lang, crate::i18n::NoticeKey::CopyExtraCutBytes)
+                .replace("{bytes}", &prepared.total.to_string()),
+        );
     }
     if prepared.dropped > 0 {
-        extra.push_str(&format!(", {} control characters left out", prepared.dropped));
+        extra.push_str(
+            &crate::i18n::notice(lang, crate::i18n::NoticeKey::CopyExtraDroppedCtrl)
+                .replace("{n}", &prepared.dropped.to_string()),
+        );
     }
     crate::i18n::screen(lang, crate::i18n::ScreenKey::NoticeCopied)
         .replace("{label}", label)

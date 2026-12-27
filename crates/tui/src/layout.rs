@@ -234,10 +234,13 @@ pub(crate) fn render(frame: &mut ratatui::Frame<'_>, app: &mut App) {
 
     if panel_rows > 0 {
         frame.render_widget(
-            Paragraph::new(
-                app.attachments
-                    .band_lines(app.input.numbers(), areas[index].width, symbols, theme),
-            ),
+            Paragraph::new(app.attachments.band_lines(
+                app.input.numbers(),
+                areas[index].width,
+                symbols,
+                theme,
+                app.language,
+            )),
             areas[index],
         );
         index += 1;

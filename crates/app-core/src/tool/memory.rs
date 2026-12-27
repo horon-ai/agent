@@ -53,6 +53,7 @@ impl MemoryTool {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct MemoryInput {
     action: String,
     #[serde(default)]
@@ -100,10 +101,17 @@ struct MemoryInput {
     /// serde ignores fields it does not know.
     #[serde(default)]
     lesson: Option<String>,
+    #[serde(default)]
+    #[allow(dead_code)]
+    intent: Option<String>,
+    #[serde(default)]
+    #[allow(dead_code)]
+    accept_large_output: Option<bool>,
 }
 
 /// The optional managed-skill write of a `learn` call (issue #61).
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct LearnSkillInput {
     /// `create` or `update`, with the same meaning as in `manage_skill`.
     action: String,
@@ -220,6 +228,9 @@ impl Tool for MemoryTool {
         match input.action.as_str() {
             "remember" => {
                 let raw_content = input.content.ok_or_else(|| anyhow::anyhow!("content required"))?;
+                if raw_content.trim().is_empty() {
+                    return Err(anyhow::anyhow!("content cannot be empty"));
+                }
                 let content = crate::message::redact_secrets(&raw_content);
                 let category: MemoryCategory = input
                     .category
@@ -528,6 +539,11 @@ impl Tool for MemoryTool {
             }
             "update" => {
                 let id = input.id.ok_or_else(|| anyhow::anyhow!("id required"))?;
+                if let Some(content) = input.content.as_deref()
+                    && content.trim().is_empty()
+                {
+                    return Err(anyhow::anyhow!("content cannot be empty"));
+                }
                 let category = input.category.as_deref().map(crate::memory_inspect::parse_category);
                 let update = crate::memory_inspect::MemoryUpdate {
                     content: input.content.map(|c| crate::message::redact_secrets(&c)),

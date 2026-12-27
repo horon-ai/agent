@@ -69,11 +69,18 @@ fn merge_confidence_history(previous: &[TodoItem], incoming: &mut [TodoItem]) {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct TodoInput {
     todos: Option<Vec<TodoItem>>,
     update: Option<Vec<Map<String, Value>>>,
     goals: Option<Vec<TodoGoal>>,
     plan: Option<TodoPlan>,
+    #[serde(default)]
+    #[allow(dead_code)]
+    intent: Option<String>,
+    #[serde(default)]
+    #[allow(dead_code)]
+    accept_large_output: Option<bool>,
 }
 
 impl TodoInput {

@@ -19,7 +19,7 @@ use horon_agent_sdk::{Error, ErrorKind, HoronAgentClient};
 pub(super) fn run(client: &HoronAgentClient, session_id: &str, path: &str) -> Result<String, Error> {
     let html = client.export_session_html(session_id)?;
     write(&html, path)?;
-    Ok(format!("exported the transcript to {path} (HTML, opens offline)"))
+    Ok(path.to_string())
 }
 
 /// Write one already-rendered report, refusing a destination that exists.

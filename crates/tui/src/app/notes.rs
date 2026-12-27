@@ -13,6 +13,7 @@
 //! place.
 
 use super::{Action, App};
+use crate::i18n::{self, NoticeKey};
 use crate::notes::{self, Address, NoteFault};
 
 /// The line a listing shows per note, before the note's own text.
@@ -30,7 +31,7 @@ impl App {
     pub(crate) fn run_note(&mut self, arguments: &str) -> Option<Action> {
         self.load_notes();
         let Some(session) = self.session_id.clone() else {
-            self.warn("notes: not attached to a session, so there is nothing to note");
+            self.warn(i18n::notice(self.language, NoticeKey::NoteNoSession));
             return None;
         };
         let trimmed = arguments.trim();
@@ -57,12 +58,13 @@ impl App {
             }
             "prune" => {
                 if self.disconnected {
-                    self.warn("notes: the connection is gone; cleanup needs the harness");
+                    self.warn(i18n::notice(self.language, NoticeKey::NoteDisconnectedPrune));
                     return None;
                 }
                 let ids = self.notes.session_ids();
                 if ids.is_empty() {
-                    self.transcript.push_notice("notes: there are none to clean up");
+                    self.transcript
+                        .push_notice(i18n::notice(self.language, NoticeKey::NoteNoneToClean));
                     return None;
                 }
                 Some(Action::CheckSessions(ids))
@@ -91,16 +93,14 @@ impl App {
             stored_id,
         } = target;
         if text.trim().is_empty() {
-            self.warn(format!(
-                "notes: the note for {address} has no text; /note add {address} <text>"
-            ));
+            self.warn(i18n::notice(self.language, NoticeKey::NoteEmptyText).replace("{address}", &address.to_string()));
             return;
         }
         let existing = self.notes.note_record(session, key, stored_id.as_deref());
         if must_exist && existing.is_none() {
-            self.warn(format!(
-                "notes: {address} has no note to edit; /note add {address} <text> adds one"
-            ));
+            self.warn(
+                i18n::notice(self.language, NoticeKey::NoteNoneToEdit).replace("{address}", &address.to_string()),
+            );
             return;
         }
         let existed = existing.is_some();
@@ -115,8 +115,13 @@ impl App {
             }
         }
         self.save_notes();
-        let what = if existed { "updated" } else { "added" };
-        self.transcript.push_notice(format!("note {what} on {address}"));
+        let notice_key = if existed {
+            NoticeKey::NoteUpdated
+        } else {
+            NoticeKey::NoteAdded
+        };
+        self.transcript
+            .push_notice(i18n::notice(self.language, notice_key).replace("{address}", &address.to_string()));
     }
 
     /// Remove the note on one message.
@@ -135,9 +140,7 @@ impl App {
             match address(word) {
                 Ok(Some(address)) => (Some(address), key_at(self, address)),
                 Ok(None) => {
-                    self.warn(format!(
-                        "notes: `{word}` is not a message address; use u1, a1 and so on"
-                    ));
+                    self.warn(i18n::notice(self.language, NoticeKey::NoteNotAddress).replace("{word}", word));
                     return;
                 }
                 Err(message) => {
@@ -159,15 +162,17 @@ impl App {
         if !removed && let Some(address) = address {
             removed = self.remove_unheld_note(session, address);
         }
+        let newest_label = i18n::notice(self.language, NoticeKey::NoteNewestMessage);
         if !removed {
-            let named = address.map_or_else(|| "the newest message".to_string(), |address| address.to_string());
+            let named = address.map_or_else(|| newest_label.to_string(), |address| address.to_string());
             self.transcript
-                .push_notice(format!("notes: {named} has no note to remove"));
+                .push_notice(i18n::notice(self.language, NoticeKey::NoteNoneToRemove).replace("{named}", &named));
             return;
         }
         self.save_notes();
-        let named = address.map_or_else(|| "the newest message".to_string(), |address| address.to_string());
-        self.transcript.push_notice(format!("note removed from {named}"));
+        let named = address.map_or_else(|| newest_label.to_string(), |address| address.to_string());
+        self.transcript
+            .push_notice(i18n::notice(self.language, NoticeKey::NoteRemoved).replace("{named}", &named));
     }
 
     /// Remove the note recorded at `address` when no live row holds it.
@@ -206,11 +211,11 @@ impl App {
         let count = self.notes.count(session);
         if count == 0 {
             self.transcript
-                .push_notice("notes: this session has none; /note add <text> notes the newest message");
+                .push_notice(i18n::notice(self.language, NoticeKey::NoteSessionHasNone));
             return;
         }
         let keyed = notes::keyed(&self.transcript);
-        let mut rows = vec![format!("notes in this session ({count}):")];
+        let mut rows = vec![i18n::notice(self.language, NoticeKey::NoteListHeader).replace("{n}", &count.to_string())];
         let mut shown = 0;
         let mut live = Vec::new();
         for ((item, _), entry) in self.transcript.conversation().zip(&keyed) {
@@ -230,12 +235,10 @@ impl App {
         // A note whose message this transcript no longer holds is still the
         // reader's text; hiding it would look like the note was lost.
         if shown < count {
+            let missing = i18n::notice(self.language, NoticeKey::NoteMissingFromTranscript);
             for (_, note) in self.notes.notes(session) {
                 if !live.iter().any(|shown| std::ptr::eq(*shown, note)) {
-                    rows.push(format!(
-                        "  {}  (message not in this transcript)  — {}",
-                        note.address, note.text
-                    ));
+                    rows.push(format!("  {}  {missing}  — {}", note.address, note.text));
                 }
             }
         }
@@ -255,16 +258,19 @@ impl App {
             self.save_notes();
         }
         if notes == 0 {
-            self.transcript.push_notice("notes: no deleted session held a note");
+            self.transcript
+                .push_notice(i18n::notice(self.language, NoticeKey::NotePruneNone));
         } else {
-            self.transcript.push_notice(format!(
-                "note cleanup: removed {notes} note(s) of {sessions} session(s) the harness no longer stores"
-            ));
+            self.transcript.push_notice(
+                i18n::notice(self.language, NoticeKey::NotePruneDone)
+                    .replace("{notes}", &notes.to_string())
+                    .replace("{sessions}", &sessions.to_string()),
+            );
         }
         if unverified > 0 {
-            self.warn(format!(
-                "notes: {unverified} noted session(s) could not be checked and kept their notes"
-            ));
+            self.warn(
+                i18n::notice(self.language, NoticeKey::NotePruneUnverified).replace("{n}", &unverified.to_string()),
+            );
         }
     }
 

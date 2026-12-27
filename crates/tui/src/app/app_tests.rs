@@ -501,3 +501,71 @@ fn reconnect_picker_empty_and_copy_notices_localize_in_korean() {
         "archived picker empty text must localize:\n{rendered}"
     );
 }
+
+#[test]
+fn slash_command_after_keys_scroll_hold_reveals_new_output_and_localizes_notices() {
+    use ratatui::buffer::CellWidth;
+    let (tx, rx) = std::sync::mpsc::channel();
+    let mut app = App::new("test".to_string(), rx);
+    app.language = horon_agent_tool_types::Language::Ko;
+    app.session_id = Some("s-scroll".to_string());
+
+    let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 16)).expect("terminal");
+    let render_text = |terminal: &mut ratatui::Terminal<ratatui::backend::TestBackend>, app: &mut App| -> String {
+        crate::draw(terminal, app).expect("draw");
+        let buffer = terminal.backend().buffer();
+        (0..16)
+            .map(|y| {
+                let mut row = String::new();
+                let mut x = 0u16;
+                while x < 80 {
+                    let sym = buffer[(x, y)].symbol();
+                    row.push_str(sym);
+                    x += sym.cell_width().max(1);
+                }
+                row
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+
+    // `/keys` is taller than the 16-row viewport, holding the view above the bottom.
+    app.submit("/keys");
+    let after_keys = render_text(&mut terminal, &mut app);
+    assert!(
+        after_keys.contains("단축키") || after_keys.contains("keys"),
+        "{after_keys}"
+    );
+
+    // Running `/note` after `/keys` must reveal the new Korean notice instead of staying frozen on `/keys`.
+    app.submit("/note");
+    let after_note = render_text(&mut terminal, &mut app);
+    assert!(
+        after_note.contains("이 세션에 메모가 없습니다"),
+        "new slash command output should be visible after /keys:\n{after_note}"
+    );
+
+    // `/copy last` with no answers and `/commit --cancel` with no review must both show Korean notices.
+    app.submit("/copy last");
+    let after_copy = render_text(&mut terminal, &mut app);
+    assert!(after_copy.contains("복사: 아직 복사할 응답이 없습니다"), "{after_copy}");
+
+    app.submit("/commit --cancel");
+    let after_commit = render_text(&mut terminal, &mut app);
+    assert!(
+        after_commit.contains("열려 있는 커밋 검토가 없어 취소할 항목이 없습니다"),
+        "{after_commit}"
+    );
+
+    // `Incoming::Exported` from the bridge must localize and scroll to show the notice.
+    app.submit("/keys");
+    let _ = render_text(&mut terminal, &mut app);
+    tx.send(crate::sdk_bridge::Incoming::Exported("/tmp/report.html".to_string()))
+        .expect("send exported");
+    crate::loop_io::drain_events(&mut app);
+    let after_export = render_text(&mut terminal, &mut app);
+    assert!(
+        after_export.contains("대화 기록을 /tmp/report.html에 내보냈습니다"),
+        "export notice should localize and scroll into view:\n{after_export}"
+    );
+}

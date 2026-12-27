@@ -370,6 +370,113 @@ async fn tool_schemas_are_sendable_to_every_provider_dialect() {
     );
 }
 
+#[tokio::test]
+async fn built_in_tools_reject_unknown_fields_and_empty_inputs() {
+    let temp = tempfile::TempDir::new().expect("temp dir");
+    let ctx = ToolContext {
+        session_id: "strict-validation-session".to_string(),
+        message_id: "m1".to_string(),
+        tool_call_id: "c1".to_string(),
+        working_dir: Some(temp.path().to_path_buf()),
+        stdin_request_tx: None,
+        graceful_shutdown_signal: None,
+        execution_mode: ToolExecutionMode::Direct,
+    };
+
+    let ask_err = ask::AskTool::new()
+        .execute(
+            serde_json::json!({
+                "questions": [{
+                    "question": "Pick",
+                    "options": [{"label": "A"}, {"label": "B"}],
+                    "multi_select": true
+                }]
+            }),
+            ctx.clone(),
+        )
+        .await
+        .expect_err("ask must reject unknown multi_select field");
+    assert!(ask_err.to_string().contains("unknown field"), "{ask_err}");
+
+    let provider: Arc<dyn Provider> = Arc::new(MockProvider);
+    let registry = Registry::new(provider).await;
+    let task_err = registry
+        .execute(
+            "task",
+            serde_json::json!({"tasks": [{"task": "check", "subagent_type": "explore"}]}),
+            ctx.clone(),
+        )
+        .await
+        .expect_err("task must reject unknown subagent_type field");
+    assert!(task_err.to_string().contains("unknown field"), "{task_err}");
+
+    let conv = conversation_search::ConversationSearchTool::new(registry.compaction());
+    for invalid in [
+        serde_json::json!({"query": ""}),
+        serde_json::json!({"query": "   "}),
+        serde_json::json!({}),
+    ] {
+        let out = conv
+            .execute(invalid.clone(), ctx.clone())
+            .await
+            .expect("empty conversation_search returns Failed verdict");
+        assert_eq!(
+            out.verdict,
+            Some(horon_agent_tool_types::ToolVerdict::Failed),
+            "expected Failed verdict for {invalid}"
+        );
+    }
+    let conv_err = conv
+        .execute(serde_json::json!({"search": "한글"}), ctx.clone())
+        .await
+        .expect_err("conversation_search must reject unknown search field");
+    assert!(conv_err.to_string().contains("unknown field"), "{conv_err}");
+
+    let mem = memory::MemoryTool::new_test();
+    for bad in [
+        serde_json::json!({"action": "list", "unknown_param": 1}),
+        serde_json::json!({"action": "learn", "memory": "lesson", "skill": {"action": "create", "name": "s", "title": "bad"}}),
+    ] {
+        let err = mem
+            .execute(bad, ctx.clone())
+            .await
+            .expect_err("memory must reject unknown fields");
+        assert!(err.to_string().contains("unknown field"), "{err}");
+    }
+    let blank_err = mem
+        .execute(
+            serde_json::json!({"action": "remember", "content": "   ", "scope": "project"}),
+            ctx.clone(),
+        )
+        .await
+        .expect_err("memory remember must reject whitespace-only content");
+    assert!(blank_err.to_string().contains("content cannot be empty"), "{blank_err}");
+
+    let todo_err = todo::TodoTool::new()
+        .execute(serde_json::json!({"items": [{"content": "x"}]}), ctx.clone())
+        .await
+        .expect_err("todo must reject unknown items field");
+    assert!(todo_err.to_string().contains("unknown field"), "{todo_err}");
+
+    let ls_err = ls::LsTool::new()
+        .execute(serde_json::json!({"path": ".", "recursive": true}), ctx.clone())
+        .await
+        .expect_err("ls must reject unknown recursive field");
+    assert!(ls_err.to_string().contains("unknown field"), "{ls_err}");
+
+    let cp_err = checkpoint::CheckpointTool::new()
+        .execute(serde_json::json!({"label": "x"}), ctx.clone())
+        .await
+        .expect_err("checkpoint must reject unknown label field");
+    assert!(cp_err.to_string().contains("unknown field"), "{cp_err}");
+
+    let rw_err = checkpoint::RewindTool::new()
+        .execute(serde_json::json!({"report": "r", "target": "x"}), ctx)
+        .await
+        .expect_err("rewind must reject unknown target field");
+    assert!(rw_err.to_string().contains("unknown field"), "{rw_err}");
+}
+
 #[path = "tests/mcp_collision.rs"]
 mod mcp_collision;
 

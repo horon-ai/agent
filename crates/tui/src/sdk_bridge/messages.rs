@@ -261,6 +261,8 @@ pub enum Incoming {
     },
     /// Output from a command, drawn as information rather than a warning.
     Info(String),
+    /// `/export` wrote the HTML report at the given destination path.
+    Exported(String),
     /// The `/session` report, drawn as a panel over the conversation.
     SessionInfo(String),
     /// The `/context` breakdown, drawn as a panel rather than its JSON text.

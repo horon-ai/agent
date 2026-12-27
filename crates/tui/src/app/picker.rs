@@ -793,7 +793,7 @@ impl App {
                 crate::i18n::ScreenKey::NoticeTodoNoRevision,
             ));
         }
-        let rows = todo_rows(self.todos.items());
+        let rows = todo_rows(self.todos.items(), self.language);
         let title = crate::i18n::ui(self.language, crate::i18n::UiKey::PickerTitleTodos);
         let empty = crate::i18n::screen(self.language, crate::i18n::ScreenKey::PickerEmptyTodos);
         self.picker = Some(Picker::new(Kind::Todos, title, rows, empty).with_language(self.language));
@@ -1005,7 +1005,7 @@ impl App {
             .map(|row| row.value.clone())
             .and_then(|id| self.todos.items().iter().position(|item| item.id == id))
             .unwrap_or(0);
-        let rows = todo_rows(self.todos.items());
+        let rows = todo_rows(self.todos.items(), self.language);
         if let Some(picker) = self.picker.as_mut() {
             picker.replace_rows(rows, keep);
         }
@@ -1126,7 +1126,7 @@ fn join_names<S: AsRef<str>>(names: &[S]) -> String {
 /// state, not the active subset the passive panel counts. The row's value is the
 /// item id because that is what a status edit addresses; an item without one is
 /// shown but cannot be edited, which the key handler says rather than guessing.
-fn todo_rows(items: &[TodoItem]) -> Vec<Row> {
+fn todo_rows(items: &[TodoItem], lang: horon_agent_tool_types::Language) -> Vec<Row> {
     items
         .iter()
         .map(|item| {
@@ -1165,11 +1165,17 @@ fn todo_rows(items: &[TodoItem]) -> Vec<Row> {
             if !item.id.is_empty() {
                 preview.push(format!("id: {}", item.id));
             }
-            preview.push(if status == "completed" || status == "cancelled" {
-                "enter reopens this item".to_string()
-            } else {
-                "enter marks this item done".to_string()
-            });
+            preview.push(
+                crate::i18n::notice(
+                    lang,
+                    if status == "completed" || status == "cancelled" {
+                        crate::i18n::NoticeKey::TodoPreviewReopen
+                    } else {
+                        crate::i18n::NoticeKey::TodoPreviewMarkDone
+                    },
+                )
+                .to_string(),
+            );
             let detail = if item.priority.trim().is_empty() {
                 status.to_string()
             } else {

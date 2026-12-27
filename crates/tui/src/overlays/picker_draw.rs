@@ -196,6 +196,7 @@ pub fn draw(frame: &mut Frame<'_>, area: Rect, picker: &mut Picker, theme: &Them
                 theme,
                 symbols,
                 list_area.width,
+                lang,
             ));
         }
         frame.render_widget(Paragraph::new(lines), list_area);
@@ -368,7 +369,15 @@ fn cut_row(row: Line<'static>, width: usize, ellipsis: &'static str) -> Line<'st
 /// the label is cut to leave it that room. A pane too narrow for both keeps the
 /// name and drops the second column, because the name is what a row is chosen
 /// by, and a clipped time says less than a clipped name.
-fn row_line(row: &Row, chosen: bool, filter: &str, theme: &Theme, symbols: Symbols, width: u16) -> Line<'static> {
+fn row_line(
+    row: &Row,
+    chosen: bool,
+    filter: &str,
+    theme: &Theme,
+    symbols: Symbols,
+    width: u16,
+    lang: horon_agent_tool_types::Language,
+) -> Line<'static> {
     let selected = theme.selected();
     let base = if chosen {
         selected.fg(theme.core.text).add_modifier(Modifier::BOLD)
@@ -376,10 +385,18 @@ fn row_line(row: &Row, chosen: bool, filter: &str, theme: &Theme, symbols: Symbo
         Style::default().fg(theme.core.text)
     };
     let lead_width = UnicodeWidthStr::width(symbols.rail) + 1;
-    let pinned = if row.pinned { " (pinned)" } else { "" };
-    let pinned_width = if row.pinned { 9 } else { 0 };
-    let current = if row.current { " (current)" } else { "" };
-    let current_width = if row.current { 10 } else { 0 };
+    let pinned = if row.pinned {
+        i18n::notice(lang, i18n::NoticeKey::PickerTagPinned)
+    } else {
+        ""
+    };
+    let pinned_width = UnicodeWidthStr::width(pinned);
+    let current = if row.current {
+        i18n::notice(lang, i18n::NoticeKey::PickerTagCurrent)
+    } else {
+        ""
+    };
+    let current_width = UnicodeWidthStr::width(current);
     let available = usize::from(width).saturating_sub(lead_width);
     let name_room = available.saturating_sub(pinned_width + current_width);
     let detail_width = UnicodeWidthStr::width(row.detail.as_str());
@@ -474,6 +491,7 @@ mod tests {
     use ratatui::backend::TestBackend;
 
     use super::*;
+    use crate::i18n::Language;
     use crate::theme::SymbolPreset;
 
     fn models() -> Picker {
@@ -524,8 +542,8 @@ mod tests {
         let theme = Theme::default();
         let symbols = SymbolPreset::Unicode.symbols();
         let row = Row::new("claude-sonnet", "a").with_detail("fast");
-        let chosen = row_line(&row, true, "", &theme, symbols, 40);
-        let other = row_line(&row, false, "", &theme, symbols, 40);
+        let chosen = row_line(&row, true, "", &theme, symbols, 40, Language::En);
+        let other = row_line(&row, false, "", &theme, symbols, 40, Language::En);
         assert_eq!(chosen.spans[0].content, "▌");
         assert_eq!(chosen.spans[0].style.fg, Some(theme.core.accent));
         assert!(chosen.spans[1].style.add_modifier.contains(Modifier::BOLD));
@@ -539,7 +557,7 @@ mod tests {
     fn without_backgrounds_the_chosen_row_is_reversed_and_still_has_its_rail() {
         let theme = crate::theme::depth::adapt(&Theme::default(), crate::theme::ColorDepth::None);
         let row = Row::new("claude-sonnet", "a");
-        let chosen = row_line(&row, true, "", &theme, SymbolPreset::Ascii.symbols(), 30);
+        let chosen = row_line(&row, true, "", &theme, SymbolPreset::Ascii.symbols(), 30, Language::En);
         assert_eq!(line_text(&chosen), format!("| claude-sonnet{}", " ".repeat(15)));
         assert!(chosen.spans[1].style.add_modifier.contains(Modifier::REVERSED));
     }
@@ -598,12 +616,20 @@ mod tests {
         let theme = Theme::default();
         let symbols = SymbolPreset::Unicode.symbols();
         let row = Row::new("아주아주아주아주아주긴모델이름입니다", "a").with_detail("fast");
-        let line = row_line(&row, false, "", &theme, symbols, 24);
+        let line = row_line(&row, false, "", &theme, symbols, 24, Language::En);
         assert_eq!(line_text(&line), "  아주아주아주아…   fast");
         assert_eq!(look::spans_width(&line.spans), 24);
-        let narrow = row_line(&row, true, "", &theme, symbols, 12);
+        let narrow = row_line(&row, true, "", &theme, symbols, 12, Language::En);
         assert_eq!(line_text(&narrow), "▌ 아주아주… ");
         assert!(look::spans_width(&narrow.spans) <= 12);
+        let ko_row = Row::new("작업 항목", "a").with_detail("진행").marked(true).pinned(true);
+        let ko_line = row_line(&ko_row, true, "", &theme, symbols, 40, Language::Ko);
+        let ko_text = line_text(&ko_line);
+        assert!(
+            ko_text.contains("(고정됨)") && ko_text.contains("(현재)"),
+            "{ko_text:?}"
+        );
+        assert_eq!(look::spans_width(&ko_line.spans), 40, "{ko_text:?}");
     }
 
     #[test]

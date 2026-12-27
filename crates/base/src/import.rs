@@ -99,7 +99,7 @@ fn load_claude_code_entries(path: &Path) -> Result<Vec<ClaudeCodeEntry>> {
 fn read_claude_entries(path: &Path, mut on_entry: impl FnMut(&str)) -> Result<Vec<ClaudeCodeEntry>> {
     let file = File::open(path).with_context(|| format!("Failed to read session file: {}", path.display()))?;
     let mut entries = Vec::new();
-    for line in BufReader::new(file).lines() {
+    for line in horon_agent_import_core::LossyLines::new(file) {
         let line = line?;
         if line.trim().is_empty() {
             continue;
@@ -873,8 +873,7 @@ pub fn import_codex_session(session_id: &str) -> Result<Session> {
 
 pub fn import_codex_session_from_path(path: &Path, session_id_hint: Option<&str>) -> Result<Session> {
     let file = File::open(path)?;
-    let reader = BufReader::new(file);
-    let mut lines = reader.lines();
+    let mut lines = horon_agent_import_core::LossyLines::new(file);
     let Some(first_line) = lines.next() else {
         anyhow::bail!("Codex session file is empty: {}", path.display())
     };
@@ -985,8 +984,7 @@ pub fn import_codex_session_from_path(path: &Path, session_id_hint: Option<&str>
 pub fn import_pi_session(session_path: &str) -> Result<Session> {
     let path = PathBuf::from(session_path);
     let file = File::open(&path)?;
-    let reader = BufReader::new(file);
-    let mut lines = reader.lines();
+    let mut lines = horon_agent_import_core::LossyLines::new(file);
     let Some(first_line) = lines.next() else {
         anyhow::bail!("Pi session file is empty: {}", path.display())
     };
@@ -1209,9 +1207,8 @@ pub fn import_cursor_session_from_path(session_path: &Path, session_id_hint: Opt
     session.working_dir = cursor_cwd_from_transcript_path(session_path);
 
     let file = File::open(session_path)?;
-    let reader = BufReader::new(file);
     let mut title: Option<String> = None;
-    for line in reader.lines() {
+    for line in horon_agent_import_core::LossyLines::new(file) {
         let line = line?;
         let trimmed = line.trim();
         if trimmed.is_empty() {

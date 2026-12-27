@@ -155,6 +155,17 @@ impl Default for CheckpointTool {
     }
 }
 
+#[derive(Debug, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CheckpointInput {
+    #[serde(default)]
+    #[allow(dead_code)]
+    intent: Option<String>,
+    #[serde(default)]
+    #[allow(dead_code)]
+    accept_large_output: Option<bool>,
+}
+
 #[async_trait]
 impl Tool for CheckpointTool {
     fn name(&self) -> &str {
@@ -177,7 +188,8 @@ impl Tool for CheckpointTool {
         })
     }
 
-    async fn execute(&self, _input: Value, ctx: ToolContext) -> Result<ToolOutput> {
+    async fn execute(&self, input: Value, ctx: ToolContext) -> Result<ToolOutput> {
+        let _: CheckpointInput = serde_json::from_value(input)?;
         if let Some(pending) = pending_request(&ctx.session_id) {
             let what = match pending {
                 Pending::Checkpoint => "a checkpoint",
@@ -220,12 +232,19 @@ impl Default for RewindTool {
 }
 
 #[derive(Debug, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 struct RewindInput {
     #[serde(default)]
     report: String,
     /// Check the rewind and say what it would fold, without queuing it.
     #[serde(default, deserialize_with = "super::serde_coerce::bool_from_string_or_bool")]
     dry_run: bool,
+    #[serde(default)]
+    #[allow(dead_code)]
+    intent: Option<String>,
+    #[serde(default)]
+    #[allow(dead_code)]
+    accept_large_output: Option<bool>,
 }
 
 #[async_trait]

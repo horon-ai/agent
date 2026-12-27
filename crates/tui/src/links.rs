@@ -224,7 +224,13 @@ fn scheme_at(text: &str, start: usize) -> bool {
 /// The run of URL characters from `start`, and where it stopped.
 fn bare(text: &str, start: usize) -> (&str, usize) {
     let bytes = text.as_bytes();
+    let scheme_end = if text[start..].len() >= 8 && text[start..start + 8].eq_ignore_ascii_case("https://") {
+        start + 8
+    } else {
+        start + 7
+    };
     let mut index = start;
+    let mut in_authority = true;
     while index < bytes.len() {
         let byte = bytes[index];
         if byte < 0x80 {
@@ -237,6 +243,9 @@ fn bare(text: &str, start: usize) -> (&str, usize) {
             {
                 return (&text[start..index], index);
             }
+            if index >= scheme_end && matches!(byte, b'/' | b'?' | b'#') {
+                in_authority = false;
+            }
             index += 1;
             continue;
         }
@@ -244,9 +253,14 @@ fn bare(text: &str, start: usize) -> (&str, usize) {
             if character.is_whitespace()
                 || character.is_control()
                 || matches!(character, '\\' | '"' | '\'' | '`' | '<' | '>' | '{' | '}' | '|' | '^')
+                || is_cjk_delimiter(character)
+                || (in_authority && index > scheme_end && is_cjk_or_hangul(character))
             {
                 let end = index + offset;
                 return (&text[start..end], end);
+            }
+            if matches!(character, '/' | '?' | '#') {
+                in_authority = false;
             }
         }
         return (&text[start..], text.len());
@@ -254,18 +268,72 @@ fn bare(text: &str, start: usize) -> (&str, usize) {
     (&text[start..index], index)
 }
 
+/// CJK brackets and fullwidth punctuation that surround prose rather than belong to a URL.
+fn is_cjk_delimiter(character: char) -> bool {
+    matches!(
+        character,
+        '「' | '」'
+            | '『'
+            | '』'
+            | '【'
+            | '】'
+            | '（'
+            | '）'
+            | '《'
+            | '》'
+            | '〈'
+            | '〉'
+            | '〔'
+            | '〕'
+            | '。'
+            | '、'
+            | '，'
+            | '．'
+            | '！'
+            | '？'
+            | '：'
+            | '；'
+    )
+}
+
+/// Hangul, CJK ideographs, and Kana that follow an ASCII host as prose particles
+/// (e.g. `https://horon.ai에서`).
+fn is_cjk_or_hangul(character: char) -> bool {
+    matches!(
+        character as u32,
+        0x1100..=0x11FF
+            | 0x3040..=0x30FF
+            | 0x3130..=0x318F
+            | 0x3400..=0x4DBF
+            | 0x4E00..=0x9FFF
+            | 0xAC00..=0xD7AF
+            | 0xF900..=0xFAFF
+            | 0xFF65..=0xFFDC
+    )
+}
+
 /// A scanned run with the punctuation a sentence put after it removed.
 ///
-/// Prose ends a sentence on the URL rather than in it, and a parenthesis that
-/// closes a remark is not part of the address. A closing parenthesis is dropped
-/// only while the run holds more of them than it opened, so a URL that really
-/// carries balanced parentheses keeps them.
-fn trimmed(url: &str) -> &str {
-    let mut url = url.trim_end_matches(['.', ',', ';', ':', '!', '?', '*', '_', '~']);
-    while url.ends_with(')') && url.matches(')').count() > url.matches('(').count() {
-        url = &url[..url.len() - 1];
+/// Prose ends a sentence on the URL rather than in it, and brackets that close a
+/// remark are not part of the address. Trailing punctuation and unbalanced
+/// closing `)` / `]` are stripped until fixed point so `(https://e.test/a.)`
+/// and `[https://e.test/b]` keep clean addresses while balanced `_(b)` and IPv6
+/// `[::1]` stay intact.
+fn trimmed(mut url: &str) -> &str {
+    loop {
+        let next = url.trim_end_matches(['.', ',', ';', ':', '!', '?', '*', '_', '~']);
+        let unbalanced_close = (next.ends_with(')') && next.matches(')').count() > next.matches('(').count())
+            || (next.ends_with(']') && next.matches(']').count() > next.matches('[').count());
+        let next = if unbalanced_close {
+            &next[..next.len() - 1]
+        } else {
+            next
+        };
+        if next.len() == url.len() {
+            return url;
+        }
+        url = next;
     }
-    url
 }
 
 #[cfg(test)]
@@ -303,5 +371,22 @@ mod tests {
         ] {
             assert!(normalized(url).is_none(), "{url} should be refused");
         }
+    }
+
+    #[test]
+    fn extract_strips_korean_particles_cjk_brackets_and_unbalanced_enclosures() {
+        let prose = "참고: https://horon.ai에서 확인하고 「https://example.com/doc」 및 \
+                     (https://example.com/ref.) 또는 [https://example.com/bracket] 그리고 \
+                     https://[::1]:8080/a_(b) 입니다.";
+        assert_eq!(
+            extract(prose),
+            vec![
+                "https://horon.ai/",
+                "https://example.com/doc",
+                "https://example.com/ref",
+                "https://example.com/bracket",
+                "https://[::1]:8080/a_(b)",
+            ]
+        );
     }
 }

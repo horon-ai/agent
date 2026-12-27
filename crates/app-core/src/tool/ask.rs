@@ -61,15 +61,23 @@ impl AskTool {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Input {
     questions: Vec<QuestionInput>,
     /// Seconds an attached client gets before the recommendation is taken,
     /// capped at [`CLIENT_ANSWER_TIMEOUT`].
     #[serde(default, deserialize_with = "super::serde_coerce::opt_u32_from_string_or_number")]
     timeout_secs: Option<u32>,
+    #[serde(default)]
+    #[allow(dead_code)]
+    intent: Option<String>,
+    #[serde(default)]
+    #[allow(dead_code)]
+    accept_large_output: Option<bool>,
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct QuestionInput {
     #[serde(default)]
     id: Option<String>,
@@ -84,6 +92,7 @@ struct QuestionInput {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct OptionInput {
     label: String,
     #[serde(default)]

@@ -100,3 +100,51 @@ fn cjk_and_hangul_bigrams_match_particles_and_compounds() {
     assert_eq!(index.candidate_slots(&["設定".to_string()], 1), vec![1]);
     assert!(index.candidate_slots(&["결제시스템".to_string()], 1).is_empty());
 }
+
+#[test]
+fn external_jsonl_with_invalid_utf8_line_keeps_korean_messages_before_and_after() {
+    let dir = tempfile::tempdir().expect("tempdir");
+
+    let claude_path = dir.path().join("claude-corrupt.jsonl");
+    let mut claude_bytes = Vec::new();
+    claude_bytes.extend_from_slice(
+        r#"{"type":"user","uuid":"u1","sessionId":"c1","message":{"role":"user","content":"쿠버네티스 배포파이프라인 점검"}}"#
+            .as_bytes(),
+    );
+    claude_bytes.push(b'\n');
+    claude_bytes.extend_from_slice(b"\xff\xfe bad utf8 line\n");
+    claude_bytes.extend_from_slice(
+        r#"{"type":"assistant","uuid":"a1","sessionId":"c1","message":{"role":"assistant","content":[{"type":"text","text":"비정상라인뒤한글복구"}]}}"#
+            .as_bytes(),
+    );
+    claude_bytes.push(b'\n');
+    std::fs::write(&claude_path, &claude_bytes).expect("write claude jsonl");
+
+    let query = QueryProfile::new("비정상라인뒤한글복구");
+    assert!(
+        raw_matches_query(&claude_bytes, &query),
+        "raw pre-filter must still match Korean text when file has an invalid UTF-8 byte"
+    );
+    let claude_msgs = load_claude_external_messages(&claude_path, false);
+    assert_eq!(claude_msgs.len(), 2, "expected messages before and after corrupt line");
+    assert!(claude_msgs[0].text.contains("배포파이프라인"));
+    assert!(claude_msgs[1].text.contains("비정상라인뒤한글복구"));
+
+    let codex_path = dir.path().join("codex-corrupt.jsonl");
+    let mut codex_bytes = Vec::new();
+    codex_bytes.extend_from_slice(br#"{"type":"session_meta","payload":{"id":"codex-1","cwd":"/tmp"}}"#);
+    codex_bytes.push(b'\n');
+    codex_bytes.extend_from_slice(b"\xff\xfe invalid utf8\n");
+    codex_bytes.extend_from_slice(
+        r#"{"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"코덱스복구확인"}]}}"#
+            .as_bytes(),
+    );
+    codex_bytes.push(b'\n');
+    std::fs::write(&codex_path, &codex_bytes).expect("write codex jsonl");
+
+    let codex_rec = load_codex_external_session(&codex_path, false)
+        .expect("load codex")
+        .expect("codex record");
+    assert_eq!(codex_rec.messages.len(), 1);
+    assert!(codex_rec.messages[0].text.contains("코덱스복구확인"));
+}

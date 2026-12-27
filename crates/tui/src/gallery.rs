@@ -583,7 +583,9 @@ mod tests {
 
         for depth in [ColorDepth::None, ColorDepth::Ansi16, ColorDepth::Ansi256] {
             let adapted = adapt(&base_theme, depth);
-            let lines = app.attachments.band_lines(app.input.numbers(), 80, symbols, &adapted);
+            let lines = app
+                .attachments
+                .band_lines(app.input.numbers(), 80, symbols, &adapted, app.language);
             assert!(!lines.is_empty(), "{depth:?} drew no attachment band");
             for line in lines {
                 for span in line.spans {
