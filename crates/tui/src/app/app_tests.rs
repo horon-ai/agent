@@ -148,3 +148,55 @@ fn pickers_inherit_active_ui_language_and_localized_titles() {
     assert_eq!(picker.language(), horon_agent_tool_types::Language::Ko);
     assert_eq!(picker.title(), "세션 재개");
 }
+
+#[test]
+fn status_words_and_approval_notices_follow_active_ui_language() {
+    let mut app = app();
+    app.language = horon_agent_tool_types::Language::Ko;
+
+    app.apply_event(&ApiEvent::ApprovalPending {
+        session_id: "s1".into(),
+        request_id: "r1".into(),
+        action: "bash".into(),
+        expires_at: None,
+    });
+    app.apply_event(&ApiEvent::ApprovalResolved {
+        session_id: "s1".into(),
+        request_id: "r1".into(),
+        approved: true,
+        via: "tui".into(),
+        resolved_by: "user".into(),
+    });
+    let notices: Vec<&str> = app
+        .transcript
+        .items()
+        .iter()
+        .filter_map(|item| match item {
+            crate::transcript::Item::Notice(text) => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(notices, ["도구 호출 승인이 필요합니다", "tui에서 승인됨"]);
+
+    app.session_status = Some("attached".into());
+    let rendered = crate::statusline::render(
+        &app.status_data(),
+        &crate::statusline::Layout::default(),
+        &crate::theme::Theme::default(),
+        app.symbols,
+        120,
+    )
+    .to_string();
+    assert!(rendered.contains("연결됨"), "expected localized attached: {rendered}");
+
+    app.session_status = Some("cancelled".into());
+    let rendered = crate::statusline::render(
+        &app.status_data(),
+        &crate::statusline::Layout::default(),
+        &crate::theme::Theme::default(),
+        app.symbols,
+        120,
+    )
+    .to_string();
+    assert!(rendered.contains("취소됨"), "expected localized cancelled: {rendered}");
+}

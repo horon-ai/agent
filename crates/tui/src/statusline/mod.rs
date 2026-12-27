@@ -721,6 +721,8 @@ fn localized_status_word(word: &str, lang: horon_agent_tool_types::Language) -> 
         "disconnected" => Cow::Borrowed(i18n::ui(lang, UiKey::StatusDisconnected)),
         "requires_action" => Cow::Borrowed(i18n::ui(lang, UiKey::StatusRequiresAction)),
         "connecting" => Cow::Borrowed(i18n::ui(lang, UiKey::StatusConnecting)),
+        "attached" => Cow::Borrowed(i18n::ui(lang, UiKey::StatusAttached)),
+        "cancelled" => Cow::Borrowed(i18n::ui(lang, UiKey::StatusCancelled)),
         "running" => Cow::Borrowed(i18n::ui(lang, UiKey::StatusRunning)),
         "idle" => Cow::Borrowed(i18n::ui(lang, UiKey::StatusIdle)),
         other => Cow::Owned(other.to_owned()),
