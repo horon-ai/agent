@@ -888,7 +888,7 @@ jobs:
           # lone `&` or behind `VAR=value` was never classified and no test
           # could have caught it. The measured count after the test prune is 20.
           python3 scripts/ci/run_lib_tests.py --artifacts "$TEST_ARTIFACTS" \
-            --package horon-agent-command-risk --min-passed 20 --timeout 600
+            --package horon-agent-command-risk --min-passed 21 --timeout 600
 
       - name: Prepare a reflink filesystem for clone isolation (Linux)
         if: ${{ runner.os == 'Linux' && (steps.impact.outputs.scoped != 'true' || contains(format(',{0},', steps.impact.outputs.scoped_packages_csv), ',horon-agent-base,')) }}
@@ -947,7 +947,7 @@ jobs:
         # monitor and two MCP registrations, for 1750.
         run: |
           python3 scripts/ci/run_lib_tests.py --artifacts "$TEST_ARTIFACTS" \
-            --package horon-agent-base --min-passed 155 --timeout 1200
+            --package horon-agent-base --min-passed 156 --timeout 1200
 
       - name: Run horon-agent-base lib tests (macOS)
         if: runner.os == 'macOS'
@@ -964,7 +964,7 @@ jobs:
         # accounting adds fourteen, for 1736.
         run: |
           python3 scripts/ci/run_lib_tests.py --artifacts "$TEST_ARTIFACTS" \
-            --package horon-agent-base --min-passed 155 --timeout 1200
+            --package horon-agent-base --min-passed 156 --timeout 1200
 
       - name: Remove the reflink filesystem (Linux)
         if: always() && runner.os == 'Linux' && env.HORON_AGENT_CLONE_TEST_ROOT != ''
@@ -2462,7 +2462,7 @@ jobs:
         run: |
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-harness-api-server \
-            --timeout 600 --min-passed 2 \
+            --timeout 600 --min-passed 3 \
             -- bridge_lifecycle_tests:: --nocapture
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-harness-api-server \

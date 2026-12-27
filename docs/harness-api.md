@@ -50,7 +50,7 @@ Create, resume and delete sessions; send messages and soft interrupts; receive s
 | A session id that stored nothing | `unknown session` |
 | Read a stored session without attaching | `peek_session` returns its last messages; `get_history_page` pages through all of them |
 | `clear` or `rewind` during a turn, or to an index that does not exist | An error, and nothing changes |
-| The daemon stopped behind a running bridge | `hello` is refused; `horon server start` starts it |
+| The daemon stopped behind a running bridge | The next `hello` starts it again; when that fails, `hello` is refused with the reason |
 | SDK tool selection | `session_search` and `swarm` require explicit opt-in. With an `enabled` list, `core` sends allowed tools eagerly and `full` keeps non-core tools deferred ([tools.md](tools.md)) |
 | `runtime_command` `resources` | The processes this session's tools started, each with its CPU and memory share of the machine; answered during a turn, an error from an older daemon |
 

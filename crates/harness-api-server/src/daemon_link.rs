@@ -10,9 +10,54 @@ use crate::writer::CloseOutcome;
 use horon_agent_transport::{ReadHalf, Stream, WriteHalf};
 use serde_json::Value;
 use std::collections::VecDeque;
-use std::path::PathBuf;
+use std::future::Future;
+use std::path::{Path, PathBuf};
+use std::pin::Pin;
+use std::sync::OnceLock;
 use std::time::Duration;
 use tokio::io::BufReader;
+
+/// Longest a client's `hello` waits for a daemon that is being started.
+const START_DEADLINE: Duration = Duration::from_secs(30);
+
+pub(crate) type DaemonStarter = Box<dyn Fn() -> Pin<Box<dyn Future<Output = anyhow::Result<()>> + Send>> + Send + Sync>;
+
+static DAEMON_STARTER: OnceLock<DaemonStarter> = OnceLock::new();
+
+/// Let the bridge start a daemon that stopped behind it when the next client
+/// says hello. The process that hosts the bridge knows how to start one and
+/// calls this once; without it such a client is refused.
+pub fn register_daemon_starter(starter: DaemonStarter) {
+    if DAEMON_STARTER.set(starter).is_err() {
+        eprintln!("harness API bridge: a daemon starter is already registered");
+    }
+}
+
+/// Connect to the daemon, starting it first when nothing listens.
+pub(crate) async fn dial(socket: &Path) -> std::io::Result<Stream> {
+    dial_or_start(socket, DAEMON_STARTER.get()).await
+}
+
+pub(crate) async fn dial_or_start(socket: &Path, starter: Option<&DaemonStarter>) -> std::io::Result<Stream> {
+    let refused = match Stream::connect(socket).await {
+        Ok(stream) => return Ok(stream),
+        Err(error) => error,
+    };
+    let Some(starter) = starter else {
+        return Err(refused);
+    };
+    match tokio::time::timeout(START_DEADLINE, starter()).await {
+        Ok(Ok(())) => Stream::connect(socket).await,
+        Ok(Err(error)) => Err(std::io::Error::new(
+            refused.kind(),
+            format!("{refused}; starting it failed: {error:#}"),
+        )),
+        Err(_) => Err(std::io::Error::new(
+            refused.kind(),
+            format!("{refused}; starting it took longer than {}s", START_DEADLINE.as_secs()),
+        )),
+    }
+}
 
 /// One frame written before a session was attached.
 struct Sent {

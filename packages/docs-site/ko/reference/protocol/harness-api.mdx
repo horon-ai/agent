@@ -989,8 +989,8 @@ id를 지정하므로, 이미 끝난 턴과 경쟁에서 진 취소가 다음 �
 세션이 붙기 전에는 데몬이 연결마다 요청 하나를 처리하고 닫는다. 브리지는 같은 API 연결
 뒤에서 데몬에 다시 연결하므로, 클라이언트는 `delete_session`, `notify_auth_changed`, 거절된
 `attach_session`을 이어서 보낼 수 있다. 데몬이 멈췄으면 API 연결은
-`daemon connection closed`로 끝나고, 이후의 `hello`는 `horon server start`나 새
-`horon api-bridge`가 데몬을 띄울 때까지 거절된다.
+`daemon connection closed`로 끝나고, 다음 `hello`가 오면 `horon api-bridge`가 데몬을
+다시 띄운 뒤 응답한다. 띄우지 못하거나 30초를 넘길 때만 `hello`를 거절한다.
 
 이 규칙의 클라이언트 쪽은 시험 환경에서 틀리기 쉽다. 소켓을 읽기와 쓰기 반쪽으로
 나눠도 각 반쪽이 독립된 연결이 되지는 않으므로, 쓰기 반쪽만 버리면 스트림이 열린

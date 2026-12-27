@@ -1007,8 +1007,9 @@ Before a session is attached, the daemon serves one request per connection and
 closes it. The bridge dials the daemon again behind the same API connection, so a
 client can send `delete_session`, `notify_auth_changed` or a refused
 `attach_session` one after another. A daemon that has stopped ends the API
-connection with `daemon connection closed`, and a later `hello` is refused until
-`horon server start` or a new `horon api-bridge` starts the daemon.
+connection with `daemon connection closed`, and the next `hello` makes
+`horon api-bridge` start the daemon again before it answers. A `hello` is refused
+only when that start fails or takes longer than 30 seconds.
 
 The client half of that rule is easy to get wrong in a test harness: splitting a
 socket into read and write halves does not make each half an independent

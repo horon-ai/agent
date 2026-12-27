@@ -22,6 +22,7 @@ pub mod background_progress;
 mod bridge;
 pub mod credentials;
 mod daemon_link;
+pub use daemon_link::register_daemon_starter;
 mod degradation_receipts;
 mod irc_notice;
 mod message_content;
@@ -358,7 +359,7 @@ where
     // indistinguishable from a hung client: the Windows ConPTY smoke drew
     // nothing for ninety seconds while the real state was a bridge with no
     // daemon behind it.
-    let legacy = match Stream::connect(&legacy_socket).await {
+    let legacy = match daemon_link::dial(&legacy_socket).await {
         Ok(stream) => stream,
         Err(error) => {
             let frame = ServerFrame::reply(

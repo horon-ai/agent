@@ -146,3 +146,26 @@ async fn a_client_without_a_session_keeps_its_connection_between_requests() {
         .await
         .expect("every request must be answered on one connection");
 }
+
+#[tokio::test]
+async fn a_daemon_that_stopped_is_started_for_the_next_client() {
+    let socket = socket_path("start");
+    let at = socket.clone();
+    let starter: daemon_link::DaemonStarter = Box::new(move || {
+        let listener = Listener::bind(&at);
+        Box::pin(async move {
+            tokio::spawn(serve_one_request_per_connection(listener?));
+            Ok(())
+        })
+    });
+    assert!(daemon_link::dial_or_start(&socket, None).await.is_err());
+    daemon_link::dial_or_start(&socket, Some(&starter))
+        .await
+        .expect("the started daemon answers");
+
+    let broken: daemon_link::DaemonStarter = Box::new(|| Box::pin(async { anyhow::bail!("no provider") }));
+    let refused = daemon_link::dial_or_start(&socket_path("broken"), Some(&broken))
+        .await
+        .expect_err("nothing listens");
+    assert!(refused.to_string().contains("no provider"), "{refused}");
+}
