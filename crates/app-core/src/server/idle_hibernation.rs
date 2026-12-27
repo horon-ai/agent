@@ -228,11 +228,24 @@ mod tests {
         }
     }
 
+    struct HomeEnvGuard(Option<std::ffi::OsString>);
+
+    impl Drop for HomeEnvGuard {
+        fn drop(&mut self) {
+            match self.0.take() {
+                Some(value) => crate::env::set_var("HORON_HOME", value),
+                None => crate::env::remove_var("HORON_HOME"),
+            }
+            crate::config::invalidate_config_cache();
+        }
+    }
+
     #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
     async fn contended_lock_after_hibernation_does_not_rehibernate_same_idle_window() {
         let _lock = crate::storage::lock_test_env();
         let home = tempfile::tempdir().expect("temp home");
-        let previous = std::env::var_os("HORON_HOME");
+        let _home_guard = HomeEnvGuard(std::env::var_os("HORON_HOME"));
         crate::env::set_var("HORON_HOME", home.path());
         crate::config::invalidate_config_cache();
 
@@ -278,11 +291,5 @@ mod tests {
 
         // Once the lock is free again, the already-hibernated window must not re-hibernate.
         assert_eq!(reclaim_idle_caches(&sessions, &members, &mut idle, threshold).await, 0);
-
-        match previous {
-            Some(value) => crate::env::set_var("HORON_HOME", value),
-            None => crate::env::remove_var("HORON_HOME"),
-        }
-        crate::config::invalidate_config_cache();
     }
 }
