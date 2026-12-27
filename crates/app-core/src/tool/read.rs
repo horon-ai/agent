@@ -353,10 +353,10 @@ impl Tool for ReadTool {
         // send a diff for a changed whole file. Recorded even under `full`,
         // since that output is in context too. Only the start_line/offset form
         // is tracked; a selector read is rendered as asked.
-        // Python receives bridge output directly and may discard it without
-        // ever putting the file in the model's context.
+        // Python and codemode scripts receive the output directly and may
+        // discard it without ever putting the file in the model's context.
         let tools = &crate::config::config().tools;
-        let track = range.is_some() && !super::eval::owns_subcall();
+        let track = range.is_some() && !super::eval::owns_subcall() && !super::codemode::owns_subcall();
         let edit_evidence = track && tools.enforce_seen_line_guard;
         // Running a notebook changes its outputs and not the lines compared here.
         let dedup = track && tools.read_dedup && notebook.is_none();
@@ -833,7 +833,7 @@ async fn read_local_text_or_binary(path: &Path, requested: &str, candidates: Vec
     match outcome {
         Ok(outcome) => Ok(outcome),
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => Err(file_not_found(requested, path, candidates)),
-        Err(err) => Err(err.into()),
+        Err(err) => Err(super::file_write::unreadable_text(requested, &err)),
     }
 }
 

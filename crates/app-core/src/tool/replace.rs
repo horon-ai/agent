@@ -90,6 +90,7 @@ impl Matcher {
         if count == 0 {
             return (content.to_string(), 0);
         }
+        let replacement = &*super::file_write::in_line_endings_of(content, replacement);
         let replaced = if self.literal {
             self.regex.replace_all(content, NoExpand(replacement))
         } else {

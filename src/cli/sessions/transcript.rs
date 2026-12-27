@@ -64,7 +64,11 @@ pub(super) fn run(file: &str, format: Option<&str>, apply: bool, json_output: bo
     println!("first prompt: {}", field("first_prompt"));
     println!("kept: {}", field("kept"));
     match (apply, preview.already_imported) {
-        (true, _) => println!("imported. resume with: {}", field("resume")),
+        (true, true) => println!(
+            "already imported; the stored session is kept as it is. resume with: {}",
+            field("resume")
+        ),
+        (true, false) => println!("imported. resume with: {}", field("resume")),
         (false, true) => println!("already imported; --apply reuses the stored session"),
         (false, false) => println!("preview only; {}", field("next")),
     }

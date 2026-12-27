@@ -134,6 +134,26 @@ impl RoundTokenBudget {
         self.seed_tokens + self.applied_tokens
     }
 
+    /// [`admit`](Self::admit) an output, and forget what the session's reads put
+    /// in context when this one did not arrive whole.
+    ///
+    /// `read` answers a repeated read with "unchanged, still in your context".
+    /// That is false for lines the guard withheld or cut away, and the model
+    /// would be left without a way to see them.
+    pub(super) fn admit_for(&mut self, session_id: &str, tool_name: &str, output: ToolOutput) -> ToolOutput {
+        let output = self.admit(tool_name, output);
+        let may_hold_reads = matches!(tool_name, "read" | "batch" | "toolbox");
+        if may_hold_reads
+            && matches!(
+                output.verdict,
+                Some(ToolVerdict::Withheld | ToolVerdict::Truncated | ToolVerdict::Partial)
+            )
+        {
+            crate::tool::read_state::forget_session(session_id);
+        }
+        output
+    }
+
     /// Admit one output into the round, or apply the tool layer's own
     /// decision at the round's running total.
     ///

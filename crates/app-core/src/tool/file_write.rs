@@ -12,6 +12,35 @@ use std::fs::{File, OpenOptions};
 use std::io::{self, Seek as _, Write as _};
 use std::path::Path;
 
+/// Name the file a text tool could not read, and the way on when its bytes are
+/// in another encoding.
+pub(super) fn unreadable_text(requested: &str, error: &std::io::Error) -> anyhow::Error {
+    if error.kind() == std::io::ErrorKind::InvalidData {
+        anyhow::anyhow!(
+            "{requested} is not UTF-8 text. Look at its bytes with `xxd` in `bash`, or convert it first, for example `iconv -f <its encoding> -t UTF-8`."
+        )
+    } else {
+        anyhow::anyhow!("cannot read {requested}: {error}")
+    }
+}
+
+/// `inserted` with the line endings of the file it goes into.
+///
+/// A model writes `\n` also where the file ends every line with `\r\n`, and the
+/// edit would leave a file that mixes the two. A file that already mixes them
+/// takes the text as written.
+pub(super) fn in_line_endings_of<'a>(file: &str, inserted: &'a str) -> std::borrow::Cow<'a, str> {
+    if !inserted.contains('\n') || inserted.contains('\r') {
+        return inserted.into();
+    }
+    let line_ends = file.matches('\n').count();
+    if line_ends > 0 && file.matches("\r\n").count() == line_ends {
+        inserted.replace('\n', "\r\n").into()
+    } else {
+        inserted.into()
+    }
+}
+
 /// A UTF-8 byte order mark. `read` shows a file without it, so an edit matches
 /// the text after it and puts it back.
 const BYTE_ORDER_MARK: char = '\u{feff}';
