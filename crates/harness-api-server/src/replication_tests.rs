@@ -71,6 +71,12 @@ struct Seeded {
 }
 
 fn seed_session(paths: &store::SessionPaths, id: &str, messages: usize) -> Seeded {
+    let texts: Vec<_> = (0..messages).map(|index| format!("message {index}")).collect();
+    seed_texts(paths, id, &texts)
+}
+
+/// A session of alternating user and assistant messages with these texts.
+fn seed_texts(paths: &store::SessionPaths, id: &str, texts: &[String]) -> Seeded {
     let sid = store::SessionId::parse(id).unwrap();
     let timestamp = store::SessionMetadata::default().created_at;
     let mut writer = store::BlockingWriter::open(paths.clone(), sid.clone()).unwrap();
@@ -91,7 +97,7 @@ fn seed_session(paths: &store::SessionPaths, id: &str, messages: usize) -> Seede
     .unwrap();
     writer.append(&root).unwrap();
     let mut parent = root.envelope().event_id.clone();
-    for index in 0..messages {
+    for (index, text) in texts.iter().enumerate() {
         let role = if index % 2 == 0 { "user" } else { "assistant" };
         let event = store::EventDraft::new(
             sid.clone(),
@@ -101,7 +107,7 @@ fn seed_session(paths: &store::SessionPaths, id: &str, messages: usize) -> Seede
             timestamp,
             store::EventKind::new(store::KnownEventKind::MessageAppended),
             json!(store::MessageAppendedPayload {
-                message: text_message(&format!("m{index}"), role, &format!("message {index}")),
+                message: text_message(&format!("m{index}"), role, text),
             }),
         )
         .seal()
@@ -294,13 +300,15 @@ fn import_conflict_and_invalid_cursor_carry_store_details() {
 #[test]
 fn a_peek_reads_the_tail_of_a_session_that_nobody_attached() {
     let home = ScopedHome::new("peek");
-    let seeded = seed_session(&home.sessions(), "session_peek", 5);
+    let injected = "<system-reminder>\n# Session Context\n</system-reminder>";
+    let texts = ["question", "answer", injected].map(str::to_owned);
+    let seeded = seed_texts(&home.sessions(), "session_peek", &texts);
     let peek = json!({"id": 1, "req": "peek_session", "session_id": seeded.id.as_str(), "limit": 2});
     let ApiEvent::History { messages, .. } = request(peek) else {
         panic!("a peek answers with history");
     };
     let texts: Vec<_> = messages.iter().map(|message| message.content.as_str()).collect();
-    assert_eq!(texts, ["message 3", "message 4"]);
+    assert_eq!(texts, ["question", "answer"]);
 }
 
 fn _unused(_: &Path) {}

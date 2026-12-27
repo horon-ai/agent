@@ -329,7 +329,14 @@ pub(super) fn build_outline_args(
         }
     }
 
-    let file = outline_file_arg(params)?;
+    let mut file = outline_file_arg(params)?;
+    // Results name files from the workspace, so `file` may already hold `path`.
+    if let Some(path) = params.path.as_deref()
+        && !resolve_path_arg(ctx, path).join(&file).exists()
+        && resolve_path_arg(ctx, &file).is_file()
+    {
+        file = resolve_path_arg(ctx, &file).display().to_string();
+    }
     Ok(OutlineArgs {
         file,
         max_items: None,

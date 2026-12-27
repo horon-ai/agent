@@ -1887,7 +1887,7 @@ impl Agent {
                                     ));
                                     break;
                                 }
-                                let error_msg = format!("Error: {}", e);
+                                let error_msg = format!("Error: {}", crate::util::format_error_chain(&e));
                                 self.note_a2ui_round_failure();
                                 let verdict = tool_failure_verdict(&e);
                                 tool_wait::send_queued_approval(&event_tx, &self.session.id, &e);
@@ -2606,7 +2606,7 @@ impl Agent {
                             *tool_results_dirty = true;
                         }
                         Some(Err(e)) => {
-                            let error_msg = format!("Error: {}", e);
+                            let error_msg = format!("Error: {}", crate::util::format_error_chain(&e));
                             self.note_a2ui_round_failure();
                             let verdict = tool_failure_verdict(&e);
                             tool_wait::send_queued_approval(event_tx, &self.session.id, &e);

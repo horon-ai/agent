@@ -206,6 +206,7 @@ impl Tool for ReplaceTool {
             tokio::task::spawn_blocking(move || collect_files(&root, glob.as_deref())).await??
         };
 
+        let workspace = ctx.resolve_path(Path::new("."));
         let mut changes = Vec::new();
         let mut skipped = Vec::new();
         let walk_mode = !root.is_file();
@@ -229,7 +230,7 @@ impl Tool for ReplaceTool {
             if count == 0 {
                 continue;
             }
-            let display = display_path(&file, &root);
+            let display = super::path_suffix::relative_display(&workspace, &file);
             if super::generated_guard::refusal(&file, &display).is_some() {
                 skipped.push(display);
                 continue;
@@ -400,15 +401,6 @@ fn collect_files(root: &Path, glob: Option<&str>) -> Result<Vec<PathBuf>> {
     }
     files.sort();
     Ok(files)
-}
-
-fn display_path(path: &Path, root: &Path) -> String {
-    if root.is_file() {
-        return root.display().to_string();
-    }
-    path.strip_prefix(root)
-        .map(|relative| relative.display().to_string())
-        .unwrap_or_else(|_| path.display().to_string())
 }
 
 fn summary_lines(changes: &[FileChange]) -> String {

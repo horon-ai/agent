@@ -370,7 +370,7 @@ impl Tool for BatchTool {
                 Err(e) => {
                     error_count += 1;
                     failed_tools.push(tool_name.clone());
-                    output.push_str(&format!("Error: {}", e));
+                    output.push_str(&format!("Error: {}", crate::util::format_error_chain(&e)));
                 }
             }
             output.push_str("\n\n");

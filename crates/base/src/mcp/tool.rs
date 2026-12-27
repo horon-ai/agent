@@ -2,10 +2,11 @@
 
 use super::manager::McpManager;
 use super::protocol::{ContentBlock, GetPromptResult, McpToolDef, ResourceContent};
+use super::tool_result::{UNSUPPORTED_BLOCK, audio_line, resource_link_line, tool_output};
 use anyhow::Result;
 use async_trait::async_trait;
 use horon_agent_tool_core::{Tool, ToolContext};
-use horon_agent_tool_types::{ToolOutput, ToolVerdict};
+use horon_agent_tool_types::ToolOutput;
 use serde_json::Value;
 use std::sync::Arc;
 use tokio::sync::RwLock;
@@ -69,50 +70,21 @@ impl Tool for McpTool {
         let manager = self.manager.read().await;
         let result = manager.call_tool(&self.server_name, &self.tool_def.name, input).await?;
 
-        // Convert MCP content blocks to output string
-        let mut output_parts = Vec::new();
-        for block in result.content {
-            match block {
-                ContentBlock::Text { text } => {
-                    output_parts.push(text);
-                }
-                ContentBlock::Image { data, mime_type } => {
-                    output_parts.push(format!("[Image: {} ({} bytes)]", mime_type, data.len()));
-                }
-                ContentBlock::Resource { resource } => {
-                    output_parts.push(render_resource_content(resource));
-                }
-            }
-        }
-
-        let output = output_parts.join("\n");
-        let output = if accept_large_output {
-            output
-        } else {
-            super::budget::fit_to_budget(&output, super::budget::MCP_RESULT_TOKEN_BUDGET)
-        };
         let title = format!("mcp:{}:{}", self.server_name, self.tool_def.name);
-
-        if result.is_error {
-            Ok(ToolOutput::new(format!("Error: {}", output))
-                .with_title(title)
-                .with_verdict(ToolVerdict::Failed))
-        } else {
-            Ok(ToolOutput::new(output).with_title(title))
-        }
+        Ok(tool_output(result, title, accept_large_output))
     }
 }
 
 /// Render one returned MCP resource as plain tool output. Text passes through
 /// unchanged; a blob-only resource reports its URI and size because tool output
 /// has nowhere to display binary content.
-pub fn render_resource_content(resource: ResourceContent) -> String {
+pub(super) fn render_resource_content(resource: ResourceContent) -> String {
     if let Some(text) = resource.text {
         return text;
     }
     let uri = resource.uri;
     match resource.blob {
-        Some(blob) => format!("[Resource: {} ({} bytes)]", uri, blob.len()),
+        Some(blob) => format!("[Resource: {} (~{} bytes)]", uri, base64_decoded_len(&blob)),
         None => format!("[Resource: {}]", uri),
     }
 }
@@ -139,7 +111,7 @@ pub fn render_resource_body(resource: &ResourceContent) -> String {
 }
 
 /// Decoded byte length of a standard base64 payload, without decoding it.
-fn base64_decoded_len(encoded: &str) -> usize {
+pub(super) fn base64_decoded_len(encoded: &str) -> usize {
     let padding = encoded.bytes().rev().take_while(|byte| *byte == b'=').count();
     (encoded.len() / 4 * 3).saturating_sub(padding.min(2))
 }
@@ -156,8 +128,11 @@ pub fn render_prompt_result(result: &GetPromptResult) -> String {
         let body = match &message.content {
             ContentBlock::Text { text } => text.clone(),
             ContentBlock::Image { data, mime_type } => {
-                format!("[Image: {mime_type} ({} bytes)]", data.len())
+                format!("[Image: {mime_type} (~{} bytes)]", base64_decoded_len(data))
             }
+            ContentBlock::Audio { data, mime_type } => audio_line(mime_type, data),
+            ContentBlock::ResourceLink(link) => resource_link_line(link),
+            ContentBlock::Unsupported => UNSUPPORTED_BLOCK.to_string(),
             ContentBlock::Resource { resource } => render_resource_body(resource),
         };
         parts.push(format!("{}: {body}", message.role));

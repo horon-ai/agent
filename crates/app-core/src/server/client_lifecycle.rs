@@ -1335,13 +1335,11 @@ pub(super) async fn handle_client(
 
         match request {
             Request::ConfigureTools { .. } | Request::ListTools { .. } | Request::ToolResult { .. } => unreachable!("SDK controls dispatched before acknowledgment"),
-            Request::ClientResponse { .. }
-            | Request::DeleteSession { .. }
-            | Request::PackageControl { .. }
-            | Request::ConfigureA2ui { .. }
-            | Request::A2uiEvent { .. } => {
-                unreachable!("dispatched earlier")
+            // Reaches here only from a connection that already attached a session.
+            Request::DeleteSession { id, session_id, confirm } => {
+                super::client_session_delete::handle_delete_session(id, session_id, confirm, &sessions, &client_connections, &client_event_tx).await;
             }
+            Request::ClientResponse { .. } | Request::PackageControl { .. } | Request::ConfigureA2ui { .. } | Request::A2uiEvent { .. } => unreachable!("dispatched earlier"),
             Request::Message {
                 id,
                 content,

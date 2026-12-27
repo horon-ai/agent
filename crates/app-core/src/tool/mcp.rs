@@ -4,8 +4,8 @@
 #[path = "mcp_remote_management_tests.rs"]
 mod remote_management_tests;
 
-use crate::mcp::{ContentBlock, McpManager, McpServerConfig, dispatch_name, render_resource_content};
-use crate::tool::{Tool, ToolContext, ToolOutput, ToolVerdict};
+use crate::mcp::{McpManager, McpServerConfig, dispatch_name};
+use crate::tool::{Tool, ToolContext, ToolOutput};
 use anyhow::Result;
 use async_trait::async_trait;
 use serde::Serialize;
@@ -427,32 +427,8 @@ impl Tool for McpCallTool {
             .await?;
         drop(manager);
 
-        let mut output_parts = Vec::with_capacity(result.content.len());
-        for block in result.content {
-            match block {
-                ContentBlock::Text { text } => output_parts.push(text),
-                ContentBlock::Image { data, mime_type } => {
-                    output_parts.push(format!("[Image: {} ({} bytes)]", mime_type, data.len()));
-                }
-                ContentBlock::Resource { resource } => {
-                    output_parts.push(render_resource_content(resource));
-                }
-            }
-        }
-        let output = output_parts.join("\n");
-        let output = if accept_large_output {
-            output
-        } else {
-            crate::mcp::budget::fit_to_budget(&output, crate::mcp::budget::MCP_RESULT_TOKEN_BUDGET)
-        };
         let title = format!("mcp:{}:{}", params.server, params.tool);
-        if result.is_error {
-            Ok(ToolOutput::new(format!("Error: {}", output))
-                .with_title(title)
-                .with_verdict(ToolVerdict::Failed))
-        } else {
-            Ok(ToolOutput::new(output).with_title(title))
-        }
+        Ok(crate::mcp::tool_output(result, title, accept_large_output))
     }
 }
 
@@ -1001,7 +977,7 @@ impl McpManagementTool {
                     ],
                 );
                 Ok(
-                    ToolOutput::new(format!("Failed to connect to '{}': {}{}", server_name, e, auth_hint))
+                    ToolOutput::new(format!("Failed to connect to '{}': {:#}{}", server_name, e, auth_hint))
                         .with_title("MCP: Connection failed")
                         .with_verdict(horon_agent_tool_types::ToolVerdict::Failed),
                 )

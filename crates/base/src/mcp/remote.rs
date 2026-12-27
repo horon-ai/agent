@@ -320,6 +320,12 @@ struct Outbound {
     method: Option<String>,
 }
 
+impl Outbound {
+    fn is_cancellation(&self) -> bool {
+        self.method.as_deref() == Some(super::client::CANCELLED_NOTIFICATION)
+    }
+}
+
 fn outbound_info(body: &str) -> Outbound {
     let value: Value = serde_json::from_str(body).unwrap_or(Value::Null);
     Outbound {
@@ -577,7 +583,7 @@ async fn outbound_worker(state: Arc<RemoteState>, mut writer_rx: mpsc::Receiver<
             body = writer_rx.recv(), if requests.len() < MAX_CONCURRENT_REQUESTS => {
                 let Some(body) = body else { break };
                 let info = outbound_info(&body);
-                if info.id.is_none() {
+                if info.id.is_none() && !info.is_cancellation() {
                     // An initialized notification must finish posting before
                     // tools/list starts, but cannot block shutdown.
                     tokio::select! {
@@ -626,7 +632,13 @@ async fn post_message(state: Arc<RemoteState>, body: String, info: Outbound, leg
             result.unwrap_or_else(|_| Err("MCP HTTP request timed out".to_string())),
     };
     if let Err(message) = result {
-        if info.id.is_none() {
+        if info.is_cancellation() {
+            // Advice the server may ignore or refuse; the connection is fine.
+            crate::logging::debug(&format!(
+                "MCP [{}]: cancellation notice not delivered: {message}",
+                state.name
+            ));
+        } else if info.id.is_none() {
             state.close(&message).await;
         } else {
             state.fail(info.id, message).await;

@@ -236,6 +236,7 @@ impl Tool for ReadTool {
 
         let mut path = ctx.resolve_path(Path::new(&authored_path));
         let mut suffix_note: Option<String> = None;
+        let mut candidates = Vec::new();
         if !path.exists()
             && !authored_path.is_empty()
             && !Path::new(&authored_path).is_absolute()
@@ -243,12 +244,15 @@ impl Tool for ReadTool {
         {
             let lookup_cwd = cwd.clone();
             let needle = authored_path.clone();
-            let found = tokio::task::spawn_blocking(move || {
-                super::path_suffix::unique_suffix_match(&lookup_cwd, &needle, std::time::Duration::from_secs(5))
+            let mut found = tokio::task::spawn_blocking(move || {
+                super::path_suffix::suffix_matches(&lookup_cwd, &needle, std::time::Duration::from_secs(5))
             })
-            .await
-            .unwrap_or(None);
-            if let Some(found) = found {
+            .await?;
+            if found.len() > 1 {
+                candidates = (found.iter())
+                    .map(|path| super::path_suffix::relative_display(&cwd, path))
+                    .collect();
+            } else if let Some(found) = found.pop() {
                 let relative = super::path_suffix::relative_display(&cwd, &found);
                 if let Some(pattern) = crate::approval_grants::restricted_path_match(&found, Some(&cwd)) {
                     return Err(crate::tool::ToolRejected(format!(
@@ -295,7 +299,7 @@ impl Tool for ReadTool {
         };
 
         if matches!(served, super::client_fs::TextRead::NotFound) {
-            return Err(file_not_found(&params.file_path, &path));
+            return Err(file_not_found(&params.file_path, &path, candidates));
         }
 
         let content = match served {
@@ -303,26 +307,26 @@ impl Tool for ReadTool {
             super::client_fs::TextRead::Local | super::client_fs::TextRead::NotFound => match file_kind {
                 FileKind::Image => {
                     if !path.exists() {
-                        return Err(file_not_found(&params.file_path, &path));
+                        return Err(file_not_found(&params.file_path, &path, candidates));
                     }
                     return handle_image_file(&path, &params.file_path);
                 }
                 FileKind::Pdf => {
                     if !path.exists() {
-                        return Err(file_not_found(&params.file_path, &path));
+                        return Err(file_not_found(&params.file_path, &path, candidates));
                     }
                     return handle_pdf_file(&path, &params.file_path, &ctx.session_id);
                 }
                 FileKind::Binary => {
                     if !path.exists() {
-                        return Err(file_not_found(&params.file_path, &path));
+                        return Err(file_not_found(&params.file_path, &path, candidates));
                     }
                     return Ok(ToolOutput::new(format!(
                         "Binary file detected: {}\nUse appropriate tools to handle binary files.",
                         params.file_path
                     )));
                 }
-                FileKind::Text => match read_local_text_or_binary(&path, &params.file_path).await? {
+                FileKind::Text => match read_local_text_or_binary(&path, &params.file_path, candidates).await? {
                     LocalTextOutcome::Binary => {
                         return Ok(ToolOutput::new(format!(
                             "Binary file detected: {}\nUse appropriate tools to handle binary files.",
@@ -823,12 +827,12 @@ enum LocalTextOutcome {
     Text(String),
 }
 
-async fn read_local_text_or_binary(path: &Path, requested: &str) -> Result<LocalTextOutcome> {
+async fn read_local_text_or_binary(path: &Path, requested: &str, candidates: Vec<String>) -> Result<LocalTextOutcome> {
     let owned_path = path.to_path_buf();
     let outcome = tokio::task::spawn_blocking(move || read_local_text_or_binary_sync(&owned_path)).await?;
     match outcome {
         Ok(outcome) => Ok(outcome),
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Err(file_not_found(requested, path)),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Err(file_not_found(requested, path, candidates)),
         Err(err) => Err(err.into()),
     }
 }
@@ -861,8 +865,13 @@ fn read_local_text_or_binary_sync(path: &Path) -> std::io::Result<LocalTextOutco
     Ok(LocalTextOutcome::Text(text))
 }
 
-fn file_not_found(requested: &str, path: &Path) -> anyhow::Error {
-    let suggestions = find_similar_files(path);
+/// `candidates` are files elsewhere in the workspace that end with the path.
+fn file_not_found(requested: &str, path: &Path, candidates: Vec<String>) -> anyhow::Error {
+    let suggestions = if candidates.is_empty() {
+        find_similar_files(path)
+    } else {
+        candidates
+    };
     if suggestions.is_empty() {
         anyhow::anyhow!("File not found: {requested}")
     } else {
@@ -882,7 +891,8 @@ fn find_similar_files(path: &Path) -> Vec<String> {
             if let Some(ref target) = filename {
                 // Simple similarity check
                 let target_str: &str = target.as_ref();
-                if name.contains(target_str) || target_str.contains(&name as &str) {
+                let shortened = target_str.contains(&name as &str) && name.len() * 2 >= target_str.len();
+                if name.contains(target_str) || shortened {
                     suggestions.push(entry.path().display().to_string());
                     if suggestions.len() >= 3 {
                         break;

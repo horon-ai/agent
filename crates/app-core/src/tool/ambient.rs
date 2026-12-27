@@ -381,15 +381,17 @@ impl Tool for ScheduleAmbientTool {
         nudge_schedule_runner();
 
         let when = if let Some(ts) = wake_at {
-            timezone::format_scheduled_time(ts, Some(&ctx.session_id))
+            format!("at {}", timezone::format_scheduled_time(ts, Some(&ctx.session_id)))
         } else if let Some(mins) = params.wake_in_minutes {
             format!("in {}", crate::ambient::format_minutes_human(mins))
         } else {
             "in 30m (default)".to_string()
         };
 
-        Ok(ToolOutput::new(format!("Scheduled ambient task {} for {}", id, when))
-            .with_title(format!("scheduled: {}", params.context)))
+        Ok(
+            ToolOutput::new(format!("Scheduled ambient task {} to run {}", id, when))
+                .with_title(format!("scheduled: {}", params.context)),
+        )
     }
 }
 

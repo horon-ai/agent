@@ -16,7 +16,7 @@ use horon_agent_session_store as store;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::message_content::{answer_without_reasoning_blocks, flatten_stored_blocks};
+use crate::message_content::{answer_without_reasoning_blocks, flatten_stored_blocks, is_conversation};
 use std::path::{Path, PathBuf};
 
 /// Projected messages `tail` reads at a time while it looks for ones with text.
@@ -471,7 +471,7 @@ pub(crate) fn tail(session_id: &str, limit: usize) -> Result<Vec<HistoryMessage>
         let window = pages.page(start, end)?.into_iter().rev().map(api_message);
         // A tool result carries no text, and a preview of tool traffic would
         // not tell a reader which conversation this is.
-        newest_first.extend(window.filter(|message| !message.content.trim().is_empty()));
+        newest_first.extend(window.filter(|message| is_conversation(&message.content)));
         end = start;
     }
     newest_first.truncate(limit);

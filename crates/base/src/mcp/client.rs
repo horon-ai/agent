@@ -70,19 +70,55 @@ fn notification_channel() -> (mpsc::UnboundedSender<String>, NotificationReceive
     (tx, Arc::new(std::sync::Mutex::new(Some(rx))))
 }
 
+/// Notification that tells a server to stop working on a request nobody waits
+/// for any more.
+pub(super) const CANCELLED_NOTIFICATION: &str = "notifications/cancelled";
+
+/// Pages one list may have. The bound only stops a server that never stops
+/// handing out new cursors.
+const MAX_LIST_PAGES: usize = 1_000;
+
+/// Longest `data` of a JSON-RPC error repeated in the message.
+const MAX_ERROR_DATA_CHARS: usize = 500;
+
 /// Clear one list cache so the next read refetches it.
 fn invalidate_list<T>(cache: &std::sync::RwLock<Option<Vec<T>>>) {
     *cache.write().unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
 }
 
-/// Removes waiters on timeout, send failure and cancellation of the caller.
+/// Removes waiters on timeout, send failure and cancellation of the caller, and
+/// tells the server when it was still working on the request.
 struct PendingRequest {
     id: u64,
     pending: Arc<Mutex<HashMap<u64, oneshot::Sender<JsonRpcResponse>>>>,
+    /// Where to send the cancellation while the server may still be working:
+    /// from the moment the request was queued until its reply arrived.
+    cancel: Option<mpsc::Sender<String>>,
+}
+
+impl PendingRequest {
+    /// Without this a stopped or timed-out call keeps running in the server.
+    /// A full queue drops the notice, which the protocol allows: it is advice.
+    fn notify_cancelled(&self) {
+        let Some(writer) = &self.cancel else { return };
+        let notice = JsonRpcNotification::new(
+            CANCELLED_NOTIFICATION,
+            Some(serde_json::json!({ "requestId": self.id, "reason": "The client stopped waiting" })),
+        );
+        match serde_json::to_string(&notice) {
+            Ok(notice) => {
+                if writer.try_send(notice + "\n").is_err() {
+                    crate::logging::debug("MCP: could not queue a cancellation notice");
+                }
+            }
+            Err(error) => crate::logging::debug(&format!("MCP: could not write a cancellation notice: {error}")),
+        }
+    }
 }
 
 impl Drop for PendingRequest {
     fn drop(&mut self) {
+        self.notify_cancelled();
         if let Ok(mut pending) = self.pending.try_lock() {
             pending.remove(&self.id);
         } else if let Ok(runtime) = tokio::runtime::Handle::try_current() {
@@ -196,26 +232,58 @@ impl McpHandle {
             }
             pending.insert(id, tx);
         }
-        let _cleanup = PendingRequest {
+        let mut waiter = PendingRequest {
             id,
             pending: Arc::clone(&self.pending),
+            cancel: None,
         };
         // Include channel backpressure in the deadline, not just the reply.
         let response = tokio::time::timeout(self.request_timeout, async {
             self.writer_tx.send(msg).await.context("Failed to send request")?;
+            // `initialize` is the one request a client must not cancel.
+            if method != "initialize" {
+                waiter.cancel = Some(self.writer_tx.clone());
+            }
             rx.await.with_context(|| format!("MCP server '{}' exited (connection closed)", self.name))
         })
         .await
         .with_context(|| format!(
             "Request timeout after {}s (raise `timeout_secs` for MCP server '{}' if its tools legitimately run longer)",
             self.request_timeout.as_secs(), self.name
-        ))??;
+        ))?;
+        waiter.cancel = None;
+        let response = response?;
 
         if let Some(err) = &response.error {
-            anyhow::bail!("MCP error {}: {}", err.code, err.message);
+            anyhow::bail!("{}", describe_rpc_error(err));
         }
 
         Ok(response)
+    }
+
+    /// Fetch every page of one list.
+    async fn list_all<P: ListPage>(&self, method: &str) -> Result<Vec<P::Item>> {
+        let mut items = Vec::new();
+        let mut cursors = std::collections::HashSet::new();
+        let mut params = None;
+        loop {
+            let response = self.request(method, params).await?;
+            let result = response.result.with_context(|| format!("No result from {method}"))?;
+            let (page, next) = serde_json::from_value::<P>(result)?.into_parts();
+            items.extend(page);
+            let Some(cursor) = next.filter(|cursor| !cursor.is_empty()) else {
+                return Ok(items);
+            };
+            if cursors.len() + 1 >= MAX_LIST_PAGES || !cursors.insert(cursor.clone()) {
+                crate::logging::warn(&format!(
+                    "MCP [{}]: {method} keeps returning cursors; using the {} entries read so far",
+                    self.name,
+                    items.len()
+                ));
+                return Ok(items);
+            }
+            params = Some(serde_json::json!({ "cursor": cursor }));
+        }
     }
 
     /// Call a tool
@@ -276,13 +344,8 @@ impl McpHandle {
 
     /// Refresh the list of available tools
     pub async fn refresh_tools(&self) -> Result<()> {
-        let response = self.request("tools/list", None).await?;
-
-        if let Some(result) = response.result {
-            let tools_result: ToolsListResult = serde_json::from_value(result)?;
-            *self.tools.write().unwrap_or_else(|poisoned| poisoned.into_inner()) = tools_result.tools;
-        }
-
+        let tools = self.list_all::<ToolsListResult>("tools/list").await?;
+        *self.tools.write().unwrap_or_else(|poisoned| poisoned.into_inner()) = tools;
         Ok(())
     }
 
@@ -322,10 +385,7 @@ impl McpHandle {
     /// Fetch the resource list and replace the cache.
     pub async fn refresh_resources(&self) -> Result<Vec<McpResourceDef>> {
         self.require_capability(self.supports_resources(), "resources")?;
-        let response = self.request("resources/list", None).await?;
-        let result = response.result.context("No result from resources/list")?;
-        let parsed: ResourcesListResult = serde_json::from_value(result)?;
-        let resources = parsed.resources;
+        let resources = self.list_all::<ResourcesListResult>("resources/list").await?;
         *self.resources.write().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(resources.clone());
         Ok(resources)
     }
@@ -356,10 +416,7 @@ impl McpHandle {
     /// Fetch the prompt list and replace the cache.
     pub async fn refresh_prompts(&self) -> Result<Vec<McpPromptDef>> {
         self.require_capability(self.supports_prompts(), "prompts")?;
-        let response = self.request("prompts/list", None).await?;
-        let result = response.result.context("No result from prompts/list")?;
-        let parsed: PromptsListResult = serde_json::from_value(result)?;
-        let prompts = parsed.prompts;
+        let prompts = self.list_all::<PromptsListResult>("prompts/list").await?;
         *self.prompts.write().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(prompts.clone());
         Ok(prompts)
     }
@@ -394,6 +451,27 @@ impl McpHandle {
         }
         anyhow::bail!("{}", unsupported_capability_message(capability, &self.name))
     }
+}
+
+/// A server's error as one line. `data` is where most servers say which argument
+/// was wrong, so it is part of the message.
+fn describe_rpc_error(error: &JsonRpcError) -> String {
+    let mut line = format!("MCP error {}: {}", error.code, error.message);
+    let data = match &error.data {
+        None | Some(Value::Null) => return line,
+        Some(Value::String(text)) => text.clone(),
+        Some(data) => data.to_string(),
+    };
+    if data.is_empty() || error.message.contains(&data) {
+        return line;
+    }
+    line.push_str(" (");
+    line.extend(data.chars().take(MAX_ERROR_DATA_CHARS));
+    if data.chars().nth(MAX_ERROR_DATA_CHARS).is_some() {
+        line.push('…');
+    }
+    line.push(')');
+    line
 }
 
 /// The message a caller gets for a capability the server never advertised, used

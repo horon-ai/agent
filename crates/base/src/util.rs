@@ -124,7 +124,8 @@ pub fn format_error_chain(err: &anyhow::Error) -> String {
         if trimmed.is_empty() {
             continue;
         }
-        if parts.last().is_some_and(|prev: &String| prev == trimmed) {
+        // Some error types already print their source.
+        if parts.last().is_some_and(|prev: &String| prev.contains(trimmed)) {
             continue;
         }
         parts.push(trimmed.to_string());
@@ -134,5 +135,20 @@ pub fn format_error_chain(err: &anyhow::Error) -> String {
         0 => "unknown error".to_string(),
         1 => parts.remove(0),
         _ => parts.join(": "),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn an_error_chain_names_every_cause_once() {
+        let refused = anyhow::anyhow!("connection refused");
+        let error = refused
+            .context("connect: connection refused")
+            .context("cannot reach the server");
+        assert_eq!(
+            super::format_error_chain(&error),
+            "cannot reach the server: connect: connection refused"
+        );
     }
 }

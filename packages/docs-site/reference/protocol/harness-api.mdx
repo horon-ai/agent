@@ -949,7 +949,7 @@ A session holds several heads after a branched import or after a turn is appende
 
 ### History
 
-`get_history` is unchanged and still returns the whole visible conversation history. A history row keeps `content` exactly as before; when a stored assistant row also carries a reasoning trace, it adds an `answer` field with the visible text blocks joined, so a client that needs the answer itself does not have to interpret the daemon's reasoning markup. Rows without reasoning omit the field. A row may also carry `message_id`, the session's stored id of the message it was rendered from: the bridge asks the daemon for those ids, so it is present on rows from a daemon that reports them and absent on synthetic rows and on rows from an older daemon. A `tool` row may also carry `tool`, the stored call it was rendered from: `call_id`, `name`, `input` (the arguments as the JSON text the model sent) and `is_error` (present and `true` only for a failed result), so a client can draw a resumed call the way it drew the live one; `content` keeps the result text. `get_history_page` is the bounded read a UI wants on long sessions. It takes `session_id`, an optional `head_event_id` (defaulting to the selected head), the opaque continuation value `before_event_id`, and `limit` (default 50, maximum 200). The response is a `SessionHistoryPage` with a fixed `head`, a list of page messages from oldest to newest, and a `next_cursor` to pass back as `before_event_id`. Pin `head_event_id` while the user scrolls. A cursor with a pinned head points at the same history even after the selection changes.
+`get_history` is unchanged and still returns the whole visible conversation history. A history row keeps `content` exactly as before; when a stored assistant row also carries a reasoning trace, it adds an `answer` field with the visible text blocks joined, so a client that needs the answer itself does not have to interpret the daemon's reasoning markup. Rows without reasoning omit the field. A row may also carry `message_id`, the session's stored id of the message it was rendered from: the bridge asks the daemon for those ids, so it is present on rows from a daemon that reports them and absent on synthetic rows and on rows from an older daemon. A `tool` row may also carry `tool`, the stored call it was rendered from: `call_id`, `name`, `input` (the arguments as the JSON text the model sent) and `is_error` (present and `true` only for a failed result), so a client can draw a resumed call the way it drew the live one; `content` keeps the result text. `get_history_page` is the bounded read a UI wants on long sessions. It takes `session_id`, an optional `head_event_id` (defaulting to the selected head), the opaque continuation value `before_event_id`, and `limit` (default 50, maximum 200). The response is a `SessionHistoryPage` with a fixed `head`, a list of page messages from oldest to newest, and a `next_cursor` to pass back as `before_event_id`. Pin `head_event_id` while the user scrolls. A cursor with a pinned head points at the same history even after the selection changes. A page holds the stored rows as they are, so it also carries the context the daemon adds under the `user` role: those rows start with `<system-reminder>` and a UI leaves them out. `get_history` and `peek_session` already do.
 
 ### Replication
 
@@ -1113,7 +1113,7 @@ An unknown `session_id` is `unknown_session`.
 | `session_id` | string, may be absent | The session the report was narrowed to. Absent in a full report |
 | `sessions` | `UsageSession[]` | One row per session in scope, ordered by session id |
 | `totals` | `UsageTotals` | The sum across `sessions` |
-| `models` | `UsageModel[]` | Per-model totals, ordered by model id |
+| `models` | `UsageModel[]` | Per-model totals, ordered by model id. A request counts for the model that served it, so a session that switched models appears under each of them |
 | `context_window` | number, may be absent | Context window (tokens) of the attached session's active route. Absent means "unknown", not another model's default window |
 | `limits` | `UsageLimitInfo[]` | The limit list. This build has no account source that reports limits, so it is always an empty array |
 | `pricing` | string | Always `"unknown"`. This repository has no price table |
@@ -1133,7 +1133,7 @@ An unknown `session_id` is `unknown_session`.
 
 `UsageTotals` holds `input`, `output`, `cache_read_input` and `cache_creation_input` (each may be absent), plus `requests` and `sessions` (the number of sessions the sums cover, including sessions without usage).
 
-`UsageModel` holds `model` (`unknown` for a session whose metadata named no model), the same four token sums, `requests` and `sessions`.
+`UsageModel` holds `model` (`unknown` for a session whose metadata named no model), the same four token sums, `requests` and `sessions` (the number of sessions that used the model).
 
 `UsageLimitInfo` holds `name`, `used`, `limit`, `unit` (for example `usd`) and `resets_at` (RFC 3339). `used`, `limit` and `resets_at` are present only when the daemon reported them.
 

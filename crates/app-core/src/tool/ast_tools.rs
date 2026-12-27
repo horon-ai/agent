@@ -173,11 +173,6 @@ impl Tool for AstGrepTool {
         }
         let scanned = files.len();
         let base = ctx.resolve_path(Path::new("."));
-        let scan_root = match roots.as_slice() {
-            [root] if root.is_file() => root.parent().unwrap_or(root),
-            [root] => root.as_path(),
-            _ => base.as_path(),
-        };
         let mut grouped: BTreeMap<String, Vec<AstMatch>> = BTreeMap::new();
         let mut compiled: HashMap<Lang, CompiledPattern> = HashMap::new();
         let mut total = 0usize;
@@ -206,11 +201,7 @@ impl Tool for AstGrepTool {
             if found.is_empty() {
                 continue;
             }
-            let display = file
-                .strip_prefix(scan_root)
-                .unwrap_or(&file)
-                .to_string_lossy()
-                .replace('\\', "/");
+            let display = super::path_suffix::relative_display(&base, &file);
             let bucket = grouped.entry(display).or_default();
             for found in found {
                 if total >= limit {

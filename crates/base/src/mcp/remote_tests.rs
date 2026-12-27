@@ -28,6 +28,8 @@ struct Plan {
     notification_status: u16,
     protocol_version: String,
     get_content_type: String,
+    /// Split `tools/list` into two pages; the second names itself as the next.
+    paged_tools: bool,
 }
 
 impl Default for Plan {
@@ -43,6 +45,7 @@ impl Default for Plan {
             notification_status: 202,
             protocol_version: "2025-06-18".to_string(),
             get_content_type: "text/event-stream".to_string(),
+            paged_tools: false,
         }
     }
 }
@@ -272,6 +275,9 @@ async fn serve(socket: TcpStream, state: Arc<FixtureState>) -> Result<()> {
         state.initialized.store(true, Ordering::SeqCst);
         return response(&mut socket, plan.notification_status, "text/plain", "", "").await;
     }
+    if method == "notifications/cancelled" {
+        return response(&mut socket, 500, "text/plain", "", "").await;
+    }
     if method != "initialize" && !state.initialized.load(Ordering::SeqCst) {
         state.ordering_violation.store(true, Ordering::SeqCst);
     }
@@ -320,6 +326,14 @@ async fn serve(socket: TcpStream, state: Arc<FixtureState>) -> Result<()> {
     let result = match method {
         "initialize" => {
             json!({"protocolVersion":plan.protocol_version,"capabilities":{"tools":{}},"serverInfo":{"name":"localhost","version":"1"}})
+        }
+        "tools/list" if plan.paged_tools => {
+            let name = match request.body.pointer("/params/cursor").and_then(Value::as_str) {
+                None => "first",
+                Some("page-2") => "second",
+                Some(other) => panic!("unknown cursor {other}"),
+            };
+            json!({"tools":[{"name":name,"inputSchema":{"type":"object"}}],"nextCursor":"page-2"})
         }
         "tools/list" => {
             json!({"tools":[{"name":"echo","description":"fixture","inputSchema":{"type":"object"}}]})
@@ -546,4 +560,52 @@ async fn mcp_tool_sets_failed_verdict_only_when_server_reports_is_error() {
     let ok = ok_tool.execute(json!({"ok": true}), ctx()).await.unwrap();
     assert_eq!(ok.verdict, None);
     assert_eq!(ok.output, r#"{"ok":true}"#);
+}
+
+#[tokio::test]
+async fn a_tool_list_is_read_to_its_last_page() {
+    let fixture = Fixture::start(Plan {
+        paged_tools: true,
+        ..Plan::default()
+    })
+    .await;
+    let mut client = fixture.connect("http").await;
+    let names: Vec<String> = client.tools().into_iter().map(|tool| tool.name).collect();
+    // The cursor that comes back twice ends the list instead of looping.
+    assert_eq!(names, ["first", "second"]);
+    client.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_call_nobody_waits_for_is_cancelled_on_the_server() {
+    let fixture = Fixture::start(Plan::default()).await;
+    let mut client = fixture.connect("http").await;
+    let sent = |method: &str| {
+        fixture
+            .requests()
+            .into_iter()
+            .find(|request| request.body["method"] == method)
+            .map(|request| request.body)
+    };
+    let abandoned = tokio::spawn({
+        let handle = client.handle();
+        async move { handle.call_tool("hang", json!({})).await }
+    });
+    wait_until(|| sent("tools/call").is_some()).await;
+    abandoned.abort();
+    wait_until(|| sent("notifications/cancelled").is_some()).await;
+    assert_eq!(
+        sent("notifications/cancelled").unwrap()["params"]["requestId"],
+        sent("tools/call").unwrap()["id"]
+    );
+    // The fixture refuses the notice with HTTP 500, which must not cost the
+    // connection, and an answered call sends none.
+    assert_eq!(text(client.call_tool("echo", json!({})).await.unwrap()), "{}");
+    client.shutdown().await;
+    let notices = fixture
+        .requests()
+        .iter()
+        .filter(|request| request.body["method"] == "notifications/cancelled")
+        .count();
+    assert_eq!(notices, 1);
 }

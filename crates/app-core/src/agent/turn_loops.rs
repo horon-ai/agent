@@ -1338,6 +1338,7 @@ impl Agent {
                 vec![
                     ("mode", "blocking".to_string()),
                     ("saw_message_end", saw_message_end.to_string()),
+                    ("stop_reason", stop_reason.clone().unwrap_or_else(|| "none".to_string())),
                     ("input_tokens", usage_input.unwrap_or(0).to_string()),
                     ("output_tokens", usage_output.unwrap_or(0).to_string()),
                     ("cache_read", usage_cache_read.unwrap_or(0).to_string()),
@@ -1418,9 +1419,8 @@ impl Agent {
                 }
             }
 
-            // If stop_reason indicates truncation (e.g. max_tokens), discard tool calls
-            // with null/empty inputs since they were likely truncated mid-generation.
-            // This prevents executing broken tool calls and instead requests a continuation.
+            // A truncated turn (e.g. max_tokens) can leave tool calls with null/empty
+            // inputs: drop them so the turn asks for a continuation instead.
             self.filter_truncated_tool_calls(stop_reason.as_deref(), &mut tool_calls, assistant_message_id.as_ref());
 
             if tool_calls.is_empty() && !generated_image_contexts.is_empty() {
@@ -1999,7 +1999,7 @@ impl Agent {
                                     }));
 
                                     crate::tool::run_approval::record_receipt(&self.session.id, &e);
-                                    let error_msg = format!("Error: {}", e);
+                                    let error_msg = format!("Error: {}", crate::util::format_error_chain(&e));
                                     self.note_a2ui_round_failure();
                                     if trace {
                                         eprintln!(

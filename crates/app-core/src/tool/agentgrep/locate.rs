@@ -419,6 +419,7 @@ pub(super) fn run_locate_filtered(
     max_results: Option<usize>,
     max_files: Option<usize>,
     allow_path: &dyn Fn(&Path) -> bool,
+    show_path: &dyn Fn(&mut String),
 ) -> Result<String> {
     let mut concepts = concepts(query);
     if concepts.is_empty() {
@@ -460,10 +461,12 @@ pub(super) fn run_locate_filtered(
     }
     out.push_str(&format!("\nscanned: {scanned} files\n"));
     for (rank, hit) in hits.iter().enumerate() {
+        let mut path = hit.path.to_string();
+        show_path(&mut path);
         out.push_str(&format!(
             "{}. {}:{}-{}  score {:.2}  matched: {}\n",
             rank + 1,
-            hit.path,
+            path,
             hit.start,
             hit.end,
             hit.score,
@@ -513,7 +516,7 @@ mod tests {
         )
         .unwrap();
         std::os::unix::fs::symlink(outside.path(), dir.path().join("linked")).unwrap();
-        let out = run_locate_filtered(dir.path(), "purge expired sessions", None, None, &|_| true).unwrap();
+        let out = run_locate_filtered(dir.path(), "purge expired sessions", None, None, &|_| true, &|_| {}).unwrap();
         assert!(!out.contains("canary"), "the linked file must not be read: {out}");
         assert!(out.contains("scanned: 3 files"), "{out}");
         assert!(!out.contains("leak.rs"), "{out}");

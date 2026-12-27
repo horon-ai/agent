@@ -94,7 +94,7 @@ impl AmbientManager {
         Ok(id)
     }
 
-    /// Put back a repeated task that was taken but not delivered, unless it was
+    /// Put back a task that was taken but not delivered, unless a loop was
     /// stopped meanwhile. It is due again after `delay` and keeps its run.
     pub(crate) fn postpone(&mut self, item: &ScheduledItem, delay: TimeDelta) -> Result<()> {
         // Its last run leaves nothing in the queue that could have been stopped.

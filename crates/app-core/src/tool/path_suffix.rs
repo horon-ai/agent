@@ -8,20 +8,24 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-/// Finds the single file under `cwd` whose relative path ends with `authored`.
+/// How many files with the same ending are worth naming in an error.
+const MAX_CANDIDATES: usize = 5;
+
+/// Finds the files under `cwd` whose relative path ends with `authored`, at
+/// most [`MAX_CANDIDATES`]. One file is an answer; several are only candidates
+/// to name, because an ambiguous fragment must not silently pick one.
 ///
 /// The match is component-aligned, so `src/x.rs` matches `crates/k/src/x.rs`
 /// but never `mysrc/x.rs`. Hidden files are searched; `.git` is skipped. The
-/// walk gives up after `deadline` and returns `None`, as it does when a second
-/// candidate appears — an ambiguous fragment must not silently pick one.
-pub(crate) fn unique_suffix_match(cwd: &Path, authored: &str, deadline: Duration) -> Option<PathBuf> {
+/// walk gives up after `deadline` and returns nothing.
+pub(crate) fn suffix_matches(cwd: &Path, authored: &str, deadline: Duration) -> Vec<PathBuf> {
     let needle = normalize(authored);
     if needle.is_empty() || needle == "." {
-        return None;
+        return Vec::new();
     }
     let suffix = format!("/{needle}");
     let started = Instant::now();
-    let mut found: Option<PathBuf> = None;
+    let mut found = Vec::new();
 
     let walker = ignore::WalkBuilder::new(cwd)
         .hidden(false)
@@ -31,7 +35,7 @@ pub(crate) fn unique_suffix_match(cwd: &Path, authored: &str, deadline: Duration
 
     for entry in walker {
         if started.elapsed() > deadline {
-            return None;
+            return Vec::new();
         }
         let Ok(entry) = entry else { continue };
         if !entry.file_type().is_some_and(|kind| kind.is_file()) {
@@ -42,22 +46,21 @@ pub(crate) fn unique_suffix_match(cwd: &Path, authored: &str, deadline: Duration
         };
         let relative = relative.to_string_lossy().replace('\\', "/");
         if relative == needle || relative.ends_with(&suffix) {
-            if found.is_some() {
-                return None;
+            found.push(entry.path().to_path_buf());
+            if found.len() == MAX_CANDIDATES {
+                break;
             }
-            found = Some(entry.path().to_path_buf());
         }
     }
     found
 }
 
-/// The `relative` rendering of `path` under `cwd`, for the note a caller
-/// prepends to the resolved read.
+/// `path` as a tool result names it: relative to `cwd`, or absolute outside it.
 pub(crate) fn relative_display(cwd: &Path, path: &Path) -> String {
     path.strip_prefix(cwd)
         .unwrap_or(path)
         .to_string_lossy()
-        .replace('\\', "/")
+        .replace(std::path::MAIN_SEPARATOR, "/")
 }
 
 fn normalize(authored: &str) -> String {
