@@ -495,7 +495,7 @@ fn execute_linked_agentgrep(
             // benchmark transcripts produced 923k chars in a single call. The
             // header still reports the true total, so the caller sees that more
             // matches exist and can raise the cap deliberately.
-            let max_regions = params.max_regions.unwrap_or(DEFAULT_GREP_MAX_REGIONS);
+            let max_regions = params.max_regions.unwrap_or(DEFAULT_GREP_MAX_REGIONS).max(1);
             let (before, after) = (
                 params.before.min(args::MAX_GREP_CONTEXT_LINES),
                 params.after.min(args::MAX_GREP_CONTEXT_LINES),

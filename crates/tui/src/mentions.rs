@@ -293,7 +293,12 @@ pub(crate) fn searches(token: &Token) -> bool {
 /// directory for `~/`. A query with a `/` lists the folder it names, a token
 /// that [`searches`] reads `index`, the workspace walk, and anything else lists
 /// the root itself.
-pub(crate) fn path_matches(token: &Token, root: &Path, index: Option<&Index>) -> Vec<Entry> {
+pub(crate) fn path_matches(
+    token: &Token,
+    root: &Path,
+    index: Option<&Index>,
+    lang: horon_agent_tool_types::Language,
+) -> Vec<Entry> {
     let paths = match token.query.rsplit_once('/') {
         Some((folder, fragment)) => listing(root, folder, fragment),
         None if searches(token) => match index {
@@ -304,12 +309,25 @@ pub(crate) fn path_matches(token: &Token, root: &Path, index: Option<&Index>) ->
         },
         None => listing(root, "", &token.query),
     };
-    paths.into_iter().map(path_entry).collect()
+    paths.into_iter().map(|path| path_entry(path, lang)).collect()
 }
 
-/// One popup row for a path.
-fn path_entry(path: String) -> Entry {
-    let description = if path.ends_with('/') { "folder" } else { "file" };
+/// One popup row for a path, keeping exact English descriptions for `Language::En`.
+fn path_entry(path: String, lang: horon_agent_tool_types::Language) -> Entry {
+    use horon_agent_tool_types::Language as L;
+    let is_folder = path.ends_with('/');
+    let description = match (lang, is_folder) {
+        (L::En, true) => "folder",
+        (L::En, false) => "file",
+        (L::Ko, true) => "폴더",
+        (L::Ko, false) => "파일",
+        (L::Jp, true) => "フォルダ",
+        (L::Jp, false) => "ファイル",
+        (L::Zh, true) => "文件夹",
+        (L::Zh, false) => "文件",
+        (L::Es, true) => "carpeta",
+        (L::Es, false) => "archivo",
+    };
     Entry {
         name: path,
         argument_hint: None,
@@ -442,4 +460,44 @@ fn safe_name(name: &str) -> bool {
         && !name
             .chars()
             .any(|character| character.is_control() || matches!(character, '"' | '\\'))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use horon_agent_tool_types::Language;
+
+    #[test]
+    fn path_mention_descriptions_preserve_english_and_localize_korean() {
+        let dir = tempfile::TempDir::new().expect("temp dir");
+        std::fs::create_dir(dir.path().join("docs")).expect("folder");
+        std::fs::write(dir.path().join("readme.md"), "hi").expect("file");
+        let token = Token {
+            kind: Kind::Path,
+            root: Root::Workspace,
+            quoted: false,
+            start: 0,
+            end: 1,
+            query: String::new(),
+        };
+        let en = path_matches(&token, dir.path(), None, Language::En);
+        assert!(
+            en.iter().any(|e| e.name == "docs/" && e.description == "folder"),
+            "{en:?}"
+        );
+        assert!(
+            en.iter().any(|e| e.name == "readme.md" && e.description == "file"),
+            "{en:?}"
+        );
+
+        let ko = path_matches(&token, dir.path(), None, Language::Ko);
+        assert!(
+            ko.iter().any(|e| e.name == "docs/" && e.description == "폴더"),
+            "{ko:?}"
+        );
+        assert!(
+            ko.iter().any(|e| e.name == "readme.md" && e.description == "파일"),
+            "{ko:?}"
+        );
+    }
 }

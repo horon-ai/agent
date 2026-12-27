@@ -99,3 +99,23 @@ async fn a_search_below_the_workspace_names_files_from_the_workspace() {
         .unwrap();
     assert!(ast.output.starts_with("a/src/lib.rs:1-1"), "{}", ast.output);
 }
+
+#[tokio::test]
+async fn zero_max_files_and_max_regions_clamp_to_at_least_one() {
+    let temp = tempfile::tempdir().unwrap();
+    fs::create_dir_all(temp.path().join("src")).unwrap();
+    fs::write(temp.path().join("src/demo.rs"), "pub fn korean_clamp_target() {}\n").unwrap();
+
+    for search in [
+        json!({"query": "korean_clamp_target", "max_regions": 0}),
+        json!({"mode": "find", "query": "demo", "max_files": 0}),
+        json!({"mode": "locate", "query": "korean clamp target", "max_files": 0}),
+    ] {
+        let output = AgentGrepTool::new()
+            .execute(search.clone(), test_ctx(temp.path()))
+            .await
+            .unwrap_or_else(|error| panic!("{search}: {error}"))
+            .output;
+        assert!(output.contains("src/demo.rs"), "{search}: {output}");
+    }
+}

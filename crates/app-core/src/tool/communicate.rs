@@ -391,6 +391,10 @@ fn await_should_wake_for_new_ready(
     summary.ready_ids.iter().any(|id| !ready_baseline.contains(id))
 }
 
+pub(super) fn timeout_secs_from_minutes(minutes: Option<u64>) -> u64 {
+    minutes.unwrap_or(60).clamp(1, 24 * 60).saturating_mul(60)
+}
+
 async fn await_swarm_progress(
     ctx: &ToolContext,
     session_ids: Vec<String>,
@@ -399,20 +403,21 @@ async fn await_swarm_progress(
     assignment_count: usize,
     ready_baseline: &std::collections::HashSet<String>,
 ) -> Result<()> {
+    let timeout_secs = timeout_secs_from_minutes(Some(timeout_minutes));
     let request = Request::CommAwaitMembers {
         id: REQUEST_ID,
         session_id: ctx.session_id.clone(),
         target_status: default_run_await_statuses(),
         session_ids,
         mode: Some("any".to_string()),
-        timeout_secs: Some(timeout_minutes.max(1) * 60),
+        timeout_secs: Some(timeout_secs),
         // run_plan needs the result inline to drive its coordination loop, so it
         // explicitly opts out of the background-by-default behavior.
         background: false,
         notify: false,
         wake: false,
     };
-    let socket_timeout = std::time::Duration::from_secs(timeout_minutes.max(1) * 60 + 30);
+    let socket_timeout = std::time::Duration::from_secs(timeout_secs.saturating_add(30));
     let await_members = send_request_with_timeout(request, Some(socket_timeout));
     tokio::pin!(await_members);
 

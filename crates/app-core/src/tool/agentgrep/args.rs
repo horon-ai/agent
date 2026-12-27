@@ -299,7 +299,7 @@ pub(super) fn build_find_args(params: &AgentGrepInput, ctx: &ToolContext) -> Res
         file_type: params.file_type.clone(),
         paths_only: params.paths_only.unwrap_or(false),
         debug_score: params.debug_score.unwrap_or(false),
-        max_files: params.max_files.unwrap_or(10),
+        max_files: params.max_files.unwrap_or(10).max(1),
         hidden: params.hidden.unwrap_or(false),
         no_ignore: params.no_ignore.unwrap_or(false),
         path: scope.root,
@@ -366,8 +366,8 @@ pub(super) fn build_smart_args_and_query(
 
     let args = SmartArgs {
         terms,
-        max_files: params.max_files.unwrap_or(5),
-        max_regions: params.max_regions.unwrap_or(6),
+        max_files: params.max_files.unwrap_or(5).max(1),
+        max_regions: params.max_regions.unwrap_or(6).max(1),
         full_region: parse_full_region_mode(params.full_region.as_deref())?,
         debug_plan: params.debug_plan.unwrap_or(false),
         debug_score: params.debug_score.unwrap_or(false),

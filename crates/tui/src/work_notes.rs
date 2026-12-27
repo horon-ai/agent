@@ -73,7 +73,7 @@ impl WorkNotes {
     }
 
     /// Read one event, returning the line to draw when there is one.
-    pub(crate) fn observe(&mut self, event: &ApiEvent) -> Option<String> {
+    pub(crate) fn observe(&mut self, event: &ApiEvent, lang: horon_agent_tool_types::Language) -> Option<String> {
         if !self.enabled {
             return None;
         }
@@ -106,18 +106,14 @@ impl WorkNotes {
                 if !self.belongs(session_id) || !self.update_job(task_id, label, summary, *done) {
                     return None;
                 }
-                let line = if *done {
-                    format!("work · {label} · finished")
-                } else {
-                    format!("work · {label} · {summary}")
-                };
+                let line = format_progress_note(lang, label, summary, *done);
                 self.admit(line)
             }
             ApiEvent::TurnDone { session_id, .. } | ApiEvent::TurnStopped { session_id, .. } => {
                 if !self.belongs(session_id) {
                     return None;
                 }
-                self.finish()
+                self.finish(lang)
             }
             _ => None,
         }
@@ -173,19 +169,17 @@ impl WorkNotes {
     }
 
     /// Close the turn with its counters, then start the next one empty.
-    fn finish(&mut self) -> Option<String> {
+    fn finish(&mut self, lang: horon_agent_tool_types::Language) -> Option<String> {
         let running = self.tools_running.len() as u64;
         self.tools_running.clear();
         self.tools_finished += running;
         let line = if self.tools_finished > 0 || self.jobs_finished > 0 || !self.jobs.is_empty() || self.omitted > 0 {
-            let mut text = format!(
-                "work · {} tool calls · {} background jobs finished",
-                self.tools_finished, self.jobs_finished
-            );
-            if self.omitted > 0 {
-                text.push_str(&format!(" · {} notes omitted", self.omitted));
-            }
-            Some(bounded(&text))
+            Some(bounded(&format_summary_note(
+                lang,
+                self.tools_finished,
+                self.jobs_finished,
+                self.omitted,
+            )))
         } else {
             None
         };
@@ -196,6 +190,51 @@ impl WorkNotes {
         self.jobs.clear();
         line
     }
+}
+
+fn format_progress_note(lang: horon_agent_tool_types::Language, label: &str, summary: &str, done: bool) -> String {
+    use horon_agent_tool_types::Language as L;
+    let prefix = match lang {
+        L::En => "work",
+        L::Ko => "작업",
+        L::Jp => "作業",
+        L::Zh => "工作",
+        L::Es => "trabajo",
+    };
+    if done {
+        let finished = match lang {
+            L::En => "finished",
+            L::Ko => "완료",
+            L::Jp => "完了",
+            L::Zh => "已完成",
+            L::Es => "finalizado",
+        };
+        format!("{prefix} · {label} · {finished}")
+    } else {
+        format!("{prefix} · {label} · {summary}")
+    }
+}
+
+fn format_summary_note(lang: horon_agent_tool_types::Language, tools: u64, jobs: u64, omitted: u64) -> String {
+    use horon_agent_tool_types::Language as L;
+    let mut text = match lang {
+        L::En => format!("work · {tools} tool calls · {jobs} background jobs finished"),
+        L::Ko => format!("작업 · 도구 호출 {tools}건 · 백그라운드 작업 {jobs}건 완료"),
+        L::Jp => format!("作業 · ツール呼出 {tools}件 · バックグラウンド {jobs}件完了"),
+        L::Zh => format!("工作 · 工具调用 {tools}次 · 后台任务 {jobs}项已完成"),
+        L::Es => format!("trabajo · {tools} llamadas de herramienta · {jobs} tareas en segundo plano finalizadas"),
+    };
+    if omitted > 0 {
+        let tail = match lang {
+            L::En => format!(" · {omitted} notes omitted"),
+            L::Ko => format!(" · 메모 {omitted}건 생략"),
+            L::Jp => format!(" · メモ {omitted}件省略"),
+            L::Zh => format!(" · 省略 {omitted} 条备注"),
+            L::Es => format!(" · {omitted} notas omitidas"),
+        };
+        text.push_str(&tail);
+    }
+    text
 }
 
 /// One line, cut to [`LINE_CHARS`] characters with an ellipsis when cut.
@@ -217,8 +256,34 @@ impl crate::app::App {
         if self.replay.is_some() {
             return;
         }
-        if let Some(line) = self.work_notes.observe(event) {
+        if let Some(line) = self.work_notes.observe(event, self.language) {
             self.transcript.push_live_notice(line);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use horon_agent_tool_types::Language;
+
+    #[test]
+    fn work_notes_preserve_english_and_localize_korean() {
+        assert_eq!(
+            format_progress_note(Language::En, "build", "compiling", true),
+            "work · build · finished"
+        );
+        assert_eq!(
+            format_progress_note(Language::Ko, "build", "compiling", true),
+            "작업 · build · 완료"
+        );
+        assert_eq!(
+            format_summary_note(Language::En, 3, 1, 2),
+            "work · 3 tool calls · 1 background jobs finished · 2 notes omitted"
+        );
+        assert_eq!(
+            format_summary_note(Language::Ko, 3, 1, 2),
+            "작업 · 도구 호출 3건 · 백그라운드 작업 1건 완료 · 메모 2건 생략"
+        );
     }
 }

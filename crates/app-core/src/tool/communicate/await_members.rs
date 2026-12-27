@@ -24,7 +24,7 @@ pub(super) async fn execute(params: CommunicateInput, ctx: ToolContext) -> Resul
     {
         session_ids.push(target_session);
     }
-    let timeout_secs = params.timeout_minutes.unwrap_or(60) * 60;
+    let timeout_secs = super::timeout_secs_from_minutes(params.timeout_minutes);
     let blocking_was_requested = params.background == Some(false);
     let standalone = standalone_process();
     let notify = params.notify.unwrap_or(true);
@@ -46,7 +46,7 @@ pub(super) async fn execute(params: CommunicateInput, ctx: ToolContext) -> Resul
     if !standalone {
         return watch(&ctx, request, Duration::from_secs(30), blocking_was_requested).await;
     }
-    let socket_timeout = Duration::from_secs(timeout_secs + 30);
+    let socket_timeout = Duration::from_secs(timeout_secs.saturating_add(30));
     if blocking_was_requested {
         return watch(&ctx, request, socket_timeout, true).await;
     }
@@ -109,5 +109,17 @@ async fn watch(
             Ok(ToolOutput::new("Await completed."))
         }
         Err(e) => Err(anyhow::anyhow!("Failed to await members: {}", e)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::timeout_secs_from_minutes;
+
+    #[test]
+    fn timeout_minutes_clamps_zero_and_prevents_multiplication_overflow() {
+        assert_eq!(timeout_secs_from_minutes(None), 3_600);
+        assert_eq!(timeout_secs_from_minutes(Some(0)), 60);
+        assert_eq!(timeout_secs_from_minutes(Some(u64::MAX)), 86_400);
     }
 }

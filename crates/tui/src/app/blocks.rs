@@ -261,7 +261,7 @@ impl App {
         if crate::mentions::searches(token) && self.mention_index.as_ref().is_none_or(|index| index.root() != root) {
             self.mention_index = Some(crate::mentions::Index::build(&root));
         }
-        crate::mentions::path_matches(token, &root, self.mention_index.as_ref())
+        crate::mentions::path_matches(token, &root, self.mention_index.as_ref(), self.language)
     }
 
     /// Take the row the popup has selected.

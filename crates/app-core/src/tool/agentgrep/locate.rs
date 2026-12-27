@@ -428,7 +428,7 @@ pub(super) fn run_locate_filtered(
     let dropped = concepts.len().saturating_sub(MAX_CONCEPTS);
     concepts.truncate(MAX_CONCEPTS);
     let index = ConceptIndex::new(&concepts);
-    let (files, scanned) = scan(root, &index, max_files.unwrap_or(DEFAULT_MAX_FILES), allow_path);
+    let (files, scanned) = scan(root, &index, max_files.unwrap_or(DEFAULT_MAX_FILES).max(1), allow_path);
     let hits = rank(
         &files,
         scanned,
