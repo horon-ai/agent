@@ -186,7 +186,7 @@ impl ThemeLoader {
                 Some(path) => {
                     selected = Some(path.clone());
                     stamp = Stamp::of(&path);
-                    match std::fs::read_to_string(&path) {
+                    match crate::app::state_file::read_regular_file(&path) {
                         Ok(text) => schema::parse(&text, &path.display().to_string()),
                         Err(error) => Err(format!("{}: {error}", path.display())),
                     }

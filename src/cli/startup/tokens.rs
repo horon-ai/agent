@@ -13,6 +13,8 @@ pub(super) fn run(text: Option<&str>, file: Option<&Path>, cwd: Option<&Path>, m
     let text = match (file, text) {
         (Some(file), _) => {
             let path = cwd.map_or_else(|| file.to_path_buf(), |cwd| cwd.join(file));
+            let meta = std::fs::metadata(&path).with_context(|| format!("cannot open {}", path.display()))?;
+            anyhow::ensure!(meta.is_file(), "{} is not a regular file", path.display());
             input = read_utf8(File::open(&path).with_context(|| format!("cannot open {}", path.display()))?)?;
             &input
         }
@@ -71,5 +73,19 @@ mod tests {
             "4 tokens (o200k estimate, model \"gpt-4o\")\n"
         );
         Ok(())
+    }
+
+    #[test]
+    fn fifo_input_file_is_refused_without_blocking() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let fifo = dir.path().join("hang.fifo");
+        if std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .is_ok_and(|status| status.success())
+        {
+            let err = run(None, Some(&fifo), None, None).expect_err("FIFO must be refused");
+            assert!(err.to_string().contains("not a regular file"), "{err}");
+        }
     }
 }

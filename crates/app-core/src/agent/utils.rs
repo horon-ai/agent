@@ -67,8 +67,11 @@ fn commit_at(git_dir: &Path, reference: &str) -> Option<String> {
         .find_map(|line| as_commit(line.strip_suffix(reference)?.strip_suffix(' ')?))
 }
 
-/// What a file git may or may not keep holds.
+/// What a regular file git may or may not keep holds; skips FIFOs and devices.
 fn file_text(path: &Path) -> Option<String> {
+    if !std::fs::metadata(path).is_ok_and(|meta| meta.is_file()) {
+        return None;
+    }
     std::fs::read_to_string(path).ok()
 }
 

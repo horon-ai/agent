@@ -648,7 +648,7 @@ impl App {
         if self.disconnected {
             return;
         }
-        self.banner = Some(message.to_string());
+        self.banner = Some(crate::i18n::disconnect_reason(self.language, message));
         self.lose_connection();
     }
 

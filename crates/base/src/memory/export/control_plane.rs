@@ -72,7 +72,7 @@ impl Secret {
             }
         }
         if let Some(file) = file {
-            let text = std::fs::read_to_string(file)
+            let text = crate::restricted_paths::read_regular_file(file)
                 .with_context(|| format!("cannot read the control-plane token file {}", file.display()))?;
             let trimmed = text.trim();
             if !trimmed.is_empty() {

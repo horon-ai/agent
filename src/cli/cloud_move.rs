@@ -637,7 +637,7 @@ pub(crate) fn run_export(session_id: &str, epoch: u64) -> Result<()> {
             &tarball,
             &["manifest.json", "session.json", "todos.json", "repo.bundle"],
         )?;
-        Ok(std::fs::read(&tarball)?)
+        Ok(crate::restricted_paths::read_regular_bytes(&tarball)?)
     })();
     match result {
         Ok(bytes) => {
@@ -1378,7 +1378,7 @@ fn describe_local_only_state(session_id: &str) -> Vec<String> {
             if path.extension().is_none_or(|e| e != "json") {
                 continue;
             }
-            let Ok(raw) = std::fs::read(&path) else {
+            let Ok(raw) = crate::restricted_paths::read_regular_bytes(&path) else {
                 continue;
             };
             let Ok(value) = serde_json::from_slice::<serde_json::Value>(&raw) else {
@@ -1430,7 +1430,7 @@ fn configured_mcp_servers() -> Vec<String> {
     let Ok(dir) = storage::horon_agent_dir() else {
         return Vec::new();
     };
-    let Ok(raw) = std::fs::read(dir.join("mcp.json")) else {
+    let Ok(raw) = crate::restricted_paths::read_regular_bytes(&dir.join("mcp.json")) else {
         return Vec::new();
     };
     serde_json::from_slice::<serde_json::Value>(&raw)
@@ -1474,7 +1474,7 @@ fn copy_if_exists(from: &Path, to: &Path) -> Result<()> {
 }
 
 fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T> {
-    let raw = std::fs::read(path).with_context(|| format!("read {}", path.display()))?;
+    let raw = crate::restricted_paths::read_regular_bytes(path).with_context(|| format!("read {}", path.display()))?;
     serde_json::from_slice(&raw).with_context(|| format!("parse {}", path.display()))
 }
 

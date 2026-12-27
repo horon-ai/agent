@@ -11,6 +11,7 @@ pub mod help_catalog;
 pub mod notice_catalog;
 pub mod screen_catalog;
 pub mod session_catalog;
+pub mod session_format;
 pub mod settings_catalog;
 pub mod ui_catalog;
 
@@ -71,6 +72,11 @@ pub fn format_session_info(lang: Language, report: &crate::sdk_bridge::SessionIn
     session_catalog::format_session_info(lang, report)
 }
 
+/// Format a `/mcp` server list or probe report in `lang`.
+pub fn format_mcp_report(lang: Language, report: &crate::sdk_bridge::McpReport) -> String {
+    session_catalog::format_mcp_report(lang, report)
+}
+
 /// Format a `/diff` or `/commit` refusal in `lang`.
 pub(crate) fn format_git_refusal(lang: Language, refusal: &crate::git_review::Refusal) -> String {
     session_catalog::format_git_refusal(lang, refusal)
@@ -86,6 +92,16 @@ pub fn format_background_job_done(lang: Language, label: &str, summary: &str) ->
     session(lang, SessionKey::BackgroundJobDone)
         .replace("{label}", label)
         .replace("{summary}", summary)
+}
+
+/// Localize standard prompt/ask withdrawal reasons while preserving custom text.
+pub fn prompt_reason<'a>(lang: Language, reason: &'a str) -> std::borrow::Cow<'a, str> {
+    session_catalog::localize_prompt_reason(lang, reason)
+}
+
+/// Localize standard disconnect banner sentences while preserving custom text.
+pub fn disconnect_reason(lang: Language, message: &str) -> String {
+    session_catalog::localize_disconnect_reason(lang, message)
 }
 
 /// Localize the daemon's standard turn-cancellation sentence, preserving any

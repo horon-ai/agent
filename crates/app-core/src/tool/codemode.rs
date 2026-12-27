@@ -168,7 +168,7 @@ fn store_path(session_id: &str) -> Option<PathBuf> {
 
 fn load_store(session_id: &str) -> Map<String, Value> {
     store_path(session_id)
-        .and_then(|path| std::fs::read_to_string(path).ok())
+        .and_then(|path| crate::restricted_paths::read_regular_file(&path).ok())
         .and_then(|text| serde_json::from_str::<Map<String, Value>>(&text).ok())
         .unwrap_or_default()
 }

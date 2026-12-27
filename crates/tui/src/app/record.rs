@@ -305,10 +305,10 @@ impl App {
             state.player.total(),
         );
         self.transcript = state.live;
-        let state_word = if reason == "stopped" {
-            i18n::detail(self.language, DetailKey::ReplayWordStopped)
-        } else {
-            reason
+        let state_word = match reason {
+            "stopped" => i18n::detail(self.language, DetailKey::ReplayWordStopped),
+            "ended by live activity" => i18n::session(self.language, i18n::SessionKey::ReplayEndedByLiveActivity),
+            other => other,
         };
         self.transcript.push_notice(
             i18n::detail(self.language, DetailKey::ReplayStateLine)

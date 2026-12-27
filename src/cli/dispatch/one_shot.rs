@@ -232,7 +232,7 @@ async fn run_inner(
 }
 
 fn apply_system_template(agent: &mut Agent, path: &std::path::Path) -> Result<()> {
-    let template = std::fs::read_to_string(path)
+    let template = crate::restricted_paths::read_regular_file(path)
         .map_err(|error| anyhow::anyhow!("cannot read system template {}: {error}", path.display()))?;
     let cwd = std::env::current_dir()
         .map_err(|error| anyhow::anyhow!("cannot resolve the working directory: {error}"))?
@@ -292,7 +292,8 @@ fn apply_model_overrides(agent: &mut Agent, overrides: &RunModelOverrides) -> Re
 /// Text given inline, or read from the file named after `@`.
 fn prompt_text(value: &str) -> Result<String> {
     match value.strip_prefix('@') {
-        Some(path) => std::fs::read_to_string(path).map_err(|error| anyhow::anyhow!("cannot read {path}: {error}")),
+        Some(path) => crate::restricted_paths::read_regular_file(std::path::Path::new(path))
+            .map_err(|error| anyhow::anyhow!("cannot read {path}: {error}")),
         None => Ok(value.to_owned()),
     }
 }

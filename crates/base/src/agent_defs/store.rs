@@ -370,7 +370,7 @@ pub fn reset(roots: &Roots, name: &str, include_project: bool) -> Result<Vec<Pat
     Config::load_strict()?;
     let mut removed = Vec::new();
     for (source, directory) in scopes {
-        for definition in super::read_dir(&directory, source) {
+        for definition in super::read_dir(&directory, source, roots.project.as_deref()) {
             if definition.name == name {
                 std::fs::remove_file(&definition.path)
                     .with_context(|| format!("Could not remove {}", definition.path.display()))?;
@@ -380,7 +380,7 @@ pub fn reset(roots: &Roots, name: &str, include_project: bool) -> Result<Vec<Pat
         // A copy that no longer parses still shadows the built-in on lookup;
         // `<name>.md` that defines nothing readable is removed with the rest.
         let named = directory.join(format!("{name}.md"));
-        if named.is_file() && super::parse_definition(&named, source).is_err() {
+        if named.is_file() && super::parse_definition(&named, source, roots.project.as_deref()).is_err() {
             std::fs::remove_file(&named).with_context(|| format!("Could not remove {}", named.display()))?;
             removed.push(named);
         }

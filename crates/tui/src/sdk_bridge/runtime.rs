@@ -10,6 +10,59 @@ use horon_agent_sdk::{Error, HoronAgentClient, RuntimeCommand, RuntimeInfo, Usag
 use super::Incoming;
 use crate::statusline::{UsageSnapshot, UsageTotals};
 
+/// One configured MCP server row reported by `/mcp`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct McpServerRow {
+    pub name: String,
+    pub transport: String,
+    pub enabled: bool,
+}
+
+/// Capabilities reported by `/mcp probe <server>`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct McpProbeReport {
+    pub server: String,
+    pub transport: String,
+    pub tools: bool,
+    pub tool_count: u64,
+    pub resources: bool,
+    pub prompts: bool,
+}
+
+/// Structured `/mcp` command reply so the TUI can localize it cleanly.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum McpReport {
+    List(Vec<McpServerRow>),
+    Probe(Box<McpProbeReport>),
+}
+
+/// Parse `/mcp` structured payload into an [`McpReport`] when present.
+fn mcp_report(command: RuntimeCommand, data: &serde_json::Value) -> Option<McpReport> {
+    if !matches!(command, RuntimeCommand::Mcp) {
+        return None;
+    }
+    if let Some(servers) = data.get("servers").and_then(serde_json::Value::as_array) {
+        let mut rows = Vec::with_capacity(servers.len());
+        for entry in servers {
+            rows.push(McpServerRow {
+                name: entry.get("name")?.as_str()?.to_string(),
+                transport: entry.get("transport")?.as_str()?.to_string(),
+                enabled: entry.get("enabled")?.as_bool()?,
+            });
+        }
+        return Some(McpReport::List(rows));
+    }
+    let caps = data.get("capabilities")?;
+    Some(McpReport::Probe(Box::new(McpProbeReport {
+        server: data.get("server")?.as_str()?.to_string(),
+        transport: data.get("transport")?.as_str()?.to_string(),
+        tools: caps.get("tools")?.as_bool()?,
+        tool_count: data.get("tool_count")?.as_u64()?,
+        resources: caps.get("resources")?.as_bool()?,
+        prompts: caps.get("prompts")?.as_bool()?,
+    })))
+}
+
 /// Run one harness command and shape its answer for the transcript.
 ///
 /// `/context` keeps its measured panel. A command that repeats its payload as
@@ -25,6 +78,9 @@ pub(super) fn command(
     let output = client.runtime_command(session_id, command, arguments)?;
     if let Some(report) = super::context_report(command, &output.data) {
         return Ok(Some(Incoming::Context(Box::new(report))));
+    }
+    if let Some(report) = mcp_report(command, &output.data) {
+        return Ok(Some(Incoming::Mcp(Box::new(report))));
     }
     Ok(Some(
         match crate::report::Report::from_answer(command, &output.data, &output.message) {

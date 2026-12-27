@@ -501,7 +501,7 @@ fn resolve_position(
             if symbol.is_empty() {
                 bail!("Provide `character` or `symbol` to locate a position on line {line}.");
             }
-            let text = std::fs::read_to_string(path)?;
+            let text = crate::restricted_paths::read_regular_file(path)?;
             let Some(source_line) = text.lines().nth((line - 1) as usize) else {
                 bail!("Line {line} is beyond the end of {}.", path.display());
             };

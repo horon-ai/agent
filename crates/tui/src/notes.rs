@@ -341,7 +341,7 @@ impl NoteStore {
         let Some(path) = self.path.clone() else {
             return warnings;
         };
-        let text = match fs::read_to_string(&path) {
+        let text = match crate::app::state_file::read_regular_file(&path) {
             Ok(text) => text,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return warnings,
             Err(error) => {
@@ -592,7 +592,7 @@ impl NoteStore {
 
     /// The file as another writer left it, read under the save lock.
     fn read_for_merge(&mut self, path: &Path, warnings: &mut Vec<String>) -> Result<AllNotes, NoteFault> {
-        let text = match fs::read_to_string(path) {
+        let text = match crate::app::state_file::read_regular_file(path) {
             Ok(text) => text,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(BTreeMap::new()),
             Err(error) => return Err(NoteFault::new(format!("cannot read {}: {error}", path.display()))),

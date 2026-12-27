@@ -72,7 +72,7 @@ fn all_records(home: &Path) -> Vec<StoredRecord> {
     paths
         .into_iter()
         .filter_map(|file_path| {
-            let bytes = match std::fs::read(&file_path) {
+            let bytes = match crate::restricted_paths::read_regular_bytes(&file_path) {
                 Ok(bytes) => bytes,
                 Err(_) => return None,
             };

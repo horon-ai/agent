@@ -64,8 +64,9 @@ impl App {
         } else {
             crate::i18n::screen(self.language, crate::i18n::ScreenKey::NoticeQuestionWithdrawnMany)
         };
+        let reason = crate::i18n::prompt_reason(self.language, reason);
         let notice = template
-            .replace("{reason}", reason)
+            .replace("{reason}", &reason)
             .replace("{n}", &withdrawn.to_string());
         self.transcript.push_notice(notice);
     }
@@ -119,13 +120,17 @@ impl App {
         // is on screen. It is dropped here instead of running on behind it.
         if self.voice.phase() != crate::voice::Phase::Idle {
             self.voice.abandon();
-            self.transcript
-                .push_notice("voice: capture cancelled because a prompt arrived");
+            self.transcript.push_notice(crate::i18n::session(
+                self.language,
+                crate::i18n::SessionKey::VoiceCaptureCancelledForPrompt,
+            ));
         }
         if self.voice.live.phase() == crate::voice::live::LivePhase::Capturing {
             drop(self.voice.live.end_capture(false));
-            self.transcript
-                .push_notice("live voice: active capture cancelled because a prompt arrived");
+            self.transcript.push_notice(crate::i18n::session(
+                self.language,
+                crate::i18n::SessionKey::LiveVoiceCaptureCancelledForPrompt,
+            ));
         }
         // A provider switch goes ahead when its few seconds pass, so it is shown
         // at once: behind another decision it would happen unseen.
@@ -147,9 +152,12 @@ impl App {
         if self.prompt.as_ref().is_some_and(is_countdown) {
             self.prompt = self.waiting_prompts.pop_front();
         }
-        self.transcript.push_notice(format!(
-            "{from} could not serve the prompt ({reason}); it was resent to {to}, which the session uses from now on"
-        ));
+        self.transcript.push_notice(
+            crate::i18n::session(self.language, crate::i18n::SessionKey::FailoverSwitched)
+                .replace("{from}", from)
+                .replace("{reason}", reason)
+                .replace("{to}", to),
+        );
     }
 
     /// Take the prompt on screen down and show the next one, if any.
@@ -196,7 +204,8 @@ impl App {
         } else {
             crate::i18n::screen(self.language, crate::i18n::ScreenKey::NoticePromptWithdrawnMany)
         };
-        let notice = template.replace("{reason}", reason).replace("{n}", &shown.to_string());
+        let reason = crate::i18n::prompt_reason(self.language, reason);
+        let notice = template.replace("{reason}", &reason).replace("{n}", &shown.to_string());
         self.transcript.push_notice(notice);
     }
 

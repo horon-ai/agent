@@ -100,7 +100,7 @@ impl Config {
             crate::storage::ensure_dir(parent)?;
         }
         let lock = lock(&path)?;
-        let text = match std::fs::read_to_string(&path) {
+        let text = match crate::restricted_paths::read_regular_file(&path) {
             Ok(text) => text,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
             Err(error) => {

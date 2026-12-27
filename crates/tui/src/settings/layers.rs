@@ -287,7 +287,7 @@ impl FileLayer {
     /// Re-read the file. A parse or read failure keeps the previous table and
     /// records one warning; a missing file empties the layer.
     fn refresh(&mut self, warnings: &mut Vec<String>) {
-        match std::fs::read_to_string(&self.path) {
+        match crate::app::state_file::read_regular_file(&self.path) {
             Ok(text) => match toml::from_str::<Table>(&text) {
                 Ok(table) => self.table = table,
                 Err(error) => warnings.push(format!(
@@ -393,7 +393,7 @@ pub fn save_global(sources: &Sources, id: &str, value: &SettingValue) -> Result<
         ));
     }
     let path = &sources.global;
-    let mut document = match std::fs::read_to_string(path) {
+    let mut document = match crate::app::state_file::read_regular_file(path) {
         Ok(text) => text
             .parse::<Document>()
             .map_err(|error| format!("cannot parse {}: {error}; refusing to overwrite it", path.display()))?,

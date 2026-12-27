@@ -303,7 +303,7 @@ fn project_hint(err: anyhow::Error, roots: &Roots, project: bool) -> anyhow::Err
 fn prompt_text(prompt: Option<&str>, file: Option<&Path>) -> Result<Option<String>> {
     match (prompt, file) {
         (Some(prompt), _) => Ok(Some(prompt.to_string())),
-        (None, Some(file)) => std::fs::read_to_string(file)
+        (None, Some(file)) => crate::restricted_paths::read_regular_file(file)
             .map(Some)
             .with_context(|| format!("Could not read the prompt file {}", file.display())),
         (None, None) => Ok(None),
@@ -447,5 +447,23 @@ mod tests {
         assert!(text.contains("\"scout\" (bundled):"));
         assert!(!text.contains("project-model"));
         Ok(())
+    }
+
+    #[test]
+    fn prompt_file_refuses_fifo_without_blocking() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let fifo = dir.path().join("prompt.md");
+        if !std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .is_ok_and(|s| s.success())
+        {
+            return;
+        }
+        let err = prompt_text(None, Some(&fifo)).expect_err("FIFO prompt file must fail");
+        assert!(
+            format!("{err:#}").contains("not a regular file"),
+            "unexpected error: {err:#}"
+        );
     }
 }

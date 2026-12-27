@@ -23,8 +23,8 @@ impl App {
     /// Open the model list; the bridge fills it when the catalog answers.
     pub(crate) fn open_models(&mut self) -> Option<Action> {
         let title = crate::i18n::ui(self.language, crate::i18n::UiKey::PickerTitleModels);
-        self.picker =
-            Some(Picker::loading(Kind::Models, title, "the harness reported no models").with_language(self.language));
+        let empty = crate::i18n::session(self.language, crate::i18n::SessionKey::PickerEmptyModels);
+        self.picker = Some(Picker::loading(Kind::Models, title, empty).with_language(self.language));
         Some(Action::Models)
     }
 
@@ -182,11 +182,9 @@ impl App {
         };
         let Some(next_index) = next_index else {
             let skipped: Vec<&str> = self.model_shortlist.iter().map(String::as_str).collect();
-            self.warn(format!(
-                "none of the models in models.shortlist is in the harness catalog: {}; open the \
-                 model list to see the models it offers",
-                join_names(&skipped)
-            ));
+            let text = crate::i18n::session(self.language, crate::i18n::SessionKey::ShortlistNoneInCatalog)
+                .replace("{names}", &join_names(&skipped));
+            self.warn(text);
             return None;
         };
         // A press that skips the same entries as the last one stays quiet: the
@@ -200,10 +198,9 @@ impl App {
                 }
             }
             if !skipped.is_empty() {
-                self.transcript.push_notice(format!(
-                    "models.shortlist: the harness does not list {}; skipped",
-                    join_names(&skipped)
-                ));
+                let text = crate::i18n::session(self.language, crate::i18n::SessionKey::ShortlistSkipped)
+                    .replace("{names}", &join_names(&skipped));
+                self.transcript.push_notice(text);
             }
             self.model_shortlist_skipped = skipped;
         }
@@ -241,13 +238,16 @@ impl App {
         for raw in listed {
             let name = raw.trim();
             if name.is_empty() {
-                self.warn("models.shortlist has an empty entry; ignored");
+                self.warn(crate::i18n::session(
+                    self.language,
+                    crate::i18n::SessionKey::ShortlistEmptyEntry,
+                ));
                 continue;
             }
             if names.iter().any(|kept| kept == name) {
-                self.warn(format!(
-                    "models.shortlist names `{name}` twice; the later entry is ignored"
-                ));
+                let text = crate::i18n::session(self.language, crate::i18n::SessionKey::ShortlistDuplicateEntry)
+                    .replace("{name}", name);
+                self.warn(text);
                 continue;
             }
             names.push(name.to_string());
@@ -982,12 +982,13 @@ impl App {
     /// same expected revision, and the server would refuse the second after the
     /// first had already landed.
     fn todo_commit(&mut self, id: String, status: String) -> Option<Action> {
+        use crate::i18n::{SessionKey, session};
         let Some(session_id) = self.session_id.clone() else {
-            self.warn("todo: not attached to a session");
+            self.warn(session(self.language, SessionKey::TodoNotAttached));
             return None;
         };
         if self.todos.pending().is_some() {
-            self.warn("todo: waiting for the previous change to be answered");
+            self.warn(session(self.language, SessionKey::TodoPendingChange));
             return None;
         }
         let Some(revision) = self
@@ -996,20 +997,20 @@ impl App {
             .map(str::to_string)
             .filter(|text| !text.is_empty())
         else {
-            self.warn("todo: this harness did not report a list revision; the list is read-only");
+            self.warn(session(self.language, SessionKey::TodoReadOnlyNoRevision));
             return None;
         };
         if !self.todos.items().iter().any(|item| item.id == id) {
-            self.warn("todo: that item is no longer in the list; reopen the list to see the current one");
+            self.warn(session(self.language, SessionKey::TodoItemMissing));
             return None;
         }
         let Some(status) = canonical_todo_status(&status) else {
-            self.warn("todo: that status is not one the harness accepts");
+            self.warn(session(self.language, SessionKey::TodoInvalidStatus));
             return None;
         };
         let status = status.to_string();
         if !self.todos.begin_edit(id.clone(), status.clone()) {
-            self.warn("todo: waiting for the previous change to be answered");
+            self.warn(session(self.language, SessionKey::TodoPendingChange));
             return None;
         }
         Some(Action::TodoStatus(TodoStatusRequest {

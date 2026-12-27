@@ -206,6 +206,9 @@ impl Recording {
     /// back a different conversation.
     pub fn load(path: &Path) -> Result<Self, ReplayError> {
         let metadata = fs::metadata(path).map_err(|error| ReplayError::Io(format!("{}: {error}", path.display())))?;
+        if !metadata.is_file() {
+            return Err(ReplayError::Io(format!("{}: not a regular file", path.display())));
+        }
         if metadata.len() > MAX_BYTES {
             return Err(ReplayError::Io(format!(
                 "{}: the file is larger than the {MAX_BYTES} byte recording limit",

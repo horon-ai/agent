@@ -188,7 +188,7 @@ impl Tool for AstGrepTool {
                     None => continue,
                 },
             };
-            let Ok(source) = tokio::fs::read_to_string(&file).await else {
+            let Ok(source) = super::file_write::read_regular_text(&file).await else {
                 continue;
             };
             let matcher = match compiled.entry(lang) {
@@ -368,7 +368,7 @@ impl Tool for AstEditTool {
                 Some(lang) => lang,
                 None => resolve_lang(None, &path)?,
             };
-            let original = tokio::fs::read_to_string(&path)
+            let original = super::file_write::read_regular_text(&path)
                 .await
                 .map_err(|error| super::file_write::unreadable_text(authored, &error))?;
             let patterns = match compiled_ops.entry(lang) {

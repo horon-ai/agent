@@ -78,6 +78,32 @@ pub(crate) async fn replace(path: &Path, content: &[u8], before: Option<FileCont
         .map_err(|error| anyhow!("writing {} did not finish: {error}", path.display()))?
 }
 
+/// Read raw bytes only when `path` resolves to a regular file so named pipes
+/// (FIFOs), sockets, and device nodes fail immediately instead of blocking.
+pub(crate) async fn read_regular_bytes(path: &Path) -> io::Result<Vec<u8>> {
+    let meta = tokio::fs::metadata(path).await?;
+    if !meta.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("{} is not a regular file", path.display()),
+        ));
+    }
+    tokio::fs::read(path).await
+}
+
+/// Read UTF-8 text only when `path` resolves to a regular file so named pipes
+/// (FIFOs), sockets, and device nodes fail immediately instead of blocking.
+pub(crate) async fn read_regular_text(path: &Path) -> io::Result<String> {
+    let meta = tokio::fs::metadata(path).await?;
+    if !meta.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("{} is not a regular file", path.display()),
+        ));
+    }
+    tokio::fs::read_to_string(path).await
+}
+
 /// The content of `path` as the undo journal records it.
 pub(crate) fn read(path: &Path) -> FileContent {
     if let Ok(meta) = std::fs::metadata(path)
@@ -122,6 +148,14 @@ fn put(path: &Path, content: &[u8], before: &FileContent) -> Result<()> {
 }
 
 fn open(path: &Path) -> io::Result<File> {
+    if let Ok(meta) = std::fs::metadata(path)
+        && !meta.is_file()
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("{} is not a regular file", path.display()),
+        ));
+    }
     let mut options = OpenOptions::new();
     options.write(true).create(true).truncate(false);
     let opened = options.open(path);

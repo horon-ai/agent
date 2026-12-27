@@ -220,6 +220,10 @@ pub fn import_with_key(layout: &VolumeLayout, source: &Path, provider: &dyn KeyP
 fn import_inner(layout: &VolumeLayout, source: &Path, provider: Option<&dyn KeyProvider>) -> Result<ImportReport> {
     let store_root = layout.store_root();
     ensure_empty_target(&store_root)?;
+    let meta = std::fs::metadata(source).with_context(|| format!("cannot open the archive {}", source.display()))?;
+    if !meta.is_file() {
+        bail!("the archive {} is not a regular file", source.display());
+    }
     let file = std::fs::File::open(source).with_context(|| format!("cannot open the archive {}", source.display()))?;
     let mut archive = tar::Archive::new(std::io::BufReader::new(file));
     let mut entries: HashMap<String, Vec<u8>> = HashMap::new();
@@ -541,5 +545,25 @@ fn metadata_for(page: &horon_agent_memory_types::MemoryPage, path: &str) -> Page
         confidence: page.confidence,
         source: page.source.clone(),
         body_bytes: page.body.len() as u64,
+    }
+}
+
+#[cfg(test)]
+mod fifo_tests {
+    use super::*;
+
+    #[test]
+    fn volume_import_refuses_fifo_archive_without_blocking() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let fifo = dir.path().join("hang.tar");
+        if std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .is_ok_and(|status| status.success())
+        {
+            let layout = VolumeLayout::for_home(dir.path().join("vol"));
+            let err = import(&layout, &fifo).expect_err("FIFO archive must be refused");
+            assert!(err.to_string().contains("not a regular file"), "{err}");
+        }
     }
 }

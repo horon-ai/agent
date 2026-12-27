@@ -42,7 +42,7 @@ pub(crate) fn git_branch(cwd: Option<&str>) -> Option<String> {
             // still readable; walk parent directories again only if it fails or
             // no repository existed before.
             if let Some(head) = entry.head_path.as_deref()
-                && let Ok(text) = std::fs::read_to_string(head)
+                && let Ok(text) = crate::app::state_file::read_regular_file(head)
             {
                 let branch = branch_of(&text);
                 entry.read_at = Instant::now();
@@ -73,7 +73,7 @@ fn resolve_branch(start: &Path) -> (Option<PathBuf>, Option<String>) {
         return (None, None);
     };
     // An unreadable `HEAD` names no branch, which hides the segment.
-    let Ok(text) = std::fs::read_to_string(&head) else {
+    let Ok(text) = crate::app::state_file::read_regular_file(&head) else {
         return (None, None);
     };
     (Some(head), branch_of(&text))
@@ -89,7 +89,7 @@ fn head_file(start: &Path) -> Option<PathBuf> {
             return Some(dot_git.join("HEAD"));
         }
         if dot_git.is_file() {
-            let text = match std::fs::read_to_string(&dot_git) {
+            let text = match crate::app::state_file::read_regular_file(&dot_git) {
                 Ok(text) => text,
                 Err(_) => return None,
             };

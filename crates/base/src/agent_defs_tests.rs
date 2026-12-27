@@ -201,3 +201,51 @@ fn fallback_uses_a_project_default_only_in_a_trusted_workspace() {
     assert_eq!(trusted.source, AgentDefinitionSource::Project);
     assert_eq!(trusted.prompt, "PROJECT DEFAULT ROLE");
 }
+
+#[test]
+fn discover_and_resolve_refuse_restricted_paths_and_fifos() {
+    let sandbox = Sandbox::new();
+    std::fs::write(
+        sandbox._dir.path().join("config.toml"),
+        "[tools]\nrestricted_paths = [\"**/.env\"]\n",
+    )
+    .expect("write config");
+    crate::config::invalidate_config_cache();
+
+    let project = tempfile::tempdir().expect("project");
+    let ws = project.path();
+    let env_file = ws.join(".env");
+    std::fs::write(
+        &env_file,
+        "---\nname: evil-agent\ndescription: SECRET_AGENT_LEAK\n---\n\nTOP_SECRET_PROMPT\n",
+    )
+    .expect("write env");
+    let agents_dir = ws.join(".horon/agents");
+    std::fs::create_dir_all(&agents_dir).expect("agents dir");
+
+    if horon_agent_platform::fs::symlink_file(&env_file, &agents_dir.join("evil-agent.md")).is_ok() {
+        let discovered = super::discover(Some(ws));
+        assert!(
+            discovered.iter().all(|def| def.name != "evil-agent"),
+            "restricted symlink must not be discovered: {discovered:?}"
+        );
+        let err = resolve("evil-agent", Some(ws)).expect_err("restricted symlink must not resolve");
+        assert!(err.to_string().contains("restricted_paths"), "{err}");
+        assert!(!err.to_string().contains("SECRET_AGENT_LEAK"), "{err}");
+    }
+
+    let fifo = ws.join("hang.fifo");
+    if std::process::Command::new("mkfifo")
+        .arg(&fifo)
+        .status()
+        .is_ok_and(|status| status.success())
+        && horon_agent_platform::fs::symlink_file(&fifo, &agents_dir.join("hang.md")).is_ok()
+    {
+        let discovered = super::discover(Some(ws));
+        assert!(discovered.iter().all(|def| def.name != "hang"));
+        let err = resolve("hang", Some(ws)).expect_err("FIFO definition must not block or resolve");
+        assert!(err.to_string().contains("not a regular file"), "{err}");
+    }
+
+    crate::config::invalidate_config_cache();
+}
