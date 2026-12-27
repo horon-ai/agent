@@ -350,7 +350,8 @@ fn preview_lines<'a>(lines: impl Iterator<Item = &'a str>) -> Vec<String> {
             if line.is_ascii() && line.bytes().all(|byte| byte == b'\t' || (byte >= 0x20 && byte != 0x7f)) {
                 line.to_string()
             } else {
-                line.chars()
+                crate::look::strip_ansi_escapes(line)
+                    .chars()
                     .filter(|character| !character.is_control() || *character == '\t')
                     .collect()
             }
@@ -369,7 +370,8 @@ struct BlockSpan<'a> {
 }
 
 struct OpenFence<'a> {
-    marker: &'static str,
+    fence_char: u8,
+    fence_len: usize,
     language: &'a str,
     body_start: usize,
     raw_count: usize,
@@ -410,7 +412,7 @@ fn scan_code_blocks<'a>(text: &'a str, mut visit: impl FnMut(BlockSpan<'a>) -> b
             .unwrap_or(chunk);
         let trimmed = line.trim_end();
         if let Some(mut state) = open.take() {
-            if closes_fence(trimmed, state.marker) {
+            if closes_fence(trimmed, state.fence_char, state.fence_len) {
                 let span = BlockSpan {
                     language: state.language,
                     body_start: state.body_start,
@@ -434,10 +436,11 @@ fn scan_code_blocks<'a>(text: &'a str, mut visit: impl FnMut(BlockSpan<'a>) -> b
             }
             continue;
         }
-        if let Some((marker, info)) = fence_info(trimmed.trim_start()) {
+        if let Some((fence_char, fence_len, info)) = fence_info(trimmed) {
             let language = info.split_whitespace().next().unwrap_or("");
             open = Some(OpenFence {
-                marker,
+                fence_char,
+                fence_len,
                 language,
                 body_start: offset,
                 raw_count: 0,
@@ -449,19 +452,70 @@ fn scan_code_blocks<'a>(text: &'a str, mut visit: impl FnMut(BlockSpan<'a>) -> b
     }
 }
 
-/// The fence marker this line opens a block with, and its info string.
-fn fence_info(line: &str) -> Option<(&'static str, &str)> {
-    for marker in ["```", "~~~"] {
-        if let Some(info) = line.strip_prefix(marker) {
-            return Some((marker, info.trim()));
-        }
+/// The fence character, run length (`>= 3`), and info string opening a block.
+///
+/// CommonMark rules: at most 3 leading spaces, contiguous run of `` ` `` or `~`
+/// of length 3+, and a backtick fence's info string cannot contain backticks.
+fn fence_info(line: &str) -> Option<(u8, usize, &str)> {
+    let spaces = line.bytes().take_while(|&b| b == b' ').count();
+    if spaces > 3 {
+        return None;
     }
-    None
+    let rest = &line[spaces..];
+    let fence_char = *rest.as_bytes().first()?;
+    if !matches!(fence_char, b'`' | b'~') {
+        return None;
+    }
+    let fence_len = rest.bytes().take_while(|&b| b == fence_char).count();
+    if fence_len < 3 {
+        return None;
+    }
+    let info = rest[fence_len..].trim();
+    if fence_char == b'`' && info.contains('`') {
+        return None;
+    }
+    Some((fence_char, fence_len, info))
 }
 
-/// Whether this line ends a block opened with `marker`.
-fn closes_fence(line: &str, marker: &str) -> bool {
-    let byte = marker.as_bytes()[0];
-    let trimmed = line.trim();
-    trimmed.len() >= marker.len() && trimmed.bytes().all(|found| found == byte)
+/// Whether this line ends a block opened with `fence_len` copies of `fence_char`.
+fn closes_fence(line: &str, fence_char: u8, fence_len: usize) -> bool {
+    let spaces = line.bytes().take_while(|&b| b == b' ').count();
+    if spaces > 3 {
+        return false;
+    }
+    let rest = &line[spaces..];
+    let run = rest.bytes().take_while(|&b| b == fence_char).count();
+    run >= fence_len && rest[run..].trim().is_empty()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn copy_code_keeps_four_backtick_nested_blocks_and_strips_ansi_in_preview() {
+        let answer = "설명:\n````markdown\n```rust\nfn 인사() {}\n```\n````\n끝";
+        let mut transcript = Transcript::new();
+        transcript.push_assistant(answer.to_string());
+
+        let rows = build_copy_rows(&transcript, Language::Ko);
+        assert_eq!(rows.len(), 2, "expected 1 code block row + 1 full answer row: {rows:?}");
+        assert!(rows[0].detail.starts_with("markdown · "), "{:?}", rows[0].detail);
+        assert_eq!(rows[0].preview, vec!["```rust", "fn 인사() {}", "```"]);
+
+        let mut bodies = Vec::new();
+        scan_code_blocks(answer, |span| {
+            bodies.push(materialize_block(
+                answer,
+                span.body_start,
+                span.body_end,
+                span.raw_bytes,
+            ));
+            true
+        });
+        assert_eq!(bodies, vec!["```rust\nfn 인사() {}\n```"]);
+
+        let clean = preview("\x1b[31m오류\x1b[0m");
+        assert_eq!(clean, vec!["오류"]);
+    }
 }

@@ -125,9 +125,13 @@ fn last_component(path: &str) -> Option<&str> {
     std::path::Path::new(path).file_name().and_then(|name| name.to_str())
 }
 
-/// Text fit for a title: no control characters, and no more than the cap.
+/// Text fit for a title: no escape sequences or control characters, and no more
+/// than the cap.
 fn clean(text: &str) -> String {
-    let visible: String = text.chars().filter(|character| !character.is_control()).collect();
+    let visible: String = crate::look::strip_ansi_escapes(text)
+        .chars()
+        .filter(|character| !character.is_control())
+        .collect();
     visible.trim().chars().take(LABEL_CHARS).collect()
 }
 

@@ -121,6 +121,8 @@ struct Run {
     pub ok: bool,
     /// The bounded, cleaned output, or nothing when the command printed nothing.
     pub output: String,
+    /// Whether the output was truncated by the byte, line, or column caps.
+    pub truncated: bool,
 }
 
 /// The lock, with a poisoned guard treated as the state it was holding.
@@ -263,8 +265,13 @@ fn run(command: &str, cwd: &Path) -> Result<Run, ShellError> {
             describe(None, true)
         }
     };
-    let output = read_output(output_file)?;
-    Ok(Run { ok, status, output })
+    let (output, truncated) = read_output(output_file)?;
+    Ok(Run {
+        ok,
+        status,
+        output,
+        truncated,
+    })
 }
 
 /// Keep the command's group for the exit path, and stop it if this run unwinds.
@@ -366,7 +373,7 @@ fn describe(status: Option<std::process::ExitStatus>, timed_out: bool) -> String
 }
 
 /// Read the command's output file, bounded for the terminal.
-fn read_output(mut file: File) -> Result<String, ShellError> {
+fn read_output(mut file: File) -> Result<(String, bool), ShellError> {
     file.seek(SeekFrom::Start(0))
         .map_err(|error| ShellError::new(format!("cannot read the command output: {error}")))?;
     let mut bytes = Vec::new();
@@ -379,20 +386,13 @@ fn read_output(mut file: File) -> Result<String, ShellError> {
         bytes.truncate(MAX_READ_BYTES as usize);
     }
     let text = String::from_utf8_lossy(&bytes);
-    let mut bounded = bounded(&text);
-    if cut_by_read && !bounded.ends_with("… output truncated") {
-        if !bounded.is_empty() {
-            bounded.push('\n');
-        }
-        bounded.push_str("… output truncated");
-    }
-    Ok(bounded)
+    let cleaned = crate::look::strip_ansi_escapes(&text);
+    let (bounded, cut_by_bounds) = bounded(&cleaned);
+    Ok((bounded, cut_by_read || cut_by_bounds))
 }
 
-/// Bound the output to the display caps.
-///
-/// The result ends with `… output truncated` when anything was cut.
-fn bounded(raw: &str) -> String {
+/// Bound the output to the display caps, returning whether anything was cut.
+fn bounded(raw: &str) -> (String, bool) {
     let mut kept = String::with_capacity(raw.len().min(MAX_OUTPUT_BYTES + 24));
     let mut cut = false;
     'lines: for (lines, line) in raw.lines().enumerate() {
@@ -458,13 +458,7 @@ fn bounded(raw: &str) -> String {
             kept.push('…');
         }
     }
-    if cut {
-        if !kept.is_empty() {
-            kept.push('\n');
-        }
-        kept.push_str("… output truncated");
-    }
-    kept
+    (kept, cut)
 }
 
 /// The largest boundary in `text` no further than `limit` bytes in.
@@ -541,10 +535,25 @@ impl App {
                 }
             }
             Ok(done) => {
-                if !done.output.is_empty() {
+                let mut output = done.output;
+                if done.truncated {
+                    use horon_agent_tool_types::Language as L;
+                    let note = match lang {
+                        L::En => "… output truncated",
+                        L::Ko => "… 출력이 잘렸습니다",
+                        L::Jp => "… 出力が省略されました",
+                        L::Zh => "… 输出已截断",
+                        L::Es => "… salida truncada",
+                    };
+                    if !output.is_empty() {
+                        output.push('\n');
+                    }
+                    output.push_str(note);
+                }
+                if !output.is_empty() {
                     self.transcript.push_live_notice(
                         crate::i18n::screen(lang, crate::i18n::ScreenKey::LocalShellOutput)
-                            .replace("{output}", &done.output),
+                            .replace("{output}", &output),
                     );
                 }
                 let line = crate::i18n::screen(lang, crate::i18n::ScreenKey::LocalShellDoneIncluded)

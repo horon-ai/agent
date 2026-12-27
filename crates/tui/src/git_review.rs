@@ -1092,12 +1092,13 @@ fn bounded_patch(text: &str, cut_by_read: bool) -> (String, bool) {
             cut = true;
             break;
         }
-        let piece: String = line
+        let stripped = crate::look::strip_ansi_escapes(line);
+        let piece: String = stripped
             .chars()
             .take(PATCH_LINE_CHARS)
             .filter(|character| *character == '\t' || !character.is_control())
             .collect();
-        if line.chars().count() > PATCH_LINE_CHARS {
+        if stripped.chars().count() > PATCH_LINE_CHARS {
             cut = true;
         }
         if !kept.is_empty() {

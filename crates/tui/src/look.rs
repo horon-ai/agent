@@ -306,6 +306,74 @@ pub(crate) fn progress_bar(
     ]
 }
 
+/// Remove ANSI CSI/OSC/DCS/2-byte escape sequences without leaving parameter
+/// bytes like `[32m` or `]0;title` behind. Fast-paths escape-free text with
+/// zero allocation.
+pub(crate) fn strip_ansi_escapes(text: &str) -> std::borrow::Cow<'_, str> {
+    let bytes = text.as_bytes();
+    let Some(first) = bytes.iter().position(|&b| b == 0x1b) else {
+        return std::borrow::Cow::Borrowed(text);
+    };
+    let mut out = String::with_capacity(text.len());
+    out.push_str(&text[..first]);
+    let mut i = first;
+    while i < bytes.len() {
+        if bytes[i] != 0x1b {
+            let next = bytes[i..]
+                .iter()
+                .position(|&b| b == 0x1b)
+                .map_or(bytes.len(), |off| i + off);
+            out.push_str(&text[i..next]);
+            i = next;
+            continue;
+        }
+        i += 1;
+        if i >= bytes.len() {
+            break;
+        }
+        match bytes[i] {
+            b'[' => {
+                i += 1;
+                while i < bytes.len() && (0x20..=0x3f).contains(&bytes[i]) {
+                    i += 1;
+                }
+                if i < bytes.len() && (0x40..=0x7e).contains(&bytes[i]) {
+                    i += 1;
+                }
+            }
+            b']' => {
+                i += 1;
+                while i < bytes.len() {
+                    if bytes[i] == 0x07 {
+                        i += 1;
+                        break;
+                    }
+                    if bytes[i] == 0x1b && i + 1 < bytes.len() && bytes[i + 1] == b'\\' {
+                        i += 2;
+                        break;
+                    }
+                    i += 1;
+                }
+            }
+            b'P' | b'X' | b'^' | b'_' => {
+                i += 1;
+                while i < bytes.len() {
+                    if bytes[i] == 0x1b && i + 1 < bytes.len() && bytes[i + 1] == b'\\' {
+                        i += 2;
+                        break;
+                    }
+                    i += 1;
+                }
+            }
+            b if (0x20..=0x7e).contains(&b) => {
+                i += 1;
+            }
+            _ => {}
+        }
+    }
+    std::borrow::Cow::Owned(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -391,5 +459,14 @@ mod tests {
         assert_eq!(text(&bar), "━─────");
         let empty = progress_bar(0, 0, 4, &symbols, Style::default(), Style::default());
         assert_eq!(text(&empty), "────");
+    }
+
+    #[test]
+    fn strip_ansi_escapes_removes_csi_and_osc_while_keeping_korean_text() {
+        assert_eq!(
+            strip_ansi_escapes("\x1b[32m초록한글\x1b[0m \x1b]8;;https://example.com\x07링크\x1b]8;;\x1b\\"),
+            "초록한글 링크"
+        );
+        assert_eq!(strip_ansi_escapes("plain text"), "plain text");
     }
 }

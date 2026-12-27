@@ -105,3 +105,20 @@ fn the_excluded_form_keeps_neither_the_command_nor_its_output() {
     assert!(after.contains("the command and its output were not kept"));
     assert!(after.contains("exit 0"));
 }
+
+#[test]
+fn local_shell_strips_ansi_escapes_without_parameter_garbage() {
+    let _serial = serial();
+    let directory = tempfile::tempdir().expect("a working directory");
+    let mut app = app_in(directory.path());
+    app.language = horon_agent_tool_types::Language::Ko;
+
+    assert!(app.submit("!printf '\\033[32m초록한글\\033[0m\\n'").is_none());
+    settle(&mut app);
+
+    let after = shown(&app);
+    assert!(
+        after.contains("로컬 셸 출력:\n초록한글\n로컬 셸: exit 0"),
+        "expected clean ANSI-stripped output without [32m/[0m garbage: {after}"
+    );
+}
