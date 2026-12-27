@@ -932,9 +932,10 @@ fn fingerprint(text: &str) -> u64 {
 
 /// Normalise a note to one line and the length limit.
 fn normalise(text: &str) -> String {
-    let mut out = String::with_capacity(text.len().min(MAX_NOTE_CHARS));
+    let stripped = crate::look::strip_ansi_escapes(text);
+    let mut out = String::with_capacity(stripped.len().min(MAX_NOTE_CHARS));
     let mut pending_space = false;
-    for character in text.chars() {
+    for character in stripped.chars() {
         if character.is_control() || character.is_whitespace() {
             pending_space = !out.is_empty();
             continue;

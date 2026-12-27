@@ -63,6 +63,9 @@ pub enum NoticeKey {
     NotePruneNone,
     NotePruneDone,
     NotePruneUnverified,
+    NoteNoMessageAtAddress,
+    NoteNoMessageToNote,
+    NoteAddressStartsAtOne,
     GitBranchLabel,
     GitDetachedHead,
     GitStagedTitle,
@@ -477,6 +480,24 @@ pub fn lookup(lang: Language, key: NoticeKey) -> Option<&'static str> {
         (L::Jp, K::NotePruneUnverified) => "メモ: {n} セッションを確認できなかったためメモを保持しました",
         (L::Zh, K::NotePruneUnverified) => "笔记: 有 {n} 个带笔记的会话未能核验，已保留其笔记",
         (L::Es, K::NotePruneUnverified) => "notas: no se pudieron comprobar {n} sesión(es) y se conservaron sus notas",
+
+        (L::En, K::NoteNoMessageAtAddress) => "notes: this session has no message {address}",
+        (L::Ko, K::NoteNoMessageAtAddress) => "메모: 이 세션에 {address} 메시지가 없습니다",
+        (L::Jp, K::NoteNoMessageAtAddress) => "メモ: このセッションにメッセージ {address} はありません",
+        (L::Zh, K::NoteNoMessageAtAddress) => "笔记: 当前会话没有消息 {address}",
+        (L::Es, K::NoteNoMessageAtAddress) => "notas: esta sesión no tiene el mensaje {address}",
+
+        (L::En, K::NoteNoMessageToNote) => "notes: this session has no user or assistant message to note",
+        (L::Ko, K::NoteNoMessageToNote) => "메모: 이 세션에 메모를 남길 사용자 또는 어시스턴트 메시지가 없습니다",
+        (L::Jp, K::NoteNoMessageToNote) => "メモ: このセッションにはメモを付けるメッセージがありません",
+        (L::Zh, K::NoteNoMessageToNote) => "笔记: 当前会话没有可添加笔记的用户或助手消息",
+        (L::Es, K::NoteNoMessageToNote) => "notas: esta sesión no tiene mensajes para anotar",
+
+        (L::En, K::NoteAddressStartsAtOne) => "notes: `{word}` is not a message address; messages start at 1",
+        (L::Ko, K::NoteAddressStartsAtOne) => "메모: `{word}`은(는) 메시지 주소가 아닙니다. 메시지는 1부터 시작합니다",
+        (L::Jp, K::NoteAddressStartsAtOne) => "メモ: `{word}` はメッセージ番号ではありません。番号は 1 から始まります",
+        (L::Zh, K::NoteAddressStartsAtOne) => "笔记: `{word}` 不是有效的消息编号；编号从 1 开始",
+        (L::Es, K::NoteAddressStartsAtOne) => "notas: `{word}` no es una dirección de mensaje; comienzan en 1",
 
         // --- Git review (/diff, /commit) ---
         (L::En, K::GitBranchLabel) => "branch {name}",

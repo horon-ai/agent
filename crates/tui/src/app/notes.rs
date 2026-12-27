@@ -82,7 +82,7 @@ impl App {
         let target = match target(self, raw) {
             Ok(target) => target,
             Err(message) => {
-                self.warn(format!("notes: {message}"));
+                self.warn(message.to_string());
                 return;
             }
         };
@@ -131,20 +131,20 @@ impl App {
             match newest(self) {
                 Ok(target) => (Some(target.address), Some(target)),
                 Err(message) => {
-                    self.warn(format!("notes: {message}"));
+                    self.warn(message.to_string());
                     return;
                 }
             }
         } else {
             let word = trimmed.split_whitespace().next().unwrap_or(trimmed);
-            match address(word) {
+            match address(self.language, word) {
                 Ok(Some(address)) => (Some(address), key_at(self, address)),
                 Ok(None) => {
                     self.warn(i18n::notice(self.language, NoticeKey::NoteNotAddress).replace("{word}", word));
                     return;
                 }
                 Err(message) => {
-                    self.warn(format!("notes: {message}"));
+                    self.warn(message.to_string());
                     return;
                 }
             }
@@ -297,9 +297,13 @@ fn target(app: &App, raw: &str) -> Result<(notes::Keyed, String), NoteFault> {
         Some((first, rest)) => (first, rest.trim()),
         None => (raw, ""),
     };
-    if let Some(address) = address(first)? {
-        let keyed =
-            key_at(app, address).ok_or_else(|| NoteFault::new(format!("this session has no message {address}")))?;
+    if let Some(address) = address(app.language, first)? {
+        let keyed = key_at(app, address).ok_or_else(|| {
+            NoteFault::new(
+                i18n::notice(app.language, NoticeKey::NoteNoMessageAtAddress)
+                    .replace("{address}", &address.to_string()),
+            )
+        })?;
         return Ok((keyed, rest.to_string()));
     }
     let newest = newest(app)?;
@@ -312,7 +316,7 @@ fn newest(app: &App) -> Result<notes::Keyed, NoteFault> {
         .into_iter()
         .flatten()
         .next_back()
-        .ok_or_else(|| NoteFault::new("this session has no user or assistant message to note"))
+        .ok_or_else(|| NoteFault::new(i18n::notice(app.language, NoticeKey::NoteNoMessageToNote)))
 }
 
 /// The current identity of `address`, when the transcript holds it.
@@ -328,16 +332,68 @@ fn key_at(app: &App, address: Address) -> Option<notes::Keyed> {
 /// A word shaped like an address (`a3`, `u0`) that does not parse is an error,
 /// not note text: a mistyped address would otherwise attach the note to the
 /// newest message, which is how a note ends up on the wrong row.
-fn address(word: &str) -> Result<Option<Address>, NoteFault> {
+fn address(lang: horon_agent_tool_types::Language, word: &str) -> Result<Option<Address>, NoteFault> {
     let Some(address) = Address::parse(word) else {
         let mut characters = word.chars();
         let looks = matches!(characters.next(), Some('u' | 'U' | 'a' | 'A')) && !characters.as_str().is_empty();
         if looks && characters.as_str().chars().all(|character| character.is_ascii_digit()) {
-            return Err(NoteFault::new(format!(
-                "`{word}` is not a message address; messages start at 1"
-            )));
+            return Err(NoteFault::new(
+                i18n::notice(lang, NoticeKey::NoteAddressStartsAtOne).replace("{word}", word),
+            ));
         }
         return Ok(None);
     };
     Ok(Some(address))
+}
+
+#[cfg(test)]
+mod note_validation_tests {
+    use super::*;
+    use horon_agent_tool_types::Language;
+
+    fn warn_texts(app: &App) -> Vec<String> {
+        app.transcript
+            .items()
+            .iter()
+            .filter_map(|item| match item {
+                crate::transcript::Item::Warning(text) => Some(text.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn note_validation_warnings_preserve_english_localize_korean_and_strip_ansi() {
+        for (lang, no_msg, no_addr, zero_addr) in [
+            (
+                Language::En,
+                "notes: this session has no user or assistant message to note",
+                "notes: this session has no message a99",
+                "notes: `u0` is not a message address; messages start at 1",
+            ),
+            (
+                Language::Ko,
+                "메모: 이 세션에 메모를 남길 사용자 또는 어시스턴트 메시지가 없습니다",
+                "메모: 이 세션에 a99 메시지가 없습니다",
+                "메모: `u0`은(는) 메시지 주소가 아닙니다. 메시지는 1부터 시작합니다",
+            ),
+        ] {
+            let (_tx, rx) = std::sync::mpsc::channel();
+            let mut app = App::new("test".to_string(), rx);
+            app.language = lang;
+            app.session_id = Some("s1".to_string());
+            app.notes = crate::notes::NoteStore::memory();
+
+            app.run_note("add hello");
+            app.run_note("add a99 hello");
+            app.run_note("add u0 hello");
+            let warns = warn_texts(&app);
+            assert_eq!(warns, vec![no_msg, no_addr, zero_addr], "lang={lang:?}");
+
+            app.transcript.push_user("질문".to_string());
+            app.run_note("add \x1b[32m중요한글\x1b[0m");
+            let saved: Vec<&str> = app.notes.notes("s1").map(|(_, note)| note.text.as_str()).collect();
+            assert_eq!(saved, vec!["중요한글"]);
+        }
+    }
 }

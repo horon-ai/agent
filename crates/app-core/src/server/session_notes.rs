@@ -219,12 +219,13 @@ impl SessionNotes {
     }
 }
 
-/// One note line, whitespace collapsed and control characters turned into a
-/// break rather than passed through to a terminal.
+/// One note line, ANSI escapes stripped, whitespace collapsed and control
+/// characters turned into a break rather than passed through to a terminal.
 fn one_line(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
+    let stripped = crate::message::strip_ansi_escape_sequences(text);
+    let mut out = String::with_capacity(stripped.len());
     let mut pending_space = false;
-    for ch in text.chars() {
+    for ch in stripped.chars() {
         if ch.is_control() || ch.is_whitespace() {
             pending_space = true;
             continue;

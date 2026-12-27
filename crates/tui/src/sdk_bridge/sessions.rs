@@ -652,11 +652,12 @@ fn turn_line(message: &HistoryMessage) -> Option<String> {
 /// the list never planned for. The cut counts characters rather than bytes, so
 /// a line that is three bytes a character does not end in half of one.
 fn single_line(text: &str) -> String {
+    let stripped = crate::look::strip_ansi_escapes(text);
     // At most four bytes per kept character, and one space between words.
-    let mut line = String::with_capacity(text.len().min(PREVIEW_CHARS * 5));
+    let mut line = String::with_capacity(stripped.len().min(PREVIEW_CHARS * 5));
     let mut kept = 0;
     let mut gap = false;
-    for character in text.chars() {
+    for character in stripped.chars() {
         if character.is_control() || character.is_whitespace() {
             gap = true;
             continue;
@@ -672,4 +673,17 @@ fn single_line(text: &str) -> String {
         kept += 1;
     }
     line
+}
+
+#[cfg(test)]
+mod preview_tests {
+    use super::single_line;
+
+    #[test]
+    fn session_preview_single_line_strips_ansi_escapes_and_collapses_newlines() {
+        assert_eq!(
+            single_line("\x1b[32m초록한글\x1b[0m\n\x1b]0;spoof\x07둘째줄"),
+            "초록한글 둘째줄"
+        );
+    }
 }
