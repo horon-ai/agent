@@ -483,6 +483,12 @@ pub struct Agent {
     /// Idle background compaction only starts here; a one-shot `run` leaves it
     /// false so it never compacts a transcript nobody will resume.
     persistent_runtime: bool,
+    /// `(provider_context_cache_key, compaction_generation, context_budget)` for
+    /// which an idle compaction pre-check already refused due to transcript
+    /// usage being below the threshold. Memoized so the 60s idle sweep does not
+    /// re-materialize hibernated provider caches or repeat the refusal log while
+    /// the transcript is unchanged.
+    idle_compaction_refused_fingerprint: Option<(u64, u64, Option<usize>)>,
     /// Opted-in advisor worker, created on the first completed tool round; `None` before that, after a disable, or when off.
     advisor: Option<advisor::Handle>,
     /// Number of main-session messages the advisor has already been fed.
@@ -704,6 +710,7 @@ impl Agent {
             pending_resume: None,
             failover_budget: failover_budget::FailoverBudgetState::default(),
             persistent_runtime: false,
+            idle_compaction_refused_fingerprint: None,
             turn_effort_override: None,
             armed_effort_keyword: None,
             reasoning_effort_pinned: false,

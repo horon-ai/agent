@@ -432,6 +432,13 @@ fn infer_persisted_session_interrupted_by_reload(session_id: &str) -> bool {
     let session = match Session::load_for_remote_startup(session_id).or_else(|_| Session::load_startup_stub(session_id))
     {
         Ok(session) => session,
+        Err(err) if persisted_snapshot_absent(&err) => {
+            crate::logging::debug(&format!(
+                "history_reload_recovery_snapshot: no persisted session {} yet for reload interruption fallback",
+                session_id
+            ));
+            return false;
+        }
         Err(err) => {
             crate::logging::warn(&format!(
                 "history_reload_recovery_snapshot: could not inspect persisted session {} for reload interruption fallback: {}",

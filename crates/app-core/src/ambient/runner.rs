@@ -623,7 +623,7 @@ impl AmbientRunnerHandle {
                         .unwrap_or(MAX_IDLE_POLL_SECS)
                 };
 
-                logging::info(&format!("Ambient runner: not time to run, sleeping {}s", sleep_secs));
+                logging::debug(&format!("Ambient runner: not time to run, sleeping {}s", sleep_secs));
 
                 tokio::select! {
                     _ = self.inner.wake_notify.notified() => {

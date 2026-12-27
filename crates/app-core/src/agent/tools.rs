@@ -206,34 +206,44 @@ pub(super) fn tool_output_to_history_blocks(
     tool_output_to_content_blocks(tool_use_id, output)
 }
 
-pub(super) fn print_tool_summary(tool: &ToolCall) -> std::io::Result<()> {
-    match tool.name.as_str() {
-        "bash" => {
-            if let Some(cmd) = tool.input.get("command").and_then(|v| v.as_str()) {
-                let short = if cmd.len() > 60 {
-                    format!("{}...", crate::util::truncate_str(cmd, 60))
-                } else {
-                    cmd.to_string()
-                };
-                turn_println!("$ {}", short);
-            }
-        }
-        "read" | "write" | "edit" => {
-            if let Some(path) = tool.input.get("file_path").and_then(|v| v.as_str()) {
-                turn_println!("{}", path);
-            }
-        }
-        "glob" | "grep" => {
-            if let Some(pattern) = tool.input.get("pattern").and_then(|v| v.as_str()) {
-                turn_println!("'{}'", pattern);
-            }
-        }
-        "ls" => {
-            let path = tool.input.get("path").and_then(|v| v.as_str()).unwrap_or(".");
-            turn_println!("{}", path);
-        }
-        _ => {}
+pub(super) fn format_tool_summary_line(tool: &ToolCall) -> String {
+    let detail = match tool.name.as_str() {
+        "bash" => tool.input.get("command").and_then(|v| v.as_str()).map(|cmd| {
+            let short = if cmd.len() > 60 {
+                format!("{}...", crate::util::truncate_str(cmd, 60))
+            } else {
+                cmd.to_string()
+            };
+            format!("$ {short}")
+        }),
+        "read" | "write" | "edit" | "replace" => tool
+            .input
+            .get("file_path")
+            .and_then(|v| v.as_str())
+            .map(ToString::to_string),
+        "glob" | "grep" | "agentgrep" => tool
+            .input
+            .get("query")
+            .or_else(|| tool.input.get("pattern"))
+            .and_then(|v| v.as_str())
+            .map(|pattern| format!("'{pattern}'")),
+        "ls" => Some(
+            tool.input
+                .get("path")
+                .and_then(|v| v.as_str())
+                .unwrap_or(".")
+                .to_string(),
+        ),
+        _ => None,
+    };
+    match detail {
+        Some(detail) => format!("[{}] {detail}", tool.name),
+        None => format!("[{}]", tool.name),
     }
+}
+
+pub(super) fn print_tool_summary(tool: &ToolCall) -> std::io::Result<()> {
+    turn_println!("\n{}", format_tool_summary_line(tool));
     Ok(())
 }
 
@@ -274,5 +284,32 @@ mod tests {
             "history must not hold the credential: {rendered}"
         );
         assert!(rendered.contains("«SECRET:github:"), "{rendered}");
+    }
+
+    #[test]
+    fn format_tool_summary_line_pairs_each_tool_name_with_its_own_target() {
+        let make = |name: &str, input: serde_json::Value| ToolCall {
+            id: "c1".to_string(),
+            name: name.to_string(),
+            input,
+            intent: None,
+            thought_signature: None,
+        };
+        assert_eq!(
+            format_tool_summary_line(&make("write", serde_json::json!({"file_path": "created_한글.txt"}))),
+            "[write] created_한글.txt"
+        );
+        assert_eq!(
+            format_tool_summary_line(&make("agentgrep", serde_json::json!({"query": "한글"}))),
+            "[agentgrep] '한글'"
+        );
+        assert_eq!(
+            format_tool_summary_line(&make("bash", serde_json::json!({"command": "echo hi"}))),
+            "[bash] $ echo hi"
+        );
+        assert_eq!(
+            format_tool_summary_line(&make("apply_patch", serde_json::json!({}))),
+            "[apply_patch]"
+        );
     }
 }

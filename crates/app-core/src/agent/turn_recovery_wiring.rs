@@ -15,11 +15,6 @@ use super::*;
 
 /// Stable opening of the nudge this module appends. Tests and operators grep for
 /// it, and the loops never produce it any other way.
-///
-/// It deliberately does not open with `<system-reminder>`:
-/// [`Agent::messages_end_with_tool_result`] treats that opening as evidence that
-/// tool results are in play, so a nudge carrying it would make the
-/// empty-post-tool continuation fire on the following response.
 pub(crate) const TURN_RECOVERY_NUDGE_PREFIX: &str = "[System reminder: your previous response ended unexpectedly";
 
 /// Stable opening of the terminal notice written once the continuation budget

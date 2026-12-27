@@ -869,10 +869,6 @@ impl Agent {
                         if trace {
                             eprintln!("\n[trace] tool_use_start name={} id={}", name, id);
                         }
-                        if print_output && !self.is_graceful_shutdown() {
-                            print!("\n[{}] ", name);
-                            io::stdout().flush()?;
-                        }
                         current_tool = Some(id.clone());
                         streaming_tools.entry(id.clone()).or_insert_with(|| {
                             (
@@ -912,8 +908,10 @@ impl Agent {
                                 }
                             }
 
-                            if print_output {
-                                // Show brief tool info
+                            if print_output && !self.is_graceful_shutdown() {
+                                // Emit header and summary together at ToolUseEnd so parallel
+                                // tool calls never clump all `[name]` headers before their
+                                // target paths/commands.
                                 print_tool_summary(&tool)?;
                             }
 

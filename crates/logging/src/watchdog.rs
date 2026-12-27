@@ -20,6 +20,7 @@
 //! The monitor thread is independent of the async runtime and the UI loop, so
 //! it still reports when either is wedged.
 
+use horon_agent_platform_api::ProcessMemoryFacts;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
@@ -151,8 +152,17 @@ fn current_phase() -> &'static str {
         .unwrap_or("unknown")
 }
 
+static RESOURCE_PROBE: OnceLock<fn() -> ProcessMemoryFacts> = OnceLock::new();
+
+/// Register a platform-backed resource probe so `watchdog.alive` and
+/// `watchdog.stall` report real RSS, thread count, and open-fd counts on
+/// macOS and Windows as well as Linux. The first registration wins.
+pub fn set_resource_probe(probe: fn() -> ProcessMemoryFacts) {
+    let _ = RESOURCE_PROBE.set(probe);
+}
+
 /// Snapshot of cheap process-level resource counters.
-#[derive(Debug, Default, Clone, Copy)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct ResourceSnapshot {
     pub rss_mb: u64,
     pub threads: usize,
@@ -160,10 +170,30 @@ pub struct ResourceSnapshot {
 }
 
 pub fn resource_snapshot() -> ResourceSnapshot {
+    if let Some(probe) = RESOURCE_PROBE.get() {
+        return snapshot_from_facts(probe());
+    }
     ResourceSnapshot {
         rss_mb: read_rss_mb(),
         threads: count_entries("/proc/self/task"),
         open_fds: count_entries("/proc/self/fd"),
+    }
+}
+
+fn snapshot_from_facts(facts: ProcessMemoryFacts) -> ResourceSnapshot {
+    ResourceSnapshot {
+        rss_mb: facts
+            .rss_bytes
+            .map(|bytes| bytes / (1024 * 1024))
+            .unwrap_or_else(read_rss_mb),
+        threads: facts
+            .thread_count
+            .and_then(|count| usize::try_from(count).ok())
+            .unwrap_or_else(|| count_entries("/proc/self/task")),
+        open_fds: facts
+            .fd_count
+            .and_then(|count| usize::try_from(count).ok())
+            .unwrap_or_else(|| count_entries("/proc/self/fd")),
     }
 }
 
@@ -324,4 +354,29 @@ fn emit_heartbeat_if_due(last_heartbeat: &mut Instant, heartbeat: Duration, reso
             ("open_fds", resources.open_fds.to_string()),
         ],
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn snapshot_from_facts_converts_platform_metrics_without_procfs() {
+        let snapshot = snapshot_from_facts(ProcessMemoryFacts {
+            rss_bytes: Some(128 * 1024 * 1024),
+            peak_rss_bytes: Some(256 * 1024 * 1024),
+            virtual_bytes: None,
+            thread_count: Some(14),
+            main_stack_bytes: None,
+            fd_count: Some(42),
+        });
+        assert_eq!(
+            snapshot,
+            ResourceSnapshot {
+                rss_mb: 128,
+                threads: 14,
+                open_fds: 42,
+            }
+        );
+    }
 }
