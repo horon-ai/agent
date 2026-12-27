@@ -51,6 +51,7 @@ pub use runtime::{
     McpProbeReport, McpReport, McpServerRow, SessionFileStatus, SessionInfoReport, SessionListingInfo,
     SessionMessageCounts, SessionMessagesInfo, SessionUsageInfo,
 };
+pub(crate) use sessions::strip_user_system_reminders;
 pub use swarm::SwarmRow;
 
 /// The longest the bridge rests before it looks again.

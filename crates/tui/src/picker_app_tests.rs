@@ -117,3 +117,38 @@ fn attaching_clears_the_old_session_and_replays_the_stored_one() {
         "the stored conversation was not replayed as it was stored"
     );
 }
+
+#[test]
+fn attaching_swarm_worker_strips_trailing_and_leading_system_reminders() {
+    let mut app = app();
+    app.attach_session(
+        AttachedSession {
+            description: "socket · worker_1".to_string(),
+            session_id: "worker_1".to_string(),
+            status: "idle".to_string(),
+            model: Some("mock".to_string()),
+            effort: None,
+            history: history(&[
+                ("user", "<system-reminder>\n# Session Context\n</system-reminder>"),
+                (
+                    "user",
+                    "하위 분석 작업: 한국어 로그 점검\n\n<system-reminder>\nSWARM COMPLETION REPORT REQUIRED\nBefore finishing, call the swarm tool.\n</system-reminder>",
+                ),
+                ("assistant", "한국어 하위 작업자 완료 보고입니다."),
+            ]),
+            title: None,
+        },
+        false,
+    );
+
+    let users: Vec<&str> = app
+        .transcript
+        .items()
+        .iter()
+        .filter_map(|item| match item {
+            Item::User(text) => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(users, vec!["하위 분석 작업: 한국어 로그 점검"]);
+}

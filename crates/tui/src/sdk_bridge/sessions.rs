@@ -500,19 +500,37 @@ where
     messages
 }
 
+/// Strip leading and trailing harness-injected `<system-reminder>...</system-reminder>`
+/// blocks from a stored user message, returning `None` when nothing visible remains.
+pub(crate) fn strip_user_system_reminders(text: &str) -> Option<&str> {
+    if !text.contains(INJECTED) {
+        return (!text.trim().is_empty()).then_some(text);
+    }
+    let mut rest = text.trim();
+    while let Some(after_open) = rest.strip_prefix(INJECTED) {
+        let end = after_open.find("</system-reminder>")?;
+        rest = after_open[end + "</system-reminder>".len()..].trim_start();
+    }
+    while let Some(before_close) = rest.strip_suffix("</system-reminder>") {
+        let Some(open) = before_close.rfind(INJECTED) else {
+            break;
+        };
+        let prefix = &before_close[..open];
+        if !prefix.is_empty() && !prefix.ends_with('\n') {
+            break;
+        }
+        rest = prefix.trim_end();
+    }
+    (!rest.is_empty()).then_some(rest)
+}
+
 /// What the user said first in a session, from the messages already read.
 pub(super) fn first_user_text(messages: &[HistoryMessage]) -> Option<String> {
     messages
         .iter()
-        .filter(|message| message.role == "user" && !injected(message))
-        .find_map(|message| {
-            message
-                .content
-                .lines()
-                .map(str::trim)
-                .find(|line| !line.is_empty())
-                .map(cut)
-        })
+        .filter(|message| message.role == "user")
+        .filter_map(|message| strip_user_system_reminders(&message.content))
+        .find_map(|content| content.lines().map(str::trim).find(|line| !line.is_empty()).map(cut))
 }
 
 /// The recorded boundaries of one conversation, newest first.
@@ -525,9 +543,12 @@ pub(super) fn boundaries(messages: &[HistoryMessage]) -> Vec<ForkRow> {
     let mut rows = Vec::new();
     let mut ordinal = 0usize;
     for (kept, message) in messages.iter().enumerate() {
-        if message.role != "user" || injected(message) {
+        if message.role != "user" {
             continue;
         }
+        let Some(visible) = strip_user_system_reminders(&message.content) else {
+            continue;
+        };
         let Some(boundary) = message.message_id.clone() else {
             // A daemon that never negotiated stored ids cannot name a stable
             // boundary; an index here would fork the wrong message after an
@@ -535,7 +556,7 @@ pub(super) fn boundaries(messages: &[HistoryMessage]) -> Vec<ForkRow> {
             continue;
         };
         ordinal += 1;
-        let text = single_line(&message.content);
+        let text = single_line(visible);
         let label = if text.is_empty() {
             "(message with no text)".to_string()
         } else {
@@ -602,11 +623,6 @@ pub(super) fn last_assistant_text(messages: &[HistoryMessage]) -> Option<String>
         .find(|line| !line.is_empty())
 }
 
-/// Whether a stored message is context the daemon injected rather than speech.
-fn injected(message: &HistoryMessage) -> bool {
-    message.content.trim_start().starts_with(INJECTED)
-}
-
 /// The lines the picker shows for one session.
 ///
 /// The first line names the directory and the last write, because a row's
@@ -632,13 +648,12 @@ pub(super) fn preview(session: &SessionInfo, messages: &[HistoryMessage]) -> Vec
 
 /// One stored message as a preview line, for the two roles a reader speaks in.
 fn turn_line(message: &HistoryMessage) -> Option<String> {
-    let who = match message.role.as_str() {
-        "user" if injected(message) => return None,
-        "user" => "you",
-        "assistant" => "assistant",
+    let (who, raw) = match message.role.as_str() {
+        "user" => ("you", strip_user_system_reminders(&message.content)?),
+        "assistant" => ("assistant", message.content.as_str()),
         _ => return None,
     };
-    let text = single_line(&message.content);
+    let text = single_line(raw);
     if text.is_empty() {
         return None;
     }

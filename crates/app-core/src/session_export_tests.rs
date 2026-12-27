@@ -69,7 +69,7 @@ fn export_omits_internal_system_reminders_in_markdown_and_html() {
                     cache_control: None,
                 },
                 ContentBlock::Text {
-                    text: "실제 사용자 질문입니다".to_string(),
+                    text: "실제 사용자 질문입니다\n\n<system-reminder>\nSWARM COMPLETION REPORT REQUIRED\nBefore finishing, call swarm.\n</system-reminder>".to_string(),
                     cache_control: None,
                 },
             ],
@@ -89,6 +89,10 @@ fn export_omits_internal_system_reminders_in_markdown_and_html() {
     for rendered in [&markdown, &html] {
         assert!(!rendered.contains("Session Context"), "leaked reminder:\n{rendered}");
         assert!(!rendered.contains("Turn context"), "leaked reminder:\n{rendered}");
+        assert!(
+            !rendered.contains("SWARM COMPLETION REPORT REQUIRED"),
+            "leaked trailing swarm reminder:\n{rendered}"
+        );
         assert!(
             rendered.contains("실제 사용자 질문입니다"),
             "missing user text:\n{rendered}"

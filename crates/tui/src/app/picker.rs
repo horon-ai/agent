@@ -669,32 +669,15 @@ impl App {
         self.work_notes.reset();
         self.subagents.reset();
         self.transcript.clear();
-        fn strip_leading_system_reminders(text: String) -> Option<String> {
-            let has_reminder = {
-                let trimmed = text.trim_start();
-                if trimmed.is_empty() {
-                    return None;
-                }
-                trimmed.starts_with("<system-reminder>")
-            };
-            if !has_reminder {
-                return Some(text);
-            }
-            let mut rest = text.trim_start();
-            while let Some(after_open) = rest.strip_prefix("<system-reminder>") {
-                let end = after_open.find("</system-reminder>")?;
-                rest = after_open[end + "</system-reminder>".len()..].trim_start();
-            }
-            (!rest.is_empty()).then(|| rest.to_string())
-        }
 
         let history_empty = session.history.is_empty();
         let mut seen_tool_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
         for (index, message) in session.history.into_iter().enumerate() {
             match message.role.as_str() {
                 "user" => {
-                    if let Some(cleaned) = strip_leading_system_reminders(message.content) {
-                        self.transcript.push_user_stored(cleaned, message.message_id);
+                    if let Some(cleaned) = crate::sdk_bridge::strip_user_system_reminders(&message.content) {
+                        self.transcript
+                            .push_user_stored(cleaned.to_string(), message.message_id);
                     }
                 }
                 // A stored assistant row carries the reasoning the daemon

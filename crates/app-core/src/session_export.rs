@@ -147,13 +147,37 @@ pub fn export_session_markdown(session: &Session) -> Result<String> {
     Ok(render_markdown(&session.history_messages()?))
 }
 
-/// True when a user-role text block is an internal `<system-reminder>` payload
-/// injected by the harness rather than user-authored conversation text.
+/// Strip leading and trailing harness-injected `<system-reminder>...</system-reminder>`
+/// blocks from user-role text, returning `None` when nothing user-authored remains.
+fn visible_user_text(text: &str) -> Option<&str> {
+    if !text.contains("<system-reminder>") {
+        return Some(text);
+    }
+    let mut rest = text.trim();
+    while let Some(after_open) = rest.strip_prefix("<system-reminder>") {
+        let end = after_open.find("</system-reminder>")?;
+        rest = after_open[end + "</system-reminder>".len()..].trim_start();
+    }
+    while let Some(before_close) = rest.strip_suffix("</system-reminder>") {
+        let Some(open) = before_close.rfind("<system-reminder>") else {
+            break;
+        };
+        let prefix = &before_close[..open];
+        if !prefix.is_empty() && !prefix.ends_with('\n') {
+            break;
+        }
+        rest = prefix.trim_end();
+    }
+    (!rest.is_empty()).then_some(rest)
+}
+
+/// True when a user-role text block is purely an internal `<system-reminder>`
+/// payload injected by the harness rather than user-authored conversation text.
 fn is_internal_system_reminder_block(role: &Role, block: &ContentBlock) -> bool {
     *role == Role::User
         && matches!(
             block,
-            ContentBlock::Text { text, .. } if text.trim_start().starts_with("<system-reminder>")
+            ContentBlock::Text { text, .. } if visible_user_text(text).is_none()
         )
 }
 
@@ -216,9 +240,20 @@ pub(crate) fn stream_export(messages: &[StoredMessage], sink: &mut impl ExportSi
                 continue;
             }
             match block {
-                ContentBlock::Text { text, .. }
-                | ContentBlock::Reasoning { text }
-                | ContentBlock::ReasoningTrace { text } => {
+                ContentBlock::Text { text, .. } => {
+                    let text = if message.role == Role::User {
+                        let Some(visible) = visible_user_text(text) else {
+                            continue;
+                        };
+                        visible
+                    } else {
+                        text.as_str()
+                    };
+                    let clean = strip_export_ansi(text);
+                    let redacted = crate::message::redact_secrets(&clean);
+                    sink.text(&redacted);
+                }
+                ContentBlock::Reasoning { text } | ContentBlock::ReasoningTrace { text } => {
                     let clean = strip_export_ansi(text);
                     let redacted = crate::message::redact_secrets(&clean);
                     sink.text(&redacted);
