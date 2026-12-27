@@ -265,7 +265,7 @@ fn footer_hints(picker: &Picker, lang: horon_agent_tool_types::Language) -> Stri
 /// Keep the trailing grapheme clusters of a typed filter visible inside
 /// `max_width` cells, prefixed with `ellipsis` when overflowed, so typing in a
 /// narrow picker never disappears off the right edge or splits combining marks.
-fn truncate_tail(text: &str, max_width: usize, ellipsis: &str) -> String {
+pub(super) fn truncate_tail(text: &str, max_width: usize, ellipsis: &str) -> String {
     if max_width == 0 {
         return String::new();
     }

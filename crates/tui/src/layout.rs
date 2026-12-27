@@ -106,10 +106,12 @@ pub(crate) fn render(frame: &mut ratatui::Frame<'_>, app: &mut App) {
         // the transcript would then hide the command the user is approving.
         if prompt_rows.len() > usize::from(frame.area().height) || app.transcript.approval_target(approval).is_none() {
             app.input_blocked = true;
-            frame.render_widget(
-                Paragraph::new(i18n::ui(app.language, i18n::UiKey::ApprovalPausedEnlarge)),
-                frame.area(),
-            );
+            let width = usize::from(frame.area().width).max(1);
+            let lines: Vec<Line<'static>> = i18n::ui(app.language, i18n::UiKey::ApprovalPausedEnlarge)
+                .lines()
+                .flat_map(|line| crate::wrap::wrap_line(&Line::from(Span::raw(line)), width))
+                .collect();
+            frame.render_widget(Paragraph::new(lines), frame.area());
         } else {
             frame.render_widget(Paragraph::new(prompt_rows), frame.area());
         }

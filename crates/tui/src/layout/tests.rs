@@ -277,3 +277,39 @@ fn tiny_terminal_wraps_korean_too_small_notice_across_available_rows() {
         "tiny terminal notice must wrap instead of chopping mid-sentence:\n{joined}"
     );
 }
+
+#[test]
+fn narrow_approval_paused_notice_wraps_korean_without_clipping() {
+    let mut app = app();
+    app.language = horon_agent_tool_types::Language::Ko;
+    app.apply_event(&ApiEvent::ApprovalPending {
+        session_id: "s1".to_string(),
+        request_id: "req-1".to_string(),
+        action: "bash".to_string(),
+        tool_call_id: None,
+        summary: None,
+        expires_at: None,
+    });
+    let mut terminal = Terminal::new(TestBackend::new(22, 6)).expect("test backend");
+    crate::draw(&mut terminal, &mut app).expect("draw");
+    let buffer = terminal.backend().buffer();
+    let rows: Vec<String> = (0..6)
+        .map(|y| {
+            let mut line = String::new();
+            let mut x = 0u16;
+            while x < 22 {
+                let sym = buffer[(x, y)].symbol();
+                let w = unicode_width::UnicodeWidthStr::width(sym).max(1);
+                line.push_str(sym);
+                x = x.saturating_add(u16::try_from(w).unwrap_or(1));
+            }
+            line
+        })
+        .collect();
+    let compact = rows.join("\n").replace(['\n', ' '], "");
+    assert!(
+        compact.contains("승인이일시중지되었습니다.") && compact.contains("터미널창을넓혀주세요."),
+        "approval paused notice clipped at 22x6:\n{}",
+        rows.join("\n")
+    );
+}

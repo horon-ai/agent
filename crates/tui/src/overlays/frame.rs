@@ -34,6 +34,29 @@ pub(crate) fn draw(
     theme: &Theme,
     symbols: &Symbols,
 ) -> Rect {
+    draw_with_hint_style(
+        frame,
+        rect,
+        title,
+        hints,
+        Style::default().fg(theme.core.muted),
+        theme,
+        symbols,
+    )
+}
+
+/// Same as [`draw`], using `hint_style` for the bottom-border text (for
+/// example to surface a validation error in the error colour when compact
+/// layout has only one footer row).
+pub(crate) fn draw_with_hint_style(
+    frame: &mut Frame<'_>,
+    rect: Rect,
+    title: &str,
+    hints: &str,
+    hint_style: Style,
+    theme: &Theme,
+    symbols: &Symbols,
+) -> Rect {
     if rect.width < 2 || rect.height < 2 {
         return Rect::default();
     }
@@ -41,7 +64,6 @@ pub(crate) fn draw(
     let edge = Style::default().fg(theme.core.border);
     let width = usize::from(rect.width);
     let title_style = Style::default().fg(theme.core.accent).add_modifier(Modifier::BOLD);
-    let hint_style = Style::default().fg(theme.core.muted);
 
     let top = bar(
         border.top_left,
