@@ -141,3 +141,26 @@ fn a_cleared_pane_leaves_its_messages_to_copy_and_note() {
     assert!(notes.contains(&"a1 check the link".to_string()), "{notes:?}");
     assert!(notes.contains(&"a2 newest".to_string()), "{notes:?}");
 }
+
+/// A number the setting ignores is refused in the editor, with the range.
+#[test]
+fn the_settings_screen_refuses_a_number_out_of_its_range() {
+    let mut app = app();
+    app.open_settings();
+    let press = |app: &mut App, code| app.on_key(KeyEvent::new(code, KeyModifiers::NONE));
+    for character in "/max fps".chars() {
+        press(&mut app, KeyCode::Char(character));
+    }
+    press(&mut app, KeyCode::Enter);
+    press(&mut app, KeyCode::Enter);
+    for character in "99".chars() {
+        press(&mut app, KeyCode::Char(character));
+    }
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(app.take_setting_change(), None, "a value the setting ignores was saved");
+    press(&mut app, KeyCode::Backspace);
+    press(&mut app, KeyCode::Backspace);
+    press(&mut app, KeyCode::Enter);
+    let change = app.take_setting_change().expect("the default is in range");
+    assert_eq!(change.id, "motion.max_fps");
+}

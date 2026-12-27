@@ -788,7 +788,7 @@ Every other harness command prints the message the daemon wrote, except one whos
 
 ## The settings screen
 
-`/settings` is generated from the settings registry: one row per key, grouped into the Appearance, Status line, Editor and Transcript tabs, with the label and description the registry declares. Each row also shows the layer the value came from.
+`/settings` is generated from the settings registry: one row per key, grouped into the Appearance, Status line, Editor and Transcript tabs, with the label and description the registry declares. Each row also shows the layer the value came from. A number outside its range is refused with the range and not saved; one written into a file by hand leaves the default in force.
 
 Press `F1` on a row to inspect the exact key, effective value and its source. Client settings also show their default, accepted input, environment variable (when available), and where edits are saved. Use ↑/↓, Page Up/Down or Home/End to scroll and `Esc` to return without changing anything. On the Daemon tab, the inspector shows only the key, value and origin reported by the daemon. Search also matches the registry’s tab/group names, environment variables and enum choices.
 

@@ -6,6 +6,8 @@
 //! file produces a warning naming the key instead of a value that silently
 //! never applies.
 
+use std::ops::RangeInclusive;
+
 use super::SettingValue;
 
 /// A setting's value shape.
@@ -87,6 +89,20 @@ impl SettingSpec {
     /// The default value for this key.
     pub fn default_value(&self) -> SettingValue {
         self.default.value()
+    }
+
+    /// The numbers this key means something at. A file may hold any number, and
+    /// one outside the range leaves the default in force; the settings screen
+    /// refuses it before it is saved.
+    pub fn range(&self) -> Option<RangeInclusive<i64>> {
+        use super::motion::{MAX_MAX_FPS, MAX_SPINNER_INTERVAL, MIN_MAX_FPS, MIN_SPINNER_INTERVAL};
+        match self.id {
+            "motion.spinner_interval" => Some(MIN_SPINNER_INTERVAL..=MAX_SPINNER_INTERVAL),
+            "motion.max_fps" => Some(MIN_MAX_FPS..=MAX_MAX_FPS),
+            "statusline.path_max" | "statusline.context_window" | "transcript.tool_output_lines" => Some(0..=i64::MAX),
+            // The daemon checks its own numbers and names their range.
+            _ => None,
+        }
     }
 
     /// Whether `value` has the declared shape.
