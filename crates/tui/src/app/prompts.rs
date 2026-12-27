@@ -14,6 +14,11 @@ use crate::prompts::Prompt;
 /// keys. A `y` meant for a word must not run a command.
 const TYPING_PAUSE: Duration = Duration::from_millis(600);
 
+/// Whether `prompt` is the countdown before a provider switch.
+fn is_countdown(prompt: &Prompt) -> bool {
+    matches!(prompt, Prompt::Ask(ask) if ask.is_failover())
+}
+
 impl App {
     /// Whether `key` goes on with the draft instead of answering the prompt.
     ///
@@ -116,10 +121,29 @@ impl App {
             self.transcript
                 .push_notice("live voice: active capture cancelled because a prompt arrived");
         }
+        // A provider switch goes ahead when its few seconds pass, so it is shown
+        // at once: behind another decision it would happen unseen.
+        if is_countdown(&prompt)
+            && let Some(shown) = self.prompt.take()
+        {
+            self.waiting_prompts.push_front(shown);
+        }
         match &self.prompt {
             Some(_) => self.waiting_prompts.push_back(prompt),
             None => self.prompt = Some(prompt),
         }
+    }
+
+    /// The daemon resent the prompt to another provider: the countdown that
+    /// announced it is over, and the transcript says where the session is now.
+    pub(crate) fn failover_switched(&mut self, from: &str, to: &str, reason: &str) {
+        self.waiting_prompts.retain(|prompt| !is_countdown(prompt));
+        if self.prompt.as_ref().is_some_and(is_countdown) {
+            self.prompt = self.waiting_prompts.pop_front();
+        }
+        self.transcript.push_notice(format!(
+            "{from} could not serve the prompt ({reason}); it was resent to {to}, which the session uses from now on"
+        ));
     }
 
     /// Take the prompt on screen down and show the next one, if any.

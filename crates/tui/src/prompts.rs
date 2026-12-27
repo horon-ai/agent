@@ -49,6 +49,14 @@ impl Ask {
         }
     }
 
+    /// Whether this is the daemon's countdown before it moves the prompt to
+    /// another provider, which names itself by its id. Unlike the `ask` tool's
+    /// questions it goes ahead on its own within seconds, and dismissing it
+    /// refuses: its last option keeps the prompt where it is.
+    pub(crate) fn is_failover(&self) -> bool {
+        self.ask_id.starts_with("failover_")
+    }
+
     /// The question on screen.
     pub(crate) fn question(&self) -> Option<&AskQuestion> {
         self.questions.get(self.current)
@@ -360,6 +368,10 @@ impl Prompt {
                     // An ask has no deny: the tool resolves its own deadline.
                     // Closing the prompt here would take away the only way to
                     // answer a question that is still waiting.
+                    Some(keys::ids::PROMPT_DISMISS) if ask.is_failover() => {
+                        let last = ask.question()?.options.len().checked_sub(1)?;
+                        ask.choose(last);
+                    }
                     Some(keys::ids::PROMPT_DISMISS) => return None,
                     // A multi-select question toggles digits and confirms with
                     // Enter; a single-choice one is settled by its digit. A

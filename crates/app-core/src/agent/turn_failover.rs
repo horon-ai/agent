@@ -2,29 +2,20 @@ use super::*;
 
 #[path = "model_fallback.rs"]
 mod model_fallback;
-pub(crate) use model_fallback::active_profile_fallback_models;
+pub(crate) use model_fallback::profile_fallback_models;
+#[path = "provider_switch.rs"]
+mod provider_switch;
 
 /// What the turn loop should do after a provider error.
 pub(super) enum ProviderErrorAction {
-    /// Resend the request: the route changed, or a bounded rate-limit wait
-    /// just elapsed. `attempt`/`max` describe that recovery attempt.
+    /// Resend the request: the model or provider changed, or a bounded
+    /// rate-limit wait just elapsed. `attempt`/`max` describe that recovery
+    /// attempt.
     Resend { attempt: u32, max: u32 },
     /// Fall through to the loop's pre-existing error handling.
     Proceed,
     /// End the turn with this error.
     Stop(anyhow::Error),
-}
-
-/// What a turn loop should do after a provider error that may be a typed
-/// automatic-failover request.
-pub(super) enum FailoverAttempt {
-    /// Not an autonomous failover: no typed prompt, the feature is off, or a
-    /// client is attached. The caller keeps its existing error path unchanged.
-    NotApplicable,
-    /// The route changed; the caller must resend the same turn.
-    Retried { attempt: u32, max: u32 },
-    /// Automatic failover applies but the chain cannot continue.
-    Exhausted(anyhow::Error),
 }
 
 impl Agent {
@@ -68,31 +59,39 @@ impl Agent {
 
     /// Apply the provider-error policy for one failed request.
     ///
-    /// A rate-limit rejection is resolved by waiting at most
-    /// `retry_backoff_cap_secs`, or, when the header asks for longer than that
-    /// cap and autonomous failover is on, by switching routes instead. Those
-    /// waits spend `max_retries`, never the failover budget. A typed
-    /// `FailoverRequired` error switches without a client attached. Every other
-    /// error keeps the loop's pre-existing handling, so a failure that is
-    /// neither a rate limit nor a failover request behaves exactly as before.
+    /// The profile's own means come first: a rate-limit rejection waits at most
+    /// `retry_backoff_cap_secs` and spends `max_retries`, then the profile's
+    /// `fallback_models` run out. Only then may the request move to another
+    /// profile ([`Self::switch_provider`]). Every other error keeps the loop's
+    /// own handling, compaction for a prompt that is too long included.
+    ///
+    /// `events` is the turn's stream, for a run whose session has no sink.
     pub(super) async fn handle_provider_error(
         &mut self,
         error: &anyhow::Error,
-        attached_client: bool,
+        events: Option<&mpsc::UnboundedSender<ServerEvent>>,
     ) -> ProviderErrorAction {
         // A typed failover prompt decides on its own first. Its display text
         // usually quotes the provider reason ("429 ..."), so classifying it as
         // a rate limit would add a wait the attended countdown path never had.
-        if crate::provider::failover_required_from_error(error).is_some() {
-            if let Some(action) = self.try_model_fallback(error) {
-                return action;
-            }
-            return match self.attempt_autonomous_failover(error, attached_client).await {
-                FailoverAttempt::Retried { attempt, max } => ProviderErrorAction::Resend { attempt, max },
-                FailoverAttempt::Exhausted(error) => ProviderErrorAction::Stop(error),
-                FailoverAttempt::NotApplicable => ProviderErrorAction::Proceed,
-            };
+        let action = if crate::provider::failover_required_from_error(error).is_some() {
+            self.model_fallback_or_proceed(error)
+        } else {
+            self.recover_within_profile(error, events).await
+        };
+        if !matches!(action, ProviderErrorAction::Proceed) {
+            return action;
         }
+        self.switch_provider(error, events).await
+    }
+
+    /// The part of [`Self::handle_provider_error`] that stays on the profile,
+    /// except for a rate limit an unattended run may leave instead of waiting.
+    async fn recover_within_profile(
+        &mut self,
+        error: &anyhow::Error,
+        events: Option<&mpsc::UnboundedSender<ServerEvent>>,
+    ) -> ProviderErrorAction {
         let Some(decision) = Self::rate_limit_decision(error) else {
             // A transport or server error alone does not authorize replaying the request.
             return self.model_fallback_or_proceed(error);
@@ -106,15 +105,15 @@ impl Agent {
                 if let Some(action) = self.try_model_fallback(error) {
                     return action;
                 }
-                match self.attempt_autonomous_failover(error, attached_client).await {
-                    FailoverAttempt::Retried { attempt, max } => {
-                        return ProviderErrorAction::Resend { attempt, max };
+                if !crate::server::session_has_attached_client(&self.session.id) {
+                    let action = self.switch_provider(error, events).await;
+                    if !matches!(action, ProviderErrorAction::Proceed) {
+                        return action;
                     }
-                    FailoverAttempt::Exhausted(error) => return ProviderErrorAction::Stop(error),
-                    // No typed prompt to switch to: wait at the cap instead of
-                    // the longer delay the provider asked for.
-                    FailoverAttempt::NotApplicable => Some(Duration::from_secs(provider.retry_backoff_cap_secs)),
                 }
+                // Nowhere to switch to: wait at the cap instead of the longer
+                // delay the provider asked for.
+                Some(Duration::from_secs(provider.retry_backoff_cap_secs))
             }
             crate::network_retry::RetryAfterDecision::Backoff => Self::retry_after_hint(error).map(|_| {
                 let attempt = self.turn_state.rate_limit_retries().saturating_add(1);
@@ -143,71 +142,5 @@ impl Agent {
             }
             None => ProviderErrorAction::Proceed,
         }
-    }
-
-    /// Turn a typed `FailoverRequired` provider error into an actual route
-    /// switch when no client can approve the interactive countdown (GAP-3).
-    ///
-    /// The attempt is spent before the switch is applied, so a refused switch
-    /// cannot loop, and the typed prompt is read before any `to_string()`
-    /// flattens the error. `attached_client` is passed in rather than read here
-    /// so the caller's gate stays visible at the call site.
-    pub(super) async fn attempt_autonomous_failover(
-        &mut self,
-        error: &anyhow::Error,
-        attached_client: bool,
-    ) -> FailoverAttempt {
-        let Some(prompt) = crate::provider::failover_required_from_error(error) else {
-            return FailoverAttempt::NotApplicable;
-        };
-        let provider_config = &crate::config::config().provider;
-        if !provider_config.autonomous_failover || attached_client {
-            return FailoverAttempt::NotApplicable;
-        }
-        let max = provider_config.autonomous_failover_max_attempts;
-        let chain_id = match self.failover_chain_id() {
-            Some(chain_id) => chain_id.to_string(),
-            None => self.begin_failover_chain(),
-        };
-        if !self.consume_failover_attempt(None, max) {
-            let attempts = self.failover_attempts();
-            let reason = if self.failover_budget_unknown() {
-                "the persisted failover budget cannot be trusted"
-            } else {
-                "failover attempts exhausted"
-            };
-            return FailoverAttempt::Exhausted(anyhow::anyhow!(
-                "Automatic provider failover stopped: {reason} after {attempts} attempt(s) in chain {chain_id} (cap {max}); last provider error: {error}"
-            ));
-        }
-        // The attempt is spent before the switch is applied, on purpose. A
-        // refused switch (ineligible route, unknown spec) leaves the route
-        // where it was, so spending after the fact would let a session whose
-        // targets are all ineligible retry the same refusal without a bound.
-        // The cost is that such a session burns its budget without switching;
-        // that is the conservative direction, and the error names the cap.
-        let attempt = self.failover_attempts();
-        let from = self.provider_model();
-        if let Err(switch_error) = crate::server::apply_autonomous_failover(prompt, self).await {
-            logging::warn(&format!("Autonomous failover was not applied: {switch_error}"));
-            return FailoverAttempt::NotApplicable;
-        }
-        let to = self.provider_model();
-        // `emit_session_event` records the announcement in `failover-events.json`
-        // before it hands the event to any sink, so a crash between the switch
-        // and delivery still re-announces it on the next start. Only a client
-        // `FailoverAck` clears that record; emitting never does.
-        let _ = crate::server::emit_session_event(
-            &self.session.id,
-            ServerEvent::FailoverSwitched {
-                chain_id,
-                from,
-                to,
-                reason: prompt.reason.clone(),
-                attempt,
-                max,
-            },
-        );
-        FailoverAttempt::Retried { attempt, max }
     }
 }

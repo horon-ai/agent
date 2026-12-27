@@ -306,3 +306,35 @@ fn an_ask_walks_to_the_second_question_and_leaves_a_line_when_it_finishes() {
         last_line(&app)
     );
 }
+
+/// A provider switch goes ahead by itself, so its countdown is never hidden
+/// behind another decision, Esc refuses it, and the switch takes it down.
+#[test]
+fn a_failover_countdown_comes_first_and_esc_refuses_it() {
+    let countdown = || ApiEvent::AskRequested {
+        session_id: "s1".to_string(),
+        ask_id: "failover_1".to_string(),
+        questions: vec![question("switch", false, &["Resend now", "Do not resend"])],
+    };
+    let mut app = app();
+    app.apply_event(&approval_pending("r1", "bash"));
+    app.apply_event(&countdown());
+    assert!(drawn(&app).contains("Do not resend"), "{}", drawn(&app));
+    match app.on_key(esc()) {
+        Some(Action::Ask { answers, .. }) => assert_eq!(answers[0].selected, ["Do not resend"]),
+        other => panic!("Esc did not refuse the switch: {other:?}"),
+    }
+
+    app.apply_event(&countdown());
+    app.apply_event(&ApiEvent::FailoverSwitched {
+        session_id: "s1".to_string(),
+        chain_id: "c1".to_string(),
+        from: "main:a".to_string(),
+        to: "spare:b".to_string(),
+        reason: "HTTP 503".to_string(),
+        attempt: 1,
+        max: 1,
+    });
+    assert!(!drawn(&app).contains("Do not resend"), "{}", drawn(&app));
+    assert!(last_line(&app).contains("resent to spare:b"), "{}", last_line(&app));
+}

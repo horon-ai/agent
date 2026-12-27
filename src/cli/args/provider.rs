@@ -31,9 +31,9 @@ pub(crate) enum ProviderCommand {
 
     /// Show the failover order the configuration produces and why a step is excluded
     ///
-    /// Read-only: sends no model request, changes no account, quota or provider
-    /// selection, and prints no credential. Quota cooldowns live in a running
-    /// daemon, so they are not shown.
+    /// Lists the other [providers.<name>] profiles in the order a failure of the
+    /// default one tries them. Read-only: sends no model request, changes no
+    /// provider selection, and prints no credential.
     Failover {
         /// Emit JSON instead of plain text
         #[arg(long)]

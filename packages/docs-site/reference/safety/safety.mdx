@@ -467,7 +467,7 @@ This section is the plan from design time. It splits what is in the tree now fro
 - [ ] CLI commands (`horon safety review/list/approve/deny/log`)
 
 #### Stage 4: configuration
-- [x] `[safety]` config section (`crates/base/src/config/default_file.rs:760`)
+- [x] `[safety]` config section (`crates/base/src/config/default_file.rs:765`)
 - [x] `[ambient]` approval policy (`crates/config-types/src/lib.rs:1298-1366`)
 - [ ] Custom classification rules (promote or demote actions)
 - [ ] Per-project overrides
@@ -484,13 +484,10 @@ This section is the plan from design time. It splits what is in the tree now fro
 >
 > Both features are off by default. Approval waits are turned on with `[ambient] approval_for_clientless_runs = true`, and
 > automatic failover with `[provider] autonomous_failover = true`. An approval nobody answers is closed with the
-> default (deny) after 1800 seconds, and failover runs up to 3 times per run chain. Sessions used in front of a screen
-> have both values off and behave exactly as before.
+> default (deny) after 1800 seconds, and failover runs up to 3 times per run chain. A session used in front of a screen
+> needs neither: approvals are asked there, and a provider switch counts down there first.
 
 This document covers only two things that run on top of ambient mode: approval waits and automatic failover.
-
-> **Failover does not start in this version.** No provider client raises the typed refusal in step 1 of the failover
-> flow, so `autonomous_failover = true` changes nothing yet. `horon provider failover` reports the same.
 
 ### Approval flow
 
@@ -533,22 +530,27 @@ silently.
 
 ### Failover flow
 
-1. **Provider refusal.** When the provider refuses, a typed `ProviderFailoverPrompt` arrives on the error.
-   Before turning the error into a string, the turn loop extracts this prompt with `failover_required_from_error`.
-2. **Unattended check.** Automatic failover applies only when `[provider] autonomous_failover` is on and
-   `session_has_attached_client` is false. With a client attached it exits as `NotApplicable`, the original provider
-   error returns to the turn unchanged, and the client decides whether to switch.
-3. **Budget.** `crates/app-core/src/agent/failover_budget.rs` records attempt counts in
+1. **Provider refusal.** `handle_provider_error` in `crates/app-core/src/agent/turn_failover.rs` first spends the
+   profile's own means: waiting out a rate limit, then `fallback_models`. When they run out and the failure is the
+   provider's (`provider_cannot_serve`), `switch_provider` in `crates/app-core/src/agent/provider_switch.rs` builds a
+   `ProviderFailoverPrompt` for the next usable profile, in the order `failover_candidates`
+   (`crates/base/src/provider/failover.rs`) gives.
+2. **Attended or not.** `cross_provider_failover = "manual"` stops here either way, and the provider error stands. With
+   no client attached (`session_has_attached_client` is false) the switch needs `[provider] autonomous_failover` and a
+   cap above 0. With a client attached the daemon asks it to show a 3-second countdown and switches only when the
+   countdown passes or is confirmed.
+3. **Budget.** For unattended switches, `crates/app-core/src/agent/failover_budget.rs` records attempt counts in
    `~/.horon/failover-budget/<safe-session-id>.json`. The budget unit is `chain_id`, and an attempt is consumed
-   **before** the route changes. That is the deliberate choice so a refused switch does not leave the attempt
-   unused; the cost is that a session whose targets are all ineligible spends budget without switching.
-4. **Route change.** `apply_autonomous_failover` in `crates/app-core/src/server/provider_control.rs` resolves the
-   prompt's `target_route` into an actual route. It looks in the live route catalog first, and otherwise parses the
-   spec and accepts it only if round-tripping produces the same string. It then checks pool eligibility for
-   automatic failover and applies the route.
-5. **Resend.** Once the switch is applied, the turn loop resends the same turn with `ProviderErrorAction::Resend`.
+   **before** the route changes, so a refused switch cannot repeat without a bound. A watched countdown spends no
+   attempt: each profile is offered once per turn.
+4. **Route change.** `apply_failover` in `crates/app-core/src/server/provider_control.rs` reads both settings again,
+   asks `managed.toml`, and selects the target the way `/model <profile>:<model>` does. A target that is not a
+   configured profile must resolve to exactly the route the prompt names.
+5. **Resend.** Once the switch is applied, the turn loop resends the same turn with `ProviderErrorAction::Resend`,
+   after rolling back what the failed attempt streamed.
    `FailoverSwitched { chain_id, from, to, reason, attempt, max }` is written to `~/.horon/failover-events.json`
-   before it goes to the session sink.
+   before it goes to the session sink, and `ModelChanged` follows. `horon run` prints the switch on stderr, and
+   `--ndjson` writes a `failover_switched` record.
 
 A new user prompt opens a new chain with `begin_failover_chain_for_prompt`. Retries inside one turn use that chain
 as-is, so the cap applies to the run chain a single prompt opens, not to the process.
@@ -560,11 +562,12 @@ as-is, so the cap applies to the run chain a single prompt opens, not to the pro
 | `approval_timeout_secs` | `[ambient]` | `1800` | Seconds a `wait = true` call waits for a decision. When it passes, the default below applies. |
 | `approval_default_on_timeout` | `[ambient]` | `"deny"` | Result to apply on timeout. `"approve"` and `"allow"` read as approval, ignoring case and surrounding whitespace; any other value, typos included, is treated as denial, and `"deny"` is both the default and the failure direction. |
 | `approval_for_clientless_runs` | `[ambient]` | `false` | Allows `request_permission` even in sessions not registered as ambient (clientless unattended runs). |
-| `autonomous_failover` | `[provider]` | `false` | Switches routes on its own in response to provider refusals when no client is attached. |
-| `autonomous_failover_max_attempts` | `[provider]` | `3` | Cap on automatic switches per run chain. `0` turns switching off while leaving `autonomous_failover` on. |
+| `autonomous_failover` | `[provider]` | `false` | Moves to another profile on its own when the active one cannot serve the prompt and no client is attached. |
+| `autonomous_failover_max_attempts` | `[provider]` | `3` | Cap on unattended switches per run chain. `0` turns them off while leaving `autonomous_failover` on. |
 
-All five keys default to off or deny. So a session with unchanged configuration, especially one used in front of a
-screen, follows the same path as before this change. The three approval-wait keys live in `AmbientConfig` and the two
+All five keys default to off or deny, so an unattended run with unchanged configuration neither waits for an approval
+nor sends a prompt to another provider. `[provider] cross_provider_failover` (default `countdown`) governs the attended
+countdown and, as `manual`, forbids every switch. The three approval-wait keys live in `AmbientConfig` and the two
 failover keys in `ProviderConfig` (`crates/config-types/src/lib.rs`).
 
 - **`config.toml` has to be created by hand.** The binary does not create `~/.horon/config.toml` (or
@@ -579,16 +582,14 @@ failover keys in `ProviderConfig` (`crates/config-types/src/lib.rs`).
 ### Limits
 
 - **Old prompts are not applied automatically.** A `ProviderFailoverPrompt` without `target_route` names no route,
-  so `apply_autonomous_failover` refuses it. In that case a person has to pick the route.
+  so `apply_failover` refuses it. In that case a person has to pick the route.
 - **The budget is not a global cap.** Its unit is the run chain, so a new prompt opens a new chain and counts from 0.
   It does not limit total switching for a session or a process.
-- **The server does not switch on its own for sessions with a client attached.** The server reads
-  `cross_provider_failover` only as the mode gate that decides whether switching is allowed
-  (`crates/app-core/src/server/provider_control.rs`), and with a client attached it returns the original provider
-  error to the turn unchanged. Showing a 3-second countdown and accepting a cancel is the client's job, and the
-  shipped client `horon-tui` does not draw that screen yet. An attached client that wants a different model picks it
-  with `set_model`, and there is no separate route-switch request in this build. The server switching by itself
-  happens only in unattended runs.
+- **A client that cannot show questions gets no switch.** The countdown travels as an `ask_requested` event whose
+  `ask_id` starts with `failover_`, so it reaches only a client that declared `supports_ask_requests`. For any other
+  attached client (`horon rpc`, an SDK client that left it off) the original provider error returns to the turn, with
+  `autonomous_failover` on too, because somebody is there who was not asked. Such a client picks another model with
+  `set_model`; there is no separate route-switch request in this build.
 - **`FailoverSwitched` stays until it is acked.** `failover-events.json` holds up to 100 entries and re-emits them on
   restart or reconnect. Re-emission can duplicate an entry under the same key, so consumers must ignore duplicates
   by `(session_id, chain_id, from, to, attempt)`. Past 100 entries the oldest are dropped, and that notification never
@@ -597,8 +598,8 @@ failover keys in `ProviderConfig` (`crates/config-types/src/lib.rs`).
   exactly with `try_clear_acked_failover_event` and answers with `Ack`. If any key part differs it clears nothing,
   and if clearing fails because the lock cannot be taken it answers with `Error` instead of `Ack`. The harness API
   relays the same ack as a `failover_ack` frame. The three SDKs provide the `ack_failover` method
-  (`ackFailover` in TypeScript), but no client sends an ack automatically, so until a consumer calls one the
-  behaviour is the same as with no ack. An old daemon that does not know the ack tag rejects
+  (`ackFailover` in TypeScript). `horon-tui` acks each switch once it has shown it; other clients do not on their own,
+  so until a consumer calls one the behaviour is the same as with no ack. An old daemon that does not know the ack tag rejects
   the request as an unknown type.
 - **`ApprovalResolved` is also cleared only by ack.** The event is first written into the record as
   `pending_event` and then emitted, and it is re-emitted on restart. When the client sends
@@ -607,8 +608,8 @@ failover keys in `ProviderConfig` (`crates/config-types/src/lib.rs`).
   Even when a record is closed as `resumed` or `needs-human`, the field remains until the ack, so a consumer that
   does not ack receives that session's unconfirmed events again on every restart. Consumers must deduplicate approval
   events by `request_id` and failover events by `(session_id, chain_id, from, to, attempt)`. The three SDKs
-  provide the `ack_approval` method (`ackApproval` in TypeScript), but no client sends an ack automatically, the
-  same as for the failover ack. An old daemon that does not know the
+  provide the `ack_approval` method (`ackApproval` in TypeScript), but no client sends this one
+  automatically. An old daemon that does not know the
   `approval_ack` tag answers the request with an `Invalid request` error.
 - **Claim files remain after `Done`.** `~/.horon/approvals/resume-claims/<request_id>.json` and
   `~/.horon/approvals/resume-exec-claims/<request_id>.json` are records that bind a resume to exactly once and count
@@ -619,7 +620,7 @@ failover keys in `ProviderConfig` (`crates/config-types/src/lib.rs`).
 - **429 honours only the parsed value.** `Retry-After` is the value the runtime parses into
   `StreamError::retry_after_secs`; the turn loop does not read the raw header. The wait is capped at
   `retry_backoff_cap_secs`, and if the header is longer than that and automatic failover is on, it switches without
-  waiting. With no prompt to switch to it waits only up to the cap.
+  waiting. With no profile to switch to it waits only up to the cap.
 - **An untrustworthy budget blocks rather than resets.** A corrupt record, a missing primary file with a backup
   left behind, and a dangling symlink where a backup should be are all treated as UNTRUSTED. Switching stops and the
   last error records the reason. The attempt count is not reset to 0.
@@ -699,6 +700,7 @@ failover keys in `ProviderConfig` (`crates/config-types/src/lib.rs`).
 If you are reviewing a change, the four files below are the whole decision path.
 
 - `crates/app-core/src/agent/failover_budget.rs`: per-chain budget, trust judgment, blocking rules
-- `crates/app-core/src/agent/turn_failover.rs`: refusal judgment, budget consumption, route change, resend decision
+- `crates/app-core/src/agent/turn_failover.rs` and its `provider_switch.rs`: refusal judgment, countdown, budget
+  consumption, route change, resend decision
 - `crates/app-core/src/ambient/resume.rs`: resume judgment, marker ACK, claims, `needs-human` promotion
 - `crates/app-core/src/tool/ambient.rs`: request creation, waiting, timeout defaults, lease renewal

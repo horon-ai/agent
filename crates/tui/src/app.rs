@@ -982,6 +982,7 @@ impl App {
             ApiEvent::AskRequested { ask_id, questions, .. } => {
                 self.show_prompt(Prompt::ask(ask_id.clone(), questions.clone()));
             }
+            ApiEvent::FailoverSwitched { from, to, reason, .. } => self.failover_switched(from, to, reason),
             ApiEvent::ModelInfo {
                 session_id,
                 provider,

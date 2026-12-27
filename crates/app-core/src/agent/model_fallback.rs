@@ -33,7 +33,7 @@ impl Agent {
         if !horon_agent_provider_core::failover::classify_model_fallback_error_message(&error.to_string()) {
             return None;
         }
-        let entries = active_profile_fallback_models()?;
+        let entries = profile_fallback_models(self.provider.as_ref())?;
         let current = self.provider_model();
         let next = entries
             .iter()
@@ -96,24 +96,23 @@ impl Agent {
     /// in the order a turn tries them. Empty when no profile is active.
     pub fn fallback_models(&self) -> Vec<String> {
         // A session without an active named profile contributes no entries.
-        active_profile_fallback_models().into_iter().flatten().collect()
+        profile_fallback_models(self.provider.as_ref())
+            .into_iter()
+            .flatten()
+            .collect()
     }
 }
 
-/// The fallback entries of the active named provider profile.
+/// The fallback entries of the named profile `provider` runs on.
 ///
+/// The provider names its own profile, because a session can leave the one the
+/// process started with; that one answers only for a provider that names none.
 /// A session that is not on a named profile has no list this step may spend,
 /// so it keeps its existing error path.
-pub(crate) fn active_profile_fallback_models() -> Option<Vec<String>> {
-    let profile_name = [
-        "HORON_AGENT_NAMED_PROVIDER_PROFILE",
-        "HORON_AGENT_PROVIDER_PROFILE_NAME",
-    ]
-    .iter()
-    .find_map(|key| match std::env::var(key) {
-        Ok(value) => Some(value.trim().to_string()).filter(|value| !value.is_empty()),
-        Err(_) => None,
-    })?;
+pub(crate) fn profile_fallback_models(provider: &dyn Provider) -> Option<Vec<String>> {
+    let profile_name = provider
+        .session_provider_key()
+        .or_else(crate::judge::active_profile_name)?;
     let config = crate::config::config();
     let profile = config.providers.get(&profile_name)?;
     let entries: Vec<String> = profile

@@ -209,8 +209,11 @@ impl App {
                 }
                 Some(Response::Ask { ask_id, answers }) => {
                     let covered = answers.len();
-                    self.take_prompt();
-                    self.transcript.push_notice(ask_answer_line(covered));
+                    let answered = self.take_prompt();
+                    // A provider switch reports its own outcome.
+                    if !matches!(answered, Some(Prompt::Ask(ask)) if ask.is_failover()) {
+                        self.transcript.push_notice(ask_answer_line(covered));
+                    }
                     return Some(Action::Ask { ask_id, answers });
                 }
                 None => {

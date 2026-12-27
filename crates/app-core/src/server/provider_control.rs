@@ -556,7 +556,7 @@ fn apply_set_model(id: u64, model: String, agent: &mut Agent, client_event_tx: &
 /// Apply a route the caller already validated and drop the provider session so
 /// the next turn resends its context on the new route.
 ///
-/// The server-side autonomous failover executor is the only caller, so the
+/// The server-side failover executor is the only caller, so the
 /// switch itself cannot drift from the eligibility rule that guards it.
 fn apply_validated_route(agent: &mut Agent, selection: &RouteSelection) -> anyhow::Result<()> {
     let result = agent.set_route_selection(selection);
@@ -574,7 +574,7 @@ fn apply_validated_route(agent: &mut Agent, selection: &RouteSelection) -> anyho
 /// (`openai-oauth@label:model`, `copilot:model`, ...) and accepted only when
 /// that selection renders back to exactly the same spec, so a stale or unknown
 /// route is refused instead of being applied approximately.
-fn autonomous_failover_selection(target_route: &str, agent: &Agent) -> Option<RouteSelection> {
+fn failover_selection(target_route: &str, agent: &Agent) -> Option<RouteSelection> {
     // The catalog names the specs that carry no prefix of their own
     // (`gemini-2.5-pro`, `model@Provider` for OpenRouter) and keeps the exact
     // runtime identity of every route it still lists.
@@ -609,26 +609,26 @@ fn autonomous_failover_selection(target_route: &str, agent: &Agent) -> Option<Ro
     (selection.routed_model_spec() == target_route).then_some(selection)
 }
 
-/// Apply a provider failover the server decided on its own (GAP-3).
+/// Move the session to the route a failover prompt names.
 ///
-/// An unattended run has no client to approve the interactive countdown, so the
-/// turn loop calls this when a provider error carries a [`ProviderFailoverPrompt`].
-/// `provider.autonomous_failover` gates this here as well as at the call site, so
-/// a disabled setting refuses the switch even if the caller forgets to check it.
-/// The prompt must name the exact pool-approved route; one without it predates
-/// route-carrying failover and still requires a human's consent, and an unknown
-/// or no-longer-eligible route is refused with `Err` rather than approximated.
-/// Every failure is an error (never a panic), so the caller falls back to its
-/// normal error path.
-///
-/// Source-account eligibility is not re-checked here: only
-/// `MultiProvider::cross_provider_pool_prompt` produces one of these prompts,
-/// and it already refuses a source account that is out of the auto-switch pool.
-pub(crate) async fn apply_autonomous_failover(
+/// `attended` says that a client watched the countdown pass. Without one the
+/// switch needs `provider.autonomous_failover`, and
+/// `provider.cross_provider_failover = "manual"` refuses it either way. Both are
+/// read here as well as at the call site, so a setting changed meanwhile, or a
+/// caller that forgot to look, still cannot send a prompt on. The prompt must
+/// name the exact route: one without it, or with a route this session cannot
+/// apply, is refused with `Err` rather than approximated, and the caller falls
+/// back to its normal error path.
+pub(crate) async fn apply_failover(
     prompt: &ProviderFailoverPrompt,
     agent: &mut Agent,
+    attended: bool,
 ) -> anyhow::Result<()> {
-    if !crate::config::Config::load().provider.autonomous_failover {
+    let config = crate::config::Config::load();
+    if config.provider.cross_provider_failover == crate::config::CrossProviderFailoverMode::Manual {
+        anyhow::bail!("Provider failover is off: provider.cross_provider_failover is manual.");
+    }
+    if !attended && !config.provider.autonomous_failover {
         anyhow::bail!("Autonomous failover is disabled; enable provider.autonomous_failover for unattended runs.");
     }
 
@@ -643,18 +643,26 @@ pub(crate) async fn apply_autonomous_failover(
         );
     };
 
-    let Some(selection) = autonomous_failover_selection(target_route, agent) else {
-        anyhow::bail!("Autonomous failover target '{target_route}' is not a route this session can apply.");
-    };
-
     let previous_model = agent.provider_model();
-    apply_validated_route(agent, &selection)?;
+    if config.providers.contains_key(&prompt.to_provider) {
+        // A `[providers.<name>]` target takes the path `/model <name>:<model>`
+        // takes, so the session records it the same way and resumes on it.
+        crate::config::Managed::current().model(target_route, None)?;
+        agent.set_model(target_route)?;
+        agent.reset_provider_session();
+    } else {
+        let Some(selection) = failover_selection(target_route, agent) else {
+            anyhow::bail!("Failover target '{target_route}' is not a route this session can apply.");
+        };
+        apply_validated_route(agent, &selection)?;
+    }
     crate::logging::event_info(
-        "server_autonomous_failover_applied",
+        "server_failover_applied",
         vec![
             ("target_route", target_route.to_string()),
             ("from_model", previous_model),
             ("to_model", agent.provider_model()),
+            ("attended", attended.to_string()),
             ("provider_session", "reset".to_string()),
         ],
     );

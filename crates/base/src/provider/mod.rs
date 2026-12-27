@@ -8,7 +8,7 @@ use catalog_memo::{RoutesMemoEntry, catalog_generation, next_catalog_scope};
 pub mod catalog_scheduler;
 mod dispatch;
 pub mod external;
-mod failover;
+pub mod failover;
 mod fingerprint;
 mod image_clamp;
 pub mod model_rank;
@@ -39,7 +39,7 @@ pub use horon_agent_provider_core::ProviderFailoverPrompt;
 pub use horon_agent_provider_core::attempt_tracker;
 pub use horon_agent_provider_core::cli_provider_arg_for_session_key;
 pub use horon_agent_provider_core::failover::{
-    FailoverRequired, failover_required_from_error, parse_failover_prompt_message,
+    FailoverRequired, failover_required_from_error, parse_failover_prompt_message, provider_cannot_serve,
 };
 pub use horon_agent_provider_core::{
     ALL_CLAUDE_MODELS, ALL_OPENAI_MODELS, CHATGPT_WEB_MODEL, CHEAPNESS_REFERENCE_INPUT_TOKENS,

@@ -389,7 +389,7 @@ Read $1 and review it against the rules in AGENTS.md. Extra context: $ARGUMENTS
 | `prompt.allow` | `y` | Approve the parked tool call once |
 | `prompt.allow_always` | `a` | Approve this call and every later call like it |
 | `prompt.deny` | `n` | Deny the parked tool call |
-| `prompt.dismiss` | `esc` | Deny the parked call; a question stays open |
+| `prompt.dismiss` | `esc` | Deny the parked call or a provider switch; a question stays open |
 | `prompt.confirm` | `enter` | Confirm a multi-choice question |
 
 The table is `ACTIONS` in `crates/tui/src/keys/bindings.rs`, each action with the scope it belongs to.
@@ -536,6 +536,8 @@ Approvals are a queue. A second call that needs approval while the first is on s
 `y` approves once, `a` approves for the current tool in this workspace (persisting a workspace-scoped `tool` grant in `approvals.json` when eligible, excluding dual-confirm high-urgency calls, `eval`, bash patterns, and `restricted_paths`), and `n` or `esc` denies. An approval outlives its turn if left unanswered: the request stays queued in the daemon with its own deadline, so a lost prompt would be the only way to answer it taken away. When the client advertises `supports_permission_requests`, answering unblocks the waiting tool execution in place; otherwise the decision waits for the model's next call. The transcript records `you allowed <action>: continuing execution`, `you allowed <action> for this workspace: continuing execution` (or `you allowed <action>: recorded once ...` when persistence does not apply), and `you denied <action>: the call will not run` for a denial.
 
 The `ask` tool's questions are drawn one at a time, with a `(1/2)` counter when there are several. A single-choice question is settled by the digit of its option; a multi-select one toggles digits and confirms with `enter`, and the chosen options carry the checkbox mark, `☑` against `☐` (`[x]` against `[ ]` in ASCII). A recommended option is marked `(recommended)`, and what the model wrote about an option stands under its label when the screen has room for it. `esc` leaves the question open: the tool has no deny path and resolves its own deadline, so closing the prompt would take away the only way to answer it. Answering every question adds `you answered the ask tool (N answers): the call resumes`, because the tool waits for the answer on this connection instead of being remembered for a retry.
+
+When the active provider profile cannot serve a prompt and another one can, the daemon sends a `Provider failover` card: where the prompt would go, about how many tokens, and three seconds to refuse ([fallback and failover order](/reference/provider/model#fallback-and-failover-order)). It goes in front of any other prompt, because it goes ahead when the time passes. `1` resends at once, and `2`, `esc` or cancelling the turn keeps the error. Once the prompt was resent, a notice names both profiles and the header shows the new model. A switch made while no client was attached shows the same notice on the next attach.
 
 Prompts are withdrawn when their turn is cancelled, when the turn ends (questions only), and when the connection is lost. The withdrawal leaves one notice line naming what was dropped, as in `the turn was cancelled; 2 prompts withdrawn`.
 

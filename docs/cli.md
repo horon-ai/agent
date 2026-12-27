@@ -39,7 +39,7 @@
 | `horon provider current [--json]` | Requested and resolved selection; `"ready": true` when usable |
 | `horon provider status [--json]` | Credential source per profile, without calling providers |
 | `horon provider diagnose [--check]` | Check profiles; `--check` queries model lists |
-| `horon provider failover` | Preview retries; this version never switches account or provider by itself |
+| `horon provider failover` | Which profiles take a prompt the default one cannot serve, in order, and what excludes the others ([providers.md](providers.md#when-a-provider-fails)) |
 | `horon provider list` | Ids accepted by `-p` |
 | `horon model list [--refresh] [--profile <name>]` | Model ids accepted by `-m`; `--search` exits `1` when nothing matches |
 | `horon usage` / `horon stats [--from] [--through]` | Provider limits / stored local token usage |

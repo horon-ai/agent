@@ -59,7 +59,7 @@ mod shared_tools;
 mod stable_hash;
 #[cfg(test)]
 pub(crate) use stable_hash::stable_json_len;
-pub(crate) use turn_failover::active_profile_fallback_models;
+pub(crate) use turn_failover::profile_fallback_models;
 mod a2ui;
 #[cfg(test)]
 #[path = "agent/soft_interrupt_commit_tests.rs"]

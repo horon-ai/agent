@@ -211,9 +211,7 @@ impl Agent {
                                 Ok(stream) => break Some(stream),
                                 Err(e) => {
                                     self.record_failed_credential_route(&e.to_string());
-                                    let attached_client =
-                                        crate::server::session_has_attached_client(&self.session.id);
-                                    match self.handle_provider_error(&e, attached_client).await {
+                                    match self.handle_provider_error(&e, Some(&event_tx)).await {
                                         super::turn_failover::ProviderErrorAction::Resend { .. } => break None,
                                         super::turn_failover::ProviderErrorAction::Stop(error) => return Err(error),
                                         super::turn_failover::ProviderErrorAction::Proceed => {}
@@ -389,8 +387,7 @@ impl Agent {
                     Ok(event) => event,
                     Err(e) => {
                         self.record_failed_credential_route(&e.to_string());
-                        let attached_client = crate::server::session_has_attached_client(&self.session.id);
-                        match self.handle_provider_error(&e, attached_client).await {
+                        match self.handle_provider_error(&e, Some(&event_tx)).await {
                             super::turn_failover::ProviderErrorAction::Resend { attempt, max } => {
                                 if !text_content.is_empty() || !tool_calls.is_empty() {
                                     let _ = event_tx.send(ServerEvent::RetryRollback { attempt, max });
@@ -1036,8 +1033,7 @@ impl Agent {
                         retry_after_secs,
                     } => {
                         let stream_error: anyhow::Error = StreamError::new(message.clone(), retry_after_secs).into();
-                        let attached_client = crate::server::session_has_attached_client(&self.session.id);
-                        match self.handle_provider_error(&stream_error, attached_client).await {
+                        match self.handle_provider_error(&stream_error, Some(&event_tx)).await {
                             super::turn_failover::ProviderErrorAction::Resend { attempt, max } => {
                                 if !text_content.is_empty() || !tool_calls.is_empty() {
                                     let _ = event_tx.send(ServerEvent::RetryRollback { attempt, max });

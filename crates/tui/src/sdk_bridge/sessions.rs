@@ -301,6 +301,26 @@ pub(super) fn delete_left(dial: Dial, old: String, events: crate::wake::Waking<I
     });
 }
 
+/// Tell the daemon that the client showed these provider switches, which it
+/// repeats on every attach until then. An answer that fails costs one repeated
+/// line.
+pub(super) fn ack_failovers(client: &HoronAgentClient, switched: Vec<ApiEvent>, session_id: &str) {
+    for event in switched {
+        if let ApiEvent::FailoverSwitched {
+            session_id: owner,
+            chain_id,
+            from,
+            to,
+            attempt,
+            ..
+        } = event
+            && owner == session_id
+        {
+            drop(client.ack_failover(&owner, &chain_id, &from, &to, attempt));
+        }
+    }
+}
+
 /// The session an event belongs to, when it names one.
 ///
 /// Exhaustive on purpose, with no `_` arm: a variant added to the protocol later

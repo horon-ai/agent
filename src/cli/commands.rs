@@ -13,6 +13,7 @@ mod auto_poke;
 pub(super) mod config_cli;
 mod early_commands;
 mod failover_preview;
+mod ndjson_state;
 pub(super) mod persona_cli;
 mod provider_setup;
 mod report_info;
@@ -416,18 +417,6 @@ struct ModelListRouteReport {
     model: String,
     method: String,
     available: bool,
-}
-
-#[derive(Debug, Default)]
-struct NdjsonRunState {
-    text: String,
-    session_id: Option<String>,
-    upstream_provider: Option<String>,
-    connection_type: Option<String>,
-    connection_phase: Option<String>,
-    status_detail: Option<String>,
-    usage: crate::agent::TokenUsage,
-    approval_requests: std::collections::BTreeMap<String, String>,
 }
 
 pub fn run_provider_list_command(emit_json: bool) -> Result<()> {
@@ -996,6 +985,7 @@ use auto_poke::{
     run_single_message_command_capture_with_auto_poke, run_single_message_command_plain_with_auto_poke, run_todos,
     take_run_gate_digest_if_turn_ended,
 };
+use ndjson_state::NdjsonRunState;
 
 /// Whether headless `horon-agent run` should load MCP servers from `~/.horon/mcp.json`.
 /// Enabled by default; set `HORON_AGENT_RUN_MCP=0` (or `false`/`off`/`no`) to skip MCP
@@ -1264,6 +1254,8 @@ async fn run_single_message_command_ndjson(
         None => agent.take_structured_output().transpose(),
     });
 
+    // A failover ends the run on another profile than it started on.
+    let provider_name = run_report_provider_name(provider.as_ref(), agent.session_provider_key().as_deref());
     match result {
         Ok(structured_output) => {
             if let Some(jobs) = jobs {
@@ -1420,6 +1412,10 @@ fn emit_ndjson_event(
                 &serde_json::json!({ "type": "connection_type", "connection": connection }),
             )
         }
+        event @ (ServerEvent::FailoverSwitched { .. } | ServerEvent::RetryRollback { .. }) => {
+            state.discard_attempt(&event);
+            write_json_line(stdout, &event)
+        }
         ServerEvent::ConnectionPhase { phase } => {
             state.connection_phase = Some(phase.clone());
             write_json_line(
@@ -1434,10 +1430,13 @@ fn emit_ndjson_event(
                 &serde_json::json!({ "type": "status_detail", "detail": detail }),
             )
         }
-        ServerEvent::MessageEnd { stop_reason } => write_json_line(
-            stdout,
-            &serde_json::json!({ "type": "message_end", "stop_reason": stop_reason }),
-        ),
+        ServerEvent::MessageEnd { stop_reason } => {
+            state.keep_attempt();
+            write_json_line(
+                stdout,
+                &serde_json::json!({ "type": "message_end", "stop_reason": stop_reason }),
+            )
+        }
         ServerEvent::UpstreamProvider { provider } => {
             state.upstream_provider = Some(provider.clone());
             write_json_line(

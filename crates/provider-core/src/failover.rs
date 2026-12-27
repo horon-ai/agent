@@ -189,6 +189,33 @@ pub fn classify_failover_error_message(message: &str) -> FailoverDecision {
     FailoverDecision::None
 }
 
+/// Whether a failure says the provider, not the request, is the problem, so the
+/// same prompt can succeed at another one.
+///
+/// That is every class [`classify_failover_error_message`] marks the provider
+/// unavailable for (rate limit, quota, billing, credential), a server that
+/// answered 5xx or overloaded, and one that no connection could be made to, which
+/// never received the request. A prompt that is too long stays with compaction,
+/// and an unknown model, a refused request shape or a connection lost halfway
+/// stays with the caller: none of them proves that another provider would do
+/// better.
+pub fn provider_cannot_serve(message: &str) -> bool {
+    if classify_failover_error_message(message).should_mark_provider_unavailable() {
+        return true;
+    }
+    let lower = message.to_ascii_lowercase();
+    if lower.contains("client error (connect)") {
+        return true;
+    }
+    let server_failed = ["overloaded", "service unavailable"]
+        .iter()
+        .any(|needle| lower.contains(needle))
+        || ["500", "502", "503", "504"]
+            .iter()
+            .any(|code| contains_independent_status_code(&lower, code));
+    server_failed && classify_model_fallback_error_message(message)
+}
+
 /// Whether a failed model call may be retried on the next `fallback_models` entry.
 ///
 /// Only a capacity or availability signal on the model itself is worth a second

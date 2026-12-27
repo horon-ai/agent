@@ -88,3 +88,47 @@ default_model = "beta-model"
         );
     });
 }
+
+/// Only a failed request leaves the profile, and then for the profiles the user
+/// configured, in one order: the same endpoint with another credential, the same
+/// model elsewhere, the rest by name.
+#[test]
+fn a_failed_request_moves_only_to_configured_profiles_that_may_take_it() {
+    with_clean_provider_test_env(|| {
+        let config = |provider: &str| -> crate::config::Config {
+            let profile = |name: &str, port: u16, extra: &str| {
+                format!("[providers.{name}]\nbase_url = \"http://127.0.0.1:{port}/v1\"\n{extra}\n")
+            };
+            toml::from_str(&format!(
+                "[provider]\ndefault_provider = \"main\"\n{provider}\n{}{}{}{}{}{}{}",
+                profile("main", 1, "api_key = \"one\"\ndefault_model = \"m\""),
+                profile("alias", 1, "api_key = \"one\"\ndefault_model = \"other\""),
+                profile("keyless", 2, "requires_api_key = true\ndefault_model = \"m\""),
+                profile("openai", 3, "auth = \"none\"\ndefault_model = \"m\""),
+                profile("rest", 4, "auth = \"none\"\ndefault_model = \"r\""),
+                profile("same-model", 5, "auth = \"none\"\nmodels = [{ id = \"m\" }]"),
+                profile("second-key", 1, "api_key = \"two\"\ndefault_model = \"k\""),
+            ))
+            .expect("config")
+        };
+        let usable = |config: &crate::config::Config, fixed: Option<&'static str>, failed: &[&str]| -> Vec<String> {
+            let file = |key: &str| (Some(key) == fixed).then(|| std::path::PathBuf::from("/managed.toml"));
+            let managed = crate::config::Managed { config, file: &file };
+            let failed: Vec<String> = failed.iter().map(ToString::to_string).collect();
+            failover::failover_candidates(&managed, &failed, "m")
+                .into_iter()
+                .filter_map(|candidate| Some(format!("{}:{}", candidate.profile, candidate.target.ok()?.model)))
+                .collect()
+        };
+        let open = config("");
+        assert_eq!(
+            usable(&open, None, &["main"]),
+            ["second-key:k", "same-model:m", "rest:r"]
+        );
+        assert_eq!(usable(&open, None, &["main", "second-key"]), ["same-model:m", "rest:r"]);
+        let no_accounts = config("same_provider_account_failover = false");
+        assert_eq!(usable(&no_accounts, None, &["main"]), ["same-model:m", "rest:r"]);
+        // The administrator's choice of provider is not the failover's to change.
+        assert!(usable(&open, Some("provider.default_provider"), &["main"]).is_empty());
+    });
+}

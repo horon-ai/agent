@@ -480,6 +480,20 @@ fn named_profile_api_key(profile: &crate::config::NamedProviderConfig) -> Option
     crate::provider_catalog::load_api_key_from_env_or_config(env_name, env_file)
 }
 
+/// Whether two profiles send to the same provider: one wire at one base URL.
+pub(super) fn same_endpoint(a: &crate::config::NamedProviderConfig, b: &crate::config::NamedProviderConfig) -> bool {
+    let base = |profile: &crate::config::NamedProviderConfig| {
+        crate::provider_catalog::normalize_api_base(&profile.base_url).unwrap_or_else(|| profile.base_url.clone())
+    };
+    a.provider_type == b.provider_type && base(a) == base(b)
+}
+
+/// Whether two profiles reach the same provider with the same credential, so
+/// what stopped one stops the other.
+pub(super) fn same_account(a: &crate::config::NamedProviderConfig, b: &crate::config::NamedProviderConfig) -> bool {
+    same_endpoint(a, b) && a.headers == b.headers && named_profile_api_key(a) == named_profile_api_key(b)
+}
+
 /// Local, read-only credential status for a configured profile, as
 /// `(source, state)`. It never returns a credential value and never touches the
 /// network. `state` is `authenticated` when a credential resolves,

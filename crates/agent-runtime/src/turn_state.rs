@@ -562,6 +562,7 @@ pub struct TurnState {
     final_text: String,
     model_fallback_original: Option<String>,
     model_fallback_tried: Vec<String>,
+    failed_profiles: Vec<String>,
     outcome: Option<TurnOutcome>,
 }
 
@@ -607,6 +608,26 @@ impl TurnState {
     }
 
     pub fn clear_model_fallback_tried(&mut self) {
+        self.model_fallback_tried.clear();
+    }
+
+    /// The provider profiles this turn gave up on, oldest first.
+    pub fn failed_profiles(&self) -> &[String] {
+        &self.failed_profiles
+    }
+
+    pub fn record_failed_profile(&mut self, profile: String) {
+        self.failed_profiles.push(profile);
+    }
+
+    /// Start the retry budgets over for a request that moves to another
+    /// provider: what the last one used up says nothing about the next. The
+    /// model a fallback moved away from belongs to the last provider too, so it
+    /// is no longer owed a restore.
+    pub fn begin_provider(&mut self) {
+        self.rate_limit_retries = 0;
+        self.context_limit_retries = 0;
+        self.model_fallback_original = None;
         self.model_fallback_tried.clear();
     }
 

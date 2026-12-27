@@ -110,6 +110,19 @@ image = "my-image-model"    # registers generate_image
 
 `--role <name>=<model>` is a global launch flag (`horon --role plan=<model>` or `horon run --role plan=<model>`) that overrides one role for that launch.
 
+## When a provider fails
+
+After its own retries and the profile's `fallback_models`, a prompt the active profile cannot serve (rate limit, quota, credential, 5xx, overloaded, no connection) can go to another `[providers.<name>]` profile. The session then stays there; `/model <profile>:<model>` moves it back.
+
+| `[provider]` key | Default | Effect |
+| --- | --- | --- |
+| `cross_provider_failover` | `countdown` | A client that shows questions, such as `horon-tui`, counts down 3 seconds before it resends, and `esc` refuses; any other attached client gets the error. `manual` never resends |
+| `same_provider_account_failover` | `true` | A profile with the same endpoint and another credential comes first; `false` leaves it out |
+| `autonomous_failover` | `false` | `true` lets `horon run`, subagents and turns without a client switch without asking |
+| `autonomous_failover_max_attempts` | `3` | Unattended switches per prompt; `0` allows none |
+
+`horon provider failover` lists the profiles in the order they are tried and why others are skipped. A refused request or an unknown model never switches.
+
 ## Effort
 
 Effort maps per wire: `reasoning_effort` (Chat Completions), `reasoning.effort` (Responses), `output_config.effort` or `thinking.budget_tokens` (Anthropic), `generationConfig.thinkingConfig` (Gemini). In the TUI, `shift+tab` cycles the session's effort and the status line shows the chosen level at once. Words such as "think hard" in a prompt raise effort for that turn when `[features] effort_keywords` is on.

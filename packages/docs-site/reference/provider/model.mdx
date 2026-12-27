@@ -235,18 +235,24 @@ Every auxiliary workload resolves its model inside the profile the session runs 
 `fallback_models = ["m2", "m3"]` lives on `[providers.<name>]`, not on a role, and it applies to whichever model the role resolved to. Recovery enters these steps in this fixed order, and each is entered only after the one before it is exhausted.
 
 1. Model fallback: the next entry of `fallback_models`, once per entry, after the retry budget for a retryable error is spent.
-2. Same-provider account failover (`same_provider_account_failover`, default `true`).
-3. Cross-provider failover (`cross_provider_failover`, default `countdown`; unattended runs need `autonomous_failover`, default `false`).
+2. Same-provider account failover (`same_provider_account_failover`, default `true`): another profile with the same `type` and `base_url` and a different credential.
+3. Cross-provider failover: any other usable profile, one that lists the model in use first, then by profile name.
 
-**In this version recovery stops after step 1.** A profile holds one credential, and no provider client raises the refusal that starts step 3, so steps 2 and 3 never run whatever their settings say. The error then ends the turn, and `--provider-profile` or `/model` moves the work to another provider.
+Steps 2 and 3 send the conversation to a profile the user did not pick for it, so they follow the same consent:
 
-The switch lasts for the rest of the turn and the next turn starts again from the role's model. Non-retryable errors (401, invalid request, context overflow) never start the chain. Reason: the steps differ in what they cost to take. A model switch keeps the endpoint, the credential, and the cache host; an account switch changes the credential; a provider switch changes the endpoint. Cheapest first means a rate limit is absorbed without losing prompt-cache locality, and putting the list on the profile keeps it from naming a model on another endpoint, which the placement rule above forbids.
+- `cross_provider_failover = "manual"` allows neither, unattended runs included. The turn ends with the error.
+- `countdown`, the default: when a client that can show questions is attached (`horon-tui`, an ACP editor with form elicitation, an SDK client that sets `supports_ask_requests`), it shows where the prompt would go and about how many tokens, and three seconds to refuse. Refusing, dismissing or cancelling keeps the error. An attached client that cannot show questions gets the error at once, because its user would never see the countdown.
+- A turn nobody watches (`horon run`, `horon repl`, a subagent, a turn whose client left) switches without asking only with `autonomous_failover = true` (default `false`), at most `autonomous_failover_max_attempts` times per prompt.
+
+Only `[providers.<name>]` profiles are candidates, never a built-in profile that merely finds a key in the environment. A profile is passed over when it already failed in this turn, shares the endpoint and credential of one that did, names no model, lacks its credential, has a name a built-in provider prefix shadows, or is not what `managed.toml` fixed. The failures that start steps 2 and 3 are the provider's own: a rate limit, quota, billing or credential refusal, 5xx, an overloaded server, and an endpoint no connection could be made to (`provider_cannot_serve` in `crates/provider-core/src/failover.rs`). An invalid request, an unknown model, a context overflow and a connection lost halfway end the turn. Text a failed attempt already streamed is rolled back (`retry_rollback`) before the resend.
+
+A model fallback lasts for the rest of the turn, and the next turn starts again from the role's model. A profile switch stays: the session goes on at the new profile until `/model` or another failure moves it. Invalid requests and context overflow never start the chain, and a 401 skips step 1, because every model of the profile shares the credential. Reason: the steps differ in what they cost to take. A model switch keeps the endpoint, the credential, and the cache host; an account switch changes the credential; a provider switch changes the endpoint. Cheapest first means a rate limit is absorbed without losing prompt-cache locality, and putting the list on the profile keeps it from naming a model on another endpoint, which the placement rule above forbids.
 
 ### Previewing the failover order
 
-`horon provider failover [--json]` prints the retry budget, then same-provider account failover, cross-provider failover and the unattended switch. The three switches are reported as not active, each with the reason, because this version performs none of them. The command reads configuration only. It sends no model request, changes no account, quota or provider selection, and prints no credential.
+`horon provider failover [--json]` prints the retry budget, then same-provider account failover, cross-provider failover and the unattended switch. Each switch is reported as on, with the profile it would go to first, or off, with the reason. The other profiles follow in the order a failure of the default profile (or the one `--provider-profile` names) tries them, each excluded one with its reason. `--json` carries them as `from` and `profiles`. The command reads configuration only. It sends no model request, changes no account, quota or provider selection, and prints no credential.
 
-This build assigns no accounts across a set of inputs, so there is no distribution to preview. The preview shows the failover steps instead. Quota cooldowns and which saved accounts are available at this moment are held in memory by a running daemon, so the preview does not show them. Per-profile `fallback_models` (`crates/config-types/src/model_roles.rs`) is an in-profile model step inspected via `get_runtime_info` rather than `provider failover`.
+This build assigns no accounts across a set of inputs, so there is no distribution to preview. The preview shows the failover steps instead, starting from a first failure: which profiles a running turn already gave up on is that turn's own state. Per-profile `fallback_models` (`crates/config-types/src/model_roles.rs`) is an in-profile model step inspected via `get_runtime_info` rather than `provider failover`.
 
 ### Implementation
 
@@ -278,7 +284,7 @@ The role is named `judge` and the `/judge` command is a different workload: `/ju
 
 `ModelRoleConfig::fallback_models()` in `crates/config-types/src/model_roles.rs` trims each entry and drops blanks, so an empty string never becomes an attempt.
 
-Only the active named profile has a list this step may spend. `active_profile_fallback_models()` in `crates/app-core/src/agent/model_fallback.rs` resolves the profile from `HORON_AGENT_NAMED_PROVIDER_PROFILE`, then `HORON_AGENT_PROVIDER_PROFILE_NAME`, and returns the entries only when they are non-empty. A session that is not on a named profile behaves exactly as it did before this step existed.
+Only the active named profile has a list this step may spend. `profile_fallback_models()` in `crates/app-core/src/agent/model_fallback.rs` asks the session's provider which profile it runs on, so a session that moved to another profile uses that one's list; only a provider that names none falls back to `HORON_AGENT_NAMED_PROVIDER_PROFILE`, then `HORON_AGENT_PROVIDER_PROFILE_NAME`. It returns the entries only when they are non-empty. A session that is not on a named profile behaves exactly as it did before this step existed.
 
 `Agent::try_model_fallback` records an entry in the turn state before applying it, so a switch the provider refuses still spends that entry; otherwise the same refusal could be retried without a bound. `restore_model_fallback` puts the session's own model back at the next turn start (through `begin_turn_state`), on an interrupt, and on a failed turn. The switch never reaches `session.model`, so a reload or a client that reads the session sees the selection the user made.
 

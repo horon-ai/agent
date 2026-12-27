@@ -629,10 +629,10 @@ use self::file_activity::file_activity_scope_label;
 mod file_touch_service;
 pub(crate) use self::file_touch_service::FileTouchService;
 
-// The unattended turn loops perform a server-side failover through this executor.
+// The turn loops perform a server-side failover through this executor.
 // `provider_control` is private to `server`, so callers outside it reach the
-// executor only through this re-export (`agent::turn_failover`).
-pub(crate) use self::provider_control::apply_autonomous_failover;
+// executor only through this re-export (`agent::provider_switch`).
+pub(crate) use self::provider_control::apply_failover;
 
 #[cfg(test)]
 mod socket_tests;

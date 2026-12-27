@@ -13,7 +13,9 @@ fn write_provider_settings(sandbox: &AuthTestSandbox, autonomous_failover: bool,
     std::fs::write(
         sandbox.root().join("config.toml"),
         format!(
-            "[provider]\nautonomous_failover = {autonomous_failover}\nautonomous_failover_max_attempts = {max_attempts}\n"
+            "[provider]\nautonomous_failover = {autonomous_failover}\nautonomous_failover_max_attempts = {max_attempts}\n\n\
+             [providers.main]\nbase_url = \"http://127.0.0.1:1/v1\"\nauth = \"none\"\ndefault_model = \"{START_MODEL}\"\n\n\
+             [providers.spare]\nbase_url = \"http://127.0.0.1:2/v1\"\nauth = \"none\"\ndefault_model = \"spare-model\"\n"
         ),
     )
     .expect("write settings file");
@@ -52,9 +54,12 @@ fn failover_error() -> anyhow::Error {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Behavior {
     PartialThenFailOnce,
+    /// The `main` profile answers 503 to everything; any other one works.
+    MainIsDown,
 }
 
 struct StreamingFailoverProvider {
+    profile: StdMutex<String>,
     model: StdMutex<String>,
     routes: Vec<ModelRoute>,
     applied: StdMutex<Vec<RouteSelection>>,
@@ -65,6 +70,7 @@ struct StreamingFailoverProvider {
 impl StreamingFailoverProvider {
     fn new(behavior: Behavior) -> Self {
         Self {
+            profile: StdMutex::new("main".to_string()),
             model: StdMutex::new(START_MODEL.to_string()),
             routes: vec![api_key_route("gpt-5.4")],
             applied: StdMutex::new(Vec::new()),
@@ -96,7 +102,10 @@ impl Provider for StreamingFailoverProvider {
                 ];
                 Ok(Box::pin(futures::stream::iter(events)))
             }
-            (Behavior::PartialThenFailOnce, _) => Ok(Box::pin(futures::stream::iter(vec![
+            (Behavior::MainIsDown, _) if self.session_provider_key().as_deref() == Some("main") => {
+                anyhow::bail!("OpenAI-compatible provider server error (HTTP 503) at http://127.0.0.1:1/v1: outage")
+            }
+            _ => Ok(Box::pin(futures::stream::iter(vec![
                 Ok(StreamEvent::TextDelta("partial answer".to_string())),
                 Ok(StreamEvent::MessageEnd {
                     stop_reason: Some("end_turn".to_string()),
@@ -113,6 +122,22 @@ impl Provider for StreamingFailoverProvider {
         self.model.lock().expect("model lock").clone()
     }
 
+    fn session_provider_key(&self) -> Option<String> {
+        Some(self.profile.lock().expect("profile lock").clone())
+    }
+
+    fn set_model(&self, spec: &str) -> anyhow::Result<()> {
+        let model = match spec.split_once(':') {
+            Some((profile, model)) => {
+                *self.profile.lock().expect("profile lock") = profile.to_string();
+                model
+            }
+            None => spec,
+        };
+        *self.model.lock().expect("model lock") = model.to_string();
+        Ok(())
+    }
+
     fn set_route_selection(&self, selection: &RouteSelection) -> anyhow::Result<()> {
         self.applied.lock().expect("applied lock").push(selection.clone());
         *self.model.lock().expect("model lock") = selection.model.clone();
@@ -125,6 +150,7 @@ impl Provider for StreamingFailoverProvider {
 
     fn fork(&self) -> Arc<dyn Provider> {
         Arc::new(Self {
+            profile: StdMutex::new(self.profile.lock().expect("profile lock").clone()),
             model: StdMutex::new(self.model()),
             routes: self.routes.clone(),
             applied: StdMutex::new(Vec::new()),
@@ -208,4 +234,66 @@ async fn streaming_turn_rolls_back_partial_output_and_resends_on_the_new_route()
         vec!["partial answer".to_string()],
         "the resent text appears once, never duplicated"
     );
+}
+
+/// The configured `spare` profile takes the prompt `main` refused, but only when
+/// an unattended run was allowed to send it there.
+#[tokio::test]
+async fn an_unattended_turn_moves_to_the_next_profile_only_when_allowed() {
+    for allowed in [false, true] {
+        let (_home, provider, mut agent, mut events) = setup(Behavior::MainIsDown, allowed);
+        let (event_tx, _turn_events) = mpsc::unbounded_channel();
+        let outcome = agent.run_turn_streaming_mpsc(event_tx).await;
+        let switches = count_matching(
+            &mut events,
+            |event| matches!(event, ServerEvent::FailoverSwitched { from, to, .. } if from == "main:test-model-a" && to == "spare:spare-model"),
+        );
+        if allowed {
+            outcome.expect("the spare profile answers");
+            assert_eq!((provider.calls(), switches), (2, 1));
+        } else {
+            let error = outcome.expect_err("the error stands");
+            assert!(error.to_string().contains("HTTP 503"), "{error}");
+            assert_eq!((provider.calls(), switches), (1, 0));
+        }
+    }
+}
+
+/// A watched switch goes ahead only when a client that can show it either
+/// confirmed it or let the countdown pass.
+#[tokio::test(start_paused = true)]
+async fn a_watched_switch_is_shown_first_and_can_be_refused() {
+    let (_home, _provider, agent, _events) = setup(Behavior::MainIsDown, false);
+    assert!(
+        !agent.count_down_failover(&failover_prompt()).await,
+        "a client that cannot show the countdown never has its prompt sent on"
+    );
+
+    for (answer, resent) in [(None, true), (Some("Resend now"), true), (Some("Do not resend"), false)] {
+        let (tx, mut asks) = mpsc::unbounded_channel::<crate::tool::ask_bridge::AskPrompt>();
+        let token = crate::tool::ask_bridge::install(&agent.session.id, tx);
+        let client = tokio::spawn(async move {
+            let ask = asks.recv().await.expect("the countdown is shown");
+            assert!(ask.questions[0].question.contains("[OI] API key"));
+            match answer {
+                Some(label) => ask
+                    .response_tx
+                    .send(vec![horon_agent_tool_types::AskAnswer {
+                        question_id: "failover".to_string(),
+                        question: String::new(),
+                        selected: vec![label.to_string()],
+                        auto_resolved: false,
+                    }])
+                    .expect("the countdown is still waiting"),
+                None => std::future::pending().await,
+            }
+        });
+        assert_eq!(
+            agent.count_down_failover(&failover_prompt()).await,
+            resent,
+            "{answer:?}"
+        );
+        client.abort();
+        crate::tool::ask_bridge::clear(&agent.session.id, token);
+    }
 }

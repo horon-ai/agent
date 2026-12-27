@@ -138,7 +138,7 @@ horon run "summarize this repo"
 | `horon agents` | 세션을 시작하지 않고 하위 에이전트 역할의 출처, 실제로 적용될 모델과 추론 강도, 도구를 나열한다. `create`, `edit`, `rename`, `delete`, `reset`, `set`으로 역할을 관리한다. |
 | `horon provider status [--json]` | 설정된 프로파일마다 자격 증명 출처와 로컬 상태(`authenticated`, `unauthenticated`, `unknown`)를 표시한다. 자격 증명 값은 출력하지 않고 제공자에도 접속하지 않는다. |
 | `horon skills list [--json]`, `horon skills install <출처> --approve` | 스킬을 설치한 출처와 커밋과 함께 나열하거나, 관리 스킬 설치기로 https, ssh, file 출처나 로컬 폴더에서 설치한다. 로컬 폴더는 git 저장소가 아니어도 된다. `[tools] managed_skills = true`가 필요하다. |
-| `horon provider failover [--json]` | 재시도 예산과 페일오버 단계를 보여 주고, 이 버전은 계정이나 제공자를 스스로 전환하지 않는다고 알린다. 읽기 전용이며 모델 요청, 계정·쿼터 변경, 자격 증명 출력이 없다. |
+| `horon provider failover [--json]` | 재시도 예산, 기본 프로파일이 처리하지 못한 프롬프트가 다른 프로파일로 넘어가는지, 그리고 다른 프로파일을 시도 순서대로 보여 준다. 제외된 프로파일에는 이유를 붙인다. 읽기 전용이며 모델 요청, 선택 변경, 자격 증명 출력이 없다. |
 | `horon compact-text <FILE\|->` | UTF-8 텍스트 파일(또는 표준 입력, 48 KiB 이하)을 요약해 표준 출력에 내고 생략한 항목을 표준 오류에 나열한다. 원본은 고치지 않는다. `--max-tokens`로 요약 길이를 제한한다. |
 | `horon cloud doctor [--host <별칭>]` | 세션을 옮기기 전에 SSH 호스트에 접속할 수 있고 `cloud move`를 지원하는 horon-agent가 있는지 확인한다. 다음 조치와 함께 `ready`, `unreachable`, `incompatible` 중 한 줄을 표시하고 세션 데이터는 보내지 않으며 준비되지 않았으면 0이 아닌 코드로 종료한다. |
 | `horon changelog [VERSION] [--json]` | VERSION(기본값은 실행 중인 릴리스)의 공개된 릴리스 노트를 업데이트나 설치 없이 표시한다. 노트를 읽지 못하면 버전과 릴리스 페이지를 대신 표시한다. 노트의 제어 문자는 제거한다. |

@@ -362,6 +362,7 @@ fn run_worker(opened: Opened, commands: Receiver<Command>, events: Waking<Incomi
         // reported even while the client sits idle with nothing to send.
         let mut refresh_todos = false;
         let mut refresh_usage = false;
+        let mut switched = Vec::new();
         // Named on every pass, because a command can put another stream in place.
         stream.unpark_on_event(thread::current());
         let step = pump(
@@ -387,6 +388,7 @@ fn run_worker(opened: Opened, commands: Receiver<Command>, events: Waking<Incomi
                             usage_model = model.clone();
                             refresh_usage = true
                         }
+                        Some(event @ ApiEvent::FailoverSwitched { .. }) => switched.push(event.clone()),
                         Some(_) | None => {}
                     }
                 })
@@ -395,6 +397,7 @@ fn run_worker(opened: Opened, commands: Receiver<Command>, events: Waking<Incomi
             &session_id,
         );
         if !matches!(step, Step::UiGone | Step::Closed) {
+            sessions::ack_failovers(&client, switched, &session_id);
             if refresh_todos && !report_todos(&events, &client, &session_id) {
                 return;
             }
