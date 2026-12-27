@@ -54,7 +54,7 @@ async fn resolve_dm_target_session(
     match matches.len() {
         1 => Ok(matches.remove(0).0),
         0 => Err(anyhow::anyhow!(
-            "Unknown target '{}' - use an exact session_id or a unique friendly name within the swarm.",
+            "Unknown target '{}' - use an exact session_id, or a label or friendly name that only one member has.",
             target
         )),
         _ => {

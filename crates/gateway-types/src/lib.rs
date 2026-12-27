@@ -16,4 +16,7 @@ pub struct PairingCode {
     pub code: String,
     pub created_at: String,
     pub expires_at: String,
+    /// Wrong codes received while this one was pending.
+    #[serde(default)]
+    pub misses: u8,
 }

@@ -327,6 +327,15 @@ pub(super) async fn handle_comm_await_members(
     };
 
     if let Some(swarm_id) = swarm_id {
+        if let Some(unknown) = super::comm_target::never_was(&requested_ids, ctx.swarm_members).await {
+            let error = ServerEvent::Error {
+                id,
+                message: format!("Unknown session '{unknown}': name members by session id, label or friendly name"),
+                retry_after_secs: None,
+            };
+            // A caller that left needs no answer.
+            return drop(ctx.client_event_tx.send(error));
+        }
         let key = request_key(
             &req_session_id,
             &swarm_id,
