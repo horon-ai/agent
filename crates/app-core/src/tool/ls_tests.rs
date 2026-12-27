@@ -62,6 +62,20 @@ async fn only_a_listing_that_left_something_out_says_so() {
 }
 
 #[tokio::test]
+async fn a_large_directory_does_not_hide_its_neighbours() {
+    let mut names: Vec<String> = (0..MAX_ENTRIES).map(|index| format!("assets/f{index:03}")).collect();
+    names.extend(["src/deep/main.rs", "README.md"].map(String::from));
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let listing = list(tree(&names).path(), json!({})).await.expect("list");
+    assert_eq!(
+        listing,
+        "./\n  assets/ (100 entries)\n  src/\n    deep/\n      main.rs\n  README.md\n\n\
+         ... a directory with its number of entries is not opened here; list it by its path\n\
+         2 files, 3 directories"
+    );
+}
+
+#[tokio::test]
 async fn a_path_that_cannot_be_listed_is_named() {
     let root = tree(&["file.txt"]);
     let missing = list(root.path(), json!({"path": "gone"})).await.expect_err("missing");

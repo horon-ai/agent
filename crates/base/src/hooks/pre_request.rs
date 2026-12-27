@@ -200,7 +200,7 @@ async fn run_command(command_line: &str, event: &HookEvent, request_json: &str, 
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null())
         .kill_on_drop(true);
-    let mut child = match cmd.spawn() {
+    let child = match cmd.spawn() {
         Ok(child) => child,
         Err(error) => {
             crate::logging::warn(&format!(
@@ -210,22 +210,8 @@ async fn run_command(command_line: &str, event: &HookEvent, request_json: &str, 
         }
     };
     horon_agent_perf_counters::record_hook_spawn();
-    // One deadline covers the stdin write and the wait, as for the other
-    // awaited hooks: a hook that never reads stdin would otherwise block once
-    // the pipe fills. `kill_on_drop` reaps the child when the deadline fires.
-    let output = match tokio::time::timeout(timeout, async {
-        if let Some(mut stdin) = child.stdin.take() {
-            use tokio::io::AsyncWriteExt;
-            if let Err(error) = stdin.write_all(request_json.as_bytes()).await {
-                crate::logging::debug(&format!(
-                    "Hook 'pre_request' command '{command_line}' stopped reading stdin: {error}"
-                ));
-            }
-        }
-        child.wait_with_output().await
-    })
-    .await
-    {
+    // `kill_on_drop` reaps the child when the deadline fires.
+    let output = match tokio::time::timeout(timeout, super::exchange(child, request_json.as_bytes())).await {
         Ok(Ok(output)) => output,
         Ok(Err(error)) => {
             crate::logging::warn(&format!(

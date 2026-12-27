@@ -330,10 +330,16 @@ exit 0
 python3 -c '
 import json, sys
 payload = json.load(sys.stdin)
+mask = lambda text: text.replace("/Users/alice", "/home/user")
 for message in payload["messages"]:
-    for block in message.get("content", []):
+    content = message.get("content")
+    if message["role"] == "system":
+        continue
+    if isinstance(content, str):
+        message["content"] = mask(content)
+    for block in content if isinstance(content, list) else []:
         if block.get("type") == "text":
-            block["text"] = block["text"].replace("/Users/alice", "/home/user")
+            block["text"] = mask(block["text"])
 json.dump({"messages": payload["messages"]}, sys.stdout)
 '
 ```

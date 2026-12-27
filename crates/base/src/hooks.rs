@@ -208,7 +208,7 @@ pub async fn transform_tool_input(session_id: &str, working_dir: Option<&str>, t
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
             .kill_on_drop(true);
-        let mut child = match cmd.spawn() {
+        let child = match cmd.spawn() {
             Ok(child) => child,
             Err(error) => {
                 crate::logging::warn(&format!(
@@ -218,20 +218,20 @@ pub async fn transform_tool_input(session_id: &str, working_dir: Option<&str>, t
             }
         };
         horon_agent_perf_counters::record_hook_spawn();
-        // A child that never reads stdin can block `write_all` once the pipe
-        // fills. Keep that write under the same deadline as process completion
-        // so a transformer always fails open within its configured timeout.
-        let output = match tokio::time::timeout(timeout, async {
-            if let Some(mut stdin) = child.stdin.take() {
-                use tokio::io::AsyncWriteExt;
-                stdin.write_all(serialized.as_bytes()).await?;
+        let ended = match tokio::time::timeout(timeout, exchange(child, serialized.as_bytes())).await {
+            Ok(Ok(output)) if output.status.success() => Ok(output),
+            Ok(Ok(output)) => Err(format!("exited with {:?}", output.status.code())),
+            Ok(Err(error)) => Err(format!("failed: {error}")),
+            Err(_elapsed) => Err(format!("timed out after {}ms", timeout.as_millis())),
+        };
+        let output = match ended {
+            Ok(output) => output,
+            Err(reason) => {
+                crate::logging::warn(&format!(
+                    "Tool transformer '{command_line}' {reason} (leaving input unchanged)"
+                ));
+                continue;
             }
-            child.wait_with_output().await
-        })
-        .await
-        {
-            Ok(Ok(output)) if output.status.success() => output,
-            Ok(Ok(_)) | Ok(Err(_)) | Err(_) => continue,
         };
         let stdout = String::from_utf8_lossy(&output.stdout);
         let candidate = stdout.trim();
@@ -246,6 +246,32 @@ pub async fn transform_tool_input(session_id: &str, working_dir: Option<&str>, t
         }
     }
     current
+}
+
+/// Give `child` its input and collect what it answers, both at once: a filter
+/// such as `cat` writes while it reads, and with the input sent first either
+/// side would wait for the other as soon as both pipes are full.
+///
+/// A hook may exit without reading its input. That write then fails or never
+/// ends, and only the child's own answer counts. The caller sets the deadline.
+async fn exchange(mut child: tokio::process::Child, input: &[u8]) -> std::io::Result<std::process::Output> {
+    use tokio::io::AsyncWriteExt;
+
+    let stdin = child.stdin.take();
+    let write = async move {
+        if let Some(mut stdin) = stdin
+            && let Err(error) = stdin.write_all(input).await
+        {
+            crate::logging::debug(&format!("A hook stopped reading its input: {error}"));
+        }
+        // Dropping stdin here is what tells the hook that its input ended.
+    };
+    let answer = child.wait_with_output();
+    tokio::pin!(write, answer);
+    tokio::select! {
+        output = &mut answer => output,
+        () = &mut write => answer.await,
+    }
 }
 
 /// True when running inside a hook process (recursion guard).
@@ -433,7 +459,7 @@ async fn run_pre_tool_command(
         .stderr(std::process::Stdio::piped())
         .kill_on_drop(true);
 
-    let mut child = match cmd.spawn() {
+    let child = match cmd.spawn() {
         Ok(child) => child,
         Err(error) => {
             crate::logging::warn(&format!(
@@ -445,24 +471,10 @@ async fn run_pre_tool_command(
     horon_agent_perf_counters::record_hook_spawn();
 
     let timeout = std::time::Duration::from_millis(crate::config::config().hooks.pre_tool_timeout_ms.max(1));
-    // One deadline covers the whole exchange, exactly like the transformer
-    // path above. A hook that never reads stdin blocks `write_all` once the
-    // pipe fills (~64 KiB), so a deadline wrapped around the wait alone could
-    // never fire: the gate would hang indefinitely instead of failing open.
-    // `kill_on_drop` kills the child and tokio reaps it when the deadline or
-    // the caller's cancellation drops this future.
-    let output = match tokio::time::timeout(timeout, async {
-        if let Some(mut stdin) = child.stdin.take() {
-            use tokio::io::AsyncWriteExt;
-            // Closing stdin signals EOF to hooks that read the whole input.
-            // A hook that exits without reading it closes the pipe instead;
-            // that write error is ignored so the exit code still decides.
-            let _ = stdin.write_all(tool_input_json.as_bytes()).await;
-        }
-        child.wait_with_output().await
-    })
-    .await
-    {
+    // One deadline covers the whole exchange. `kill_on_drop` kills the child
+    // and tokio reaps it when the deadline or the caller's cancellation drops
+    // this future.
+    let output = match tokio::time::timeout(timeout, exchange(child, tool_input_json.as_bytes())).await {
         Ok(Ok(output)) => output,
         Ok(Err(error)) => {
             crate::logging::warn(&format!(
@@ -541,6 +553,30 @@ mod tests {
         crate::env::set_var("HORON_AGENT_HOOK_PRE_TOOL", hook);
         crate::env::set_var("HORON_AGENT_HOOK_PRE_TOOL_TIMEOUT_MS", timeout_ms.to_string());
         reset
+    }
+
+    #[tokio::test]
+    async fn a_hook_that_writes_while_it_reads_or_never_reads_is_heard() {
+        let input = "x".repeat(1024 * 1024);
+        for (script, answer) in [("cat", input.as_str()), ("echo unread", "unread\n")] {
+            let child = tokio::process::Command::new("sh")
+                .args(["-c", script])
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped())
+                .kill_on_drop(true)
+                .spawn()
+                .expect("spawn the hook");
+            let output = tokio::time::timeout(std::time::Duration::from_secs(20), exchange(child, input.as_bytes()))
+                .await
+                .expect("neither side waits for the other")
+                .expect("the hook's output");
+            assert!(
+                output.stdout == answer.as_bytes(),
+                "{script}: {} bytes",
+                output.stdout.len()
+            );
+        }
     }
 
     #[tokio::test]

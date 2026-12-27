@@ -199,7 +199,7 @@ async fn run_command(
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null())
         .kill_on_drop(true);
-    let mut child = match cmd.spawn() {
+    let child = match cmd.spawn() {
         Ok(child) => child,
         Err(error) => {
             crate::logging::warn(&format!(
@@ -209,21 +209,8 @@ async fn run_command(
         }
     };
     horon_agent_perf_counters::record_hook_spawn();
-    // Keep the stdin write under the deadline too: a hook that never reads
-    // stdin could otherwise block once the pipe fills.
-    let output = match tokio::time::timeout(timeout, async {
-        if let Some(mut stdin) = child.stdin.take() {
-            use tokio::io::AsyncWriteExt;
-            if let Err(error) = stdin.write_all(tool_input_json.as_bytes()).await {
-                crate::logging::debug(&format!(
-                    "Hook 'post_tool_feedback' command '{command_line}' stopped reading stdin: {error}"
-                ));
-            }
-        }
-        child.wait_with_output().await
-    })
-    .await
-    {
+    // `kill_on_drop` reaps the child when the deadline fires.
+    let output = match tokio::time::timeout(timeout, super::exchange(child, tool_input_json.as_bytes())).await {
         Ok(Ok(output)) => output,
         Ok(Err(error)) => {
             crate::logging::warn(&format!(

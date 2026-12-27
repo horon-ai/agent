@@ -3,9 +3,9 @@ use anyhow::Result;
 use async_trait::async_trait;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::io::ErrorKind;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 const MAX_ENTRIES: usize = 100;
 /// Levels below the listed directory that are opened.
@@ -51,9 +51,24 @@ struct LsInput {
 struct DirEntry {
     name: String,
     is_dir: bool,
-    depth: usize,
     /// Why this directory's own entries are missing from the listing.
-    unread: Option<String>,
+    unopened: Option<Unopened>,
+    /// Indices of this directory's own entries.
+    entries: Vec<usize>,
+}
+
+enum Unopened {
+    Unreadable(String),
+    /// It has more entries than the listing has room for.
+    TooMany(usize),
+}
+
+/// What a call shows: entries found level by level, and the ones at the top.
+struct Listing {
+    entries: Vec<DirEntry>,
+    top: Vec<usize>,
+    /// Whether the listed directory itself has more than [`MAX_ENTRIES`].
+    cut: bool,
 }
 
 /// The names a listing leaves out.
@@ -127,115 +142,130 @@ impl Tool for LsTool {
         let check_restricted = !crate::config::config().tools.restricted_paths.is_empty();
 
         let listed = tokio::task::spawn_blocking(move || {
-            let mut entries: Vec<DirEntry> = Vec::new();
-            let complete = collect_entries(
-                &base,
-                0,
-                &ignore,
-                working_dir.as_deref(),
-                check_restricted,
-                &mut entries,
-            )?;
-            Ok::<_, std::io::Error>((entries, complete))
+            let visible = |dir: &Path, name: &OsStr| {
+                !ignore.covers(&name.to_string_lossy())
+                    && !(check_restricted
+                        && crate::approval_grants::restricted_path_match(&dir.join(name), working_dir.as_deref())
+                            .is_some())
+            };
+            collect_entries(&base, visible)
         })
         .await?;
-        let (entries, complete) = listed.map_err(|error| match error.kind() {
+        let listing = listed.map_err(|error| match error.kind() {
             ErrorKind::NotFound => anyhow::anyhow!("Directory not found: {base_path}"),
             ErrorKind::NotADirectory => anyhow::anyhow!("Not a directory: {base_path}"),
             _ => anyhow::anyhow!("Cannot list {base_path}: {error}"),
         })?;
 
-        Ok(ToolOutput::new(render(&base_path, &entries, complete)))
+        Ok(ToolOutput::new(render(&base_path, &listing)))
     }
 }
 
-fn render(base_path: &str, entries: &[DirEntry], complete: bool) -> String {
-    use std::fmt::Write as _;
-
-    let mut output = String::with_capacity(base_path.len() + 64 + entries.len() * 32);
+fn render(base_path: &str, listing: &Listing) -> String {
+    let mut output = String::with_capacity(base_path.len() + 64 + listing.entries.len() * 32);
     output.push_str(base_path);
     output.push_str("/\n");
-    for entry in entries {
-        for _ in 0..entry.depth {
+    let mut collapsed = false;
+    let mut waiting: Vec<(usize, usize)> = listing.top.iter().rev().map(|index| (*index, 1)).collect();
+    while let Some((index, depth)) = waiting.pop() {
+        let entry = &listing.entries[index];
+        for _ in 0..depth {
             output.push_str("  ");
         }
         output.push_str(&entry.name);
         if entry.is_dir {
             output.push('/');
         }
-        if let Some(reason) = &entry.unread {
-            output.push_str(" (not readable: ");
-            output.push_str(reason);
-            output.push(')');
+        match &entry.unopened {
+            Some(Unopened::Unreadable(reason)) => output.push_str(&format!(" (not readable: {reason})")),
+            Some(Unopened::TooMany(count)) => {
+                collapsed = true;
+                output.push_str(&format!(" ({count} entries)"));
+            }
+            None => {}
         }
         output.push('\n');
+        waiting.extend(entry.entries.iter().rev().map(|index| (*index, depth + 1)));
     }
-    let directories = entries.iter().filter(|entry| entry.is_dir).count();
-    let files = entries.len() - directories;
-    // Writing to a String cannot fail.
-    let _infallible = if complete {
-        write!(output, "\n{files} files, {directories} directories")
-    } else {
-        write!(
-            output,
-            "\n... truncated at {MAX_ENTRIES} entries\n{files} files, {directories} directories"
-        )
-    };
+    if listing.cut {
+        output.push_str(&format!("\n... truncated at {MAX_ENTRIES} entries"));
+    }
+    if collapsed {
+        output.push_str("\n... a directory with its number of entries is not opened here; list it by its path");
+    }
+    let directories = listing.entries.iter().filter(|entry| entry.is_dir).count();
+    let files = listing.entries.len() - directories;
+    output.push_str(&format!("\n{files} files, {directories} directories"));
     output
 }
 
-/// List `dir` and what is below it, directories first, then by name.
+/// List `base` and what is below it, directories first, then by name.
 ///
-/// Returns whether everything fit into [`MAX_ENTRIES`]. Only `dir` itself being
+/// Levels are read from the top down and a directory is opened only while all
+/// of its entries still fit into [`MAX_ENTRIES`]. One large directory therefore
+/// can't push its neighbours out of the listing. Only `base` itself being
 /// unreadable is an error; a directory below it is listed with the reason.
-fn collect_entries(
-    dir: &Path,
-    depth: usize,
-    ignore: &Ignore,
-    working_dir: Option<&Path>,
-    check_restricted: bool,
-    entries: &mut Vec<DirEntry>,
-) -> std::io::Result<bool> {
-    let mut found: Vec<(bool, OsString)> = Vec::new();
-    for item in std::fs::read_dir(dir)? {
-        // An entry that disappears while it is read is not in the directory.
-        let Ok(item) = item else { continue };
-        let name = item.file_name();
-        if ignore.covers(&name.to_string_lossy()) {
-            continue;
+fn collect_entries(base: &Path, visible: impl Fn(&Path, &OsStr) -> bool) -> std::io::Result<Listing> {
+    let mut found = read_level(base, &visible)?;
+    let cut = found.len() > MAX_ENTRIES;
+    found.truncate(MAX_ENTRIES);
+    let mut entries = Vec::new();
+    let mut level = Vec::new();
+    let top = add_entries(&mut entries, &mut level, base, found);
+    for _ in 0..MAX_DEPTH {
+        for (index, dir) in std::mem::take(&mut level) {
+            match read_level(&dir, &visible) {
+                Ok(found) if entries.len() + found.len() <= MAX_ENTRIES => {
+                    entries[index].entries = add_entries(&mut entries, &mut level, &dir, found);
+                }
+                Ok(found) => entries[index].unopened = Some(Unopened::TooMany(found.len())),
+                Err(error) => entries[index].unopened = Some(Unopened::Unreadable(error.to_string())),
+            }
         }
-        if check_restricted && crate::approval_grants::restricted_path_match(&dir.join(&name), working_dir).is_some() {
-            continue;
-        }
-        // The type comes with the directory read, without another call on the file.
-        let is_file = !item.file_type().is_ok_and(|kind| kind.is_dir());
-        found.push((is_file, name));
     }
-    // Names are unique within a directory, so this order is total.
-    found.sort_unstable();
+    Ok(Listing { entries, top, cut })
+}
 
+/// Append the entries of `dir`, and to `level` the directories among them.
+fn add_entries(
+    entries: &mut Vec<DirEntry>,
+    level: &mut Vec<(usize, PathBuf)>,
+    dir: &Path,
+    found: Vec<(bool, OsString)>,
+) -> Vec<usize> {
+    let first = entries.len();
     for (is_file, name) in found {
-        if entries.len() >= MAX_ENTRIES {
-            return Ok(false);
+        if !is_file {
+            level.push((entries.len(), dir.join(&name)));
         }
-        let below = (!is_file && depth < MAX_DEPTH).then(|| dir.join(&name));
-        let index = entries.len();
         entries.push(DirEntry {
             name: name
                 .into_string()
                 .unwrap_or_else(|name| name.to_string_lossy().into_owned()),
             is_dir: !is_file,
-            depth: depth + 1,
-            unread: None,
+            unopened: None,
+            entries: Vec::new(),
         });
-        let Some(below) = below else { continue };
-        match collect_entries(&below, depth + 1, ignore, working_dir, check_restricted, entries) {
-            Ok(true) => {}
-            Ok(false) => return Ok(false),
-            Err(error) => entries[index].unread = Some(error.to_string()),
+    }
+    (first..entries.len()).collect()
+}
+
+/// The visible entries of one directory as (is a file, name), in listing order.
+fn read_level(dir: &Path, visible: &impl Fn(&Path, &OsStr) -> bool) -> std::io::Result<Vec<(bool, OsString)>> {
+    let mut found: Vec<(bool, OsString)> = Vec::new();
+    for item in std::fs::read_dir(dir)? {
+        // An entry that disappears while it is read is not in the directory.
+        let Ok(item) = item else { continue };
+        let name = item.file_name();
+        if visible(dir, &name) {
+            // The type comes with the directory read, without another call on the file.
+            let is_file = !item.file_type().is_ok_and(|kind| kind.is_dir());
+            found.push((is_file, name));
         }
     }
-    Ok(true)
+    // Names are unique within a directory, so this order is total.
+    found.sort_unstable();
+    Ok(found)
 }
 
 #[cfg(test)]
