@@ -8,7 +8,7 @@ tern plugin install ./packages/tern-plugin
 
 설치 직후 또는 다음 실행 때 Tern이 플러그인을 불러옵니다. 설정 → 에이전트 → 사용자 지정 에이전트에 **Horon**이 추가됩니다. 기존 기본값은 유지합니다. 새 에이전트 블록에서도 Horon을 쓰려면 기본 에이전트로 선택합니다. 명령 자동 연결은 **새 셸**부터 적용됩니다.
 
-새 대화에는 [Horon](https://horon.ai)의 워드마크와 실행 중인 버전이 나타납니다. 첫 메시지를 보내면 도트로 그린 하늘이 사라지고 대화가 시작됩니다. 설정 → 에이전트 → 채팅에서 작업 접기와 변경 내역 표시 방식을 조정합니다. 전체 기능에는 Tern 1.0.3 이상과 Python 3.11 이상을 권장합니다. Python이 없으면 `horon acp`를 직접 실행하므로 플러그인의 추가 변환은 적용되지 않습니다.
+새 대화에는 [Horon](https://horon.ai)의 워드마크와 실행 중인 버전이 나타납니다. 첫 메시지를 보내면 도트로 그린 하늘이 사라지고 대화가 시작됩니다. Horon이 실행 중인 탭과 패널 목록, 보관한 카드에는 모든 에이전트가 함께 쓰는 Tern 기본 아이콘 대신 horon.ai의 부엉이 눈 아이콘이 나옵니다. 설정 → 에이전트 → 채팅에서 작업 접기와 변경 내역 표시 방식을 조정합니다. 전체 기능에는 Tern 1.0.3 이상과 Python 3.11 이상을 권장합니다. Python이 없으면 `horon acp`를 직접 실행하므로 플러그인의 추가 변환은 적용되지 않습니다.
 
 | Tern 명령 팔레트 | 셸 명령 | 동작 |
 |---|---|---|
@@ -53,6 +53,6 @@ tern plugin install ./packages/tern-plugin
 
 ## 개발
 
-Rust로 작성한 하늘 생성기를 바꾼 뒤 `make sky`로 `sky-dots.css`를 다시 만듭니다. Tern이 각 창 크기에 맞춰 도트와 별, 수평선을 그립니다. `wordmark.css`는 공식 사이트 첫 화면에 있는 벡터 경로 6개를 담고 있으며 테마에 맞춰 글자색이 바뀝니다.
+`icon.css`에는 `icons/tile.svg`와 `icons/horon.svg`가 들어 있습니다. 둘 중 하나를 바꾸면 다시 인코딩해 넣고 `make test`로 일치하는지 확인합니다. Rust로 작성한 하늘 생성기를 바꾼 뒤 `make sky`로 `sky-dots.css`를 다시 만듭니다. Tern이 각 창 크기에 맞춰 도트와 별, 수평선을 그립니다. `wordmark.css`는 공식 사이트 첫 화면에 있는 벡터 경로 6개를 담고 있으며 테마에 맞춰 글자색이 바뀝니다.
 
 개발할 때 `tern plugin link ./packages/tern-plugin`으로 폴더를 연결하고 `tern plugin unlink horon`으로 해제합니다. Tern은 폴더를 그대로 설치합니다. 별도 빌드나 서비스가 필요 없습니다. 이 폴더에서 `make check`로 Luau 컴파일과 타입 검사, ShellCheck, 임시 설치와 가상 터미널 검사를 실행합니다. Unix 환경에 Tern, Luau, luau-lsp, ShellCheck, make, Python 3.10 이상이 필요합니다. `make smoke`에는 Horon과 데스크톱 세션도 필요합니다. 독립된 Tern 창에서 로컬 시험 서버와 통신합니다.
