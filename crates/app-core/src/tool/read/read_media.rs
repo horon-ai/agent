@@ -164,19 +164,42 @@ pub(super) fn not_text(file_path: &str, bytes: &[u8]) -> String {
             }
         }
     }
-    let text = !bytes.contains(&0);
-    if text && reads_as(encoding_rs::EUC_KR, bytes, |c| ('가'..='힣').contains(&c)) {
-        return encoded("Korean text in CP949 (EUC-KR)", "CP949");
+    if let Some((name, iconv)) = older_encoding(bytes) {
+        return encoded(name, iconv);
     }
-    if text && reads_as(encoding_rs::SHIFT_JIS, bytes, |c| ('ぁ'..='ヿ').contains(&c)) {
-        return encoded("Japanese text in Shift_JIS", "CP932");
-    }
-    if text {
+    if !bytes.contains(&0) {
         return format!(
-            "{file_path} is not UTF-8 text. Look at its bytes with `xxd` in `bash`, or convert it first, for example `iconv -f <its encoding> -t UTF-8`."
+            "{file_path} is not UTF-8 text. Look at its bytes with `od -c` in `bash`, or convert it first, for example `iconv -f <its encoding> -t UTF-8`."
         );
     }
     format!("Binary file detected: {file_path}\nUse appropriate tools to handle binary files.")
+}
+
+/// What the text is written in and the name `iconv` has for that.
+fn older_encoding(bytes: &[u8]) -> Option<(&'static str, &'static str)> {
+    if bytes.contains(&0) {
+        None
+    } else if reads_as(encoding_rs::EUC_KR, bytes, |c| ('가'..='힣').contains(&c)) {
+        Some(("Korean text in CP949 (EUC-KR)", "CP949"))
+    } else if reads_as(encoding_rs::SHIFT_JIS, bytes, |c| ('ぁ'..='ヿ').contains(&c)) {
+        Some(("Japanese text in Shift_JIS", "CP932"))
+    } else {
+        None
+    }
+}
+
+/// UTF-8 text with a few broken places, such as a log that a cut line or a
+/// program's raw output went into: the text, and what to say about them.
+pub(super) fn nearly_text(bytes: &[u8]) -> Option<(String, String)> {
+    if bytes.contains(&0) || older_encoding(bytes).is_some() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(bytes).into_owned();
+    let broken = text.matches(char::REPLACEMENT_CHARACTER).count();
+    let note = format!(
+        "\n[{broken} byte sequences in this file are not UTF-8 and read as \u{FFFD}. The edit tools refuse the file; change it with a command such as `sed`.]\n"
+    );
+    (broken * 20 <= text.chars().count()).then_some((text, note))
 }
 
 /// Whether the bytes are whole text in `encoding` that is mostly written in

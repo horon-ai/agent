@@ -27,6 +27,7 @@ Besides ordinary files, `read` resolves these addresses. Line selectors (`:40-80
 | PNG, JPEG, GIF, WebP | Sent to the model as an image when it accepts images | PNG and JPEG are decoded first: a corrupt image is refused with `the image data is corrupt` instead of breaking the conversation |
 | BMP, ICO, TIFF | Converted to PNG, then sent | |
 | A file that is no UTF-8 text | What it is and how to open it with `bash` | Recognized by their content: images and PDFs without an ending (read as such), UTF-16, Korean and Japanese encodings, Word, Excel, PowerPoint and OpenDocument files |
+| UTF-8 text with a few broken bytes | The text, with `�` in those places and a line that counts them | Such as a log with a cut character. The edit tools refuse the file |
 
 ## Cases
 

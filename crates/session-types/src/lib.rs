@@ -427,7 +427,13 @@ pub struct SessionSearchQueryProfile {
 impl SessionSearchQueryProfile {
     pub fn new(query: &str) -> Self {
         let normalized = query.trim().to_lowercase();
-        let terms = tokenize_session_search_query(&normalized);
+        let mut terms: Vec<String> = Vec::new();
+        for token in tokenize_session_search_query(&normalized) {
+            let term = without_korean_particle(&token);
+            if !terms.iter().any(|known| known == term) {
+                terms.push(term.to_string());
+            }
+        }
         let min_term_matches = minimum_session_search_term_matches(terms.len());
         Self {
             normalized,
@@ -564,6 +570,47 @@ pub fn tokenize_session_search_query(query: &str) -> Vec<String> {
     terms
 }
 
+/// A Korean word without the particle written onto it: `회의록이` also has to
+/// find `회의록을`. A term matches anywhere in a word, so one that only looks
+/// like it ended with a particle still finds itself.
+fn without_korean_particle(token: &str) -> &str {
+    const PARTICLES: [&str; 28] = [
+        "에서는",
+        "에서",
+        "에게",
+        "으로",
+        "까지",
+        "부터",
+        "보다",
+        "처럼",
+        "이랑",
+        "하고",
+        "한테",
+        "에는",
+        "이나",
+        "이란",
+        "은",
+        "는",
+        "이",
+        "가",
+        "을",
+        "를",
+        "의",
+        "에",
+        "로",
+        "와",
+        "과",
+        "도",
+        "만",
+        "랑",
+    ];
+    PARTICLES
+        .iter()
+        .filter_map(|particle| token.strip_suffix(particle))
+        .find(|word| word.chars().count() >= 2 && word.chars().all(|c| ('가'..='힣').contains(&c)))
+        .unwrap_or(token)
+}
+
 pub fn is_session_search_stop_word(token: &str) -> bool {
     matches!(
         token,
@@ -601,6 +648,20 @@ pub fn is_session_search_stop_word(token: &str) -> bool {
             | "with"
             | "you"
             | "your"
+            | "그리고"
+            | "누가"
+            | "무엇"
+            | "무슨"
+            | "어디"
+            | "어디에"
+            | "어디서"
+            | "어떤"
+            | "어떻게"
+            | "언제"
+            | "우리"
+            | "있는"
+            | "있나"
+            | "있어"
     )
 }
 
@@ -1021,6 +1082,17 @@ mod session_search_tests {
         assert!(!score.exact_match);
         assert!(score.matched_terms.contains(&"airpods".to_string()));
         assert!(score.snippet.to_lowercase().contains("airpods"));
+    }
+
+    #[test]
+    fn a_korean_question_finds_the_words_without_its_particles() {
+        let text = "어제 회의록을 정리했습니다. 데이터베이스는 그사이 옮겼어요";
+        let found =
+            |query: &str| score_session_search_text_match(text, &SessionSearchQueryProfile::new(query)).is_some();
+        for query in ["회의록이 어디 있어", "데이터베이스의 회의록", "그사이"] {
+            assert!(found(query), "{query}");
+        }
+        assert!(!found("회사의 배포가"));
     }
 }
 

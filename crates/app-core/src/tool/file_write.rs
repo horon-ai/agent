@@ -17,7 +17,7 @@ use std::path::Path;
 pub(super) fn unreadable_text(requested: &str, error: &std::io::Error) -> anyhow::Error {
     if error.kind() == std::io::ErrorKind::InvalidData {
         anyhow::anyhow!(
-            "{requested} is not UTF-8 text. Look at its bytes with `xxd` in `bash`, or convert it first, for example `iconv -f <its encoding> -t UTF-8`."
+            "{requested} is not UTF-8 text. Look at its bytes with `od -c` in `bash`, or convert it first, for example `iconv -f <its encoding> -t UTF-8`."
         )
     } else {
         anyhow::anyhow!("cannot read {requested}: {error}")

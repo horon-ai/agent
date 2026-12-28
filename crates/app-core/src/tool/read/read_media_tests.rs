@@ -107,6 +107,22 @@ async fn a_file_that_is_no_text_is_named() {
         assert!(refused.contains(expected), "{refused}");
     }
 
+    // One cut character in a log hides none of its lines.
+    let log = [
+        &b"started\nuploading \xed\x95\n"[..],
+        "끝났습니다\n".repeat(9).as_bytes(),
+    ]
+    .concat();
+    std::fs::write(folder.path().join("run.log"), log).unwrap();
+    let shown = read(folder.path(), serde_json::json!({"file_path": "run.log"}))
+        .await
+        .unwrap()
+        .output;
+    assert!(
+        shown.contains("uploading \u{FFFD}") && shown.contains("끝났습니다") && shown.contains("[1 byte sequences"),
+        "{shown}"
+    );
+
     // One pixel, GIF. Its name doesn't say that it is a picture.
     let pixel = b"GIF89a\x01\0\x01\0\x80\0\0\0\0\0\xff\xff\xff,\0\0\0\0\x01\0\x01\0\0\x02\x02D\x01\0;";
     std::fs::write(folder.path().join("shot"), pixel).unwrap();

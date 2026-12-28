@@ -94,4 +94,4 @@ Finds the messages of this conversation that hold the `query` as it is written, 
 
 ## `session_search`
 
-Searches earlier sessions; the current session and tool noise are hidden by default. `role` filters `user`, `assistant`, `metadata`; `source` can include other agents' histories (`claude`, `codex`, `pi`, `opencode`, `cursor`). Hits are excerpts; `history://` reads only this session and the sessions it spawned ([read-addresses.md](read-addresses.md)).
+Searches earlier sessions; the current session and tool noise are hidden by default. A Korean word also finds itself with another particle or none (`회의록이` finds `회의록을`). `role` filters `user`, `assistant`, `metadata`; `source` can include other agents' histories (`claude`, `codex`, `pi`, `opencode`, `cursor`). Hits are excerpts; `history://` reads only this session and the sessions it spawned ([read-addresses.md](read-addresses.md)).

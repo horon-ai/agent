@@ -305,6 +305,7 @@ impl Tool for ReadTool {
             return Err(file_not_found(&params.file_path, &path, candidates));
         }
 
+        let mut broken_note = None;
         let content = match served {
             super::client_fs::TextRead::Client(text) => text,
             super::client_fs::TextRead::Local | super::client_fs::TextRead::NotFound => match file_kind {
@@ -337,7 +338,11 @@ impl Tool for ReadTool {
                         return read_media::handle_pdf_file(&path, &params.file_path, pages, &ctx.session_id).await;
                     }
                     LocalTextOutcome::Other(bytes) => {
-                        return Err(anyhow::anyhow!(read_media::not_text(&params.file_path, &bytes)));
+                        let Some((text, note)) = read_media::nearly_text(&bytes) else {
+                            return Err(anyhow::anyhow!(read_media::not_text(&params.file_path, &bytes)));
+                        };
+                        broken_note = Some(note);
+                        text
                     }
                     LocalTextOutcome::Text(text) => text,
                 },
@@ -461,6 +466,8 @@ impl Tool for ReadTool {
         {
             output.push_str(&outputs);
         }
+
+        output.extend(broken_note);
 
         // Emptiness is read off the listing alone: an empty file still gets the
         // contract, and appending it first would otherwise erase the marker that
