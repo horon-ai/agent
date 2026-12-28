@@ -47,6 +47,9 @@ fn workers() -> MutexGuard<'static, HashMap<String, Watcher>> {
 
 /// Who watches the children `parent` starts now.
 pub(crate) fn watcher(parent: &str) -> Option<Watcher> {
+    if crate::tool::session_is_memory_only(parent) {
+        return None;
+    }
     if let Some((token, detail)) = acp_session::child_detail(parent) {
         return Some(Watcher {
             session: parent.to_owned(),
@@ -68,7 +71,9 @@ pub(crate) struct ChildFeed {
     /// Text after the last line end. Held back, so a credential split across
     /// deltas cannot get past redaction.
     pending: String,
-    inputs: HashMap<String, String>,
+    /// Buffered JSON deltas per tool call id; `None` marks a call that
+    /// exceeded [`INPUT_BUFFER_BYTES`] so later chunks are not spliced in.
+    inputs: HashMap<String, Option<String>>,
     current_input: Option<String>,
     worker: bool,
 }
@@ -130,6 +135,7 @@ impl ChildFeed {
             ServerEvent::RetryRollback { .. } => {
                 self.pending.clear();
                 self.inputs.clear();
+                self.current_input = None;
             }
             ServerEvent::ToolStart { id, .. } => {
                 self.send_text(self.pending.len());
@@ -137,9 +143,13 @@ impl ChildFeed {
             }
             ServerEvent::ToolInput { id, delta } if self.watcher.detail == Detail::Tools => {
                 if let Some(id) = id.as_ref().or(self.current_input.as_ref()) {
-                    let input = self.inputs.entry(id.clone()).or_default();
-                    if input.len() + delta.len() <= INPUT_BUFFER_BYTES {
-                        input.push_str(delta);
+                    let entry = self.inputs.entry(id.clone()).or_insert_with(|| Some(String::new()));
+                    if let Some(input) = entry {
+                        if input.len() + delta.len() <= INPUT_BUFFER_BYTES {
+                            input.push_str(delta);
+                        } else {
+                            *entry = None;
+                        }
                     }
                 }
             }
@@ -174,10 +184,12 @@ impl ChildFeed {
     /// Send what is left of the answer when a turn is over.
     pub(crate) fn flush(&mut self) {
         self.send_text(self.pending.len());
+        self.inputs.clear();
+        self.current_input = None;
     }
 
     fn take_input(&mut self, id: &str) -> Value {
-        let mut input = match self.inputs.remove(id) {
+        let mut input = match self.inputs.remove(id).flatten() {
             Some(input) => serde_json::from_str(&input).unwrap_or(Value::Null),
             None => return Value::Null,
         };
@@ -247,7 +259,9 @@ fn bound(value: &mut Value, left: &mut usize) {
             items.retain_mut(|item| {
                 let keep = *left > 0;
                 *left = left.saturating_sub(1);
-                bound(item, left);
+                if keep {
+                    bound(item, left);
+                }
                 keep
             });
         }

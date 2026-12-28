@@ -62,6 +62,16 @@ pub(super) fn is_child_news(event: &ServerEvent) -> bool {
     is_background_notice(event) || matches!(event, ServerEvent::SwarmStatus { .. })
 }
 
+/// Whether an unread daemon event buffered in a released foreground stream
+/// belongs to the side channel rather than being drained or discarded.
+pub(super) fn forward_on_release(follows_idle_turns: bool, draining_stale: bool, event: &ServerEvent) -> bool {
+    if draining_stale {
+        follows_idle_turns && is_child_news(event)
+    } else {
+        (follows_idle_turns && (is_child_news(event) || is_idle_turn_event(event))) || is_side_event(event)
+    }
+}
+
 pub(in crate::cli::acp) fn is_background_notice(event: &ServerEvent) -> bool {
     matches!(event, ServerEvent::BackgroundWork(_))
         || matches!(event, ServerEvent::Notification { from_session, .. } if from_session == "background_task")

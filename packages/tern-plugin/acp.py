@@ -291,7 +291,11 @@ def initialize(agent):
     changed = False
     native = False
     if isinstance(result, dict):
-        capabilities = result.get('agentCapabilities') or result.get('capabilities')
+        capabilities = (
+            result.get('agentCapabilities')
+            if isinstance(result.get('agentCapabilities'), dict)
+            else result.get('capabilities')
+        )
         if isinstance(capabilities, dict):
             native = horon_meta(capabilities).get('nativePresentation') is True
             capabilities['quota'] = {}

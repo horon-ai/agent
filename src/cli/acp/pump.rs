@@ -280,6 +280,9 @@ struct Routes {
     v2_stream: Option<EventTx>,
     /// The side channel also takes the turns no prompt started (Tern on v1).
     follows_idle_turns: bool,
+    /// Side-channel sender so releasing a foreground stream forwards buffered
+    /// child/side updates in arrival order under the routes lock.
+    side: Option<mpsc::UnboundedSender<ServerEvent>>,
     /// Signals that the release of a turn's tail is over, so a waiting prompt
     /// may start its own turn.
     tail_done: Arc<tokio::sync::Notify>,
@@ -497,6 +500,7 @@ impl DaemonSession {
         let routes: SharedRoutes = Arc::default();
         let side_channel: SharedSideChannel = Arc::new(StdMutex::new(Arc::new(DefaultSideChannel)));
         let (side_tx, side_rx) = mpsc::unbounded_channel();
+        lock_routes(&routes).side = Some(side_tx.clone());
         let pump = tokio::spawn(pump_events(
             reader,
             Arc::clone(&routes),
@@ -892,6 +896,7 @@ impl EventStream {
             && routes.foreground.as_ref().is_some_and(|(current, _)| *current == token)
         {
             routes.foreground = None;
+            let draining = stale_turn.is_some() && !routes.closed;
             if let Some((id, tail)) = stale_turn
                 && !routes.closed
             {
@@ -901,18 +906,6 @@ impl EventStream {
                     interrupted: false,
                     released: std::time::Instant::now(),
                 });
-                // Events the pump already routed here, but the prompt never
-                // read, are the oldest part of the turn's tail: a fast cancel
-                // delivers `TurnStopped`, the worker's `Done`, `Interrupted`
-                // and the final `Done` back to back. Run them through the
-                // drain in arrival order, under the routes lock, before any
-                // later event can be routed. A local update is not part of the
-                // daemon's tail, so it stays out of the drain.
-                while let Ok(event) = self.rx.try_recv() {
-                    if let Routed::Daemon(event) = event {
-                        routes.drain_stale(&event);
-                    }
-                }
             } else if routes
                 .stale
                 .is_some_and(|stale| stale.tail == StaleTail::StrayCancelNote)
@@ -920,6 +913,22 @@ impl EventStream {
                 // A whole turn went by after the cancel, and the daemon queues
                 // its note ahead of every event of that turn: no note is coming.
                 routes.clear_stale();
+            }
+            if !routes.closed {
+                let side = routes.side.clone();
+                while let Ok(event) = self.rx.try_recv() {
+                    if let Routed::Daemon(event) = event {
+                        if forward_on_release(routes.follows_idle_turns, draining, &event) {
+                            if let Some(side) = &side
+                                && side.send(*event).is_err()
+                            {
+                                routes.side = None;
+                            }
+                        } else if draining {
+                            routes.drain_stale(&event);
+                        }
+                    }
+                }
             }
         }
     }

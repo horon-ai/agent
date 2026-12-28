@@ -427,19 +427,21 @@ async fn children_and_replies_outside_a_prompt_reach_tern_and_no_other_client() 
             .send(json!({"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": "s-idle"}}))
             .await;
         daemon.recv_type("cancel").await;
+        // Emit `TurnStopped` and the child's updates back to back before the
+        // prompt reads its answer so they can already be buffered in the
+        // foreground channel when `EventStream::release` drains the tail.
         daemon
             .emit(json!({"type": "turn_stopped", "reason": "interrupted", "message": "cancelled"}))
             .await;
-        let (_, answer) = client.recv_response(json!(1)).await;
-        assert_eq!(answer["result"]["stopReason"], "cancelled");
-
-        // The turn's own end has not come yet: the child's must not wait for it.
         daemon
             .emit(child(json!({"kind": "started", "prompt": "look", "background": true})))
             .await;
         daemon
             .emit(child(json!({"kind": "ended", "state": "cancelled", "result": ""})))
             .await;
+        let (during_prompt, answer) = client.recv_response(json!(1)).await;
+        assert_eq!(answer["result"]["stopReason"], "cancelled");
+
         daemon.emit(json!({"type": "done", "id": message["id"]})).await;
         // A later turn that no prompt of this client started.
         for text in ["first reply", "second reply"] {
@@ -448,7 +450,10 @@ async fn children_and_replies_outside_a_prompt_reach_tern_and_no_other_client() 
         }
 
         if shown {
-            let mut updates = Vec::new();
+            let mut updates: Vec<Value> = during_prompt
+                .into_iter()
+                .filter_map(|frame| frame.get("params").and_then(|p| p.get("update")).cloned())
+                .collect();
             while updates.len() < 5 {
                 updates.push(client.recv().await["params"]["update"].clone());
             }

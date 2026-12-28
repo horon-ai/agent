@@ -116,4 +116,13 @@ fn what_a_worker_starts_reaches_the_same_editor_and_no_other_client() {
     assert_eq!(watcher("feed-root"), None);
     nested.ended("failed", "too late");
     assert!(events(&mut rx).is_empty());
+
+    // A memory-only session never streams child events, even to a watching editor.
+    let (mem_tx, _mem_rx) = unbounded_channel();
+    let mem_token = install_with_version("feed-mem", "conn", mem_tx, None, Detail::Tools);
+    let _mem_policy = crate::tool::register_session_tool_policy("feed-mem", None, std::collections::HashSet::new());
+    crate::tool::register_session_memory_only("feed-mem", true);
+    assert_eq!(watcher("feed-mem"), None);
+    assert!(ChildFeed::for_worker("feed-mem-worker", "feed-mem", "otter").is_none());
+    clear("feed-mem", mem_token);
 }

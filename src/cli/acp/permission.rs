@@ -468,14 +468,17 @@ impl AcpSideChannel {
                 turn_token(self.daemon.next_id()),
             )
         });
-        let stopped = matches!(event, ServerEvent::TurnStopped { .. });
+        let stop_reason = match &event {
+            ServerEvent::TurnStopped { reason, .. } => Some(*reason),
+            _ => None,
+        };
         let message_ended = matches!(event, ServerEvent::MessageEnd { .. });
         let mut mapped = mapper.map_event(event);
-        if stopped {
-            mapped.extend(mapper.finish_open_tools(true));
+        if let Some(reason) = stop_reason {
+            mapped.extend(mapper.finish_open_tools(matches!(reason, crate::protocol::TurnStopReason::Interrupted)));
         }
         // The next message, of this turn or a later one, is a message of its own.
-        if (stopped || message_ended) && mapper.is_settled() {
+        if (stop_reason.is_some() || message_ended) && mapper.is_settled() {
             *turn = None;
         }
         drop(turn);
