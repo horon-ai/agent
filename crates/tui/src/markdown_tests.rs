@@ -536,6 +536,16 @@ fn bold_and_italic_together_leave_no_star() {
     assert_eq!(shown("**bold *inner*** end\n"), "bold inner end");
     assert_eq!(shown("**bold** and *it*\n"), "bold and it");
     assert_eq!(shown("2 ** 3 ** 4\n"), "2 ** 3 ** 4");
+    // Non-emphasis `*` inside code spans, escapes, math, links, or closed
+    // spans must not be miscounted as open italics.
+    assert_eq!(shown("***glob `*.rs`***\n"), "glob *.rs");
+    assert_eq!(shown("**match `*`***fast*\n"), "match *fast");
+    assert_eq!(shown("***a \\* b***\n"), "a * b");
+    assert_eq!(shown("**a \\* b***it*\n"), "a * bit");
+    assert_eq!(shown("***2 * 3***\n"), "2 * 3");
+    assert_eq!(shown("**2 * 3***it*\n"), "2 * 3it");
+    assert_eq!(shown("**[x](https://e.com/*)***it*\n"), "x (https://e.com/*)it");
+    assert_eq!(shown("**~~a *b~~***it*\n"), "a *bit");
     let rows = unicode("***both***\n", 60);
     let styled = rows[0]
         .spans

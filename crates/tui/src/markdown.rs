@@ -1072,12 +1072,42 @@ fn close_emphasis(body: &str, marker: &str, bounded: bool) -> Option<usize> {
             && (!bounded || (!after.chars().next().is_some_and(is_word_char) && prev_char != Some('_')));
         if valid_close {
             // Of `***`, the first star closes the italics opened inside.
-            let inner_open = marker == "**" && body[end..].starts_with("***") && before.matches('*').count() % 2 == 1;
+            let inner_open = marker == "**" && body[end..].starts_with("***") && has_open_italic(before);
             return Some(end + usize::from(inner_open));
         }
         from = end + marker.len();
     }
     None
+}
+
+/// Whether `before` leaves an unclosed `*` italic span open, skipping code
+/// spans, escapes, links, and closed inline spans.
+fn has_open_italic(before: &str) -> bool {
+    let (mut rest, mut previous) = (before, None);
+    while let Some(character) = rest.chars().next() {
+        let image = usize::from(rest.starts_with("!["));
+        (rest, previous) = if character == '`' {
+            let ticks = rest.bytes().take_while(|&b| b == b'`').count();
+            let after = &rest[ticks..];
+            (close_code_span(after, ticks).map_or(after, |(_, tail)| tail), Some('`'))
+        } else if let Some((shown, taken)) = literal(rest) {
+            (&rest[taken..], Some(shown))
+        } else if let Some(address) = autolink(rest) {
+            (&rest[address.len() + 2..], Some('>'))
+        } else if let Some((_, _, taken)) = link(&rest[image..]) {
+            (&rest[image + taken..], Some(')'))
+        } else if let Some((marker, _, bounded)) = emphasis(rest, previous, Style::default()) {
+            let body = &rest[marker.len()..];
+            match close_emphasis(body, marker, bounded) {
+                Some(close) => (&body[close + marker.len()..], Some(character)),
+                None if marker == "*" => return !body.is_empty(),
+                None => (body, marker.chars().last()),
+            }
+        } else {
+            (&rest[character.len_utf8()..], Some(character))
+        };
+    }
+    false
 }
 
 /// Where the first code span opened in `body[from..until]` ends, if there is one.
