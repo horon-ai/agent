@@ -240,6 +240,12 @@ async fn hashline_edit_keeps_crlf_line_ends() {
             vec![kind(2, open, HashlineOpKind::InsertAfter, "c\nd")],
             "a\r\nb\r\nc\r\nd",
         ),
+        (
+            "open-delete.txt",
+            open,
+            vec![kind(2, open, HashlineOpKind::Delete, "")],
+            "a",
+        ),
     ] {
         let file = seed(dir.path(), name, content);
         EditTool::new()

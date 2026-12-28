@@ -482,6 +482,10 @@ impl Tool for MemoryTool {
                     detail: truncate_for_widget(&query, 40),
                 });
                 let mut results = manager.search_scoped(&query, scope)?;
+                let by_words = results.is_empty();
+                if by_words {
+                    results = keyword_recall(&manager, &query, input.limit.unwrap_or(10), scope)?;
+                }
                 if let Some(limit) = input.limit {
                     results.truncate(limit);
                 }
@@ -493,7 +497,14 @@ impl Tool for MemoryTool {
                 if results.is_empty() {
                     Ok(ToolOutput::new(format!("No memories matching '{}'", query)))
                 } else {
-                    let mut out = format!("Found {} memories:\n\n", results.len());
+                    let mut out = if by_words {
+                        format!(
+                            "No memory has all of '{query}'. {} contain words of it, most words first:\n\n",
+                            results.len()
+                        )
+                    } else {
+                        format!("Found {} memories:\n\n", results.len())
+                    };
                     for e in results {
                         out.push_str(&format!("- [{}] {}\n  id: {}\n\n", e.category, e.content, e.id));
                     }
@@ -812,6 +823,16 @@ mod tests {
                 }
             }
         }
+
+        // Nothing holds the whole query, but one memory holds both of its words.
+        let input = json!({"action":"search", "query":"alpha local-probe"});
+        let output = tool.execute(input, ctx()).await.unwrap().output;
+        assert!(output.starts_with("No memory has all of"), "{output}");
+        let first = output.split("- [").nth(1).unwrap_or_default();
+        assert!(first.contains("project alpha"), "{output}");
+        let input = json!({"action":"search", "query":"nothing"});
+        let output = tool.execute(input, ctx()).await.unwrap().output;
+        assert_eq!(output, "No memories matching 'nothing'");
 
         for mode in [None, Some("recent")] {
             let mut input = json!({"action":"recall", "scope":"project", "limit":1});

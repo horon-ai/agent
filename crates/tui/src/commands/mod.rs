@@ -742,7 +742,7 @@ impl Registry {
         if let Some((_, command)) = server_commands().iter().find(|(name, _)| name == word) {
             return Invocation::Server {
                 command: *command,
-                arguments: arguments.split_whitespace().map(str::to_string).collect(),
+                arguments: parse::server_arguments(*command, arguments),
             };
         }
         // A skill also answers to its bare name, but only where no built-in,

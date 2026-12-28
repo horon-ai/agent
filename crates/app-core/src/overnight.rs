@@ -165,7 +165,10 @@ pub fn start_overnight_run(options: OvernightStartOptions) -> Result<OvernightLa
 
 fn create_coordinator_session(parent: &Session, mission: &Option<String>) -> Result<Session> {
     let title = Some(match mission {
-        Some(mission) => format!("Overnight: {}", crate::util::truncate_str(mission, 48)),
+        Some(mission) => format!(
+            "Overnight: {}",
+            crate::util::truncate_str(mission.lines().next().map_or("", str::trim_end), 48)
+        ),
         None => "Overnight coordinator".to_string(),
     });
     let mut child = Session::create(Some(parent.id.clone()), title);

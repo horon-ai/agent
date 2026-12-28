@@ -469,6 +469,10 @@ fn render(raw_parts: &[&str], ops: &[ResolvedOp<'_>], base_len: usize) -> String
     for &part in &raw_parts[cursor..] {
         push_part(part, false);
     }
+    // A line whose `\n` left with the lines after it keeps no `\r` of its own.
+    if crlf_file && raw_parts.last().is_some_and(|last| !last.ends_with('\r')) && out.ends_with('\r') {
+        out.pop();
+    }
     out
 }
 

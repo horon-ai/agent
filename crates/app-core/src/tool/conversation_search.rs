@@ -8,6 +8,7 @@ use crate::message::{Message, Role};
 use crate::session::Session;
 use anyhow::Result;
 use async_trait::async_trait;
+use horon_agent_session_types::{SessionSearchQueryProfile, score_session_search_text_match};
 use horon_agent_tool_types::ToolVerdict;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -132,18 +133,25 @@ impl Tool for ConversationSearchTool {
                     .with_title("conversation_search")
                     .with_verdict(ToolVerdict::Failed));
             }
-            let results = session_messages
-                .as_deref()
-                .map(|messages| search_messages(messages, trimmed))
-                .unwrap_or_default();
+            let messages = session_messages.as_deref().unwrap_or(&[]);
+            let mut results = search_messages(messages, trimmed);
+            let by_words = results.is_empty();
+            if by_words {
+                results = search_words(messages, trimmed);
+            }
 
             if results.is_empty() {
                 output.push_str(&format!("## Search Results\n\nNo results found for '{}'\n", trimmed));
             } else {
                 output.push_str(&format!(
-                    "## Search Results for '{}'\n\nFound {} matches:\n\n",
+                    "## Search Results for '{}'\n\nFound {} matches{}:\n\n",
                     trimmed,
-                    results.len()
+                    results.len(),
+                    if by_words {
+                        " for its words, best first; nothing has the whole phrase"
+                    } else {
+                        ""
+                    }
                 ));
 
                 for result in results.iter().take(10) {
@@ -296,6 +304,27 @@ fn search_messages(messages: &[Message], query: &str) -> Vec<SearchResult> {
     results
 }
 
+/// The messages that hold the words of `query` apart from each other, scored as
+/// `session_search` scores them.
+fn search_words(messages: &[Message], query: &str) -> Vec<SearchResult> {
+    let query = SessionSearchQueryProfile::new(query);
+    let mut results: Vec<(f64, SearchResult)> = messages
+        .iter()
+        .enumerate()
+        .filter_map(|(turn, msg)| {
+            let found = score_session_search_text_match(&message_to_text(msg), &query)?;
+            let result = SearchResult {
+                turn,
+                role: msg.role.clone(),
+                snippet: found.snippet,
+            };
+            Some((found.score, result))
+        })
+        .collect();
+    results.sort_by(|(one, _), (other, _)| other.total_cmp(one));
+    results.into_iter().map(|(_, result)| result).collect()
+}
+
 fn message_to_text(msg: &Message) -> String {
     msg.content
         .iter()
@@ -360,4 +389,23 @@ fn map_lower_range(text: &str, lo: usize, hi: usize) -> (usize, usize) {
         lower_offset += lowered_len;
     }
     (start.unwrap_or(text.len()), text.len())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_query_whose_words_stand_apart_still_finds_the_message() {
+        let messages = [
+            Message::user("배포는 금요일에 하지 않기로 했어요"),
+            Message::user("The payment client gives up after a timeout of 30 seconds"),
+            Message::user("금요일 회의는 취소예요"),
+        ];
+        let turns = |found: Vec<SearchResult>| found.iter().map(|result| result.turn).collect::<Vec<_>>();
+        assert!(search_messages(&messages, "금요일 배포").is_empty());
+        assert_eq!(turns(search_words(&messages, "금요일 배포")), [0]);
+        assert_eq!(turns(search_words(&messages, "timeout payment")), [1]);
+        assert!(search_words(&messages, "nothing like this").is_empty());
+    }
 }

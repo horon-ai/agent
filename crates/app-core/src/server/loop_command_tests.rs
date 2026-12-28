@@ -27,6 +27,9 @@ fn only_the_first_words_are_options() {
     assert_eq!(wanted.every, Duration::minutes(5));
     assert_eq!(wanted.times, None);
     assert_eq!(wanted.prompt, "tail the log for 10m and count x3");
+    // The terminal client leaves a line break in front of the word after it.
+    let lines = ["5m", "\nfix", "these:", "\n-", "one"].map(str::to_owned);
+    assert_eq!(Loop::parse(&lines).expect("a loop").prompt, "fix these: \n- one");
 }
 
 #[test]

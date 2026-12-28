@@ -66,7 +66,7 @@ impl Loop {
         Ok(Self {
             every,
             times,
-            prompt: args.join(" "),
+            prompt: args.join(" ").trim().to_string(),
         })
     }
 }
@@ -195,14 +195,16 @@ fn data(loops: &[&ScheduledItem]) -> Vec<Value> {
 }
 
 fn describe(item: &ScheduledItem) -> String {
+    let mut lines = item.context.lines();
+    let first = lines.next().map_or("", str::trim_end);
+    let more = if lines.next().is_some() { " …" } else { "" };
     match &item.repeat {
         Some(repeat) => format!(
-            "{} ({}): {}",
+            "{} ({}): {first}{more}",
             item.id,
             crate::tool::ambient::describe_repeat(repeat, &item.created_by_session),
-            item.context
         ),
-        None => format!("{}: {}", item.id, item.context),
+        None => format!("{}: {first}{more}", item.id),
     }
 }
 

@@ -16,7 +16,7 @@ Memory is off in a new installation. Choose a backend with `horon config set mem
 | --- | --- |
 | `remember` | Store a new memory (`content`, optional `category`, `tags`, `scope`) |
 | `learn` | Store a lesson; `scope: "global"` for user-level; refused with `all` |
-| `recall`, `search` | Find memories; `search` matches substrings with case and separators folded (`side-panel` finds `side_panel`) |
+| `recall`, `search` | Find memories; `search` matches substrings with case and separators folded (`side-panel` finds `side_panel`), and shows the memories that hold single words of the query when none has all of it |
 | `list` | Newest first |
 | `update` | Change `content`, `category` or `tags` of one id in place; the id, creation time and links stay |
 | `tag`, `link`, `related` | Organize and follow links between memories |

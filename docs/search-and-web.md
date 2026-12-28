@@ -88,6 +88,10 @@ Opens pages in a real browser and shows them as text: Chrome, Chromium, Edge or 
 - The browser ends with the session, and after the idle window of `[server] idle_hibernation_secs`.
 - `[browser] path` or `HORON_AGENT_BROWSER` names another program of the Chromium family; `[browser] enabled = false` removes the tool.
 
+## `conversation_search`
+
+Finds the messages of this conversation that hold the `query` as it is written, in their order. When none does, it finds those that hold most of its words, best first, and says so. Compacted messages are included.
+
 ## `session_search`
 
 Searches earlier sessions; the current session and tool noise are hidden by default. `role` filters `user`, `assistant`, `metadata`; `source` can include other agents' histories (`claude`, `codex`, `pi`, `opencode`, `cursor`). Hits are excerpts; `history://` reads only this session and the sessions it spawned ([read-addresses.md](read-addresses.md)).

@@ -185,3 +185,15 @@ fn commands_sanitize_ansi_metadata_and_reject_control_char_names() {
         }
     }
 }
+
+#[test]
+fn a_text_for_the_model_keeps_its_lines() {
+    let words = |command, text: &str| parse::server_arguments(command, text);
+    assert_eq!(words(RuntimeCommand::Dirs, " add  /a\n/b "), ["add", "/a", "/b"]);
+    assert_eq!(words(RuntimeCommand::Loop, "stop"), ["stop"]);
+    let mission = "8h Fix these:\n- one\n\n    code  x";
+    assert_eq!(
+        words(RuntimeCommand::Overnight, mission),
+        ["8h", "Fix", "these:", "\n-", "one", "\n\n    code", " x"]
+    );
+}
