@@ -191,6 +191,7 @@ mod launch_hosted;
 mod message_modes;
 pub mod process;
 mod reports;
+mod runtime_probe;
 mod ssh;
 mod structured;
 mod todo_client;
@@ -229,6 +230,7 @@ pub use launch_hosted::{
     tenant_paths,
 };
 pub use reports::UsageReport;
+pub use runtime_probe::local_runtime_dead;
 pub use ssh::SshConnectOptions;
 #[cfg(unix)]
 pub use ssh::{SharedSshTransport, WeakSharedSshTransport};

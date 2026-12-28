@@ -124,6 +124,26 @@ pub fn lock_instance_file(path: &Path) -> io::Result<Option<InstanceLock>> {
     }))
 }
 
+/// Report whether a live process currently holds the exclusive lock at `path`,
+/// without creating or removing the lock file.
+pub fn instance_lock_is_held(path: &Path) -> bool {
+    use std::os::fd::AsRawFd;
+
+    let Ok(file) = std::fs::OpenOptions::new().read(true).open(path) else {
+        return false;
+    };
+    // SAFETY: `file` owns a valid descriptor for the duration of the call.
+    let taken = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0;
+    if taken {
+        // SAFETY: `file` holds the lock just acquired above; unlock before close
+        // without unlinking so a concurrent owner is never disturbed.
+        let _unlocked = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_UN) };
+        false
+    } else {
+        true
+    }
+}
+
 /// The outcome of trying to serialize a client-side bootstrap.
 ///
 /// A bootstrap lock is advisory and best-effort: the caller proceeds without it

@@ -605,6 +605,33 @@ pub fn lock_instance_file(path: &Path) -> io::Result<Option<InstanceLock>> {
     }
 }
 
+/// Report whether a live process currently holds the exclusive lock at `path`,
+/// without creating or removing the lock file.
+pub fn instance_lock_is_held(path: &Path) -> bool {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    const ERROR_ACCESS_DENIED: i32 = 5;
+    const ERROR_SHARING_VIOLATION: i32 = 32;
+
+    match std::fs::OpenOptions::new()
+        .write(true)
+        .truncate(false)
+        .share_mode(0)
+        .open(path)
+    {
+        Ok(_) => false,
+        Err(error)
+            if matches!(
+                error.raw_os_error(),
+                Some(ERROR_ACCESS_DENIED | ERROR_SHARING_VIOLATION)
+            ) =>
+        {
+            true
+        }
+        Err(_) => false,
+    }
+}
+
 /// The outcome of trying to serialize a client-side bootstrap.
 ///
 /// A bootstrap lock is advisory and best-effort: the caller proceeds without it

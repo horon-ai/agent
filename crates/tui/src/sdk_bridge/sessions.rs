@@ -149,6 +149,13 @@ impl Dial {
             ..self.options()
         }
     }
+
+    /// Whether the local runtime is observably dead (no listener, no held
+    /// instance lock, and no active daemon reload), so reconnect can launch it
+    /// without waiting out the full reload window.
+    pub(super) fn runtime_is_dead(&self) -> bool {
+        self.ensure_runtime && horon_agent_sdk::local_runtime_dead(self.socket_path.as_deref())
+    }
 }
 
 /// How many stored messages are read to find a label and a preview.

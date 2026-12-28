@@ -32,12 +32,25 @@ const MAX_DELAY: Duration = Duration::from_secs(2);
 ///
 /// `None` once the worker should stop. Otherwise the wait before the attempt,
 /// and whether that attempt may start a runtime.
-pub(super) fn next_attempt(elapsed: Duration, previous_delay: Option<Duration>) -> Option<(Duration, bool)> {
+///
+/// The first attempt (`previous_delay.is_none()`) always dials without
+/// launching so an immediate external restart wins cleanly. Subsequent attempts
+/// may launch once [`DIAL_ONLY`] has elapsed or when the local runtime is
+/// observably dead (no listener, no held instance lock, and no active reload).
+pub(super) fn next_attempt(
+    elapsed: Duration,
+    previous_delay: Option<Duration>,
+    runtime_dead: bool,
+) -> Option<(Duration, bool)> {
     if elapsed >= GIVE_UP {
         return None;
     }
     let delay = previous_delay.map_or(FIRST_DELAY, |delay| (delay * 2).min(MAX_DELAY));
-    Some((delay, elapsed >= DIAL_ONLY))
+    Some((delay, may_launch(elapsed, previous_delay, runtime_dead)))
+}
+
+fn may_launch(elapsed: Duration, previous_delay: Option<Duration>, runtime_dead: bool) -> bool {
+    elapsed >= DIAL_ONLY || (previous_delay.is_some() && runtime_dead)
 }
 
 /// A connection attached to the session again.
@@ -66,8 +79,11 @@ pub(super) fn reconnect(
 ) -> Result<Restored, String> {
     let started = Instant::now();
     let mut delay = None;
-    while let Some((wait, launch)) = next_attempt(started.elapsed(), delay) {
+    while let Some((wait, _)) = next_attempt(started.elapsed(), delay, false) {
         std::thread::sleep(wait);
+        let elapsed = started.elapsed();
+        let runtime_dead = delay.is_some() && elapsed < DIAL_ONLY && dial.runtime_is_dead();
+        let launch = may_launch(elapsed, delay, runtime_dead);
         delay = Some(wait);
         let options = if launch { dial.options() } else { dial.dial_only() };
         let Ok(client) = HoronAgentClient::connect(options) else {
@@ -176,4 +192,32 @@ pub(super) fn restore(
         && upkeep.read_lists(events, client, session_id)
         && super::report_todos(events, client, session_id)
         && super::report_usage(events, client, session_id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dead_local_runtime_launches_after_first_dial_while_reload_waits_full_window() {
+        // Attempt 0 always dials without launching even when the runtime looks dead.
+        assert_eq!(next_attempt(Duration::ZERO, None, true), Some((FIRST_DELAY, false)));
+
+        // Attempt 1 launches promptly (< 1s) when the local runtime is observably dead.
+        assert_eq!(
+            next_attempt(FIRST_DELAY, Some(FIRST_DELAY), true),
+            Some((Duration::from_millis(500), true))
+        );
+
+        // When a reload or handover is still active (`runtime_dead = false`),
+        // attempts remain dial-only until DIAL_ONLY (30s) has elapsed.
+        assert_eq!(
+            next_attempt(Duration::from_secs(29), Some(MAX_DELAY), false),
+            Some((MAX_DELAY, false))
+        );
+        assert_eq!(next_attempt(DIAL_ONLY, Some(MAX_DELAY), false), Some((MAX_DELAY, true)));
+
+        // After GIVE_UP (90s), reconnect stops.
+        assert_eq!(next_attempt(GIVE_UP, Some(MAX_DELAY), true), None);
+    }
 }
