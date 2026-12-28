@@ -138,6 +138,14 @@ fn has_path_separator(path: &Path) -> bool {
     text.contains('/') || text.contains('\\')
 }
 
+pub(crate) fn is_bare_command(command: &str) -> bool {
+    !command.is_empty() && !has_path_separator(Path::new(command))
+}
+
+fn strip_utf8_bom(bytes: &[u8]) -> &[u8] {
+    bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes)
+}
+
 /// Lowercased executable stem (basename without `.exe`/`.cmd`/`.bat`).
 pub(crate) fn executable_stem(command: &str) -> String {
     let base = command.rsplit(['/', '\\']).next().unwrap_or(command);
@@ -163,7 +171,7 @@ pub(crate) fn is_horon_custom_agent(entry: &Value) -> bool {
         return false;
     };
     let stem = executable_stem(command);
-    if matches!(stem.as_str(), "horon" | "horon-agent") && first_arg == "acp" {
+    if matches!(stem.as_str(), "horon" | "horon-agent" | "hrn") && first_arg == "acp" {
         return true;
     }
     if stem == "sh" && is_horon_plugin_acp_script(first_arg) {
@@ -231,7 +239,7 @@ pub(crate) fn is_opted_out_in_settings(dir: &Path) -> bool {
         Ok(bytes) => bytes,
         Err(_) => return false,
     };
-    let parsed = match serde_json::from_slice::<Value>(&bytes) {
+    let parsed = match serde_json::from_slice::<Value>(strip_utf8_bom(&bytes)) {
         Ok(value) => value,
         Err(_) => return false,
     };
@@ -242,13 +250,15 @@ pub(crate) fn is_opted_out_value(config: &Value) -> bool {
     if config.get("native_surfaces").and_then(Value::as_bool) == Some(false) {
         return true;
     }
-    if let Some(keep_tui) = config
-        .get("agents")
-        .and_then(|agents| agents.get("keep_tui"))
-        .and_then(Value::as_array)
-        && keep_tui.iter().any(|entry| entry.as_str() == Some("horon"))
-    {
-        return true;
+    if let Some(agents) = config.get("agents").and_then(Value::as_object) {
+        if agents.get("auto_acp").and_then(Value::as_bool) == Some(false) {
+            return true;
+        }
+        if let Some(keep_tui) = agents.get("keep_tui").and_then(Value::as_array)
+            && keep_tui.iter().any(|entry| entry.as_str() == Some("horon"))
+        {
+            return true;
+        }
     }
     false
 }
@@ -300,10 +310,11 @@ fn should_prefer_custom_build_path(
     };
     if let Some(invoked) = invoked_exe
         && let Some(name) = invoked.file_name().and_then(OsStr::to_str)
-        && executable_stem(name) == "horon"
+        && matches!(executable_stem(name).as_str(), "horon" | "hrn")
     {
-        // Invoked as `horon`: caller prepends `current_exe().parent()` to PATH,
-        // so bare `"horon"` always resolves to this exact binary.
+        // Invoked as `horon` / `hrn`: caller prepends the invoked dir to PATH
+        // (or invokes through a PATH wrapper shim), so bare `"horon"` resolves
+        // to this binary without leaking internal launcher paths.
         return false;
     }
     if path_is_managed_or_npm(fallback) {
@@ -317,8 +328,17 @@ fn should_prefer_custom_build_path(
 }
 
 fn path_is_managed_or_npm(path: &Path) -> bool {
+    if let Some(horon_home) = env::var_os("HORON_HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .filter(|dir| dir.is_absolute())
+        && (path.starts_with(horon_home.join("bin")) || path.starts_with(horon_home.join("builds")))
+    {
+        return true;
+    }
     let mut prev_scope = false;
     let mut prev_horon = false;
+    let mut prev_local = false;
     for component in path.components() {
         let name = component.as_os_str().to_string_lossy();
         if prev_scope && name.starts_with("horon-") {
@@ -327,8 +347,12 @@ fn path_is_managed_or_npm(path: &Path) -> bool {
         if prev_horon && (name == "builds" || name == "bin") {
             return true;
         }
+        if prev_local && name == "bin" {
+            return true;
+        }
         prev_scope = name == "@horon-ai";
         prev_horon = name == ".horon";
+        prev_local = name == ".local";
     }
     false
 }
@@ -339,7 +363,7 @@ enum EditPlan {
 }
 
 fn plan_horon_registration(bytes: &[u8], command: &str, path_env: Option<&OsStr>) -> Option<EditPlan> {
-    let mut config = match serde_json::from_slice::<Value>(bytes) {
+    let mut config = match serde_json::from_slice::<Value>(strip_utf8_bom(bytes)) {
         Ok(value) => value,
         Err(_) => return None,
     };
@@ -364,11 +388,17 @@ fn plan_horon_registration(bytes: &[u8], command: &str, path_env: Option<&OsStr>
                 .to_owned();
             return Some(EditPlan::NoWrite(Registration::Preserved(existing_cmd)));
         }
+        let was_plugin_script = existing
+            .get("command")
+            .and_then(Value::as_str)
+            .is_some_and(|old| executable_stem(old) == "sh");
         let Some(entry_obj) = existing.as_object_mut() else {
             return Some(EditPlan::NoWrite(Registration::Conflict));
         };
         entry_obj.insert("command".to_owned(), Value::String(command.to_owned()));
-        entry_obj.insert("args".to_owned(), json!(["acp"]));
+        if was_plugin_script {
+            entry_obj.insert("args".to_owned(), json!(["acp"]));
+        }
         let updated = serialize_pretty(&config)?;
         return Some(EditPlan::Write {
             bytes: updated,

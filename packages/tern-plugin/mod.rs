@@ -90,9 +90,16 @@ fn locate_agent_binary(current_exe: Option<&Path>, path_env: Option<&OsStr>) -> 
     settings::find_on_path("horon", path_env).or_else(|| settings::find_on_path("horon-agent", path_env))
 }
 
-fn sibling_horon_dir(current_exe: Option<&Path>) -> Option<PathBuf> {
+fn sibling_command_dir(current_exe: Option<&Path>, registered_cmd: &str) -> Option<PathBuf> {
+    if !settings::is_bare_command(registered_cmd) {
+        return None;
+    }
     let dir = current_exe?.parent()?;
-    let candidate = dir.join(format!("horon{}", env::consts::EXE_SUFFIX));
+    let stem = match settings::executable_stem(registered_cmd).as_str() {
+        "sh" => "horon".to_owned(),
+        other => other.to_owned(),
+    };
+    let candidate = dir.join(format!("{stem}{}", env::consts::EXE_SUFFIX));
     candidate.is_file().then(|| dir.to_path_buf())
 }
 
@@ -191,11 +198,7 @@ pub(crate) fn chat() -> Option<i32> {
         settings::reload_tern_config_best_effort(&tern_exe);
     }
 
-    let prepend_dir = if registered_cmd == "horon" {
-        sibling_horon_dir(current_exe.as_deref())
-    } else {
-        None
-    };
+    let prepend_dir = sibling_command_dir(current_exe.as_deref(), registered_cmd);
 
     settings::run_tern_acp(&tern_exe, &extra_args, cwd.as_deref(), prepend_dir.as_deref())
 }
@@ -355,7 +358,7 @@ mod tests {
         let preserved = register_horon(&cfg_dir, "/other/horon-agent", true, Some(&path_env)).expect("preserve");
         assert_eq!(preserved, Registration::Preserved("horon".to_owned()));
 
-        // Dangling target gets repaired while preserving custom name and env.
+        // Dangling horon-agent target preserves custom name, env, and extra ACP args on repair.
         fs::write(
             cfg_dir.join("settings.json"),
             serde_json::to_vec_pretty(&json!({
@@ -364,7 +367,7 @@ mod tests {
                         "id": "horon",
                         "name": "My Horon",
                         "command": "/nonexistent/deleted/horon-agent",
-                        "args": ["acp"],
+                        "args": ["acp", "--provider-profile", "work"],
                         "env": {"FOO": "bar"}
                     }]
                 }
@@ -379,6 +382,46 @@ mod tests {
         assert_eq!(after_repair["agents"]["custom"][0]["name"], "My Horon");
         assert_eq!(after_repair["agents"]["custom"][0]["env"]["FOO"], "bar");
         assert_eq!(after_repair["agents"]["custom"][0]["command"], "horon");
+        assert_eq!(
+            after_repair["agents"]["custom"][0]["args"],
+            json!(["acp", "--provider-profile", "work"])
+        );
+
+        // Dangling legacy plugin script resets args to ["acp"] while preserving name and env.
+        fs::write(
+            cfg_dir.join("settings.json"),
+            serde_json::to_vec_pretty(&json!({
+                "agents": {
+                    "custom": [{
+                        "id": "horon",
+                        "name": "Plugin Horon",
+                        "command": "sh",
+                        "args": ["/nonexistent/plugins/horon/acp.sh"],
+                        "env": {"KEEP": "1"}
+                    }]
+                }
+            }))
+            .expect("serialize"),
+        )
+        .expect("write dangling plugin");
+        let repaired_plugin = register_horon(&cfg_dir, "horon", true, Some(&path_env)).expect("repair plugin");
+        assert_eq!(repaired_plugin, Registration::Updated("horon".to_owned()));
+        let after_plugin: Value =
+            serde_json::from_slice(&fs::read(cfg_dir.join("settings.json")).expect("read")).expect("json");
+        assert_eq!(after_plugin["agents"]["custom"][0]["name"], "Plugin Horon");
+        assert_eq!(after_plugin["agents"]["custom"][0]["env"]["KEEP"], "1");
+        assert_eq!(after_plugin["agents"]["custom"][0]["args"], json!(["acp"]));
+
+        // `hrn acp` is recognized as Horon (never treated as a foreign conflict).
+        let hrn_bin = bin_dir.join("hrn");
+        fs::write(&hrn_bin, b"#!/bin/sh\n").expect("write hrn");
+        fs::write(
+            cfg_dir.join("settings.json"),
+            b"\xef\xbb\xbf{\"agents\":{\"custom\":[{\"id\":\"horon\",\"name\":\"Horon\",\"command\":\"hrn\",\"args\":[\"acp\"]}]}}\n",
+        )
+        .expect("write bom hrn");
+        let preserved_hrn = register_horon(&cfg_dir, "horon", true, Some(&path_env)).expect("hrn preserve");
+        assert_eq!(preserved_hrn, Registration::Preserved("hrn".to_owned()));
 
         // Unrelated custom agent owning id "horon" returns Conflict without modifying file.
         let foreign = serde_json::to_vec_pretty(&json!({
@@ -399,13 +442,60 @@ mod tests {
     }
 
     #[test]
-    fn settings_opt_outs_respect_native_surfaces_and_keep_tui() {
+    fn settings_opt_outs_respect_native_surfaces_auto_acp_keep_tui_and_bom() {
         assert!(!is_opted_out_value(&json!({})));
         assert!(is_opted_out_value(&json!({"native_surfaces": false})));
         assert!(!is_opted_out_value(&json!({"native_surfaces": true})));
+        assert!(is_opted_out_value(&json!({"agents": {"auto_acp": false}})));
+        assert!(!is_opted_out_value(&json!({"agents": {"auto_acp": true}})));
         assert!(is_opted_out_value(
             &json!({"agents": {"keep_tui": ["claude", "horon"]}})
         ));
         assert!(!is_opted_out_value(&json!({"agents": {"keep_tui": ["claude"]}})));
+
+        let tmp = tempfile::tempdir().expect("tempdir");
+        fs::write(
+            tmp.path().join("settings.json"),
+            b"\xef\xbb\xbf{\"agents\":{\"auto_acp\":false}}\n",
+        )
+        .expect("write bom opt-out");
+        assert!(is_opted_out_in_settings(tmp.path()));
+    }
+
+    #[test]
+    fn select_command_keeps_bare_horon_for_wrappers_and_managed_layouts() {
+        if env::consts::OS == "windows" {
+            return;
+        }
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let path_dir = tmp.path().join("shim");
+        let managed_dir = tmp.path().join(".local").join("bin");
+        let custom_dir = tmp.path().join("target").join("debug");
+        for dir in [&path_dir, &managed_dir, &custom_dir] {
+            fs::create_dir_all(dir).expect("mkdir");
+        }
+        let shim_horon = path_dir.join("horon");
+        let managed_agent = managed_dir.join("horon-agent");
+        let custom_agent = custom_dir.join("horon-agent");
+        for file in [&shim_horon, &managed_agent, &custom_agent] {
+            fs::write(file, b"#!/bin/sh\n").expect("write bin");
+        }
+        let path_env = OsString::from(path_dir.as_os_str());
+
+        // Wrapper shim named `horon` launching an internal `horon-agent` stays bare `"horon"`.
+        assert_eq!(
+            select_registered_command(Some(&custom_agent), Some(&shim_horon), Some(&path_env)),
+            Some("horon".to_owned())
+        );
+        // Managed `.local/bin/horon-agent` stays bare `"horon"` when `horon` is on PATH.
+        assert_eq!(
+            select_registered_command(Some(&managed_agent), Some(&managed_agent), Some(&path_env)),
+            Some("horon".to_owned())
+        );
+        // Standalone `target/debug/horon-agent` invoked directly registers its absolute path.
+        assert_eq!(
+            select_registered_command(Some(&custom_agent), Some(&custom_agent), Some(&path_env)),
+            Some(custom_agent.display().to_string())
+        );
     }
 }

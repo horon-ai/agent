@@ -10,7 +10,7 @@ fn roundtrip_card(name: &str, raw_input: Value, output: &str) -> (Value, Value) 
         "name": name,
         "rawInput": raw_input,
     });
-    state.adapt_session_update(&mut start, Some(Path::new("/project")), false, false);
+    state.adapt_session_update(&mut start, Some(Path::new("/project")), false, false, false);
     let mut end = json!({
         "sessionUpdate": "tool_call_update",
         "toolCallId": "c1",
@@ -18,7 +18,7 @@ fn roundtrip_card(name: &str, raw_input: Value, output: &str) -> (Value, Value) 
         "rawOutput": { "output": output },
         "content": [{ "type": "content", "content": { "type": "text", "text": output } }],
     });
-    state.adapt_session_update(&mut end, Some(Path::new("/project")), false, false);
+    state.adapt_session_update(&mut end, Some(Path::new("/project")), false, false, false);
     (start, end)
 }
 
@@ -79,13 +79,13 @@ fn folds_plan_only_into_single_active_todo_and_promotes_prompt_usage() {
         "toolCallId": "todo-1",
         "name": "todo",
     });
-    state.adapt_session_update(&mut todo_start, None, false, false);
+    state.adapt_session_update(&mut todo_start, None, false, false, false);
 
     let mut plan = json!({
         "sessionUpdate": "plan",
         "entries": [{"content": "verify", "status": "in_progress"}],
     });
-    state.adapt_session_update(&mut plan, None, false, false);
+    state.adapt_session_update(&mut plan, None, false, false, false);
     assert_eq!(plan["sessionUpdate"], "tool_call_update");
     assert_eq!(plan["toolCallId"], "todo-1");
     assert_eq!(plan["rawInput"]["todos"][0]["content"], "verify");
@@ -107,7 +107,11 @@ fn live_translator_emits_subagent_events_from_background_task_transcript_and_com
         "name": "task",
         "rawInput": {"tasks": [{"name": "Reader", "task": "inspect sample.rs"}]},
     });
-    assert!(state.adapt_session_update(&mut task_call, None, true, true).is_empty());
+    assert!(
+        state
+            .adapt_session_update(&mut task_call, None, true, true, false)
+            .is_empty()
+    );
 
     let (consumed, updates) = state.on_server_event(
         &ServerEvent::Notification {
@@ -120,6 +124,7 @@ fn live_translator_emits_subagent_events_from_background_task_transcript_and_com
             message: "First line\n".to_owned(),
         },
         true,
+        false,
     );
     assert!(consumed);
     assert_eq!(updates.len(), 2);
@@ -134,7 +139,7 @@ fn live_translator_emits_subagent_events_from_background_task_transcript_and_com
         "status": "completed",
         "rawOutput": {"output": "{\"tasks\":[{\"task_id\":\"job1\",\"name\":\"task: Reader\",\"status\":\"completed\",\"result\":\"First line\\nSecond\"}]}"},
     });
-    let followups = state.adapt_session_update(&mut task_done, None, true, true);
+    let followups = state.adapt_session_update(&mut task_done, None, true, true, false);
     assert_eq!(followups.len(), 2);
     assert_eq!(followups[0].0, "parent/task/job1");
     assert_eq!(followups[0].1["content"]["text"], "Second");
@@ -188,7 +193,11 @@ fn live_translator_emits_generated_image_preview_on_tool_call_update() {
         "name": "generate_image",
         "rawInput": { "prompt": "blue square" },
     });
-    assert!(state.adapt_session_update(&mut start, None, true, true).is_empty());
+    assert!(
+        state
+            .adapt_session_update(&mut start, None, true, true, false)
+            .is_empty()
+    );
 
     let output = format!(
         "Generated 1 image with test-image at 1024x1024.\n- `{}` ({} bytes, image/png)\n",
@@ -201,10 +210,101 @@ fn live_translator_emits_generated_image_preview_on_tool_call_update() {
         "status": "completed",
         "rawOutput": { "output": output },
     });
-    let followups = state.adapt_session_update(&mut done, None, true, true);
+    let followups = state.adapt_session_update(&mut done, None, true, true, false);
     assert_eq!(followups.len(), 1);
     assert_eq!(followups[0].0, "s1");
     assert_eq!(followups[0].1["sessionUpdate"], "agent_message_chunk");
     assert_eq!(followups[0].1["content"]["type"], "image");
     assert_eq!(followups[0].1["content"]["mimeType"], "image/png");
+}
+
+#[test]
+fn v2_final_update_applies_verdict_and_live_updates_keep_v2_shapes() {
+    let mut state = TernSessionState::new("s-v2".to_owned(), None);
+    let mut created = json!({
+        "sessionUpdate": "tool_call_update",
+        "toolCallId": "v2-1",
+        "name": "todo",
+        "status": "pending",
+    });
+    state.adapt_session_update(&mut created, None, true, true, true);
+
+    let mut finished = json!({
+        "sessionUpdate": "tool_call_update",
+        "toolCallId": "v2-1",
+        "status": "completed",
+        "capabilities": null,
+        "_meta": { "horon-agent": { "verdict": "rejected" } },
+    });
+    state.adapt_session_update(&mut finished, None, true, true, true);
+    assert_eq!(finished["status"], "failed");
+
+    // Once the v2 todo finished, a later plan must not fold into the retired call.
+    let mut plan = json!({
+        "sessionUpdate": "plan",
+        "entries": [{"content": "after", "status": "pending"}],
+    });
+    state.adapt_session_update(&mut plan, None, false, false, true);
+    assert_eq!(plan["sessionUpdate"], "plan");
+
+    let (consumed, updates) = state.on_server_event(
+        &ServerEvent::Notification {
+            from_session: "background_task".to_owned(),
+            from_name: Some("Worker".to_owned()),
+            notification_type: NotificationType::Message {
+                scope: Some("task_transcript".to_owned()),
+                tldr: Some("job-v2".to_owned()),
+            },
+            message: "child text\n".to_owned(),
+        },
+        false,
+        true,
+    );
+    assert!(consumed);
+    assert_eq!(updates[1].1["messageId"], "s-v2/task/job-v2:msg");
+
+    let (_, tool_updates) = state.on_server_event(
+        &ServerEvent::Notification {
+            from_session: "background_task".to_owned(),
+            from_name: Some("Worker".to_owned()),
+            notification_type: NotificationType::Message {
+                scope: None,
+                tldr: None,
+            },
+            message: "**Background task progress** `job-v2` · `task: Worker` (`task`)\n\ntool: read".to_owned(),
+        },
+        false,
+        true,
+    );
+    assert_eq!(tool_updates[0].1["sessionUpdate"], "tool_call_update");
+}
+
+#[test]
+fn spend_tracker_handles_capitalized_provider_names_and_inclusive_openai_cache() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let cache = temp.path().join("cache");
+    fs::create_dir_all(&cache).expect("cache dir");
+    fs::write(
+        cache.join("models_dev_pricing.json"),
+        r#"{"providers":{"openai":{"gpt-5":{"input_usd_per_mtok":10,"output_usd_per_mtok":20,"cache_read_usd_per_mtok":1}}}}"#,
+    )
+    .expect("pricing");
+
+    let mut state = TernSessionState::new("s1".to_owned(), Some(temp.path().to_path_buf()));
+    let cost = state
+        .record_tokens(
+            "OpenAI",
+            None,
+            "gpt-5",
+            TokenCounts {
+                input: 1_000_000,
+                output: 500_000,
+                cache_read: Some(400_000),
+                cache_creation: None,
+            },
+        )
+        .expect("priced openai cost");
+    // 600k uncached input ($6) + 500k output ($10) + 400k cache read ($0.40) = $16.40.
+    let amount = cost["amount"].as_f64().expect("amount");
+    assert!((amount - 16.4).abs() < 1e-9, "unexpected amount: {amount}");
 }

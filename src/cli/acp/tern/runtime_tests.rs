@@ -206,6 +206,12 @@ async fn direct_tern_prompt_adapts_cards_emits_subagents_and_usage_without_raw_s
             "message": "hello from child\n"
         }))
         .await;
+    daemon
+        .emit(json!({
+            "type": "available_models_updated",
+            "available_models": []
+        }))
+        .await;
     daemon.emit(json!({"type": "tokens", "input": 60, "output": 12})).await;
     daemon.emit(json!({"type": "done", "id": msg["id"]})).await;
 
@@ -215,6 +221,12 @@ async fn direct_tern_prompt_adapts_cards_emits_subagents_and_usage_without_raw_s
     assert!(
         updates.iter().all(|u| u["method"] != "_horon_agent/server_event"),
         "direct Tern must not emit _horon_agent/server_event: {updates:?}"
+    );
+    assert!(
+        updates
+            .iter()
+            .all(|u| u["params"]["update"]["sessionUpdate"] != "config_option_update"),
+        "empty available_models_updated must not emit spurious config_option_update: {updates:?}"
     );
     assert!(
         updates.iter().any(|u| {

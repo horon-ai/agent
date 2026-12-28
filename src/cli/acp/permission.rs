@@ -410,7 +410,7 @@ impl SideChannel for AcpSideChannel {
                         )) =>
             {
                 Box::pin(async move {
-                    let (_, updates) = this.tern_state.lock().await.on_server_event(&notice, true);
+                    let (_, updates) = this.tern_state.lock().await.on_server_event(&notice, true, false);
                     for (target_session_id, update) in updates {
                         let frame = json!({
                             "jsonrpc": "2.0",
@@ -549,7 +549,7 @@ impl AcpSideChannel {
     ) {
         let changed = {
             let mut state = self.ui_state.lock().await;
-            let changed = state.available_models != available_models
+            let changed = (!available_models.is_empty() && state.available_models != available_models)
                 || (provider_model.is_some() && state.model != provider_model)
                 || (provider_name.is_some() && state.provider_name != provider_name);
             if provider_name.is_some() {

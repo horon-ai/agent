@@ -527,7 +527,7 @@ impl V2Stream {
                     .tern_state
                     .lock()
                     .await
-                    .adapt_session_update(&mut update, cwd.as_deref(), true, true)
+                    .adapt_session_update(&mut update, cwd.as_deref(), true, true, true)
             } else {
                 Vec::new()
             };
@@ -821,7 +821,7 @@ impl V2Stream {
                 };
                 let changed = {
                     let mut state = session.ui_state.lock().await;
-                    let changed = state.available_models != available_models
+                    let changed = (!available_models.is_empty() && state.available_models != available_models)
                         || (provider_model.is_some() && state.model != provider_model)
                         || (provider_name.is_some() && state.provider_name != provider_name);
                     if provider_name.is_some() {
@@ -861,7 +861,7 @@ impl V2Stream {
                 if self.runtime.native_tern_presentation()
                     && let Some(session) = self.session.upgrade()
                 {
-                    let (consumed, live_updates) = session.tern_state.lock().await.on_server_event(&other, false);
+                    let (consumed, live_updates) = session.tern_state.lock().await.on_server_event(&other, false, true);
                     if !live_updates.is_empty()
                         && let Err(err) = self.runtime.write_tern_updates(live_updates).await
                     {

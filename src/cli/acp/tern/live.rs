@@ -69,6 +69,7 @@ impl TernLive {
         &mut self,
         event: &ServerEvent,
         include_terminal_bg: bool,
+        v2: bool,
     ) -> (bool, Vec<(String, Value)>) {
         let mut out = Vec::new();
         match event {
@@ -78,16 +79,16 @@ impl TernLive {
                 notification_type,
                 message,
             } if from_session == "background_task" => {
-                self.handle_background_notification(from_name.as_deref(), notification_type, message, &mut out);
+                self.handle_background_notification(from_name.as_deref(), notification_type, message, v2, &mut out);
                 (true, out)
             }
             ServerEvent::SwarmStatus { members } => {
-                self.handle_swarm_status(members, &mut out);
+                self.handle_swarm_status(members, v2, &mut out);
                 (true, out)
             }
             ServerEvent::SidePaneImages { session_id, images } => {
                 if session_id == &self.session_id {
-                    self.handle_side_pane_images(images, &mut out);
+                    self.handle_side_pane_images(images, v2, &mut out);
                 }
                 (true, out)
             }
@@ -112,6 +113,7 @@ impl TernLive {
         original: Option<&str>,
         update: &Value,
         allow_disk_images: bool,
+        v2: bool,
     ) -> Vec<(String, Value)> {
         let mut out = Vec::new();
         let Some(call_id) = update.get("toolCallId").and_then(Value::as_str) else {
@@ -156,7 +158,7 @@ impl TernLive {
             && update.get("status").and_then(Value::as_str) == Some("completed")
             && let Some(home) = self.home.as_deref()
         {
-            emit_generated_files(&self.session_id, output, home, &mut out);
+            emit_generated_files(&self.session_id, output, home, v2, &mut out);
         }
         self.generators.remove(call_id);
         self.images.remove(call_id);
@@ -197,7 +199,7 @@ impl TernLive {
                     .or_else(|| obj.get("error"))
                     .and_then(Value::as_str)
                     .unwrap_or("");
-                self.finish(job, state, answer, &mut out);
+                self.finish(job, state, answer, v2, &mut out);
             }
         }
         out
@@ -230,7 +232,7 @@ impl TernLive {
         ));
     }
 
-    fn finish(&mut self, job: &str, state: &str, answer: &str, out: &mut Vec<(String, Value)>) {
+    fn finish(&mut self, job: &str, state: &str, answer: &str, v2: bool, out: &mut Vec<(String, Value)>) {
         let Some(child) = self.children.remove(job) else {
             return;
         };
@@ -249,7 +251,7 @@ impl TernLive {
                 answer
             };
             if !delta.is_empty() {
-                out.push((child.id.clone(), text_chunk(delta)));
+                out.push((child.id.clone(), text_chunk(&child.id, delta, v2)));
             }
         }
         out.push((
@@ -267,6 +269,7 @@ impl TernLive {
         from_name: Option<&str>,
         notification_type: &NotificationType,
         message: &str,
+        v2: bool,
         out: &mut Vec<(String, Value)>,
     ) {
         if let NotificationType::Message {
@@ -286,7 +289,7 @@ impl TernLive {
             self.spawn(job, name, prompt.as_deref(), out);
             if let Some(child) = self.children.get_mut(job) {
                 child.tail.push_str(message);
-                out.push((child.id.clone(), text_chunk(message)));
+                out.push((child.id.clone(), text_chunk(&child.id, message, v2)));
             }
             return;
         }
@@ -334,12 +337,12 @@ impl TernLive {
             } else {
                 "cancelled"
             };
-            self.finish(parsed.job, state, preview, out);
+            self.finish(parsed.job, state, preview, v2, out);
             return;
         }
         let note = body.strip_suffix(" (reported)").unwrap_or(body);
         if note == "cancelled" {
-            self.finish(parsed.job, "cancelled", "", out);
+            self.finish(parsed.job, "cancelled", "", v2, out);
             return;
         }
         let Some((kind, detail)) = note.split_once(": ") else {
@@ -360,7 +363,7 @@ impl TernLive {
                 out.push((
                     child.id.clone(),
                     json!({
-                        "sessionUpdate": "tool_call",
+                        "sessionUpdate": if v2 { "tool_call_update" } else { "tool_call" },
                         "toolCallId": call_id,
                         "name": detail,
                         "title": detail,
@@ -384,13 +387,13 @@ impl TernLive {
                 }
             }
             "agent" => {
-                out.push((child.id.clone(), text_chunk(&format!("{detail}\n\n"))));
+                out.push((child.id.clone(), text_chunk(&child.id, &format!("{detail}\n\n"), v2)));
             }
             _ => {}
         }
     }
 
-    fn handle_swarm_status(&mut self, members: &[SwarmMemberStatus], out: &mut Vec<(String, Value)>) {
+    fn handle_swarm_status(&mut self, members: &[SwarmMemberStatus], v2: bool, out: &mut Vec<(String, Value)>) {
         for member in members {
             if member.report_back_to_session_id.as_deref() != Some(self.session_id.as_str()) {
                 continue;
@@ -409,17 +412,17 @@ impl TernLive {
                 let overlap = suffix_prefix_overlap(&child.tail, tail);
                 child.tail = tail.to_owned();
                 if overlap < tail.len() {
-                    out.push((child.id.clone(), text_chunk(&tail[overlap..])));
+                    out.push((child.id.clone(), text_chunk(&child.id, &tail[overlap..], v2)));
                 }
             }
             if matches!(state, "completed" | "failed" | "stopped" | "cancelled") {
                 let mapped = if state == "stopped" { "cancelled" } else { state };
-                self.finish(job, mapped, "", out);
+                self.finish(job, mapped, "", v2, out);
             }
         }
     }
 
-    fn handle_side_pane_images(&mut self, images: &[RenderedImage], out: &mut Vec<(String, Value)>) {
+    fn handle_side_pane_images(&mut self, images: &[RenderedImage], v2: bool, out: &mut Vec<(String, Value)>) {
         for item in images {
             if !matches!(item.source, RenderedImageSource::ToolResult { .. }) {
                 continue;
@@ -436,7 +439,10 @@ impl TernLive {
             {
                 self.images.insert(id.clone());
             }
-            out.push((self.session_id.clone(), image_chunk(&item.media_type, &item.data)));
+            out.push((
+                self.session_id.clone(),
+                image_chunk(&self.session_id, &item.media_type, &item.data, v2),
+            ));
         }
     }
 
@@ -585,7 +591,7 @@ fn suffix_prefix_overlap(old: &str, new: &str) -> usize {
     0
 }
 
-fn emit_generated_files(session_id: &str, output: &str, home: &Path, out: &mut Vec<(String, Value)>) {
+fn emit_generated_files(session_id: &str, output: &str, home: &Path, v2: bool, out: &mut Vec<(String, Value)>) {
     if !output.starts_with("Generated ") {
         return;
     }
@@ -640,7 +646,10 @@ fn emit_generated_files(session_id: &str, output: &str, home: &Path, out: &mut V
         if !matches_image_magic(&bytes, mime) {
             continue;
         }
-        out.push((session_id.to_owned(), image_chunk(mime, &base64_encode(&bytes))));
+        out.push((
+            session_id.to_owned(),
+            image_chunk(session_id, mime, &base64_encode(&bytes), v2),
+        ));
     }
 }
 
@@ -694,18 +703,32 @@ fn matches_image_magic(bytes: &[u8], mime: &str) -> bool {
     }
 }
 
-fn text_chunk(text: &str) -> Value {
-    json!({
+fn text_chunk(target_session_id: &str, text: &str, v2: bool) -> Value {
+    let mut chunk = json!({
         "sessionUpdate": "agent_message_chunk",
         "content": { "type": "text", "text": text },
-    })
+    });
+    if v2 && let Some(obj) = chunk.as_object_mut() {
+        obj.insert(
+            "messageId".to_owned(),
+            Value::String(format!("{target_session_id}:msg")),
+        );
+    }
+    chunk
 }
 
-fn image_chunk(mime: &str, data: &str) -> Value {
-    json!({
+fn image_chunk(target_session_id: &str, mime: &str, data: &str, v2: bool) -> Value {
+    let mut chunk = json!({
         "sessionUpdate": "agent_message_chunk",
         "content": { "type": "image", "mimeType": mime, "data": data },
-    })
+    });
+    if v2 && let Some(obj) = chunk.as_object_mut() {
+        obj.insert(
+            "messageId".to_owned(),
+            Value::String(format!("{target_session_id}:img")),
+        );
+    }
+    chunk
 }
 
 fn content_text_block(text: &str) -> Value {

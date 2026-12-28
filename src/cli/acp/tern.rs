@@ -102,8 +102,9 @@ impl TernSessionState {
         &mut self,
         event: &ServerEvent,
         include_terminal_bg: bool,
+        v2: bool,
     ) -> (bool, Vec<(String, Value)>) {
-        self.live.on_server_event(event, include_terminal_bg)
+        self.live.on_server_event(event, include_terminal_bg, v2)
     }
 
     /// Adapt one outgoing `session/update` payload for Tern's native cards and
@@ -115,6 +116,7 @@ impl TernSessionState {
         cwd: Option<&Path>,
         emit_live_tool_events: bool,
         allow_disk_images: bool,
+        v2: bool,
     ) -> Vec<(String, Value)> {
         let original = self.capture_original_tool_name(update);
         self.adapt_update_in_place(update, cwd);
@@ -124,7 +126,9 @@ impl TernSessionState {
                 Some("tool_call" | "tool_call_update")
             )
         {
-            return self.live.on_tool_update(original.as_deref(), update, allow_disk_images);
+            return self
+                .live
+                .on_tool_update(original.as_deref(), update, allow_disk_images, v2);
         }
         Vec::new()
     }
@@ -197,7 +201,13 @@ impl TernSessionState {
         }
 
         let has_raw_output = update.get("rawOutput").is_some_and(Value::is_object);
-        if !has_raw_output {
+        let is_v2_final = !has_raw_output
+            && update.get("capabilities") == Some(&Value::Null)
+            && matches!(
+                update.get("status").and_then(Value::as_str),
+                Some("completed" | "failed" | "cancelled")
+            );
+        if !has_raw_output && !is_v2_final {
             if let (Some(orig), Some(cur_name)) = (original.as_deref(), name.as_deref())
                 && matches!(
                     orig,

@@ -6,15 +6,15 @@ local function is_horon_acp_entry(command: string?, args: { string }?): boolean
         return false
     end
     local base = command:match("([^/\\]+)$") or command
-    local stem = base:lower():gsub("%.exe$", "")
-    return stem == "horon" or stem == "horon-agent"
+    local stem = base:lower():gsub("%.exe$", ""):gsub("%.cmd$", ""):gsub("%.bat$", "")
+    return stem == "horon" or stem == "horon-agent" or stem == "hrn"
 end
 
 local function register(cx: WindowCx): boolean
     local agents = cx.settings:get("agents.custom")
     for _, agent in ipairs(agents) do
         if agent.id == "horon" then
-            if agent.command == "sh" and agent.args[1] == adapter then
+            if agent.command == "sh" and agent.args and agent.args[1] == adapter then
                 if agent.name == "Horon Agent" then
                     agent.name = "Horon"
                     cx.settings:set("agents.custom", agents)

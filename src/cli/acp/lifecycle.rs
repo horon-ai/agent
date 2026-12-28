@@ -949,6 +949,7 @@ impl AcpRuntime {
             drop(events);
             None
         };
+        let sparse_catalog = ui_state.available_models.len() <= 1;
         session.session_id = target_session_id.to_string();
         session.tern_state.lock().await.set_session_id(target_session_id);
         session.ui_state = Arc::new(Mutex::new(ui_state));
@@ -958,6 +959,9 @@ impl AcpRuntime {
             configure_session_mcp(&session, setup.mcp_servers.clone()).await;
         }
         set_session_approval_mode(&session, AcpMode::Default.approval_mode()).await;
+        if sparse_catalog && self.is_tern_client() && self.daemon_connector.is_none() {
+            self.refresh_model_catalog_once(&session, true).await;
+        }
         self.install_session_bridge(&session);
         Ok(Attached { session, v2 })
     }
@@ -977,7 +981,7 @@ impl AcpRuntime {
         let mut tern_replay = native_tern.then(|| tern::TernSessionState::new(session_id.to_owned(), None));
         for mut update in replay_updates(messages, images, &options) {
             if let Some(tern) = tern_replay.as_mut() {
-                tern.adapt_session_update(&mut update, Some(cwd), false, false);
+                tern.adapt_session_update(&mut update, Some(cwd), false, false, false);
             }
             self.write_notification("session/update", json!({ "sessionId": session_id, "update": update }))
                 .await?;

@@ -196,6 +196,14 @@ list[2] = {id = 'horon', name = 'Horon', command = 'C:\\Program Files\\Horon\\ho
 commands.chat(cx)
 assert(opened.command == 'tern acp horon' and message == nil)
 opened = nil
+list[2] = {id = 'horon', name = 'Horon', command = 'hrn.cmd', args = {'acp'}}
+commands.chat(cx)
+assert(opened.command == 'tern acp horon' and message == nil)
+opened = nil
+list[2] = {id = 'horon', name = 'Bad Sh', command = 'sh'}
+commands.chat(cx)
+assert(not opened and message == 'error')
+message = nil
 list[2] = {id = 'horon', name = 'My Agent', command = 'unrelated', args = {'--serve'}}
 commands.chat(cx)
 assert(not opened and message == 'error' and list[2].command == 'unrelated')

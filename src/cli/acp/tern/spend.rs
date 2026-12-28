@@ -1,8 +1,11 @@
 //! Metered USD spend tracker matching `packages/tern-plugin/usage.py:Spend`.
 
 use serde_json::{Value, json};
-use std::fs;
+use std::fs::{self, File};
+use std::io::Read;
 use std::path::PathBuf;
+
+const MAX_PRICING_BYTES: u64 = 16 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug)]
 pub(in crate::cli::acp) struct TokenCounts {
@@ -55,30 +58,45 @@ impl SpendTracker {
 
     fn load_price(&self, provider: &str, profile: &str, model: &str) -> Option<ModelPrice> {
         let path = self.pricing_path.as_deref()?;
-        let Ok(bytes) = fs::read(path) else {
+        let meta = match fs::symlink_metadata(path) {
+            Ok(meta) if meta.is_file() && meta.len() <= MAX_PRICING_BYTES => meta,
+            _ => return None,
+        };
+        let mut bytes = Vec::with_capacity(meta.len() as usize);
+        let Ok(file) = File::open(path) else {
             return None;
         };
+        if file.take(MAX_PRICING_BYTES + 1).read_to_end(&mut bytes).is_err() || bytes.len() as u64 > MAX_PRICING_BYTES {
+            return None;
+        }
         let Ok(root) = serde_json::from_slice::<Value>(&bytes) else {
             return None;
         };
         let providers = root.get("providers")?.as_object()?;
         let candidates = [profile, provider.strip_prefix("openai-compatible:").unwrap_or(provider)];
         let mut entry = None;
-        for candidate in candidates {
-            if candidate.is_empty() {
+        for raw_candidate in candidates {
+            if raw_candidate.is_empty() {
                 continue;
             }
-            let mapped = match candidate {
+            let lower = raw_candidate.to_ascii_lowercase();
+            let mapped = match lower.as_str() {
                 "claude" => "anthropic",
                 "gemini" => "google",
                 other => other,
             };
-            let Some(table) = providers.get(mapped).and_then(Value::as_object) else {
+            let table = providers
+                .get(mapped)
+                .or_else(|| providers.get(raw_candidate))
+                .and_then(Value::as_object);
+            let Some(table) = table else {
                 continue;
             };
             entry = table.get(model).or_else(|| {
                 let (vendor, bare) = model.split_once('/')?;
-                (vendor == candidate && !bare.is_empty()).then(|| table.get(bare))?
+                ((vendor.eq_ignore_ascii_case(raw_candidate) || vendor.eq_ignore_ascii_case(mapped))
+                    && !bare.is_empty())
+                .then(|| table.get(bare))?
             });
             if entry.is_some() {
                 break;
@@ -97,8 +115,8 @@ impl SpendTracker {
         let price = self.price?;
         let read = counts.cache_read.unwrap_or(0);
         let write = counts.cache_creation.unwrap_or(0);
-        let incoming = if self.provider == "openai"
-            || self.profile == "openai"
+        let incoming = if self.provider.eq_ignore_ascii_case("openai")
+            || self.profile.eq_ignore_ascii_case("openai")
             || self.model.starts_with("openai/")
             || (write == 0 && read <= counts.input)
         {

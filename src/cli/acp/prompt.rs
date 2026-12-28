@@ -307,11 +307,25 @@ impl AcpRuntime {
             let configured_profile = self
                 .provider_profile
                 .as_deref()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
                 .map(str::to_owned)
+                .or_else(|| match &self.provider_choice {
+                    ProviderChoice::Profile(name) if !name.trim().is_empty() => Some(name.trim().to_owned()),
+                    _ => None,
+                })
                 .or_else(|| {
-                    std::env::var("HORON_AGENT_PROVIDER_PROFILE")
-                        .into_iter()
-                        .find(|value| !value.trim().is_empty())
+                    [
+                        "HORON_AGENT_NAMED_PROVIDER_PROFILE",
+                        "HORON_AGENT_PROVIDER_PROFILE_NAME",
+                    ]
+                    .iter()
+                    .find_map(|key| {
+                        std::env::var(key)
+                            .ok()
+                            .map(|value| value.trim().to_owned())
+                            .filter(|value| !value.is_empty())
+                    })
                 })
                 .or_else(|| crate::config::config().provider.default_provider.clone());
             let cost = session.tern_state.lock().await.record_tokens(
@@ -556,7 +570,7 @@ impl AcpRuntime {
                 } => {
                     let changed = {
                         let mut state = session.ui_state.lock().await;
-                        let changed = state.available_models != available_models
+                        let changed = (!available_models.is_empty() && state.available_models != available_models)
                             || (provider_model.is_some() && state.model != provider_model)
                             || (provider_name.is_some() && state.provider_name != provider_name);
                         if provider_name.is_some() {
@@ -595,7 +609,8 @@ impl AcpRuntime {
                 }
                 other => {
                     if native_tern {
-                        let (consumed, live_updates) = session.tern_state.lock().await.on_server_event(&other, true);
+                        let (consumed, live_updates) =
+                            session.tern_state.lock().await.on_server_event(&other, true, false);
                         self.write_tern_updates(live_updates).await?;
                         if consumed {
                             continue;
@@ -609,6 +624,7 @@ impl AcpRuntime {
                                 session_cwd.as_deref(),
                                 true,
                                 true,
+                                false,
                             )
                         } else {
                             Vec::new()

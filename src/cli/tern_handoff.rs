@@ -22,6 +22,26 @@ fn tern_config_dir() -> Option<PathBuf> {
     settings::resolve_config_dir(env_dir.as_deref(), os_default)
 }
 
+fn installed_launcher_path() -> Option<PathBuf> {
+    if let Ok(aliases) = crate::build::launcher_alias_paths()
+        && let Some(horon) = aliases.into_iter().find(|path| {
+            path.file_name()
+                .and_then(OsStr::to_str)
+                .is_some_and(|name| settings::executable_stem(name) == "horon")
+                && path.is_file()
+        })
+    {
+        return Some(horon);
+    }
+    match crate::build::launcher_binary_path() {
+        Ok(path) if path.is_file() => Some(path),
+        _ => match env::current_exe() {
+            Ok(path) if path.is_file() => Some(path),
+            _ => None,
+        },
+    }
+}
+
 /// Run after a verified release install or update activates the stable launcher.
 pub(super) fn register_after_install() {
     if env::var_os("HORON_NO_TERN").is_some() || env::var_os("HORON_NO_SETUP").is_some() || env::var_os("CI").is_some()
@@ -35,13 +55,7 @@ pub(super) fn register_after_install() {
     if !config_dir.is_dir() && tern_bin.is_none() {
         return;
     }
-    let launcher = match crate::build::launcher_binary_path() {
-        Ok(path) if path.is_file() => Some(path),
-        _ => match env::current_exe() {
-            Ok(path) if path.is_file() => Some(path),
-            _ => None,
-        },
-    };
+    let launcher = installed_launcher_path();
     let path_env = env::var_os("PATH");
     let Some(command) =
         settings::select_registered_command(launcher.as_deref(), launcher.as_deref(), path_env.as_deref())
@@ -131,13 +145,28 @@ fn build_tern_args(args: &Args, resolve_resume: impl Fn(&str) -> Option<String>)
     out
 }
 
-fn invoked_horon_dir(current_exe: Option<&Path>) -> Option<PathBuf> {
-    let exe = current_exe?;
-    let name = exe.file_name().and_then(OsStr::to_str)?;
-    if settings::executable_stem(name) != "horon" {
+fn invoked_command_dir(registered_cmd: &str, argv0: Option<&Path>, current_exe: Option<&Path>) -> Option<PathBuf> {
+    if !settings::is_bare_command(registered_cmd) {
         return None;
     }
-    exe.parent().map(Path::to_path_buf)
+    let want_stem = match settings::executable_stem(registered_cmd).as_str() {
+        "sh" => "horon".to_owned(),
+        other => other.to_owned(),
+    };
+    for candidate in [argv0, current_exe].into_iter().flatten() {
+        let Some(name) = candidate.file_name().and_then(OsStr::to_str) else {
+            continue;
+        };
+        if settings::executable_stem(name) != want_stem {
+            continue;
+        }
+        if let Some(parent) = candidate.parent().filter(|dir| dir.is_absolute())
+            && candidate.is_file()
+        {
+            return Some(parent.to_path_buf());
+        }
+    }
+    None
 }
 
 /// Hand an eligible bare `horon` launch inside Tern straight to `tern acp horon`.
@@ -160,6 +189,7 @@ pub(super) fn maybe_handoff(args: &Args) -> Option<i32> {
     }
 
     let path_env = env::var_os("PATH");
+    let argv0 = env::args_os().next().map(PathBuf::from);
     let current_exe = match env::current_exe() {
         Ok(exe) => Some(exe),
         Err(error) => {
@@ -167,16 +197,20 @@ pub(super) fn maybe_handoff(args: &Args) -> Option<i32> {
             None
         }
     };
+    let invoked_exe = argv0
+        .as_deref()
+        .filter(|path| {
+            path.file_name()
+                .and_then(OsStr::to_str)
+                .is_some_and(|name| matches!(settings::executable_stem(name).as_str(), "horon" | "hrn"))
+        })
+        .or(current_exe.as_deref());
     let fallback_exe = current_exe
         .as_deref()
         .filter(|path| path.is_file())
         .map(Path::to_path_buf)
-        .or_else(|| match crate::build::launcher_binary_path() {
-            Ok(path) if path.is_file() => Some(path),
-            _ => None,
-        });
-    let preferred_cmd =
-        settings::select_registered_command(fallback_exe.as_deref(), current_exe.as_deref(), path_env.as_deref())?;
+        .or_else(installed_launcher_path);
+    let preferred_cmd = settings::select_registered_command(fallback_exe.as_deref(), invoked_exe, path_env.as_deref())?;
 
     let registration = match settings::register_horon(&config_dir, &preferred_cmd, true, path_env.as_deref()) {
         Ok(outcome) => outcome,
@@ -193,11 +227,7 @@ pub(super) fn maybe_handoff(args: &Args) -> Option<i32> {
         settings::reload_tern_config_best_effort(&tern_exe);
     }
 
-    let prepend_dir = if registered_cmd == "horon" {
-        invoked_horon_dir(current_exe.as_deref())
-    } else {
-        None
-    };
+    let prepend_dir = invoked_command_dir(registered_cmd, argv0.as_deref(), current_exe.as_deref());
 
     let extra_args = build_tern_args(args, |id| {
         let Ok(full) = super::dispatch::try_resolve_resume_id(id) else {
@@ -237,6 +267,40 @@ mod tests {
         assert_eq!(
             build_tern_args(&resume_id, |id| Some(format!("full-{id}"))),
             vec![OsString::from("--resume"), OsString::from("full-abc")]
+        );
+    }
+
+    #[test]
+    fn invoked_command_dir_matches_argv0_symlink_and_bare_commands() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let shim_dir = tmp.path().join("shim");
+        let build_dir = tmp.path().join("build");
+        std::fs::create_dir_all(&shim_dir).expect("mkdir shim");
+        std::fs::create_dir_all(&build_dir).expect("mkdir build");
+        let shim_horon = shim_dir.join("horon");
+        let real_agent = build_dir.join("horon-agent");
+        std::fs::write(&shim_horon, b"#!/bin/sh\n").expect("write shim");
+        std::fs::write(&real_agent, b"#!/bin/sh\n").expect("write agent");
+
+        // When argv[0] is `/shim/horon` and current_exe resolved to `/build/horon-agent`,
+        // bare `"horon"` and plugin `"sh"` both resolve to `/shim`.
+        assert_eq!(
+            invoked_command_dir("horon", Some(&shim_horon), Some(&real_agent)),
+            Some(shim_dir.clone())
+        );
+        assert_eq!(
+            invoked_command_dir("sh", Some(&shim_horon), Some(&real_agent)),
+            Some(shim_dir)
+        );
+        // Bare `"horon-agent"` resolves to `/build`.
+        assert_eq!(
+            invoked_command_dir("horon-agent", Some(&shim_horon), Some(&real_agent)),
+            Some(build_dir)
+        );
+        // Absolute registered command needs no PATH prepend.
+        assert_eq!(
+            invoked_command_dir("/usr/local/bin/horon", Some(&shim_horon), Some(&real_agent)),
+            None
         );
     }
 
