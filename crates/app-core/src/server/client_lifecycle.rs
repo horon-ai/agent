@@ -34,6 +34,7 @@ use super::comm_sync::{
     handle_comm_status, handle_comm_summary,
 };
 use super::foreground_state::HistoryIds;
+use super::peers::Peers;
 use super::provider_control::{
     available_models_catalog, handle_invalidate_openai_usage, handle_notify_auth_changed, handle_set_model,
     handle_set_reasoning_effort, try_available_models_catalog,
@@ -1411,7 +1412,7 @@ pub(super) async fn handle_client(
                     last_v2_message = v2_message;
                 }
                 if processing_message_id == Some(id) {
-                    super::peer_prompt::show(
+                    super::peers::show_prompt(
                         &swarm_members, &client_session_id, &client_connection_id, peer_content,
                     )
                     .await;
@@ -1525,7 +1526,7 @@ pub(super) async fn handle_client(
                     )
                     .await;
                     if processing_message_id == Some(id) {
-                        super::peer_prompt::show(
+                        super::peers::show_prompt(
                             &swarm_members, &client_session_id, &client_connection_id, peer_content,
                         )
                         .await;
@@ -1589,8 +1590,6 @@ pub(super) async fn handle_client(
                         &mut client_session_id,
                         &client_connection_id,
                         &agent,
-                        &provider,
-                        &registry,
                         &sessions,
                         &shutdown_signals,
                         &soft_interrupt_queues,
@@ -2222,7 +2221,8 @@ pub(super) async fn handle_client(
                 if let Some(handle) = prewarm_task.take() {
                     handle.abort();
                 }
-                handle_set_model(id, model, &agent, &client_event_tx).await;
+                let peers = Peers::of(&swarm_members, &client_session_id, &client_connection_id).await;
+                handle_set_model(id, model, &agent, &client_event_tx, peers).await;
                 prewarm_task = Some(spawn_deferred_prewarm(&agent));
             }
 
@@ -2259,7 +2259,8 @@ pub(super) async fn handle_client(
                 if let Some(target_session_id) = target_session_id {
                     let target_agent = { sessions.read().await.get(&target_session_id).cloned() };
                     if let Some(target_agent) = target_agent {
-                        handle_set_reasoning_effort(id, effort, &target_agent, &client_event_tx).await;
+                        let peers = Peers::of(&swarm_members, &target_session_id, &client_connection_id).await;
+                        handle_set_reasoning_effort(id, effort, &target_agent, &client_event_tx, peers).await;
                     } else {
                         let _ = client_event_tx.send(ServerEvent::ReasoningEffortChanged {
                             id,
@@ -2268,7 +2269,8 @@ pub(super) async fn handle_client(
                         });
                     }
                 } else {
-                    handle_set_reasoning_effort(id, effort, &agent, &client_event_tx).await;
+                    let peers = Peers::of(&swarm_members, &client_session_id, &client_connection_id).await;
+                    handle_set_reasoning_effort(id, effort, &agent, &client_event_tx, peers).await;
                 }
             }
 

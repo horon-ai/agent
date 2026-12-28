@@ -50,6 +50,7 @@ Create, resume and delete sessions; send messages and soft interrupts; receive s
 | Attach while a turn runs | After the reply come the running response from its beginning and then the live events; `turn_done` comes when the turn ends |
 | Send a message while another client's turn runs | It waits. The end of the other turn arrives as `turn_done` with `message_pending: true`; the turn of your message follows with its own `turn_done`. `run()` returns that one |
 | Another client starts a turn in your session | `peer_user_message` with its `text` comes before the events of the turn. The sender does not get it |
+| Another client clears or rewinds your session, or changes its model or effort | A `history` with the messages that remain (none after `clear`), or `model_info` |
 | Delete a session a client is attached to | Refused as open; delete it after detaching (a reconnect grace of about 30 s applies) |
 | A session id that stored nothing | `unknown session` |
 | Read a stored session without attaching | `peek_session` returns its last messages; `get_history_page` pages through all of them |

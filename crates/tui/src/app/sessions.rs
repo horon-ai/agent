@@ -92,6 +92,15 @@ impl App {
         Some(Action::Sessions)
     }
 
+    /// Say that the model starts over while the conversation stays on screen.
+    pub(crate) fn note_context_cleared(&mut self) {
+        self.transcript.push_notice(crate::i18n::detail(
+            self.language,
+            crate::i18n::DetailKey::BridgeContextCleared,
+        ));
+        self.scroll.hold_newest();
+    }
+
     /// `/clear-context` and `/compact`: ask the daemon to reset or compact the
     /// model context of the attached session.
     pub(crate) fn change_context(

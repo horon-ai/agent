@@ -137,7 +137,7 @@ pub(super) async fn handle_rewind(
                 "Rewound session {} to message {} (removed {})",
                 ctx.client_session_id, message_index, prepared.removed
             ));
-            super::state::fanout_peer_client_event(
+            super::peers::fanout_peer_client_event(
                 ctx.swarm_members,
                 ctx.client_session_id,
                 ctx.client_connection_id,
@@ -251,7 +251,7 @@ pub(super) async fn handle_rewind(
                     }
                     send_swarm_plan_to_session(&session_id, &swarm_members, &swarm_plans).await;
                     if let Some(refresh) = status_refresh {
-                        super::state::fanout_peer_client_event(&swarm_members, &session_id, &connection_id, refresh)
+                        super::peers::fanout_peer_client_event(&swarm_members, &session_id, &connection_id, refresh)
                             .await;
                     }
                 });
@@ -333,7 +333,7 @@ pub(super) async fn handle_rewind_undo(
                 return false;
             }
             send_swarm_plan_to_session(ctx.client_session_id, ctx.swarm_members, ctx.swarm_plans).await;
-            super::state::fanout_peer_client_event(
+            super::peers::fanout_peer_client_event(
                 ctx.swarm_members,
                 ctx.client_session_id,
                 ctx.client_connection_id,

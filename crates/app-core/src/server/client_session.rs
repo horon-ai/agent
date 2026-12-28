@@ -134,8 +134,6 @@ pub(super) async fn handle_clear_session(
     client_session_id: &mut String,
     client_connection_id: &str,
     agent: &Arc<Mutex<Agent>>,
-    provider: &Arc<dyn Provider>,
-    registry: &Registry,
     sessions: &SessionAgents,
     shutdown_signals: &Arc<RwLock<HashMap<String, InterruptSignal>>>,
     soft_interrupt_queues: &SessionInterruptQueues,
@@ -175,15 +173,13 @@ pub(super) async fn handle_clear_session(
         }
     };
     let new_id = old_session_id.clone();
-    // These remain in the existing handler signature for caller compatibility.
-    let _ = (provider, registry);
     crate::runtime_memory_log::emit_event(
         crate::runtime_memory_log::RuntimeMemoryLogEvent::new("session_cleared", "session_reset_branch")
             .with_session_id(new_id.clone())
             .force_attribution(),
     );
     remove_session_interrupt_queue(soft_interrupt_queues, client_session_id).await;
-    {
+    let cleared = {
         let agent_guard = agent.lock().await;
         register_session_interrupt_queue(soft_interrupt_queues, &new_id, agent_guard.soft_interrupt_queue()).await;
 
@@ -193,8 +189,10 @@ pub(super) async fn handle_clear_session(
         drop(signals);
         remove_background_tool_signal(client_session_id);
         register_background_tool_signal(&new_id, agent_guard.background_tool_signal());
-    }
+        agent_guard.live_history_snapshot_event()
+    };
 
+    let peers = super::peers::Peers::of(swarm_members, client_session_id, client_connection_id).await;
     // `/clear` creates a fresh branch. Do not retain the old branch's
     // swarm membership or plan participation:
     // doing so lets a subsequent plan snapshot repopulate the cleared UI.
@@ -232,6 +230,8 @@ pub(super) async fn handle_clear_session(
         swarm_event_tx,
     )
     .await;
+    peers.reattach(swarm_members, &new_id).await;
+    peers.tell(&cleared);
     update_member_status(
         &new_id,
         "ready",

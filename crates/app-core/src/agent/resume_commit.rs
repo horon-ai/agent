@@ -14,6 +14,7 @@ use crate::logging;
 use crate::message::ToolCall;
 use crate::session::Session;
 use anyhow::Result;
+use horon_agent_session_store::{StoreError, StoreErrorCode};
 use std::collections::HashSet;
 use std::sync::LazyLock;
 use std::time::Instant;
@@ -57,10 +58,20 @@ impl Drop for PendingResumeCommit {
 #[derive(Debug)]
 pub(crate) struct ResumeCommitFailed {
     pub(crate) session_id: String,
+    /// Another process holds the session's log.
+    in_use: bool,
 }
 
 impl std::fmt::Display for ResumeCommitFailed {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.in_use {
+            return write!(
+                f,
+                "session {} is open in another Horon process, such as a server with a terminal on it; \
+                 send the message there, or close it and try again",
+                self.session_id
+            );
+        }
         write!(f, "resumed session {} is not durable yet; retry", self.session_id)
     }
 }
@@ -125,7 +136,10 @@ impl Agent {
         resume_probe::note_save(&self.session.id, saved.is_ok());
         if let Err(error) = saved {
             // Keep refusing external work: the state this session needs is absent.
-            return Err(error.context(ResumeCommitFailed { session_id }));
+            let in_use = error
+                .downcast_ref::<StoreError>()
+                .is_some_and(|cause| cause.code == StoreErrorCode::Busy);
+            return Err(error.context(ResumeCommitFailed { session_id, in_use }));
         }
         self.clear_pending_resume();
         #[cfg(test)]

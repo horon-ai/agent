@@ -40,6 +40,10 @@ impl Provider for GatedSummaryProvider {
         "gated-summary-model".to_string()
     }
 
+    fn set_model(&self, _model: &str) -> Result<()> {
+        Ok(())
+    }
+
     fn fork(&self) -> Arc<dyn Provider> {
         Arc::new(self.clone())
     }
@@ -375,6 +379,39 @@ async fn rewind_with_summary_does_not_stall_ping_or_peer_and_undo_restores_branc
     );
     release.notify_one();
     until(&mut reader_a, |event| matches!(event, ServerEvent::Done { id: 17 })).await;
+
+    // 7. A clear leaves peer client B attached: it learns that the context is empty and sees the next turn.
+    send_json(&mut writer_a, json!({"type": "clear", "id": 19})).await;
+    until(&mut reader_a, |event| matches!(event, ServerEvent::Done { id: 19 })).await;
+    until(
+        &mut reader_b,
+        |event| matches!(event, ServerEvent::History(h) if h.id == 0 && h.messages.is_empty()),
+    )
+    .await;
+    send_json(
+        &mut writer_a,
+        json!({"type": "message", "id": 20, "content": "after the clear"}),
+    )
+    .await;
+    until(
+        &mut reader_b,
+        |event| matches!(event, ServerEvent::PeerUserMessage { content } if content == "after the clear"),
+    )
+    .await;
+    release.notify_one();
+    until(&mut reader_a, |event| matches!(event, ServerEvent::Done { id: 20 })).await;
+
+    // 8. A model chosen by client A is the model peer client B sees, too.
+    send_json(
+        &mut writer_a,
+        json!({"type": "set_model", "id": 21, "model": "gated-summary-model"}),
+    )
+    .await;
+    until(
+        &mut reader_b,
+        |event| matches!(event, ServerEvent::ModelChanged { id: 0, error: None, model, .. } if model == "gated-summary-model"),
+    )
+    .await;
 
     sessions.write().await.clear();
     drop((writer_a, reader_a, writer_b, reader_b));

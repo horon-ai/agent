@@ -2,6 +2,7 @@
 
 #[path = "provider_control_auth_env.rs"]
 mod provider_control_auth_env;
+use super::peers::Peers;
 use provider_control_auth_env::{activate_auth_profile, auth_change_saved_credentials};
 
 use crate::agent::Agent;
@@ -478,6 +479,7 @@ fn send_model_changed_result(
     fallback_model: String,
     agent: &Agent,
     client_event_tx: &mpsc::UnboundedSender<ServerEvent>,
+    peers: &Peers,
 ) {
     match result {
         Ok((updated, provider_name, resolved_credential, reasoning_effort)) => {
@@ -489,15 +491,17 @@ fn send_model_changed_result(
                     ("provider", provider_name.clone()),
                 ],
             );
-            let _ = client_event_tx.send(ServerEvent::ModelChanged {
+            let changed = |id| ServerEvent::ModelChanged {
                 id,
-                model: updated,
-                provider_name: Some(provider_name),
+                model: updated.clone(),
+                provider_name: Some(provider_name.clone()),
                 context_window: Some(agent.provider_context_window() as u64),
                 error: None,
                 resolved_credential,
-                reasoning_effort,
-            });
+                reasoning_effort: reasoning_effort.clone(),
+            };
+            let _ = client_event_tx.send(changed(id));
+            peers.tell(&changed(0));
         }
         Err(error) => {
             crate::logging::event_error(
@@ -521,7 +525,13 @@ fn send_model_changed_result(
     }
 }
 
-fn apply_set_model(id: u64, model: String, agent: &mut Agent, client_event_tx: &mpsc::UnboundedSender<ServerEvent>) {
+fn apply_set_model(
+    id: u64,
+    model: String,
+    agent: &mut Agent,
+    client_event_tx: &mpsc::UnboundedSender<ServerEvent>,
+    peers: &Peers,
+) {
     crate::logging::event_info(
         "server_set_model_request",
         vec![
@@ -550,7 +560,7 @@ fn apply_set_model(id: u64, model: String, agent: &mut Agent, client_event_tx: &
             )
         })
     };
-    send_model_changed_result(id, result, current, agent, client_event_tx);
+    send_model_changed_result(id, result, current, agent, client_event_tx, peers);
 }
 
 /// Apply a route the caller already validated and drop the provider session so
@@ -674,9 +684,10 @@ pub(super) async fn handle_set_model(
     model: String,
     agent: &Arc<Mutex<Agent>>,
     client_event_tx: &mpsc::UnboundedSender<ServerEvent>,
+    peers: Peers,
 ) {
     if let Ok(mut agent_guard) = agent.try_lock() {
-        apply_set_model(id, model, &mut agent_guard, client_event_tx);
+        apply_set_model(id, model, &mut agent_guard, client_event_tx, &peers);
     } else {
         spawn_deferred_agent_mutation(
             "set_model",
@@ -684,7 +695,7 @@ pub(super) async fn handle_set_model(
             Arc::clone(agent),
             client_event_tx.clone(),
             move |agent_guard, client_event_tx| {
-                apply_set_model(id, model, agent_guard, client_event_tx);
+                apply_set_model(id, model, agent_guard, client_event_tx, &peers);
             },
         );
     }
@@ -707,15 +718,16 @@ pub(super) async fn handle_set_reasoning_effort(
     effort: String,
     agent: &Arc<Mutex<Agent>>,
     client_event_tx: &mpsc::UnboundedSender<ServerEvent>,
+    peers: Peers,
 ) {
     let result = if let Ok(mut agent_guard) = agent.try_lock() {
         choose_reasoning_effort(&mut agent_guard, &effort)
     } else {
-        spawn_deferred_reasoning_effort_change(id, effort, Arc::clone(agent), client_event_tx.clone());
+        spawn_deferred_reasoning_effort_change(id, effort, Arc::clone(agent), client_event_tx.clone(), peers);
         return;
     };
 
-    send_reasoning_effort_result(id, result, client_event_tx);
+    send_reasoning_effort_result(id, result, client_event_tx, &peers);
 }
 
 /// A client's choice of effort, which the administrator may have fixed.
@@ -738,14 +750,17 @@ fn send_reasoning_effort_result(
     id: u64,
     result: anyhow::Result<Option<String>>,
     client_event_tx: &mpsc::UnboundedSender<ServerEvent>,
+    peers: &Peers,
 ) {
     match result {
         Ok(effort) => {
-            let _ = client_event_tx.send(ServerEvent::ReasoningEffortChanged {
+            let changed = |id| ServerEvent::ReasoningEffortChanged {
                 id,
-                effort,
+                effort: effort.clone(),
                 error: None,
-            });
+            };
+            let _ = client_event_tx.send(changed(id));
+            peers.tell(&changed(0));
         }
         Err(e) => {
             let _ = client_event_tx.send(ServerEvent::ReasoningEffortChanged {
@@ -762,6 +777,7 @@ fn spawn_deferred_reasoning_effort_change(
     effort: String,
     agent: Arc<Mutex<Agent>>,
     client_event_tx: mpsc::UnboundedSender<ServerEvent>,
+    peers: Peers,
 ) {
     let queued_at = log_provider_control_deferred("set_reasoning_effort", id);
     tokio::spawn(async move {
@@ -774,7 +790,7 @@ fn spawn_deferred_reasoning_effort_change(
             effort,
             result.is_ok()
         ));
-        send_reasoning_effort_result(id, result, &client_event_tx);
+        send_reasoning_effort_result(id, result, &client_event_tx, &peers);
         log_provider_control_completed("set_reasoning_effort", id, queued_at);
     });
 }

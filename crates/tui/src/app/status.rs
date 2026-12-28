@@ -529,5 +529,17 @@ mod tests {
         assert_eq!(app.input.text(), "unsent draft");
         assert_eq!(app.queue.len(), 1);
         assert!(!app.pending_turn);
+
+        let shown = app.transcript.items().len();
+        app.apply_event(&ApiEvent::History {
+            session_id: "s-rewind".into(),
+            messages: Vec::new(),
+            images: Vec::new(),
+        });
+        assert_eq!(
+            app.transcript.items().len(),
+            shown + 1,
+            "a context cleared in another window adds a notice and keeps the conversation"
+        );
     }
 }

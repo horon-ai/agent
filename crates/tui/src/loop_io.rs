@@ -121,13 +121,7 @@ pub(crate) fn drain_events(app: &mut App) -> Redraw {
                 );
                 app.scroll.hold_newest();
             }
-            Incoming::ContextCleared => {
-                app.transcript.push_notice(crate::i18n::detail(
-                    app.language,
-                    crate::i18n::DetailKey::BridgeContextCleared,
-                ));
-                app.scroll.hold_newest();
-            }
+            Incoming::ContextCleared => app.note_context_cleared(),
             Incoming::Compacted(outcome) => {
                 use horon_agent_sdk::HandoffCompaction;
                 let message = match outcome {
