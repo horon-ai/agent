@@ -302,9 +302,23 @@ fn decode_utf16(bytes: &[u8], unit: fn([u8; 2]) -> u16) -> String {
 /// The filter ripgrep builds for `-g`, with the rules of ignore files: a bare
 /// name matches at any depth, `*` stops at `/`, a leading `/` means the root and
 /// `!` leaves out. It matches the bytes of a path.
+///
+/// Commas separate several, and a `./` or the root in front is left off: ignore
+/// files know neither, so such a glob would match nothing.
 fn build_glob(root: &Path, glob: &str) -> Result<Override> {
     let mut builder = OverrideBuilder::new(root);
-    for glob in names::spellings(glob) {
+    let mut globs = vec![glob];
+    if !glob.contains(['{', '[']) && glob.contains(',') {
+        globs.extend(glob.split(',').map(str::trim).filter(|glob| !glob.is_empty()));
+    }
+    let below_root = |glob: &str| {
+        let (not, glob) = glob.strip_prefix('!').map_or(("", glob), |glob| ("!", glob));
+        let rest = (glob.strip_prefix("./"))
+            .or_else(|| glob.strip_prefix(root.to_str()?).filter(|rest| rest.starts_with('/')))
+            .map(|rest| rest.trim_start_matches('/'));
+        rest.map_or_else(|| format!("{not}{glob}"), |rest| format!("{not}/{rest}"))
+    };
+    for glob in globs.into_iter().flat_map(|glob| names::spellings(&below_root(glob))) {
         builder.add(&glob).map_err(|error| anyhow!("invalid glob: {error}"))?;
     }
     builder.build().map_err(|error| anyhow!("invalid glob: {error}"))

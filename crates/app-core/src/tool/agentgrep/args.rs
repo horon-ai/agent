@@ -173,6 +173,54 @@ pub(super) fn reads_as_regex(query: &str) -> bool {
         && regex::Regex::new(query).is_ok_and(|pattern| !pattern.is_match(""))
 }
 
+/// What a search that found nothing went through, since "0 matches" alone reads
+/// as the text being nowhere.
+pub(super) fn searched_note(args: &GrepArgs, searched: usize) -> String {
+    let mut note = format!("searched: {searched} files");
+    if args.file.is_some() {
+        if searched == 0 {
+            note.push_str("; it is binary");
+        }
+    } else {
+        let filters: Vec<String> = [("glob", &args.glob), ("type", &args.file_type)]
+            .into_iter()
+            .filter_map(|(name, value)| value.as_ref().map(|value| format!("{name} `{value}`")))
+            .collect();
+        if searched == 0 && !filters.is_empty() {
+            note.push_str(&format!("; none fits {}", filters.join(" and ")));
+        }
+        let left_out: Vec<&str> = [
+            (args.hidden, "hidden (`hidden`)"),
+            (args.no_ignore, "ignored (`no_ignore`)"),
+        ]
+        .into_iter()
+        .filter_map(|(included, files)| (!included).then_some(files))
+        .collect();
+        if !left_out.is_empty() {
+            note.push_str(&format!("; left out: {} files", left_out.join(" and ")));
+        }
+    }
+    if args.query.contains('\n') {
+        note.push_str("; a match lies within one line, and the text searched for spans several");
+    }
+    note
+}
+
+/// The files `args` covers, for [`searched_note`].
+pub(super) fn scope_of(args: FindArgs) -> GrepArgs {
+    GrepArgs {
+        query: String::new(),
+        regex: false,
+        file_type: args.file_type,
+        paths_only: args.paths_only,
+        hidden: args.hidden,
+        no_ignore: args.no_ignore,
+        path: args.path,
+        file: args.file,
+        glob: args.glob,
+    }
+}
+
 pub(super) fn literal_note(query: &str) -> String {
     format!("[The text '{query}' is nowhere; searched it as a regex, which takes `regex: true`]")
 }
@@ -331,6 +379,8 @@ pub(super) fn build_grep_args(params: &AgentGrepInput, ctx: &ToolContext) -> Res
         .query
         .clone()
         .ok_or_else(|| anyhow::anyhow!("agentgrep grep requires 'query'"))?;
+    // Copied with the end of its line, which no line holds.
+    let query = query.trim_end_matches(['\n', '\r']).to_string();
     if query.is_empty() {
         anyhow::bail!("agentgrep grep requires a non-empty 'query'");
     }

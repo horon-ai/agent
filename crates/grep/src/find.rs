@@ -4,12 +4,17 @@ use crate::structure::{FileStructure, StructureItem, extract_file_structure};
 use crate::workspace::{SearchScope, map_files, read_text_file};
 use anyhow::Result;
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 #[derive(Debug, Clone)]
 pub struct FindResult {
     pub query: String,
     pub root: String,
+    /// The best of them, up to the limit of the call.
     pub files: Vec<FindFile>,
+    pub total_files: usize,
+    /// How many files there were to find it among.
+    pub searched_files: usize,
 }
 
 #[derive(Debug, Clone)]
@@ -62,15 +67,19 @@ fn run_find_inner(
         allow_path,
     };
 
+    let searched = AtomicUsize::new(0);
     let mut files = map_files(&scope, |file| {
+        searched.fetch_add(1, Ordering::Relaxed);
         let relative_lower = names::composed(&file.relative_path).to_ascii_lowercase();
         if !has_path_evidence(&query_lower, &query_tokens, &relative_lower) {
             return None;
         }
 
-        let text = read_text_file(&file.path)?;
-        let structure = extract_file_structure(&file.path, &file.relative_path, &text);
-        let (score, why) = score_file(&query_lower, &query_tokens, &relative_lower, &structure, &text);
+        // A picture has a name to find it by, though no text.
+        let text = read_text_file(&file.path);
+        let text = text.as_deref().unwrap_or("");
+        let structure = extract_file_structure(&file.path, &file.relative_path, text);
+        let (score, why) = score_file(&query_lower, &query_tokens, &relative_lower, &structure, text);
         if score <= 0 {
             return None;
         }
@@ -97,12 +106,15 @@ fn run_find_inner(
     // total and portable (the files are also pre-sorted by native
     // path bytes).
     files.sort_by(|a, b| b.score.cmp(&a.score).then_with(|| a.path.cmp(&b.path)));
+    let total_files = files.len();
     files.truncate(args.max_files);
 
     Ok(FindResult {
         query,
         root: root.display().to_string(),
         files,
+        total_files,
+        searched_files: searched.into_inner(),
     })
 }
 

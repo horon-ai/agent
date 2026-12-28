@@ -363,6 +363,14 @@ fn globs_follow_the_rules_of_ignore_files() {
     assert_eq!(with("!src/", None), ["main.rs", "notes.log"]);
     assert_eq!(with("!*.rs", None), ["notes.log"]);
     assert_eq!(with("*.log", Some("rs")), [""; 0]);
+    // Not known to ignore files, and sent all the same.
+    assert_eq!(with("./src/*.rs", None), ["src/lib.rs", "src/main.rs"]);
+    assert_eq!(
+        with(&format!("{}/src/*.rs", dir.path().display()), None),
+        ["src/lib.rs", "src/main.rs"]
+    );
+    assert_eq!(with("lib.rs, *.log", None), ["notes.log", "src/lib.rs"]);
+    assert_eq!(with("{lib,main}.rs", None), ["main.rs", "src/lib.rs", "src/main.rs"]);
     // What a glob asks for is searched even when an ignore file names it.
     fs::write(dir.path().join(".ignore"), "*.log\n").unwrap();
     assert_eq!(with("*.log", None), ["notes.log"]);

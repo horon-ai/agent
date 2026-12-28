@@ -913,7 +913,7 @@ fn read_local_text_or_binary_sync(path: &Path) -> std::io::Result<LocalTextOutco
 const MAX_ZIP_LOOK: usize = 32 * 1024 * 1024;
 
 /// `candidates` are files elsewhere in the workspace that end with the path.
-fn file_not_found(requested: &str, path: &Path, candidates: Vec<String>) -> anyhow::Error {
+pub(super) fn file_not_found(requested: &str, path: &Path, candidates: Vec<String>) -> anyhow::Error {
     if std::fs::symlink_metadata(path).is_ok_and(|meta| horon_agent_platform::fs::is_path_link(&meta)) {
         return anyhow::anyhow!("Broken symlink: {requested} (target does not exist)");
     }

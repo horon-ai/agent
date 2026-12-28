@@ -9,6 +9,7 @@ use anyhow::{Result, anyhow};
 use memchr::memmem::Finder;
 use regex::{Regex, RegexBuilder};
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 const OTHER_SYMBOLS_LIMIT: usize = 4;
 const DENSE_MATCH_LIMITED_GROUPING_THRESHOLD: usize = 12;
@@ -26,6 +27,8 @@ pub struct GrepResult {
     pub files: Vec<FileMatches>,
     pub total_files: usize,
     pub total_matches: usize,
+    /// How many text files the search read.
+    pub searched_files: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -97,7 +100,12 @@ fn run_grep_inner(
         no_ignore: args.no_ignore,
         allow_path,
     };
-    let mut files = map_files(&scope, |file| search_file(file, &matcher, args.paths_only))?;
+    let searched = AtomicUsize::new(0);
+    let mut files = map_files(&scope, |file| {
+        let text = read_text_file(&file.path)?;
+        searched.fetch_add(1, Ordering::Relaxed);
+        search_file(file, &text, &matcher, args.paths_only)
+    })?;
     // No two files share a display path, so this order is total.
     files.sort_by(|a, b| a.path.cmp(&b.path));
     Ok(GrepResult {
@@ -106,13 +114,13 @@ fn run_grep_inner(
         root: root.display().to_string(),
         total_files: files.len(),
         total_matches: files.iter().map(|file| file.matches.len()).sum(),
+        searched_files: searched.into_inner(),
         files,
     })
 }
 
-fn search_file(entry: &FileEntry, matcher: &Matcher, path_only: bool) -> Option<FileMatches> {
-    let text = read_text_file(&entry.path)?;
-    if !matcher.may_match(&text) {
+fn search_file(entry: &FileEntry, text: &str, matcher: &Matcher, path_only: bool) -> Option<FileMatches> {
+    if !matcher.may_match(text) {
         return None;
     }
     let mut found = text.lines().enumerate().filter(|(_, line)| matcher.is_match(line));
@@ -149,7 +157,7 @@ fn search_file(entry: &FileEntry, matcher: &Matcher, path_only: bool) -> Option<
         ));
     }
 
-    let structure = extract_file_structure(&entry.path, &entry.relative_path, &text);
+    let structure = extract_file_structure(&entry.path, &entry.relative_path, text);
     let grouping = group_matches(&structure.items, &matches);
     Some(FileMatches {
         path: entry.display_path(),

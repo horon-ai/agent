@@ -311,8 +311,8 @@ fn read_result_is_complete(content: &str) -> bool {
 
 /// Whether an `agentgrep` result reported no matches at all.
 ///
-/// The rendering lives in the `agentgrep` crate; these are the three
-/// zero-result shapes it produces.
+/// The rendering lives in the `agentgrep` crate and tool; these are the three
+/// zero-result shapes they produce. What was searched may follow the first two.
 fn is_agentgrep_zero_match(content: &str) -> bool {
     let mut lines = content.trim_end().lines().map(str::trim_end);
     let Some(first) = lines.next() else {
@@ -321,11 +321,10 @@ fn is_agentgrep_zero_match(content: &str) -> bool {
     let Some(second) = lines.next() else {
         return first == "top results: 0 files, 0 regions";
     };
+    let nothing = first.starts_with("query: ") && matches!(second, "matches: 0 in 0 files" | "top files: 0");
     match lines.next_back() {
-        None => {
-            (first.starts_with("query: ") && matches!(second, "matches: 0 in 0 files" | "top files: 0"))
-                || second == "top results: 0 files, 0 regions"
-        }
+        None => nothing || second == "top results: 0 files, 0 regions",
+        Some(last) if nothing => last.starts_with("searched: "),
         Some(last) => last == "top results: 0 files, 0 regions",
     }
 }
@@ -350,4 +349,27 @@ pub fn is_turn_start_content(role: &Role, content: &[ContentBlock]) -> bool {
         && !content
             .iter()
             .any(|block| matches!(block, ContentBlock::ToolResult { .. }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_agentgrep_zero_match;
+
+    #[test]
+    fn a_search_that_found_nothing_is_told_from_one_that_did() {
+        for nothing in [
+            "query: x\nmatches: 0 in 0 files",
+            "query: x\nmatches: 0 in 0 files\n\nsearched: 12 files; left out: hidden (`hidden`) files",
+            "query: x\ntop files: 0\n\nsearched: 0 files; none fits glob `*.ts`",
+            "top results: 0 files, 0 regions",
+        ] {
+            assert!(is_agentgrep_zero_match(nothing), "{nothing}");
+        }
+        for found in [
+            "query: x\nmatches: 1 in 1 files\n\na.txt\n  @ 1 searched: x",
+            "query: x\ntop files: 1\n\n1. a.txt",
+        ] {
+            assert!(!is_agentgrep_zero_match(found), "{found}");
+        }
+    }
 }

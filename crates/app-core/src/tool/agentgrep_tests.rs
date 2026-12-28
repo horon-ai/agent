@@ -313,3 +313,44 @@ async fn text_that_is_nowhere_and_reads_as_a_pattern_is_searched_as_one() {
         "found as text, so no other search"
     );
 }
+
+#[tokio::test]
+async fn a_search_that_finds_nothing_says_where_it_looked() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(root.join("src/a.rs"), "fn alpha() {}\nfn beta() {}\n").unwrap();
+    fs::write(root.join(".env.sample"), "HIDDEN=1\n").unwrap();
+    fs::write(root.join("logo.png"), b"\x89PNG\0").unwrap();
+    let run = async |input: serde_json::Value| AgentGrepTool::new().execute(input, test_ctx(root)).await;
+    let output = async |input: serde_json::Value| run(input).await.unwrap().output;
+
+    let nothing = output(json!({"query": "HIDDEN", "paths_only": true})).await;
+    assert!(
+        nothing.contains("matches: 0 in 0 files\n\nsearched: 1 files; left out: hidden"),
+        "{nothing}"
+    );
+    let nothing = output(json!({"query": "alpha", "glob": "*.ts"})).await;
+    assert!(
+        nothing.contains("searched: 0 files; none fits glob `*.ts`"),
+        "{nothing}"
+    );
+    let nothing = output(json!({"query": "fn alpha() {}\nfn beta"})).await;
+    assert!(nothing.contains("a match lies within one line"), "{nothing}");
+    let nothing = output(json!({"mode": "find", "query": "nowhere"})).await;
+    assert!(nothing.contains("top files: 0\n\nsearched: 2 files"), "{nothing}");
+
+    let found = output(json!({"query": "fn alpha() {}\n"})).await;
+    assert!(
+        found.contains("matches: 1 in 1 files") && !found.contains("searched"),
+        "{found}"
+    );
+    let found = output(json!({"mode": "find", "glob": "*.png"})).await;
+    assert!(found.contains("logo.png"), "a file without text has a name: {found}");
+
+    for mode in ["grep", "find"] {
+        let missing = run(json!({"mode": mode, "query": "alpha", "path": "nope/*.rs"})).await;
+        let missing = missing.unwrap_err().to_string();
+        assert!(missing.contains("Path not found: nope/*.rs; use `glob`"), "{missing}");
+    }
+}

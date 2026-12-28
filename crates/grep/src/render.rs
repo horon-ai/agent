@@ -215,12 +215,8 @@ pub fn compact_region_body_line(line: &str) -> String {
 
 pub fn render_find_output(result: &FindResult, args: &FindArgs) -> String {
     if args.paths_only {
-        return result
-            .files
-            .iter()
-            .map(|file| file.path.clone())
-            .collect::<Vec<_>>()
-            .join("\n");
+        let paths = result.files.iter().map(|file| file.path.clone());
+        return paths.chain(omitted_files(result)).collect::<Vec<_>>().join("\n");
     }
 
     let mut lines = vec![
@@ -231,8 +227,22 @@ pub fn render_find_output(result: &FindResult, args: &FindArgs) -> String {
     for (idx, file) in result.files.iter().enumerate() {
         render_find_file(idx, file, args, &mut lines);
     }
+    if let Some(omitted) = omitted_files(result) {
+        lines.extend([String::new(), omitted]);
+    }
 
     lines.join("\n")
+}
+
+fn omitted_files(result: &FindResult) -> Option<String> {
+    let omitted = result
+        .total_files
+        .checked_sub(result.files.len())
+        .filter(|omitted| *omitted > 0)?;
+    Some(format!(
+        "... {omitted} more files omitted (max_files={})",
+        result.files.len()
+    ))
 }
 
 fn render_find_file(idx: usize, file: &FindFile, args: &FindArgs, lines: &mut Vec<String>) {

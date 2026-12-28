@@ -474,9 +474,16 @@ fn execute_linked_agentgrep(
     // The walk skips what it cannot read; for the one file a call names, that
     // would read as the text not being there.
     if let Some(named) = params.path.as_deref().or(params.file.as_deref()) {
-        let named = resolve_path_arg(ctx, named);
-        if named.is_file() {
-            std::fs::File::open(&named).with_context(|| format!("cannot read {}", named.display()))?;
+        let path = resolve_path_arg(ctx, named);
+        if path.is_file() {
+            std::fs::File::open(&path).with_context(|| format!("cannot read {}", path.display()))?;
+        } else if !path.exists() {
+            let hint = if named.contains('*') {
+                "; use `glob` for a pattern"
+            } else {
+                ""
+            };
+            anyhow::bail!("Path not found: {named}{hint}");
         }
     }
     match params.mode.as_str() {
@@ -509,7 +516,11 @@ fn execute_linked_agentgrep(
                 params.after.min(args::MAX_GREP_CONTEXT_LINES),
             );
             let with_context = !args.paths_only && (before, after) != (0, 0);
-            let rendered = if with_context {
+            let rendered = if result.total_files == 0 {
+                args.paths_only = false;
+                let nothing = render_grep_output(&result, &args, None);
+                format!("{nothing}\n\n{}", args::searched_note(&args, result.searched_files))
+            } else if with_context {
                 render_grep_context(&ctx.resolve_path(Path::new(".")), &result, max_regions, before, after)?
             } else {
                 render_grep_output(&result, &args, Some(max_regions))
@@ -530,7 +541,18 @@ fn execute_linked_agentgrep(
             for file in &mut result.files {
                 shown.apply(&mut file.path);
             }
-            Ok(ToolOutput::new(render_find_output(&result, &args)).with_title("agentgrep find"))
+            let rendered = if result.files.is_empty() {
+                let searched = result.searched_files;
+                let args = FindArgs {
+                    paths_only: false,
+                    ..args
+                };
+                let nothing = render_find_output(&result, &args);
+                format!("{nothing}\n\n{}", args::searched_note(&args::scope_of(args), searched))
+            } else {
+                render_find_output(&result, &args)
+            };
+            Ok(ToolOutput::new(rendered).with_title("agentgrep find"))
         }
         "outline" => {
             let args = build_outline_args(params, ctx, context_json_path)?;

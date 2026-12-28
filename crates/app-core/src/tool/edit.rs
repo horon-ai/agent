@@ -363,6 +363,14 @@ fn replace_parameters_schema() -> Value {
     })
 }
 
+/// An edit of nothing into something is how other agents make a file.
+fn no_file_to_edit(requested: &str, path: &Path, edits: &[EditOperation]) -> anyhow::Error {
+    if edits.iter().all(|edit| edit.old_string.is_empty()) {
+        return anyhow::anyhow!("File not found: {requested}. Use write to create it.");
+    }
+    super::read::file_not_found(requested, path, Vec::new())
+}
+
 /// Apply one replace-grammar call. The caller has already run the path policy.
 async fn execute_replace(input: Value, ctx: ToolContext) -> Result<ToolOutput> {
     let params: EditInput = serde_json::from_value(input)?;
@@ -381,12 +389,12 @@ async fn execute_replace(input: Value, ctx: ToolContext) -> Result<ToolOutput> {
     let (content, from_local_disk) = match super::client_fs::read_text(&path, &ctx).await? {
         super::client_fs::TextRead::Client(text) => (text, false),
         super::client_fs::TextRead::NotFound => {
-            return Err(anyhow::anyhow!("File not found: {}", params.file_path));
+            return Err(no_file_to_edit(&params.file_path, &path, &edits));
         }
         super::client_fs::TextRead::Local => match super::file_write::read_regular_text(&path).await {
             Ok(text) => (text, true),
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-                return Err(anyhow::anyhow!("File not found: {}", params.file_path));
+                return Err(no_file_to_edit(&params.file_path, &path, &edits));
             }
             Err(err) => return Err(super::file_write::unreadable_text(&params.file_path, &err)),
         },
@@ -876,6 +884,26 @@ mod tests {
             new_string: new.into(),
             replace_all: false,
         }
+    }
+
+    #[test]
+    fn an_edit_of_no_file_names_what_makes_one_or_the_file_meant() {
+        let folder = tempfile::tempdir().unwrap();
+        std::fs::write(folder.path().join("main.rs"), "x").unwrap();
+        let error = |old: &str| {
+            let edit = EditOperation {
+                old_string: old.to_string(),
+                new_string: "y".to_string(),
+                replace_all: false,
+            };
+            no_file_to_edit("Main.rs", &folder.path().join("Main.rs"), &[edit]).to_string()
+        };
+        assert!(error("").contains("Use write to create it"));
+        assert!(
+            error("x").contains("Did you mean") && error("x").contains("main.rs"),
+            "{}",
+            error("x")
+        );
     }
 
     #[test]

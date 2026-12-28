@@ -9,7 +9,7 @@
 use serde_json::{Map, Value};
 
 /// Names that mean one thing in the tools a model has seen.
-const SAME: [&[&str]; 11] = [
+const SAME: [&[&str]; 12] = [
     &["path", "filepath", "file", "filename", "absolutepath", "dirpath"],
     &["oldstring", "oldstr", "oldtext"],
     &["newstring", "newstr", "newtext"],
@@ -21,6 +21,7 @@ const SAME: [&[&str]; 11] = [
     &["task", "prompt"],
     &["agent", "subagenttype", "agenttype"],
     &["multi", "multiselect"],
+    &["patchtext", "patch", "input", "diff"],
 ];
 
 /// Arguments that mean what they say even where a tool can do without them.
@@ -271,6 +272,17 @@ mod tests {
             None,
             "may be a mistake of another kind"
         );
+    }
+
+    #[test]
+    fn a_patch_under_another_name_is_understood() {
+        let schema = json!({"properties": {"intent": {}, "patch_text": {}}, "required": ["patch_text"]});
+        for name in ["input", "patch"] {
+            assert_eq!(
+                settle(&schema, &json!({name: "*** Begin Patch"})).map(|(input, _)| input),
+                Some(json!({"patch_text": "*** Begin Patch"}))
+            );
+        }
     }
 
     #[test]
