@@ -88,9 +88,16 @@ fn a_paste_does_not_answer_a_prompt() {
 
 #[test]
 fn one_key_needs_no_array_and_a_mistyped_action_names_the_one_that_was_meant() {
-    let table = "app.submit = \"ctrl+y\"\n\"app.cancle\" = []\n\"app.quit\" = 3"
-        .parse()
-        .unwrap();
+    let table = concat!(
+        "app.submit = \"ctrl+y\"\n",
+        "\"app.cancle\" = []\n",
+        "\"promt.allow\" = []\n",
+        "\"prompt.yes\" = []\n",
+        "\"editor.paste\" = []\n",
+        "\"app.quit\" = 3\n",
+    )
+    .parse()
+    .unwrap();
     let (bindings, warnings) = crate::keys::Bindings::from_table(&table);
     let keys = bindings
         .keys_for("app.submit")
@@ -98,14 +105,31 @@ fn one_key_needs_no_array_and_a_mistyped_action_names_the_one_that_was_meant() {
         .map(ToString::to_string)
         .collect::<Vec<_>>();
     assert_eq!(keys, ["ctrl+y"]);
-    let warnings = warnings.join("\n");
     assert!(
-        warnings.contains("unknown action `app.cancle`; ignored. Did you mean `app.cancel`?"),
-        "{warnings}"
+        warnings
+            .iter()
+            .any(|w| w == "unknown action `app.cancle`; ignored. Did you mean `app.cancel`?"),
+        "{warnings:?}"
     );
     assert!(
-        warnings.contains("`app.quit` must be a key name or an array of them, not integer"),
-        "{warnings}"
+        warnings
+            .iter()
+            .any(|w| w == "unknown action `promt.allow`; ignored. Did you mean `prompt.allow`?"),
+        "{warnings:?}"
+    );
+    assert!(
+        warnings.iter().any(|w| w == "unknown action `prompt.yes`; ignored"),
+        "shared prefix must not suggest an opposite action: {warnings:?}"
+    );
+    assert!(
+        warnings.iter().any(|w| w == "unknown action `editor.paste`; ignored"),
+        "shared prefix must not suggest an unrelated action: {warnings:?}"
+    );
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.contains("`app.quit` must be a key name or an array of them, not integer")),
+        "{warnings:?}"
     );
 }
 

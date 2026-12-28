@@ -125,7 +125,12 @@ fn keys_with_a_text_shows_the_action_names_of_the_file() {
 #[test]
 fn a_mistyped_command_names_the_one_that_was_meant() {
     let (_user, _project, mut app) = app_fixture();
-    for (typed, meant) in [("/hepl", "/help"), ("/help reusme", "/resume")] {
+    for (typed, meant) in [
+        ("/hepl", "/help"),
+        ("/help reusme", "/resume"),
+        ("/help expo", "/export"),
+        ("/help revw", "/review"),
+    ] {
         type_line(&mut app, typed);
         let line = last_line(&app);
         assert!(line.contains(&format!("Did you mean `{meant}`?")), "{typed}: {line}");

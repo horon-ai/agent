@@ -204,7 +204,9 @@ async fn task_tool_child_sends_irc_to_parent_and_wait_wakes_on_message() {
     };
     match wait_meta["wait_reason"].as_str() {
         Some("message") => assert!(wait_output.output.contains(body), "{}", wait_output.output),
-        Some("interrupted") => assert!(queued(), "the message is neither in the answer nor queued"),
+        Some("interrupted" | "message_queued") => {
+            assert!(queued(), "the message is neither in the answer nor queued")
+        }
         _ => panic!("wait on a task job must wake on child IRC message: {wait_meta}"),
     }
     drop(hold_tx);

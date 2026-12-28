@@ -322,6 +322,26 @@ fn dotted(table: &Table) -> Vec<(String, &Value)> {
     entries
 }
 
+/// Suggest the closest action ID for an unknown key in `keybindings.toml`.
+///
+/// When the scope prefix (`app.`, `editor.`, `prompt.`) is already known, match
+/// only the verb inside that scope so shared 7-character prefixes cannot donate
+/// edit slack that turns an unrelated verb (such as `prompt.yes`) into an
+/// opposite action (`prompt.deny`).
+fn closest_action(id: &str) -> Option<&'static str> {
+    if let Some((scope, verb)) = id.split_once('.') {
+        let prefix = format!("{}.", scope.to_lowercase());
+        if ACTIONS.iter().any(|spec| spec.id.starts_with(&prefix)) {
+            let matched = crate::fuzzy::closest(verb, ACTIONS.iter().filter_map(|spec| spec.id.strip_prefix(&prefix)))?;
+            return ACTIONS
+                .iter()
+                .find(|spec| spec.id.strip_prefix(&prefix) == Some(matched))
+                .map(|spec| spec.id);
+        }
+    }
+    crate::fuzzy::closest(id, ACTIONS.iter().map(|spec| spec.id))
+}
+
 /// The key map in force.
 ///
 /// Kept as an ordered list rather than a hash map so resolution is
@@ -344,7 +364,7 @@ impl Bindings {
         for (id, value) in &dotted(table) {
             let Some(spec) = ACTIONS.iter().find(|spec| spec.id == id.as_str()) else {
                 let mut warning = format!("unknown action `{id}`; ignored");
-                if let Some(meant) = crate::fuzzy::closest(id, ACTIONS.iter().map(|spec| spec.id)) {
+                if let Some(meant) = closest_action(id) {
                     warning.push_str(&format!(". Did you mean `{meant}`?"));
                 }
                 warnings.push(warning);

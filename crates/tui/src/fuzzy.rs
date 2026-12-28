@@ -31,12 +31,15 @@ pub(crate) struct Match {
 /// The one of `names` that needs the fewest changes to become `typed`, if that
 /// is few enough for a typo.
 pub(crate) fn closest<'a>(typed: &str, names: impl IntoIterator<Item = &'a str>) -> Option<&'a str> {
+    if typed.is_empty() {
+        return None;
+    }
     let typed = typed.to_lowercase();
     names
         .into_iter()
         .map(|name| (distance(&typed, &name.to_lowercase()), name))
-        .min_by_key(|(changes, _)| *changes)
         .filter(|(changes, name)| *changes <= name.chars().count() / 3)
+        .min_by_key(|(changes, _)| *changes)
         .map(|(_, name)| name)
 }
 

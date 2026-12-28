@@ -46,7 +46,10 @@ impl App {
                 let text = arguments.trim();
                 if !text.is_empty() {
                     match crate::help::find_keys_in(self.language, &self.bindings, text) {
-                        Some(found) => self.transcript.push_notice(found),
+                        Some(found) => {
+                            self.transcript.push_notice(found);
+                            self.scroll.hold_newest();
+                        }
                         None => self.warn(crate::i18n::help_catalog::keys_none(self.language, text)),
                     }
                     return None;
