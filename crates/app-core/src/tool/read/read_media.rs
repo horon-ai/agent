@@ -9,7 +9,7 @@ use std::path::Path;
 
 /// Whether the first bytes are those of a picture, whatever the file's name.
 pub(super) fn is_image(head: &[u8]) -> bool {
-    crate::image_normalize::sniff_provider_media_type(head).is_some()
+    crate::image_normalize::is_picture(head)
 }
 
 fn format_file_size(bytes: u64) -> String {

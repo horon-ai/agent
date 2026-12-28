@@ -116,35 +116,53 @@ fn timeout_message(timeout_ms: u64) -> String {
 /// a typo in the unit cannot leave a command waiting for an hour.
 const MAX_TIMEOUT_MS: u64 = 600000;
 
+/// Below this a `timeout` was meant in seconds, the unit of other tools: no
+/// command is worth starting for less than a second.
+const MIN_TIMEOUT_MS: u64 = 1000;
+
 /// A resolved `timeout` argument.
 struct BashTimeout {
     /// `None` means no deadline at all.
     duration: Option<Duration>,
-    /// The requested value when it exceeded [`MAX_TIMEOUT_MS`], so the caller
-    /// can tell the model its value was clamped.
-    clamped_from: Option<u64>,
+    /// The requested value when the deadline is another one.
+    requested: Option<u64>,
+}
+
+impl BashTimeout {
+    const NONE: Self = Self {
+        duration: None,
+        requested: None,
+    };
+
+    /// The sentence appended to output when the deadline is not the requested one.
+    fn note(&self) -> String {
+        let used = self.duration.unwrap_or_default().as_millis();
+        match self.requested {
+            Some(requested) if requested < MIN_TIMEOUT_MS => {
+                format!("\n\n[`timeout` is in milliseconds. {requested} was read as seconds: {used}ms.]")
+            }
+            Some(requested) => format!(
+                "\n\n[Timeout clamped to {MAX_TIMEOUT_MS}ms (requested {requested}ms; allowed range {MIN_TIMEOUT_MS}-{MAX_TIMEOUT_MS}ms).]"
+            ),
+            None => String::new(),
+        }
+    }
 }
 
 /// Resolve a foreground `timeout` argument (milliseconds): omitted means the
-/// default, `0` disables the deadline, and values above the cap clamp.
+/// default, `0` disables the deadline, a value under a second is read as
+/// seconds, and values above the cap clamp.
 fn resolve_bash_timeout(requested: Option<u64>) -> BashTimeout {
-    match requested {
-        None => BashTimeout {
-            duration: Some(Duration::from_millis(DEFAULT_TIMEOUT_MS)),
-            clamped_from: None,
-        },
-        Some(0) => BashTimeout {
-            duration: None,
-            clamped_from: None,
-        },
-        Some(ms) if ms > MAX_TIMEOUT_MS => BashTimeout {
-            duration: Some(Duration::from_millis(MAX_TIMEOUT_MS)),
-            clamped_from: Some(ms),
-        },
-        Some(ms) => BashTimeout {
-            duration: Some(Duration::from_millis(ms)),
-            clamped_from: None,
-        },
+    let asked = match requested {
+        None => DEFAULT_TIMEOUT_MS,
+        Some(0) => return BashTimeout::NONE,
+        Some(seconds) if seconds < MIN_TIMEOUT_MS => seconds * 1000,
+        Some(ms) => ms,
+    };
+    let used = asked.min(MAX_TIMEOUT_MS);
+    BashTimeout {
+        duration: Some(Duration::from_millis(used)),
+        requested: requested.filter(|requested| *requested != used),
     }
 }
 
@@ -152,23 +170,7 @@ fn resolve_bash_timeout(requested: Option<u64>) -> BashTimeout {
 /// running on its own, so an omitted value stays "no deadline" as it always
 /// had; `0` is an explicit way to say the same thing.
 fn resolve_background_timeout(requested: Option<u64>) -> BashTimeout {
-    match requested {
-        None => BashTimeout {
-            duration: None,
-            clamped_from: None,
-        },
-        Some(ms) => resolve_bash_timeout(Some(ms)),
-    }
-}
-
-/// The sentence appended to output when the requested timeout was clamped.
-fn timeout_clamp_note(clamped_from: Option<u64>) -> String {
-    match clamped_from {
-        Some(requested) => format!(
-            "\n\n[Timeout clamped to {MAX_TIMEOUT_MS}ms (requested {requested}ms; allowed range 1-{MAX_TIMEOUT_MS}ms).]"
-        ),
-        None => String::new(),
-    }
+    requested.map_or(BashTimeout::NONE, |ms| resolve_bash_timeout(Some(ms)))
 }
 
 fn progress_ratio_regex() -> Result<&'static regex::Regex> {
@@ -1860,7 +1862,7 @@ impl BashTool {
                 if let Some(capture) = cwd_capture.as_ref() {
                     capture.finish(&ctx.session_id);
                 }
-                output.output.push_str(&timeout_clamp_note(timeout.clamped_from));
+                output.output.push_str(&timeout.note());
                 Ok(output)
             }
             Ok(Ok(Err(e))) => Err(anyhow::anyhow!("Command failed: {}", e)),
@@ -1932,7 +1934,7 @@ impl BashTool {
                     metadata["status_file"] = json!(info.status_file.to_string_lossy());
                     return Ok(ToolOutput::new(format!(
                         "{output}{}{}",
-                        timeout_clamp_note(timeout.clamped_from),
+                        timeout.note(),
                         live_output::helper_note(&info.task_id, pipe_note)
                     ))
                     .with_title(title)
@@ -1958,7 +1960,7 @@ impl BashTool {
                     info.task_id,
                     info.task_id,
                     pipe_note.map(|note| format!("\n\n{note}")).unwrap_or_default(),
-                    timeout_clamp_note(timeout.clamped_from),
+                    timeout.note(),
                     live_output::so_far_note(so_far, waits_for_keys),
                 );
 
@@ -2052,7 +2054,7 @@ impl BashTool {
                     status.code(),
                     exit_signal_name(&status),
                 );
-                output.push_str(&timeout_clamp_note(timeout.clamped_from));
+                output.push_str(&timeout.note());
                 return Ok(ToolOutput::new(output)
                     .with_title(params.intent.clone().unwrap_or_else(|| params.command.clone()))
                     .with_metadata(exit_status_metadata(&status)));
@@ -2104,7 +2106,7 @@ impl BashTool {
                     info.status_file.display(),
                     info.task_id,
                     info.task_id,
-                    timeout_clamp_note(timeout.clamped_from),
+                    timeout.note(),
                     live_output::so_far_note(output_tail(&info.output_file).await, false),
                 );
                 return Ok(ToolOutput::new(output)
@@ -2198,10 +2200,7 @@ impl BashTool {
         // A service runs until cancelled: its `timeout` would kill the very
         // thing the caller asked to keep alive, so readiness owns the wait.
         let timeout = if service.is_some() {
-            BashTimeout {
-                duration: None,
-                clamped_from: None,
-            }
+            BashTimeout::NONE
         } else {
             resolve_background_timeout(params.timeout)
         };
@@ -2475,7 +2474,7 @@ impl BashTool {
         if service.is_some() && params.timeout.is_some() {
             output.push_str("\n\nIgnored timeout: services run until cancelled; readiness follows ready.timeout_secs.");
         }
-        let output = format!("{output}{}", timeout_clamp_note(timeout.clamped_from));
+        let output = format!("{output}{}", timeout.note());
 
         Ok(ToolOutput::new(output)
             .with_title(description.unwrap_or_else(|| format!("Background: {}", params.command)))

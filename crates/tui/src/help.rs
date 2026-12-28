@@ -924,7 +924,10 @@ impl SlashPopup {
                 crate::mentions::Kind::Skill => Empty::Commands,
             }),
             (None, Some(_)) => Some(Empty::Values),
-            (None, None) => prefix(&self.draft).map(|_| Empty::Commands),
+            // A slash further on makes it a path, which is sent as it is.
+            (None, None) => prefix(&self.draft)
+                .filter(|name| !name.contains('/'))
+                .map(|_| Empty::Commands),
         }
     }
 

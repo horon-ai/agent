@@ -142,3 +142,24 @@ fn a_mistyped_command_names_the_one_that_was_meant() {
     type_line(&mut app, "/something-else");
     assert!(!last_line(&app).contains("Did you mean"), "{}", last_line(&app));
 }
+
+#[test]
+fn a_line_that_starts_with_a_path_is_a_message() {
+    let (_user, project, app) = app_fixture();
+    let file = project.path().join("notes.txt");
+    for line in [
+        format!("{} summarize this", file.display()),
+        "/no/such/file.txt".to_string(),
+        "/Users/me/My\\ File.png look".to_string(),
+    ] {
+        if line.starts_with('/') {
+            assert_eq!(app.commands.resolve(&line), Invocation::Message(line.clone()), "{line}");
+        }
+    }
+    assert!(matches!(app.commands.resolve("/hepl"), Invocation::Error(_)));
+    let mut popup = crate::help::SlashPopup::new();
+    popup.sync(&app.commands, "/no/such/file.txt");
+    assert!(popup.empty().is_none());
+    popup.sync(&app.commands, "/zzzz");
+    assert!(popup.empty().is_some());
+}
