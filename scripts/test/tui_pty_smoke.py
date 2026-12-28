@@ -2468,7 +2468,7 @@ def run_build_layout(
                 terminal.read_until("Verify startup objective", STARTUP_TIMEOUT, "startup goal appears")
                 terminal.read_until("1200", STEP_TIMEOUT, "startup token ceiling appears")
                 terminal.send("/goal 2400 Reject duplicate objective\r")
-                terminal.read_until("already has an active goal", STEP_TIMEOUT, "startup goal stays attached")
+                terminal.read_until("already has the goal", STEP_TIMEOUT, "startup goal stays attached")
                 terminal.send("/quit\r")
                 if terminal.wait(STEP_TIMEOUT) != 0:
                     raise Failure(f"goal client did not exit\n--- transcript ---\n{terminal.transcript}")
