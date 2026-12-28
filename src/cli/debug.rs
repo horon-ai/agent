@@ -261,7 +261,8 @@ async fn debug_start_server(arg: &str, socket_path: Option<String>) -> Result<()
         cmd.arg("--socket").arg(&socket);
     }
 
-    cmd.stdout(std::process::Stdio::null())
+    cmd.stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .spawn()?;
 
