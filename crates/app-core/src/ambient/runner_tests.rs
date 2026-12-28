@@ -218,8 +218,10 @@ fn trigger_persists_idle_and_secs_until_wake_ignores_past_wakes() {
     };
     assert_eq!(super::secs_until_wake(&past), None, "past wake must not spin at 1s");
 
-    let mut saved = crate::ambient::AmbientState::default();
-    saved.status = future.clone();
+    let saved = crate::ambient::AmbientState {
+        status: future.clone(),
+        ..Default::default()
+    };
     saved.save().expect("save scheduled state");
 
     let runtime = tokio::runtime::Builder::new_current_thread()
