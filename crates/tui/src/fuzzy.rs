@@ -5,6 +5,10 @@
 //! rather than bytes so a caller can cut a candidate at a matched character
 //! without landing inside a multi-byte glyph.
 
+use std::borrow::Cow;
+
+use unicode_normalization::{UnicodeNormalization, is_nfc};
+
 /// A bonus for a candidate the needle spells out whole.
 const EXACT: i32 = 100_000;
 /// A bonus for a candidate that starts with the needle.
@@ -22,6 +26,16 @@ pub(crate) struct Match {
     pub score: i32,
     /// Character indices into the candidate, ascending.
     pub positions: Vec<usize>,
+}
+
+/// `text` with whole letters. macOS stores `한글` or `é` of a file name in
+/// pieces, and a reader types it whole.
+pub(crate) fn composed(text: &str) -> Cow<'_, str> {
+    if text.is_ascii() || is_nfc(text) {
+        Cow::Borrowed(text)
+    } else {
+        Cow::Owned(text.nfc().collect())
+    }
 }
 
 /// Score `needle` against `candidate` without allocating matched positions.

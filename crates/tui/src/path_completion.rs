@@ -22,6 +22,8 @@
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
+use crate::fuzzy::composed;
+
 /// The launch directory is a display fallback when the daemon reports none.
 pub(crate) fn launch_directory(explicit: Option<PathBuf>) -> Option<PathBuf> {
     if explicit.is_some() {
@@ -286,7 +288,7 @@ fn read_candidates(listing: &Path, directory: &str, fragment: &str) -> Option<(V
         let Some(name) = name.to_str() else {
             continue;
         };
-        if !name.starts_with(fragment) || !safe_name(name) {
+        if !composed(name).starts_with(&*composed(fragment)) || !safe_name(name) {
             continue;
         }
         // The kind is read without following a link: a symlink is offered by

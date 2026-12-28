@@ -8,6 +8,7 @@
 pub mod args;
 mod context;
 pub mod find;
+mod names;
 pub mod outline;
 pub mod render;
 pub mod search;

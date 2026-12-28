@@ -23,6 +23,7 @@
 use std::path::{Component, Path, PathBuf};
 
 use crate::commands::{Entry, Group};
+use crate::fuzzy::composed;
 
 /// Characters before the caret a token is looked for in.
 pub(crate) const TOKEN_WINDOW: usize = 256;
@@ -251,14 +252,15 @@ impl Index {
     /// The paths matching `query`, best first: a hit in the file name before
     /// one spread along the path, then the shorter path.
     fn matches(&self, query: &str) -> Vec<String> {
+        let query = &*composed(query);
         let mut scored: Vec<(i32, &str)> = self
             .paths
             .iter()
             .filter_map(|path| {
-                let name = file_name(path);
-                match crate::fuzzy::score(query, name) {
+                let spelled = composed(path);
+                match crate::fuzzy::score(query, file_name(&spelled)) {
                     Some(score) => Some((score.saturating_add(NAME_BONUS), path.as_str())),
-                    None => crate::fuzzy::score(query, path).map(|score| (score, path.as_str())),
+                    None => crate::fuzzy::score(query, &spelled).map(|score| (score, path.as_str())),
                 }
             })
             .collect();
@@ -380,7 +382,7 @@ fn listing(root: &Path, folder: &str, fragment: &str) -> Vec<String> {
         if !safe_name(&name) || (name.starts_with('.') && !show_hidden) {
             continue;
         }
-        let Some(score) = crate::fuzzy::score(fragment, &name) else {
+        let Some(score) = crate::fuzzy::score(&composed(fragment), &composed(&name)) else {
             continue;
         };
         // Avoid `stat()` for regular files/directories via `d_type`; follow
@@ -466,6 +468,19 @@ fn safe_name(name: &str) -> bool {
 mod tests {
     use super::*;
     use horon_agent_tool_types::Language;
+
+    #[test]
+    fn a_name_stored_in_pieces_is_found_by_typing_whole_letters() {
+        let stored = "\u{1100}\u{1173}\u{11af}.txt";
+        let dir = tempfile::TempDir::new().expect("temp dir");
+        std::fs::write(dir.path().join(stored), "x").expect("file");
+        let index = Index {
+            root: dir.path().to_path_buf(),
+            paths: vec![stored.to_string()],
+        };
+        assert_eq!(index.matches("글"), [stored]);
+        assert_eq!(listing(dir.path(), "", "글"), [stored]);
+    }
 
     #[test]
     fn path_mention_descriptions_preserve_english_and_localize_korean() {

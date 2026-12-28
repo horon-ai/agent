@@ -1,4 +1,5 @@
 use crate::args::FindArgs;
+use crate::names;
 use crate::structure::{FileStructure, StructureItem, extract_file_structure};
 use crate::workspace::{SearchScope, map_files, read_text_file};
 use anyhow::Result;
@@ -48,8 +49,8 @@ fn run_find_inner(
     allow_path: Option<&(dyn Fn(&Path) -> bool + Sync)>,
 ) -> Result<FindResult> {
     let query = args.query_parts.join(" ");
-    let query_lower = query.to_ascii_lowercase();
-    let query_tokens = tokenize_query(&query);
+    let query_lower = names::composed(&query).to_ascii_lowercase();
+    let query_tokens = tokenize_query(&query_lower);
 
     let scope = SearchScope {
         root,
@@ -62,7 +63,7 @@ fn run_find_inner(
     };
 
     let mut files = map_files(&scope, |file| {
-        let relative_lower = file.relative_path.to_ascii_lowercase();
+        let relative_lower = names::composed(&file.relative_path).to_ascii_lowercase();
         if !has_path_evidence(&query_lower, &query_tokens, &relative_lower) {
             return None;
         }

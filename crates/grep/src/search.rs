@@ -2,6 +2,7 @@
 //! them.
 
 use crate::args::GrepArgs;
+use crate::names;
 use crate::structure::{StructureItem, extract_file_structure};
 use crate::workspace::{FileEntry, SearchScope, map_files, read_text_file};
 use anyhow::{Result, anyhow};
@@ -212,17 +213,35 @@ enum Matcher {
 
 impl Matcher {
     fn new(query: &str, regex: bool) -> Result<Self> {
-        if !regex {
+        let spellings = names::spellings(query);
+        if !regex && spellings.len() == 1 {
             return Ok(Self::Literal {
                 text: query.to_string(),
                 finder: Box::new(Finder::new(query).into_owned()),
             });
         }
-        let line = Regex::new(query).map_err(|err| {
+        let mut line = Regex::new(&if regex { query.to_string() } else { regex::escape(query) }).map_err(|err| {
             anyhow!(
                 "invalid regex: {err}\n\nhint: omit regex=true (or escape special characters) to search for this text literally"
             )
         })?;
+        // A range such as `[가-힣]` has no meaning for letters in pieces.
+        if spellings.len() > 1 && !(regex && query.contains('[')) {
+            let either = spellings
+                .iter()
+                .map(|text| {
+                    if regex {
+                        format!("(?:{text})")
+                    } else {
+                        regex::escape(text)
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join("|");
+            line = Regex::new(&either)?;
+        }
+        let query = line.as_str().to_string();
+        let query = query.as_str();
         let text = match RegexBuilder::new(query).multi_line(true).crlf(true).build() {
             Ok(text) if holds_for_text(query) => Some(text),
             _ => None,

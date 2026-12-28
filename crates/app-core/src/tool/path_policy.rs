@@ -475,7 +475,7 @@ fn push_string_or_array<'a>(value: Option<&'a Value>, out: &mut Vec<&'a str>) {
 /// from a `read` argument so `restricted_paths` and path policies match the
 /// underlying file (`.env:1-5` -> `.env`, `secret.db:keys` -> `secret.db`,
 /// `secret.zip:a.txt:1-5` -> `secret.zip`).
-fn read_target_path_text(raw: &str) -> &str {
+pub(super) fn read_target_path_text(raw: &str) -> &str {
     let without_selector = super::read_selector::strip_selector_suffix(raw);
     for (index, _) in without_selector.rmatch_indices(':') {
         let prefix = &without_selector[..index];

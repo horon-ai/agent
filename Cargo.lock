@@ -1980,6 +1980,7 @@ dependencies = [
  "horon-agent-time",
  "horon-agent-token-estimate",
  "rand 0.9.3",
+ "unicode-normalization",
  "unicode-properties",
  "unicode-segmentation",
  "windows-sys 0.59.0",
@@ -2055,6 +2056,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "unicode-normalization",
 ]
 
 [[package]]
@@ -2558,6 +2560,7 @@ dependencies = [
  "time",
  "toml",
  "toml_edit 0.20.2",
+ "unicode-normalization",
  "unicode-segmentation",
  "unicode-width",
  "url",

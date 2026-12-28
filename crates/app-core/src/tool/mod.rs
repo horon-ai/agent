@@ -1916,7 +1916,7 @@ impl Registry {
         let refused_arguments = std::mem::take(&mut repaired.refused);
         let mut input = arg_repair_record::record(&ctx, resolved_name, repaired);
         if !is_custom {
-            home_paths::expand_home_paths(resolved_name, &mut input);
+            home_paths::settle_paths(resolved_name, &mut input, ctx.working_dir.as_deref());
         }
         // Approval mode: the user's configured floor on friction, checked before
         // the `pre_tool` hook so a call that must ask is never observed by an

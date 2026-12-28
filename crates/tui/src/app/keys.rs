@@ -605,6 +605,7 @@ impl App {
             || self.picker.is_some()
             || self.side.is_some()
             || self.info.is_some()
+            || self.replaying()
         {
             return;
         }

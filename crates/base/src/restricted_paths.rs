@@ -7,6 +7,7 @@
 //! enforce the exact same restriction set from one implementation.
 
 use crate::config::config;
+use horon_agent_core::names::composed;
 use std::collections::VecDeque;
 use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
@@ -237,10 +238,12 @@ pub fn restricted_candidates_match(configured: &[String], candidates: &[String])
         Ok(patterns) => patterns,
         Err(index) => return Some(configured[index].clone()),
     };
+    // A name reads the same whether the disk stores its letters whole or not.
+    let candidates: Vec<String> = candidates.iter().map(|path| composed(path).into_owned()).collect();
     patterns
         .iter()
         .enumerate()
-        .find_map(|(index, pattern)| matches_any(pattern, candidates).then(|| configured[index].clone()))
+        .find_map(|(index, pattern)| matches_any(pattern, &candidates).then(|| configured[index].clone()))
 }
 
 fn canonical_target(path: &Path) -> Option<PathBuf> {
@@ -308,7 +311,7 @@ fn compile_restricted(configured: &[String]) -> CompiledRestricted {
     let mut compiled = Ok(Arc::<[glob::Pattern]>::from([]));
     let mut failed = false;
     for (index, pattern) in configured.iter().enumerate() {
-        match glob::Pattern::new(&with_home(pattern)) {
+        match glob::Pattern::new(&composed(&with_home(pattern))) {
             Ok(pattern) => patterns.push(pattern),
             Err(error) => {
                 if !WARNED_RESTRICTED_PATTERN.swap(true, Ordering::Relaxed) {
@@ -350,5 +353,17 @@ mod tests {
         );
         let other = home.join("ssh.md").to_string_lossy().into_owned();
         assert_eq!(restricted_candidates_match(&configured, &[other]), None);
+
+        // The same name with its letters whole and in pieces.
+        let (whole, pieces) = (
+            "비밀.txt".to_string(),
+            "\u{1107}\u{1175}\u{1106}\u{1175}\u{11af}.txt".to_string(),
+        );
+        for (pattern, path) in [(&whole, &pieces), (&pieces, &whole)] {
+            assert_eq!(
+                restricted_candidates_match(std::slice::from_ref(pattern), std::slice::from_ref(path)).as_ref(),
+                Some(pattern)
+            );
+        }
     }
 }

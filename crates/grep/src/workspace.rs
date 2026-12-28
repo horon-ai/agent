@@ -1,6 +1,7 @@
 //! The files of a workspace: which ones a search covers, and how they are
 //! shared out over threads.
 
+use crate::names;
 use anyhow::{Result, anyhow};
 use ignore::overrides::{Override, OverrideBuilder};
 use ignore::types::{Types, TypesBuilder};
@@ -303,7 +304,9 @@ fn decode_utf16(bytes: &[u8], unit: fn([u8; 2]) -> u16) -> String {
 /// `!` leaves out. It matches the bytes of a path.
 fn build_glob(root: &Path, glob: &str) -> Result<Override> {
     let mut builder = OverrideBuilder::new(root);
-    builder.add(glob).map_err(|error| anyhow!("invalid glob: {error}"))?;
+    for glob in names::spellings(glob) {
+        builder.add(&glob).map_err(|error| anyhow!("invalid glob: {error}"))?;
+    }
     builder.build().map_err(|error| anyhow!("invalid glob: {error}"))
 }
 

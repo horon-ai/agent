@@ -1,17 +1,30 @@
-//! `~/…` and `file://…` in a tool's path arguments.
+//! `~/…`, `file://…` and names stored in pieces in a tool's path arguments.
 
-use super::path_policy::{PATCH_PATH_HEADERS, path_keys};
+use super::path_policy::{PATCH_PATH_HEADERS, path_keys, read_target_path_text};
 use serde_json::Value;
 use std::path::Path;
 
-/// Put the real path where a call names one by `~/…` or `file://…`.
+/// Put the real path where a call names one by `~/…`, by `file://…`, or with
+/// whole letters where the disk stores them in pieces.
 ///
 /// The registry does this before the approval gates read the input, so what
 /// they judge is the path the tool opens. A folder that is really called `~`
 /// is reachable as `./~`.
-pub(crate) fn expand_home_paths(tool: &str, input: &mut Value) {
-    let Some(home) = horon_agent_platform::paths::home_dir() else {
-        return;
+pub(crate) fn settle_paths(tool: &str, input: &mut Value, working_dir: Option<&Path>) {
+    let home = horon_agent_platform::paths::home_dir();
+    let settle = |path: &mut String| {
+        if let Some(home) = &home {
+            expand_home_path(path, home);
+        }
+        let name = if tool == "read" {
+            read_target_path_text(path)
+        } else {
+            path.as_str()
+        };
+        let base = working_dir.unwrap_or(Path::new(""));
+        if let Some(stored) = horon_agent_core::names::as_stored(base, name) {
+            path.replace_range(..name.len(), &stored);
+        }
     };
     let Some(object) = input.as_object_mut() else {
         return;
@@ -26,11 +39,11 @@ pub(crate) fn expand_home_paths(tool: &str, input: &mut Value) {
     };
     for key in path_keys(tool).iter().chain(lists) {
         match object.get_mut(*key) {
-            Some(Value::String(path)) => expand_home_path(path, &home),
+            Some(Value::String(path)) => settle(path),
             Some(Value::Array(items)) => {
                 for item in items {
                     if let Value::String(path) = item {
-                        expand_home_path(path, &home);
+                        settle(path);
                     }
                 }
             }
@@ -39,14 +52,14 @@ pub(crate) fn expand_home_paths(tool: &str, input: &mut Value) {
     }
     if tool == "apply_patch"
         && let Some(Value::String(patch)) = object.get_mut("patch_text")
-        && patch.contains(": ~")
+        && (patch.contains(": ~") || !patch.is_ascii())
     {
         let mut lines: Vec<String> = patch.split('\n').map(str::to_owned).collect();
         for line in &mut lines {
             for header in PATCH_PATH_HEADERS {
                 if let Some(path) = line.strip_prefix(header) {
                     let mut path = path.to_owned();
-                    expand_home_path(&mut path, &home);
+                    settle(&mut path);
                     *line = format!("{header}{path}");
                     break;
                 }
@@ -89,12 +102,39 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    /// macOS finds either spelling by itself, so only the part a test can see
+    /// everywhere is asserted there.
+    #[test]
+    fn a_name_the_disk_stores_in_pieces_is_the_one_the_tool_opens() {
+        let stored = "\u{1100}\u{1173}\u{11af}.txt";
+        let folder = tempfile::tempdir().expect("a folder");
+        std::fs::write(folder.path().join(stored), "x").expect("a file");
+        if folder.path().join("글.txt").exists() {
+            return;
+        }
+        let settled = |tool: &str, mut input: Value| {
+            settle_paths(tool, &mut input, Some(folder.path()));
+            input
+        };
+        assert_eq!(settled("write", json!({"file_path": "글.txt"}))["file_path"], stored);
+        assert_eq!(
+            settled("read", json!({"file_path": "글.txt:3-5"}))["file_path"],
+            format!("{stored}:3-5")
+        );
+        assert_eq!(settled("write", json!({"file_path": "들.txt"}))["file_path"], "들.txt");
+        let patch = "*** Begin Patch\n*** Update File: 글.txt\n@@\n-글.txt\n+b\n*** End Patch";
+        assert_eq!(
+            settled("apply_patch", json!({"patch_text": patch}))["patch_text"],
+            patch.replacen("글.txt", stored, 1)
+        );
+    }
+
     #[test]
     fn a_home_path_is_the_home_directory_before_anyone_judges_it() {
         let home = horon_agent_platform::paths::home_dir().expect("home");
         let at_home = |rest: &str| home.join(rest).to_string_lossy().into_owned();
         let expanded = |tool: &str, mut input: Value| {
-            expand_home_paths(tool, &mut input);
+            settle_paths(tool, &mut input, None);
             input
         };
 

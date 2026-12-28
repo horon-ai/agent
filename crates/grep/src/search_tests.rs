@@ -401,3 +401,26 @@ fn a_large_tree_is_searched_once_and_whole() {
         .collect();
     assert_eq!(found, expected);
 }
+
+#[test]
+fn letters_match_whole_and_in_pieces() {
+    let dir = tempdir().unwrap();
+    // 글 in pieces, as macOS saves the names and the lists it makes.
+    let pieces = "\u{1100}\u{1173}\u{11af}";
+    fs::write(
+        dir.path().join(format!("{pieces}.txt")),
+        format!("{pieces} in pieces\n글 whole\n"),
+    )
+    .unwrap();
+
+    for regex in [false, true] {
+        for query in ["글", pieces] {
+            let mut args = grep_args(query);
+            args.regex = regex;
+            assert_eq!(run_grep(dir.path(), &args).unwrap().total_matches, 2, "{query} {regex}");
+        }
+    }
+    let mut args = grep_args("whole");
+    args.glob = Some("글.*".to_string());
+    assert_eq!(run_grep(dir.path(), &args).unwrap().total_matches, 1);
+}
