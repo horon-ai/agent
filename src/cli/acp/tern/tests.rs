@@ -33,6 +33,10 @@ fn adapts_read_ls_agentgrep_web_search_ask_and_verdict_cards() {
     assert_eq!(start["rawInput"]["EndLine"], 8);
     assert_eq!(end["content"][0]["content"]["text"], "7\t가\n8\t  b\n");
 
+    // Non-hashline Korean text starting with `<digits>#<multibyte>` must not panic or rewrite.
+    let (_, kr_end) = roundtrip_card("read", json!({}), "1#한글입니다:첫줄\n2#두번째\n");
+    assert_eq!(kr_end["content"][0]["content"]["text"], "1#한글입니다:첫줄\n2#두번째\n");
+
     let (_, end) = roundtrip_card("ls", json!({}), "/root/\n  src/\n    a b.rs\n\n1 files, 1 directories");
     assert_eq!(end["content"][0]["content"]["text"], "- /root/\n  - src/\n    - a b.rs");
 

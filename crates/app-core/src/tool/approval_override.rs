@@ -193,4 +193,142 @@ mod tests {
         drop(acp_turn);
         acp_session::clear(session, acp_token);
     }
+
+    #[tokio::test]
+    async fn detached_task_streams_transcript_to_acp_after_parent_turn_ends() {
+        use crate::agent::Agent;
+        use crate::message::{Message, StreamEvent, ToolDefinition};
+        use crate::protocol::NotificationType;
+        use crate::provider::{EventStream, Provider};
+        use crate::tool::{Registry, ToolContext, ToolExecutionMode};
+        use async_trait::async_trait;
+        use futures::stream;
+        use serde_json::json;
+        use std::sync::Arc;
+        use std::time::Duration;
+        use tokio::sync::watch;
+
+        struct EnvGuard {
+            _home: tempfile::TempDir,
+            previous: Option<std::ffi::OsString>,
+            _lock: std::sync::MutexGuard<'static, ()>,
+        }
+        impl Drop for EnvGuard {
+            fn drop(&mut self) {
+                match self.previous.take() {
+                    Some(v) => crate::env::set_var("HORON_HOME", v),
+                    None => crate::env::remove_var("HORON_HOME"),
+                }
+                crate::config::Config::invalidate_cache();
+            }
+        }
+        let home = tempfile::tempdir().expect("temp home");
+        let previous = std::env::var_os("HORON_HOME");
+        let lock = crate::storage::lock_test_env();
+        crate::env::set_var("HORON_HOME", home.path());
+        crate::config::Config::invalidate_cache();
+        let _env = EnvGuard {
+            _home: home,
+            previous,
+            _lock: lock,
+        };
+
+        struct GatedStreamProvider {
+            gate: watch::Receiver<bool>,
+        }
+        #[async_trait]
+        impl Provider for GatedStreamProvider {
+            async fn complete(
+                &self,
+                _messages: &[Message],
+                _tools: &[ToolDefinition],
+                _system: &str,
+                _resume_session_id: Option<&str>,
+            ) -> anyhow::Result<EventStream> {
+                let mut rx = self.gate.clone();
+                let _ = rx.wait_for(|&released| released).await;
+                let events = vec![
+                    Ok(StreamEvent::TextDelta("서브에이전트 첫줄\n".to_string())),
+                    Ok(StreamEvent::TextDelta("최종 요약".to_string())),
+                    Ok(StreamEvent::MessageEnd {
+                        stop_reason: Some("end_turn".to_string()),
+                    }),
+                ];
+                Ok(Box::pin(stream::iter(events)))
+            }
+            fn name(&self) -> &str {
+                "gated-task"
+            }
+            fn fork(&self) -> Arc<dyn Provider> {
+                Arc::new(Self {
+                    gate: self.gate.clone(),
+                })
+            }
+        }
+
+        let (release_tx, release_rx) = watch::channel(false);
+        let provider: Arc<dyn Provider> = Arc::new(GatedStreamProvider { gate: release_rx });
+        let registry = Registry::new(Arc::clone(&provider)).await;
+        let mut parent = Agent::new_with_initial_working_dir(Arc::clone(&provider), registry.clone(), None);
+        parent.set_persistent_runtime(true);
+        let parent_id = parent.session_id().to_string();
+
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let acp_token = acp_session::install_with_version(&parent_id, "conn-tern", tx, None, true);
+        let parent_turn = acp_session::claim_turn(&parent_id, Some("conn-tern"));
+
+        let out = registry
+            .execute(
+                "task",
+                json!({
+                    "blocking": false,
+                    "tasks": [{"name": "scout", "task": "한글 스트리밍"}]
+                }),
+                ToolContext {
+                    session_id: parent_id.clone(),
+                    message_id: "msg-detached-task".into(),
+                    tool_call_id: "call-detached-task".into(),
+                    working_dir: None,
+                    stdin_request_tx: None,
+                    graceful_shutdown_signal: None,
+                    execution_mode: ToolExecutionMode::Direct,
+                },
+            )
+            .await
+            .expect("detached task launch");
+        let meta = out.metadata.expect("task metadata");
+        assert_eq!(meta["tasks"][0]["status"], "started", "{meta}");
+
+        // End the parent turn BEFORE releasing the child stream (real Tern detached race).
+        drop(parent_turn);
+        let _ = release_tx.send(true);
+
+        let event = tokio::time::timeout(Duration::from_secs(5), async {
+            while let Some(ev) = rx.recv().await {
+                if matches!(
+                    &ev,
+                    ServerEvent::Notification {
+                        from_session,
+                        notification_type: NotificationType::Message { scope: Some(scope), .. },
+                        ..
+                    } if from_session == "background_task" && scope == "task_transcript"
+                ) {
+                    return Some(ev);
+                }
+            }
+            None
+        })
+        .await
+        .expect("timed out waiting for task_transcript")
+        .expect("expected live task_transcript notification after parent turn ended");
+
+        match event {
+            ServerEvent::Notification { message, .. } => {
+                assert!(message.contains("서브에이전트 첫줄"), "{message:?}");
+            }
+            other => panic!("unexpected event: {other:?}"),
+        }
+
+        acp_session::clear(&parent_id, acp_token);
+    }
 }

@@ -267,6 +267,30 @@ assert(opened.command == 'tern plain horon' and opened.cwd == '/folder with spac
                                          capture_output=True, timeout=3)
                 self.assertEqual(missing.returncode, 127)
                 self.assertIn(b'@horon-ai/horon', missing.stderr)
+
+                # Opt-outs in Tern settings.json fall back to the underlying CLI instead of tern acp.
+                for label, payload, expect_acp in [
+                    ('native_surfaces_false', b'{"native_surfaces": false}', False),
+                    ('auto_acp_false', b'\xef\xbb\xbf{"agents": {"auto_acp": false}}', False),
+                    ('keep_tui_horon', b'{"agents": {"keep_tui": ["claude", "horon"]}}', False),
+                    ('keep_tui_other', b'{"agents": {"keep_tui": ["claude"]}}', True),
+                    ('malformed_json', b'{not valid json', True),
+                ]:
+                    with self.subTest(opt_out=label):
+                        cfg_dir = Path(tmp) / f'cfg_{label}'
+                        cfg_dir.mkdir()
+                        (cfg_dir / 'settings.json').write_bytes(payload)
+                        proc = subprocess.run(
+                            ['horon'],
+                            stdin=slave,
+                            stdout=slave,
+                            timeout=3,
+                            env=dict(PATH=path, RESULT=str(result), TERM_PROGRAM='tern', TERN_CONFIG_DIR=str(cfg_dir)),
+                        )
+                        self.assertEqual(proc.returncode, 17)
+                        want = ['tern', 'acp', 'horon'] if expect_acp else ['horon']
+                        self.assertEqual(result.read_bytes().split(b'\0'), [s.encode() for s in want] + [b''])
+                        result.unlink()
             finally:
                 os.close(master)
                 os.close(slave)

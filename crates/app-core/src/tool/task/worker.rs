@@ -31,6 +31,10 @@ pub(super) struct Launch {
     pub(super) slots: Option<Arc<Semaphore>>,
     pub(super) memory_only: bool,
     pub(super) detached: bool,
+    /// ACP transcript attachment token captured synchronously while the parent
+    /// turn is active so detached children still stream live transcript chunks
+    /// even if the parent turn finishes before the child task starts.
+    pub(super) transcript_token: Option<u64>,
 }
 
 pub(super) struct Child {
@@ -364,7 +368,8 @@ impl Child {
             }
         }
         child.0.set_appended_system_text(&instruction)?;
-        let mut transcript = crate::tool::acp_session::task_transcript(&launch.parent)
+        let mut transcript = launch
+            .transcript_token
             .filter(|_| !launch.memory_only && role.output_schema.is_none())
             .map(|token| Transcript {
                 token,

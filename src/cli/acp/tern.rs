@@ -657,13 +657,14 @@ fn parse_hashline_prefix(line: &str) -> Option<(&str, &str)> {
     if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
-    if after_hash.len() < 5 {
+    let prefix = after_hash.as_bytes().get(..5)?;
+    if prefix[4] != b':' {
         return None;
     }
-    let (hash, rest) = after_hash.split_at(4);
-    let rest = rest.strip_prefix(':')?;
-    let valid_hash = hash == "----" || hash.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
-    valid_hash.then_some((digits, rest))
+    let hash = &prefix[..4];
+    let valid_hash = hash == b"----" || hash.iter().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(b));
+    // All 5 prefix bytes are ASCII, so byte index 5 is guaranteed a UTF-8 char boundary.
+    valid_hash.then(|| (digits, &after_hash[5..]))
 }
 
 fn format_ls_tree(text: &str) -> Option<String> {
