@@ -240,3 +240,70 @@ fn trigger_persists_idle_and_secs_until_wake_ignores_past_wakes() {
         reloaded.status
     );
 }
+
+struct FailingTestProvider;
+
+#[async_trait]
+impl Provider for FailingTestProvider {
+    async fn complete(
+        &self,
+        _messages: &[Message],
+        _tools: &[ToolDefinition],
+        _system: &str,
+        _resume_session_id: Option<&str>,
+    ) -> Result<EventStream> {
+        Err(anyhow::anyhow!("upstream HTTP 503 service unavailable"))
+    }
+
+    fn name(&self) -> &str {
+        "failing-test"
+    }
+
+    fn fork(&self) -> Arc<dyn Provider> {
+        Arc::new(FailingTestProvider)
+    }
+}
+
+#[test]
+fn provider_errors_on_all_attempts_fail_the_cycle_without_dropping_due_tasks() {
+    let _guard = crate::storage::lock_test_env();
+    let temp = tempfile::tempdir().expect("isolated home");
+    let _home = EnvVarGuard::set_path("HORON_HOME", temp.path());
+    crate::config::invalidate_config_cache();
+
+    let mut mgr = crate::ambient::AmbientManager::new().expect("manager");
+    let due_id = mgr
+        .schedule(crate::ambient::ScheduleRequest {
+            wake_in_minutes: None,
+            wake_at: Some(horon_agent_time::Timestamp::now() - horon_agent_time::Duration::minutes(2)),
+            context: "keep me queued on provider failure".into(),
+            priority: Priority::Normal,
+            target: ScheduleTarget::Ambient,
+            created_by_session: "s".into(),
+            working_dir: None,
+            task_description: None,
+            relevant_files: Vec::new(),
+            git_branch: None,
+            additional_context: None,
+            repeat: None,
+        })
+        .expect("schedule due task");
+
+    let provider: Arc<dyn Provider> = Arc::new(FailingTestProvider);
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("test runtime");
+    let runner = AmbientRunnerHandle::new(Arc::new(crate::safety::SafetySystem::new()));
+    let error = runtime
+        .block_on(runner.run_cycle(&provider))
+        .expect_err("all attempts failing must return Err rather than forced Incomplete");
+    assert!(format!("{error:#}").contains("503"), "{error:#}");
+
+    let reloaded = crate::ambient::AmbientManager::new().expect("reload manager");
+    assert!(
+        reloaded.queue().items().iter().any(|item| item.id == due_id),
+        "due task must remain queued after a failing cycle"
+    );
+    crate::config::invalidate_config_cache();
+}

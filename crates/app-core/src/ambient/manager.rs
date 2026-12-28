@@ -61,9 +61,9 @@ impl AmbientManager {
         Self::is_enabled() && matches!(self.state.status, AmbientStatus::Scheduled { .. })
     }
 
-    /// Take out the ambient tasks that were due when a cycle began.
-    pub(super) fn finish_cycle(&mut self, began: Timestamp) -> Result<()> {
-        self.queue.finish_cycle(began)
+    /// Take out the ambient tasks in `finished_ids` that were due when a cycle began.
+    pub(super) fn finish_cycle(&mut self, finished_ids: &[String]) -> Result<()> {
+        self.queue.finish_cycle(finished_ids)
     }
 
     /// Remove and return only ready items targeted at direct delivery into a

@@ -1,9 +1,20 @@
 //! Tasks scheduled for the ambient agent itself: when they wake it, and when
 //! they are done.
 
-use horon_agent_time::Timestamp;
+use horon_agent_time::{Duration as TimeDelta, Timestamp};
 
 use super::{ScheduledItem, ScheduledQueue};
+
+/// Whole seconds until a future moment, rounded up so a caller never wakes
+/// a fraction of a second early and treats the task as not yet due. Returns
+/// `None` once `at` is no longer in the future.
+pub(super) fn secs_until(at: Timestamp, now: Timestamp) -> Option<u64> {
+    let delta = at - now;
+    if delta <= TimeDelta::ZERO {
+        return None;
+    }
+    Some((delta.whole_seconds() as u64).saturating_add(1))
+}
 
 /// The tasks a cycle may work on, the ones that are due first. A task for a
 /// session is delivered there and is none of the ambient agent's business.
@@ -37,18 +48,21 @@ pub(super) fn secs_until_any(items: &[ScheduledItem], not_before: Option<Timesta
         .map(|item| item.scheduled_for)
         .min();
     let next = next_wake(items, not_before).into_iter().chain(message).min()?;
-    Some((next - Timestamp::now()).whole_seconds().max(0) as u64 + 1)
+    Some(secs_until(next, Timestamp::now()).unwrap_or(1))
 }
 
 impl ScheduledQueue {
-    /// Take out the tasks that were due when a cycle began at `began`: it has
-    /// worked on them. One that repeats stays, as it is due next.
-    pub(super) fn finish_cycle(&mut self, began: Timestamp) -> anyhow::Result<()> {
+    /// Take out the ambient tasks in `finished_ids` that a completed cycle was
+    /// shown as due. One that repeats stays, as it is due next.
+    pub(super) fn finish_cycle(&mut self, finished_ids: &[String]) -> anyhow::Result<()> {
+        if finished_ids.is_empty() {
+            return Ok(());
+        }
         let before = self.items().len();
         let mut kept = Vec::with_capacity(before);
         let mut finished = 0;
         for item in self.items() {
-            if item.target.is_direct_delivery() || item.scheduled_for > began {
+            if item.target.is_direct_delivery() || !finished_ids.iter().any(|id| id == &item.id) {
                 kept.push(item.clone());
             } else {
                 finished += 1;
@@ -64,8 +78,8 @@ impl ScheduledQueue {
 
 #[cfg(test)]
 mod tests {
-    use super::{for_cycle, next_wake, secs_until_any};
-    use crate::ambient::{Priority, ScheduleTarget, ScheduledItem, ScheduledQueue};
+    use super::{for_cycle, next_wake, secs_until, secs_until_any};
+    use crate::ambient::{Priority, Repeat, ScheduleTarget, ScheduledItem, ScheduledQueue};
     use horon_agent_time::{Duration, Timestamp};
 
     fn item(id: &str, minutes: i64, target: ScheduleTarget) -> ScheduledItem {
@@ -93,21 +107,36 @@ mod tests {
         let path = home.path().join("queue.json");
         let mut queue = ScheduledQueue::load(path.clone()).unwrap();
         let session = ScheduleTarget::Session { session_id: "s".into() };
+        let mut repeating = item("repeat", -2, ScheduleTarget::Ambient);
+        repeating.repeat = Some(Repeat::new(Duration::minutes(15), Timestamp::now(), Some(2)));
         for item in [
             item("later", 60, ScheduleTarget::Ambient),
             item("due", -5, ScheduleTarget::Ambient),
+            repeating,
+            item("mid_cycle", -1, ScheduleTarget::Ambient),
             item("reminder", -5, session),
         ] {
             queue.try_push(item).unwrap();
         }
         let ids = |items: &[ScheduledItem]| items.iter().map(|item| item.id.clone()).collect::<Vec<_>>();
-        assert_eq!(ids(&for_cycle(queue.items())), ["due", "later"]);
+        assert_eq!(ids(&for_cycle(queue.items())), ["due", "repeat", "mid_cycle", "later"]);
 
-        queue.finish_cycle(Timestamp::now()).unwrap();
-        assert_eq!(
-            ids(ScheduledQueue::load(path.clone()).unwrap().items()),
-            ["later", "reminder"]
-        );
+        // Only tasks shown as due to the cycle are finished; a mid-cycle task
+        // and a direct session reminder remain untouched, and a repeating task
+        // is rescheduled for its remaining run.
+        let before_finish = Timestamp::now();
+        queue
+            .finish_cycle(&["due".into(), "repeat".into(), "reminder".into()])
+            .unwrap();
+        let reloaded = ScheduledQueue::load(path.clone()).unwrap();
+        assert_eq!(ids(reloaded.items()), ["later", "repeat", "mid_cycle", "reminder"]);
+        let repeated = reloaded
+            .items()
+            .iter()
+            .find(|item| item.id == "repeat")
+            .expect("repeating task stays queued");
+        assert!(repeated.scheduled_for > before_finish);
+        assert_eq!(repeated.repeat.as_ref().and_then(|r| r.runs_left), Some(1));
 
         // Taken as empty, the next task would write over the others.
         std::fs::remove_file(path.with_extension("bak")).unwrap();
@@ -133,5 +162,11 @@ mod tests {
         assert_eq!(next_wake(&items, Some(earliest)), Some(earliest));
         let secs = secs_until_any(&items, Some(earliest)).unwrap();
         assert!((290..=301).contains(&secs), "the reminder comes first: {secs}");
+
+        // Sub-second future wakes round up to 1s instead of truncating to 0s.
+        assert_eq!(secs_until(now + Duration::milliseconds(250), now), Some(1));
+        assert_eq!(secs_until(now + Duration::milliseconds(59_995), now), Some(60));
+        assert_eq!(secs_until(now, now), None);
+        assert_eq!(secs_until(now - Duration::milliseconds(1), now), None);
     }
 }

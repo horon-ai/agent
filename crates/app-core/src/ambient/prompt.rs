@@ -252,6 +252,29 @@ pub fn build_ambient_system_prompt(
     budget: &ResourceBudget,
     active_user_sessions: usize,
 ) -> String {
+    build_ambient_system_prompt_at(
+        state,
+        queue,
+        graph_health,
+        recent_sessions,
+        feedback_memories,
+        budget,
+        active_user_sessions,
+        Timestamp::now(),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn build_ambient_system_prompt_at(
+    state: &AmbientState,
+    queue: &[ScheduledItem],
+    graph_health: &MemoryGraphHealth,
+    recent_sessions: &[RecentSessionInfo],
+    feedback_memories: &[String],
+    budget: &ResourceBudget,
+    active_user_sessions: usize,
+    now: Timestamp,
+) -> String {
     let mut prompt = String::with_capacity(4096);
 
     prompt.push_str(
@@ -263,7 +286,6 @@ pub fn build_ambient_system_prompt(
     // --- Current State ---
     prompt.push_str("## Current State\n");
     let tz = crate::config::config().effective_timezone();
-    let now = Timestamp::now();
     prompt.push_str(&format!("- Current time: {}\n", tz.format_wall_clock(now)));
     if let Some(last_run) = state.last_run {
         let ago = now - last_run;
