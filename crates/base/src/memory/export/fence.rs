@@ -196,6 +196,23 @@ pub fn resume(layout: &VolumeLayout) -> Result<bool> {
     }
 }
 
+/// Error returned when a write is rejected because the memory volume is fenced.
+#[derive(Debug)]
+struct WriteFencedError(String);
+
+impl std::fmt::Display for WriteFencedError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for WriteFencedError {}
+
+/// Whether `error` represents a write rejected by a volume write fence.
+pub(crate) fn is_fenced_error(error: &anyhow::Error) -> bool {
+    error.downcast_ref::<WriteFencedError>().is_some()
+}
+
 /// Refuse a write on a fenced store, naming the checkpoint to resume from.
 ///
 /// Every store mutation calls this before it touches a file, so a quiesced
@@ -203,12 +220,11 @@ pub fn resume(layout: &VolumeLayout) -> Result<bool> {
 /// fenced it.
 pub(crate) fn ensure_writable(store_root: &Path) -> Result<()> {
     match read_fence_at(store_root)? {
-        Some(fence) => Err(anyhow!(
+        Some(fence) => Err(anyhow::Error::new(WriteFencedError(format!(
             "the memory volume is quiesced for a snapshot (checkpoint {}, written {}); \
              run `horon volume resume` before writing",
-            fence.token,
-            fence.fenced_at
-        )),
+            fence.token, fence.fenced_at
+        )))),
         None => Ok(()),
     }
 }

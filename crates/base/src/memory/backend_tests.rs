@@ -413,6 +413,52 @@ fn migrate_excludes_duplicate_test_global_and_fails_cleanly_when_fenced() {
     assert!(report.refused.is_empty(), "{:?}", report.refused);
 }
 
+#[test]
+fn mid_file_write_fence_aborts_migration_without_refusals_or_poisoning_log() {
+    let temp = TempHome::enter();
+    let home = temp.path();
+    let mem_root = home.join("memory");
+    std::fs::create_dir_all(&mem_root).expect("create memory dir");
+
+    let mut graph = MemoryGraph::new();
+    for label in ["첫 번째 사실", "두 번째 사실", "세 번째 사실"] {
+        graph.add_memory(MemoryEntry::new(MemoryCategory::Fact, label.to_string()));
+    }
+    let source = mem_root.join("global.json");
+    crate::storage::write_json(&source, &graph).expect("write global.json");
+
+    let layout = crate::memory::export::VolumeLayout::for_home(home.to_path_buf());
+    let store = Store::open(false, None).expect("open store");
+    let (lock, mut wiki) = store.migration_session().expect("migration session");
+    let fenced_err = migrate::import_file_with(&mut wiki, store.root(), &source, None, &mut |written| {
+        if written == 1 {
+            crate::memory::export::fence::fence_without_store(&layout)?;
+        }
+        Ok(())
+    })
+    .expect_err("a write fence appearing mid-file must abort migration instead of marking entries refused");
+    assert!(fenced_err.to_string().contains("quiesced"), "{fenced_err}");
+    assert!(
+        !mem_root.join("migration.json").exists(),
+        "aborted mid-file migration must not write migration.json"
+    );
+    drop(wiki);
+    drop(lock);
+
+    // Lifting the fence lets a follow-up migration finish the remaining 2 pages
+    // without duplicating the page already written before the fence.
+    crate::memory::export::fence::resume(&layout).expect("resume fence");
+    let recovered = migrate::migrate_all(&store, false).expect("migrate remaining pages after resume");
+    assert_eq!(recovered.files, 1);
+    assert_eq!(recovered.imported, 2);
+    assert_eq!(recovered.skipped, 1);
+    assert!(recovered.refused.is_empty(), "{:?}", recovered.refused);
+
+    let repeat = migrate::migrate_all(&store, false).expect("idempotent repeat");
+    assert_eq!(repeat.unchanged, 1);
+    assert_eq!(repeat.imported, 0);
+}
+
 /// Create a symlink to `target` at `link`.
 ///
 /// The memory frontmatter is only exercised on the Unix targets the CI matrix

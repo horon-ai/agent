@@ -133,6 +133,7 @@ impl MigrationLog {
 
 /// Record one completed import in `memory/migration.json`.
 pub(crate) fn record_import(root: &Path, record: MigrationRecord) -> Result<()> {
+    super::export::fence::ensure_writable(root)?;
     let mut log = MigrationLog::load(root)?;
     log.sources.insert(record.source.clone(), record);
     log.save(root)
@@ -240,7 +241,16 @@ pub(crate) fn import_file_with(
         before_write(report.imported)?;
         match wiki.write_page(&page) {
             Ok(_) => report.imported += 1,
-            Err(error) => report.refused.push(format!("{id}: {error}")),
+            Err(error) => {
+                // A concurrent quiesce / write fence halts the whole store and
+                // must abort migration rather than misclassifying healthy
+                // entries as refused or recording the source hash as migrated.
+                if super::export::fence::is_fenced_error(&error) {
+                    return Err(error);
+                }
+                super::export::fence::ensure_writable(root)?;
+                report.refused.push(format!("{id}: {error}"));
+            }
         }
     }
 
