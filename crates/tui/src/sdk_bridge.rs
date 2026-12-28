@@ -38,6 +38,7 @@ mod side;
 mod skills;
 mod steer;
 mod swarm;
+mod upkeep;
 
 #[cfg(test)]
 mod pump_tests;
@@ -344,13 +345,10 @@ fn run_worker(opened: Opened, commands: Receiver<Command>, events: Waking<Incomi
     }
     // The list behind `/skills`, read once so the first `/skills` already has
     // rows and so a listed name resolves before the user opens it.
-    if !report_skills(&events, skills::read(&client, &session_id, false)) {
-        return;
-    }
-    // The commands the installed packages supply, read for the same reason: a
-    // listed name resolves before the user types it, and `/help` lists the
-    // section without a round trip.
-    if !report_package_commands(&events, package_commands::read(&client, &session_id)) {
+    // The commands the installed packages supply are read with it, for the same
+    // reason: `/help` lists the section without a round trip.
+    let mut upkeep = upkeep::Upkeep::default();
+    if !upkeep.read_lists(&events, &client, &session_id) {
         return;
     }
     if !report_todos(&events, &client, &session_id) {
@@ -369,7 +367,7 @@ fn run_worker(opened: Opened, commands: Receiver<Command>, events: Waking<Incomi
         // reported even while the client sits idle with nothing to send.
         let mut refresh_todos = false;
         let mut refresh_usage = false;
-        let mut switched = Vec::new();
+        let mut seen = Vec::new();
         // Named on every pass, because a command can put another stream in place.
         stream.unpark_on_event(thread::current());
         let step = pump(
@@ -395,7 +393,11 @@ fn run_worker(opened: Opened, commands: Receiver<Command>, events: Waking<Incomi
                             usage_model = model.clone();
                             refresh_usage = true
                         }
-                        Some(event @ ApiEvent::FailoverSwitched { .. }) => switched.push(event.clone()),
+                        Some(
+                            event @ (ApiEvent::FailoverSwitched { .. }
+                            | ApiEvent::SessionRecovery { .. }
+                            | ApiEvent::TurnDone { .. }),
+                        ) => seen.push(event.clone()),
                         Some(_) | None => {}
                     }
                 })
@@ -404,7 +406,9 @@ fn run_worker(opened: Opened, commands: Receiver<Command>, events: Waking<Incomi
             &session_id,
         );
         if !matches!(step, Step::UiGone | Step::Closed) {
-            sessions::ack_failovers(&client, switched, &session_id);
+            if !upkeep.serve(&events, &client, &session_id, seen) {
+                return;
+            }
             if refresh_todos && !report_todos(&events, &client, &session_id) {
                 return;
             }
@@ -421,7 +425,7 @@ fn run_worker(opened: Opened, commands: Receiver<Command>, events: Waking<Incomi
             // The session survives it, so the worker attaches to it again.
             Step::Closed => {
                 let followed = (&mut client, &mut stream, &mut session_id, &mut working_dir);
-                if !reconnect::recover(&dial, &socket, &events, followed) {
+                if !reconnect::recover(&dial, &socket, &events, followed, &mut upkeep) {
                     return;
                 }
             }
@@ -593,15 +597,9 @@ fn run_worker(opened: Opened, commands: Receiver<Command>, events: Waking<Incomi
                             // holds now, never the ones captured before the
                             // request: a create replaced the client, and an
                             // attach moved the id.
-                            if resets_session && !report_skills(&events, skills::read(&client, &session_id, false)) {
-                                return;
-                            }
-                            // The package commands belong to the session too:
-                            // the new one supplies its own set, so the list is
-                            // read against it before the client offers any.
-                            if resets_session
-                                && !report_package_commands(&events, package_commands::read(&client, &session_id))
-                            {
+                            // The new session has skills and package commands of
+                            // its own.
+                            if resets_session && !upkeep.read_lists(&events, &client, &session_id) {
                                 return;
                             }
                             if resets_session
@@ -739,42 +737,6 @@ fn report_usage(events: &Waking<Incoming>, client: &HoronAgentClient, session_id
     match runtime::usage(client, session_id) {
         Some(snapshot) => events.send(Incoming::Usage(snapshot)).is_ok(),
         None => true,
-    }
-}
-
-/// Send the skill list the client did not ask for, reporting whether the UI is
-/// still listening.
-///
-/// A list read on the client's own behalf is not a command the user gave, so a
-/// failure is one notice rather than a refused command: `request_failed` also
-/// settles state that belongs to the user's own requests. A harness too old to
-/// know the command is silent, which `skills::read` decided by answering `None`.
-fn report_skills(events: &Waking<Incoming>, result: Result<Option<Incoming>, Error>) -> bool {
-    match result {
-        Ok(Some(incoming)) => events.send(incoming).is_ok(),
-        Ok(None) => true,
-        Err(error) => {
-            let notice = Incoming::Notice(format!("could not list the skills: {error}"));
-            events.send(notice).is_ok()
-        }
-    }
-}
-
-/// Send the package command list the client reads for itself, reporting whether
-/// the UI is still listening.
-///
-/// A harness without the capability answered `None`, which is a session that
-/// supplies no package command rather than a failure. Any other refusal is one
-/// notice: the read was the client's own, not a command the user gave, so it
-/// must not settle state belonging to their requests.
-fn report_package_commands(events: &Waking<Incoming>, result: Result<Option<Incoming>, Error>) -> bool {
-    match result {
-        Ok(Some(incoming)) => events.send(incoming).is_ok(),
-        Ok(None) => true,
-        Err(error) => {
-            let notice = Incoming::Notice(format!("could not list the package commands: {error}"));
-            events.send(notice).is_ok()
-        }
     }
 }
 

@@ -116,10 +116,11 @@ pub struct App {
     pub waiting_prompts: VecDeque<Prompt>,
     /// A fatal or connection-level sentence drawn across the top.
     pub banner: Option<String>,
-    /// Whether the bridge is dialling the server again after the connection
-    /// closed; the banner then says so in the warning colour, with the
-    /// turning mark, rather than as a failure.
+    /// Whether the bridge is dialling the server again; the banner then says so
+    /// in the warning colour, with the turning mark, rather than as a failure.
     pub reconnecting: bool,
+    /// Whether a turn was running when the connection went.
+    pub(crate) cut_off: bool,
     /// Whether the loop should keep going.
     pub running: bool,
     /// What `run` returns once the loop ends.
@@ -478,6 +479,7 @@ impl App {
             waiting_prompts: VecDeque::new(),
             banner: None,
             reconnecting: false,
+            cut_off: false,
             running: true,
             exit_code: 0,
             input_blocked: false,
@@ -661,13 +663,11 @@ impl App {
     fn lose_connection(&mut self) {
         self.exit_code = 1;
         self.disconnected = true;
-        self.pending_turn = false;
+        self.cut_off |= std::mem::take(&mut self.pending_turn);
         self.voice.live.clear_pending_send();
-        // No end-of-turn frame can arrive over a dead socket, so the turn being
-        // measured has no completed turn to describe.
+        // No end-of-turn frame can arrive over a dead socket.
         self.transcript.discard_turn();
-        // A change that was waiting for the turn can never leave: there is no
-        // connection left to send it over.
+        // A change that was waiting for the turn has no connection to leave over.
         self.effort_after_turn = None;
         self.model_after_turn = None;
         self.model_cycle_pending = None;

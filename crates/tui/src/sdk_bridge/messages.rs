@@ -331,6 +331,10 @@ pub enum Incoming {
     },
     /// `/retry` was accepted and the daemon is continuing the failed turn.
     RetryingTurn,
+    /// The turn a server reload cut off runs again.
+    GoingOn,
+    /// The harness named no turn to continue after a lost connection.
+    NothingGoesOn,
     /// A requested retry ran nothing, and the sentence saying why.
     ///
     /// Separate from a notice because the press already claimed the turn on

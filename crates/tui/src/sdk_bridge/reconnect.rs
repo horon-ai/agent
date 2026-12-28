@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 use horon_agent_sdk::{ErrorKind, EventStream, HoronAgentClient};
 
 use super::sessions::{self, Dial};
+use super::upkeep::Upkeep;
 use super::{AttachedSession, Incoming};
 use crate::wake::Waking;
 
@@ -123,7 +124,13 @@ pub(super) type Followed<'a> = (
 ///
 /// Answers whether the worker goes on. When it cannot, the client is told why
 /// and stays disconnected.
-pub(super) fn recover(dial: &Dial, socket: &str, events: &Waking<Incoming>, followed: Followed<'_>) -> bool {
+pub(super) fn recover(
+    dial: &Dial,
+    socket: &str,
+    events: &Waking<Incoming>,
+    followed: Followed<'_>,
+    upkeep: &mut Upkeep,
+) -> bool {
     let (client, stream, session_id, working_dir) = followed;
     // The dial can take a while against a server still starting; the client
     // says it is trying rather than leaving the closed banner up meanwhile.
@@ -140,7 +147,7 @@ pub(super) fn recover(dial: &Dial, socket: &str, events: &Waking<Incoming>, foll
     if back.working_dir.is_some() {
         working_dir.clone_from(&back.working_dir);
     }
-    restore(events, back, client, stream, session_id)
+    restore(events, back, client, stream, session_id, upkeep)
 }
 
 /// Move the worker onto the restored connection and tell the client.
@@ -154,6 +161,7 @@ pub(super) fn restore(
     client: &mut HoronAgentClient,
     stream: &mut EventStream,
     session_id: &mut String,
+    upkeep: &mut Upkeep,
 ) -> bool {
     *client = back.client;
     sessions::follow(&back.session, back.stream, session_id, stream);
@@ -162,9 +170,10 @@ pub(super) fn restore(
         working_dir: back.working_dir,
         replaced: back.replaced,
     };
+    // The work the restart cut off is this client's to continue: it was watching.
+    upkeep.goes_on = !back.replaced;
     events.send(reconnected).is_ok()
-        && super::report_skills(events, super::skills::read(client, session_id, false))
-        && super::report_package_commands(events, super::package_commands::read(client, session_id))
+        && upkeep.read_lists(events, client, session_id)
         && super::report_todos(events, client, session_id)
         && super::report_usage(events, client, session_id)
 }

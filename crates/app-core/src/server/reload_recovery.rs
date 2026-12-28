@@ -2,8 +2,10 @@ use crate::protocol::ReloadRecoveryDirective;
 use anyhow::Result;
 use horon_agent_time::{Duration as TimeDelta, Timestamp};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::path::PathBuf;
-use std::time::{Duration, SystemTime};
+use std::sync::{LazyLock, Mutex, PoisonError};
+use std::time::{Duration, Instant, SystemTime};
 
 /// The same window as [`PENDING_RECORD_MAX_AGE`], in the unit instant
 /// arithmetic takes.
@@ -484,6 +486,35 @@ pub(super) fn pending_directive_for_session(session_id: &str) -> Result<Option<R
     Ok(Some(directive))
 }
 
+/// The continuation each session accepted last, and when.
+static CONTINUED: LazyLock<Mutex<HashMap<String, (String, Instant)>>> = LazyLock::new(Mutex::default);
+
+/// How long clients that watched one session take to come back after a reload.
+const CLIENTS_RETURN_WITHIN: Duration = Duration::from_secs(120);
+
+/// Whether a message with `reminder` starts a turn in `session_id`: false for a
+/// continuation that another client already sent after the same reload.
+///
+/// Records the intent as delivered when the message answers it.
+pub(super) fn accepts_continuation(session_id: &str, reminder: &str) -> bool {
+    let delivered = mark_delivered_if_matching_continuation(session_id, reminder, "client_message_accepted")
+        .unwrap_or_else(|error| {
+            crate::logging::warn(&format!(
+                "Failed to mark reload recovery intent delivered for session={session_id}: {error}"
+            ));
+            false
+        });
+    let mut continued = CONTINUED.lock().unwrap_or_else(PoisonError::into_inner);
+    continued.retain(|_, (_, at)| at.elapsed() < CLIENTS_RETURN_WITHIN);
+    if !delivered && continued.get(session_id).is_some_and(|(sent, _)| sent == reminder) {
+        return false;
+    }
+    if delivered || reminder == ReloadContext::interrupted_session_continuation_message() {
+        continued.insert(session_id.to_string(), (reminder.to_string(), Instant::now()));
+    }
+    true
+}
+
 pub(super) fn mark_delivered_if_matching_continuation(
     session_id: &str,
     continuation_message: &str,
@@ -613,6 +644,31 @@ mod tests {
             dir.display()
         );
         assert_eq!(evil.file_name().and_then(|n| n.to_str()), Some("______escape.json"));
+        Ok(())
+    }
+
+    #[test]
+    fn one_of_the_clients_that_watched_a_session_continues_it() -> Result<()> {
+        let _lock = crate::storage::lock_test_env();
+        let _home = IsolatedHome::new();
+        let intent = |reload: &str| {
+            persist_intent(
+                reload,
+                "session-watched",
+                ReloadRecoveryRole::InterruptedPeer,
+                directive("go on"),
+                "two clients",
+            )
+        };
+
+        intent("reload-1")?;
+        assert!(accepts_continuation("session-watched", "go on"));
+        assert!(!accepts_continuation("session-watched", "go on"), "a second client");
+        assert!(accepts_continuation("session-other", "go on"));
+        assert!(accepts_continuation("session-watched", "another reminder"));
+
+        intent("reload-2")?;
+        assert!(accepts_continuation("session-watched", "go on"), "the next reload");
         Ok(())
     }
 

@@ -45,7 +45,7 @@ Combined: "🔥 blazing 🦊 fox" = server + session
 The server takes a random adjective or verb name at start (for example "blazing"). Each session takes an animal noun (for example "fox").
 Together they form the natural phrase shown on screen: "🔥 blazing 🦊 fox".
 
-The server name survives a reload through the registry (`~/.horon/servers.json`). When the server execs into a new binary on `/reload`, the
+The server name survives a reload through the registry (`~/.horon/servers.json`). When the server execs into a new binary on `/server_reload`, the
 new process registers under a new name. Stale entries are cleaned up automatically.
 
 ## Lifecycle
@@ -53,7 +53,7 @@ new process registers under a new name. Stale entries are cleaned up automatical
 ```text
   START                          CONNECT                     RELOAD
   ─────                          ───────                     ──────
-  horon (first run)                    horon (subsequent)                /reload
+  horon (first run)                    horon (subsequent)                /server_reload
        │                              │                          │
        ├─▶ No server? Spawn daemon    ├─▶ Server exists?         ├─▶ Server execs into
        ├─▶ Wait for socket            │   Connect directly       │   new binary (same PID)
@@ -150,7 +150,7 @@ Clients carry a reconnect loop. When the connection drops (server reload, networ
 3. Once reconnected it continues the same session (session state lives on disk)
 4. If the server re-execed, the client can re-exec itself too when a newer client binary exists
 
-### Hot reload (`/reload`)
+### Hot reload (`/server_reload`)
 
 1. The client sends `Request::Reload` to the server
 2. The server sends a `Reloading` event to the requesting client
@@ -178,8 +178,8 @@ lock was always socket-scoped; the daemon lock now matches.
 
 ## Reload
 
-`/reload` and `horon server reload` exec the server into a new binary and clients reconnect. The reload checkpoint is the `shared-server`
-channel and uses the same path for every session. A session interrupted mid-reload continues with a `reload_recovery` directive.
+`/server_reload` and `horon server reload` exec the server into a new binary and clients reconnect. The reload checkpoint is the `shared-server`
+channel and uses the same path for every session. A session interrupted mid-reload carries a `reload_recovery` directive in its history. The harness API passes it on as `session_recovery`, and the client that was watching the session sends the continuation: `horon-tui` does so after it reconnects. When several clients watched one session, the server accepts the first continuation only (`reload_recovery.rs::accepts_continuation`). A session opened later is not continued by itself.
 
 `horon update` and `/update` in the TUI schedule the same handoff as `horon server reload --when-idle` after installation. The CLI sends `Ping` and checks for `idle_reload_v1` in `Pong` on the same connection before sending `Request::Reload { when_idle: true }`. Older servers receive no reload request and use the installed version on their next start.
 
@@ -192,7 +192,7 @@ The server replies with `deferred` and `Done` without opening a session. It swit
 | First `horon` run | Starts the server daemon and connects |
 | Later `horon` runs | Connect to the existing server |
 | Kill one client | The server and the other clients are unaffected |
-| `/reload` | The server execs into the new binary and clients reconnect |
+| `/server_reload` | The server execs into the new binary and clients reconnect |
 | `horon update` | Installs immediately and keeps sessions connected. The server switches once clients and work have finished. |
 | Close every client | The shared server exits after five minutes without live sessions or work unless debug control is on. A loop that waits for its next run counts as work. |
 | Resume a session | `horon --resume fox` reconnects to the existing session |

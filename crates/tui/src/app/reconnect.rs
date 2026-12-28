@@ -39,6 +39,9 @@ impl App {
         let turn_end = self.turn_end.take();
         // A replaced session never held the messages steered into the old one.
         self.steers_before_reconnect(replaced);
+        // The turn may have ended while nobody listened, which its last answer
+        // then says.
+        self.cut_off &= !replaced && session.history.last().is_none_or(|row| row.response_stats.is_none());
         self.attach_session(session, replaced);
         self.queue = queue;
         // The redraw cleared the waiting rows; each queued message gets its
@@ -64,5 +67,23 @@ impl App {
         if !replaced {
             self.steers_after_reconnect(turn_end);
         }
+    }
+
+    /// The harness has nothing to continue: a server that crashed, unlike one
+    /// that was reloaded, keeps no note of what it was doing.
+    pub(crate) fn nothing_goes_on(&mut self) {
+        if std::mem::take(&mut self.cut_off) && !self.pending_turn && self.session_status.as_deref() != Some("running")
+        {
+            let key = crate::i18n::ScreenKey::NoticeWorkCutOff;
+            self.warn(crate::i18n::screen(self.language, key));
+        }
+    }
+
+    /// The turn the restart cut off runs again, so the screen shows a turn.
+    pub(crate) fn going_on(&mut self) {
+        self.cut_off = false;
+        self.pending_turn = true;
+        self.transcript.begin_turn();
+        self.session_status = Some("generating".to_string());
     }
 }

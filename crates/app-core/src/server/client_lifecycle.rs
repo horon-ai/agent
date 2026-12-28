@@ -3750,25 +3750,21 @@ async fn start_processing_message(
         return;
     }
 
+    // Every client that watched the session continues it after a reload. The first
+    // one does, and the others follow that turn.
+    if let Some(reminder) = system_reminder.as_deref()
+        && !super::reload_recovery::accepts_continuation(client_session_id, reminder)
+        && content.is_empty()
+    {
+        return;
+    }
+
     let claim_session_id = client_session_id.to_string();
     let turn_owner = turn_owner.map(str::to_string);
 
     *state.client_is_processing = true;
     *state.message_id = Some(id);
     *state.session_id = Some(client_session_id.to_string());
-
-    if let Some(reminder) = system_reminder.as_deref()
-        && let Err(error) = super::reload_recovery::mark_delivered_if_matching_continuation(
-            client_session_id,
-            reminder,
-            "client_message_accepted",
-        )
-    {
-        crate::logging::warn(&format!(
-            "Failed to mark reload recovery intent delivered for accepted message session={} id={}: {}",
-            client_session_id, id, error
-        ));
-    }
 
     update_member_status(
         client_session_id,

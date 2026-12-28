@@ -237,6 +237,8 @@ pub enum ScreenKey {
     PickerEmptyTools,
     /// Transcript notice when the client reconnects to the same session.
     NoticeReconnected,
+    /// Transcript notice when the work in progress did not survive the restart.
+    NoticeWorkCutOff,
     /// Transcript notice when the client reconnects to a fresh replacement session.
     NoticeReconnectedReplaced,
     /// Transcript notice when text is sent to the terminal clipboard; `{label}`, `{characters}`, `{extra}`.
@@ -371,6 +373,7 @@ impl ScreenKey {
         Self::PickerEmptySwarm,
         Self::PickerEmptyTools,
         Self::NoticeReconnected,
+        Self::NoticeWorkCutOff,
         Self::NoticeReconnectedReplaced,
         Self::NoticeCopied,
         Self::CopyLabelSelection,
@@ -1081,6 +1084,14 @@ pub const fn lookup(lang: Language, key: ScreenKey) -> Option<&'static str> {
         (L::Jp, K::NoticeReconnected) => "再接続しました: サーバーが再起動され、このセッションを続行します",
         (L::Zh, K::NoticeReconnected) => "已重新连接：服务器已重启，当前会话继续",
         (L::Es, K::NoticeReconnected) => "reconectado: el servidor se reinició y esta sesión continúa",
+
+        (L::En, K::NoticeWorkCutOff) => "the work in progress stopped with the server; send a message to go on",
+        (L::Ko, K::NoticeWorkCutOff) => "하던 작업은 서버와 함께 멈췄습니다. 메시지를 보내면 이어서 합니다",
+        (L::Jp, K::NoticeWorkCutOff) => "進行中の作業はサーバーと共に停止しました。メッセージを送ると続行します",
+        (L::Zh, K::NoticeWorkCutOff) => "进行中的工作已随服务器停止；发送消息即可继续",
+        (L::Es, K::NoticeWorkCutOff) => {
+            "el trabajo en curso se detuvo con el servidor; envía un mensaje para continuar"
+        }
 
         (L::En, K::NoticeReconnectedReplaced) => {
             "reconnected: the server restarted; the session had stored nothing yet, so a new one started in the same directory"

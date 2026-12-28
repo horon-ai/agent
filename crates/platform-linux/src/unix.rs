@@ -24,16 +24,33 @@ fn desired_nofile_soft_limit(current: u64, hard: u64, minimum: u64) -> Option<u6
 /// a signal. Only `ESRCH` means the process is gone; `EPERM` still proves it
 /// exists. A number no process can have, as a damaged pid file may hold, would
 /// ask about a whole group as a negative one, so it is answered here.
+///
+/// A process that ended and waits for its parent to collect it still answers the
+/// signal. It runs nothing and never will, so it counts as gone. A container
+/// whose first process collects nothing keeps such entries for good.
 pub(crate) fn is_process_running(pid: u32) -> bool {
     let Ok(pid) = i32::try_from(pid) else {
         return false;
     };
     let result = unsafe { libc::kill(pid, 0) };
     if result == 0 {
-        return true;
+        return !has_ended(pid);
     }
     let err = io::Error::last_os_error();
     !matches!(err.raw_os_error(), Some(code) if code == libc::ESRCH)
+}
+
+/// Whether `/proc` shows the process as ended and not yet collected. A system
+/// without `/proc` answers no.
+fn has_ended(pid: i32) -> bool {
+    let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else {
+        return false;
+    };
+    // `pid (name) state …`, and the name may hold spaces and parentheses.
+    let mut fields = stat.rsplit_once(") ").map_or("", |(_, rest)| rest).split(' ');
+    // A first thread that ended before the others shows the same state, but the
+    // process runs on in them.
+    matches!(fields.next(), Some("Z" | "X")) && fields.nth(16).is_none_or(|threads| matches!(threads, "0" | "1"))
 }
 
 /// Send a signal to an entire detached process group/session led by `pid`.
@@ -1031,6 +1048,18 @@ mod tests {
             .spawn()
             .expect("spawn a short-lived child");
         let pid = child.id();
+        // Ended, and still listed until its parent asks.
+        #[cfg(target_os = "linux")]
+        {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            while is_process_running(pid) && std::time::Instant::now() < deadline {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            assert!(
+                !is_process_running(pid),
+                "an ended child must not be reported as running"
+            );
+        }
         child.wait().expect("reap the child");
 
         assert!(!is_process_running(pid), "a reaped pid must not be reported as running");

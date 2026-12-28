@@ -282,6 +282,8 @@ pub(crate) fn drain_events(app: &mut App) -> Redraw {
                 ));
                 app.scroll.hold_newest();
             }
+            Incoming::GoingOn => app.going_on(),
+            Incoming::NothingGoesOn => app.nothing_goes_on(),
             Incoming::RetryRefused(message) => app.retry_refused(&message),
             Incoming::RequestFailed(message) => app.request_failed(&message),
             Incoming::MemorySettingsNotice(message) => {

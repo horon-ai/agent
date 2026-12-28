@@ -446,6 +446,45 @@ fn local_shell_effort_export_and_record_notices_localize_in_korean() {
     );
 }
 
+/// A turn that was running when the connection went either goes on, or the
+/// client says that it stopped; an idle session and a finished turn say nothing.
+#[test]
+fn a_turn_cut_off_by_a_restart_goes_on_or_is_reported() {
+    let back = |app: &mut App, history: serde_json::Value| {
+        let session = crate::sdk_bridge::AttachedSession {
+            description: "socket · s-re".to_string(),
+            session_id: "s-re".to_string(),
+            status: "idle".to_string(),
+            model: None,
+            effort: None,
+            history: serde_json::from_value(history).expect("history rows"),
+            title: None,
+        };
+        app.disconnect("the harness connection closed");
+        app.reconnected(session, None, false);
+        app.nothing_goes_on();
+        app.transcript.items().iter().any(
+            |item| matches!(item, crate::transcript::Item::Warning(text) if text.contains("stopped with the server")),
+        )
+    };
+    let question = serde_json::json!({"role": "user", "content": "do it"});
+    let answer = serde_json::json!({"role": "assistant", "content": "done", "response_stats": {}});
+
+    let mut app = app();
+    assert!(!back(&mut app, serde_json::json!([question])), "nothing was running");
+    app.pending_turn = true;
+    assert!(
+        !back(&mut app, serde_json::json!([question, answer])),
+        "it ended meanwhile"
+    );
+    app.pending_turn = true;
+    assert!(back(&mut app, serde_json::json!([question])));
+    assert!(!app.pending_turn);
+
+    app.going_on();
+    assert!(app.pending_turn);
+}
+
 #[test]
 fn reconnect_picker_empty_and_copy_notices_localize_in_korean() {
     let mut app = app();
