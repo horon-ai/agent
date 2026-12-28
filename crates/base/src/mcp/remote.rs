@@ -540,8 +540,7 @@ pub(super) async fn start(
         fallback_to_sse: AtomicBool::new(false),
         // Even custom headers (not just Authorization) can contain credentials.
         // Never follow a redirect with them to a server-selected destination.
-        client: reqwest::Client::builder()
-            .use_preconfigured_tls(horon_agent_platform::tls_client_config().as_ref().clone())
+        client: horon_agent_provider_core::http_tls::client_builder(raw_url)
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(10))
             .build()

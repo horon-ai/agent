@@ -128,7 +128,7 @@ pub async fn generate(profile_name: &str, call: &ImageCall) -> Result<Option<Ima
         load_inputs(&call.input)?
     };
 
-    let client = reqwest::Client::builder()
+    let client = horon_agent_provider_core::http_tls::client_builder(&endpoint.base_url)
         .timeout(IMAGE_CALL_TIMEOUT)
         .build()
         .map_err(|error| anyhow::anyhow!("the image HTTP client could not be built: {error}"))?;

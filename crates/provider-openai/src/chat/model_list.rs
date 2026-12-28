@@ -1,8 +1,8 @@
 use std::time::Duration;
 
 use anyhow::{Result, anyhow, bail};
-use horon_agent_provider_core::{HORON_AGENT_USER_AGENT, http_tls::with_platform_tls};
-use reqwest::{Client, Url, redirect::Policy};
+use horon_agent_provider_core::{HORON_AGENT_USER_AGENT, http_tls::client_builder};
+use reqwest::{Url, redirect::Policy};
 use serde::Deserialize;
 
 use super::{OpenAiCompatibleProvider, WireProtocol, transport::apply_auth};
@@ -51,7 +51,7 @@ pub(super) async fn fetch(provider: &OpenAiCompatibleProvider) -> Result<Vec<Str
 
     // Redirects could send configured custom credential headers elsewhere.
     // Report only a fixed reason or status, never an upstream body or URL.
-    let client = with_platform_tls(Client::builder())
+    let client = client_builder(url.as_str())
         .redirect(Policy::none())
         .timeout(Duration::from_secs(10))
         .user_agent(HORON_AGENT_USER_AGENT)

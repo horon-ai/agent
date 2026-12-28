@@ -176,7 +176,7 @@ impl HindsightApi {
     }
 
     fn build_client(&self, timeout_ms: u64) -> Result<reqwest::Client> {
-        Ok(reqwest::Client::builder()
+        Ok(horon_agent_provider_core::http_tls::client_builder(&self.api_url)
             .timeout(Duration::from_millis(timeout_ms))
             .build()?)
     }
