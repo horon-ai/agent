@@ -255,6 +255,14 @@ impl App {
         }
     }
 
+    /// Show a message another window sent, without what the harness added to it,
+    /// as the stored conversation shows it.
+    pub(crate) fn show_sent_elsewhere(&mut self, text: &str) {
+        if let Some(text) = crate::sdk_bridge::strip_user_system_reminders(text) {
+            self.transcript.push_user(text);
+        }
+    }
+
     /// Settle, at the end of a turn, every steer of this session.
     ///
     /// A turn that ended by itself kept what it read, so those steers are
@@ -755,7 +763,7 @@ mod tests {
         };
         app.apply_event(&ApiEvent::PeerUserMessage {
             session_id: "s1".into(),
-            text: "starts".into(),
+            text: "starts\n\n<system-reminder>\nadded\n</system-reminder>".into(),
         });
         app.apply_event(&joined("elsewhere", Some("joins")));
         app.apply_event(&joined("older-daemon", None));

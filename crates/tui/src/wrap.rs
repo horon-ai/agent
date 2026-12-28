@@ -12,6 +12,7 @@
 //! [`Source::height`] counts its rows without building any, and
 //! [`Source::rows_from_end`] builds only the rows the pane shows.
 
+use ratatui::layout::Alignment;
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
@@ -186,7 +187,8 @@ impl Sides {
         }
         Line {
             style: row.style,
-            alignment: row.alignment,
+            // A box's edges stand between its rows, so they are not one text.
+            alignment: row.alignment.filter(|_| !self.right),
             spans,
         }
     }
@@ -283,11 +285,11 @@ pub fn wrap_indented(line: &Line<'static>, width: usize, indent: usize) -> Vec<L
     let mut cells: Cells = Vec::new();
     let (total_width, _) = fill(&mut cells, line);
     if total_width <= width.max(1) {
-        return vec![row_of(&cells, line, 0)];
+        return vec![row_of(&cells, line, 0, 0)];
     }
     let mut rows: Vec<Line<'static>> = Vec::new();
     break_rows(&cells, width, indent, |row| {
-        rows.push(row_of(&cells[row.start..row.end], line, row.lead));
+        rows.push(row_of(&cells[row.start..row.end], line, row.index, row.lead));
     });
     rows
 }
@@ -500,7 +502,7 @@ fn take_from_line(
             *skip -= 1;
             return Vec::new();
         }
-        let built = row_of(cells, &line.line, 0);
+        let built = row_of(cells, &line.line, 0, 0);
         let row = match line.sides {
             Some(sides) => sides.enclose(built, inner, ascii_only.then_some(total_width)),
             None => built,
@@ -518,7 +520,7 @@ fn take_from_line(
     let mut rows: Vec<Line<'static>> = Vec::with_capacity(end - start);
     break_rows(cells, inner, line.indent, |row| {
         if (start..end).contains(&row.index) {
-            let built = row_of(&cells[row.start..row.end], &line.line, row.lead);
+            let built = row_of(&cells[row.start..row.end], &line.line, row.index, row.lead);
             rows.push(match line.sides {
                 Some(sides) => sides.enclose(built, inner, ascii_only.then_some(row.used)),
                 None => built,
@@ -802,8 +804,9 @@ fn break_rows(cells: &[Cell], width: usize, indent: usize, mut row: impl FnMut(R
 /// One row of cells, with adjacent cells of the same style in one span.
 ///
 /// `lead` columns are spent in front of the cells, which is where a continuation
-/// row stays under the text its prefix introduced.
-fn row_of(cells: &[Cell], line: &Line<'static>, lead: usize) -> Line<'static> {
+/// row stays under the text its prefix introduced. A row after the line's first
+/// is marked as [`continues`] reads it.
+fn row_of(cells: &[Cell], line: &Line<'static>, index: usize, lead: usize) -> Line<'static> {
     #[cfg(test)]
     built::note();
     let mut spans: Vec<Span<'static>> = Vec::with_capacity(usize::from(lead > 0) + usize::from(!cells.is_empty()));
@@ -827,9 +830,18 @@ fn row_of(cells: &[Cell], line: &Line<'static>, lead: usize) -> Line<'static> {
     }
     Line {
         style: line.style,
-        alignment: line.alignment,
+        alignment: if index == 0 { line.alignment } else { CONTINUES },
         spans,
     }
+}
+
+/// How a row says that it goes on from the row before it. Rows are drawn from
+/// the left either way, and no line of the client asks for it.
+const CONTINUES: Option<Alignment> = Some(Alignment::Left);
+
+/// Whether `row` and the row before it are one line of text.
+pub(crate) fn continues(row: &Line<'_>) -> bool {
+    row.alignment == CONTINUES
 }
 
 #[cfg(test)]

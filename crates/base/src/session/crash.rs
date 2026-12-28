@@ -514,11 +514,11 @@ pub fn find_session_by_name_or_id(name_or_id: &str) -> Result<String> {
                 );
             }
             if session_exists(name_or_id) {
-                anyhow::bail!(
-                    "Session '{}' exists but failed to load (possibly corrupt):\n  {}",
-                    name_or_id,
-                    e
-                );
+                let of_the_disk = e
+                    .downcast_ref::<horon_agent_session_store::StoreError>()
+                    .is_some_and(|error| error.code == horon_agent_session_store::StoreErrorCode::Io);
+                let guess = if of_the_disk { "" } else { " (possibly corrupt)" };
+                anyhow::bail!("Session '{name_or_id}' exists but failed to load{guess}:\n  {e}");
             }
         }
     }

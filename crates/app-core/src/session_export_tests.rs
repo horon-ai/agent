@@ -178,3 +178,33 @@ fn export_strips_ansi_escapes_and_widens_markdown_fence_around_backticks() {
         "expected 4-backtick closing fence after embedded ```:\n{markdown}"
     );
 }
+
+/// The wire format carries tool results in the user's role. A transcript does
+/// not say that the user wrote them.
+#[test]
+fn export_names_tool_results_apart_from_what_the_user_said() {
+    let result = || ContentBlock::ToolResult {
+        tool_use_id: "call_1".to_string(),
+        content: "hi".to_string(),
+        is_error: None,
+        verdict: None,
+    };
+    let said = |text: &str| ContentBlock::Text {
+        text: text.to_string(),
+        cache_control: None,
+    };
+    let messages = vec![
+        message(Role::User, vec![said("run it")]),
+        message(
+            Role::User,
+            vec![result(), said("<system-reminder>\nnote\n</system-reminder>")],
+        ),
+        message(Role::User, vec![result(), said("stop there")]),
+    ];
+
+    let markdown = render_markdown(&messages);
+    let headings: Vec<&str> = markdown.lines().filter(|line| line.starts_with("### ")).collect();
+    assert_eq!(headings, ["### User", "### Tool", "### User"], "{markdown}");
+    let html = crate::session_export_html::render_html(&messages);
+    assert_eq!(html.matches("<h2>Tool</h2>").count(), 1, "{html}");
+}

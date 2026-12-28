@@ -891,10 +891,10 @@ impl App {
                     self.steers_injected(client_ids, point);
                 } else if let Some(text) = text {
                     // Another window's message: its answer follows here too.
-                    self.transcript.push_user(text.clone());
+                    self.show_sent_elsewhere(text);
                 }
             }
-            ApiEvent::PeerUserMessage { text, .. } => self.transcript.push_user(text.clone()),
+            ApiEvent::PeerUserMessage { text, .. } => self.show_sent_elsewhere(text),
             ApiEvent::MessageAccepted { .. } => {}
             ApiEvent::BackgroundOutput { session_id, text } => {
                 // Process output belongs to the session that ran the job. The

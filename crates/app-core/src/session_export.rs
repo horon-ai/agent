@@ -132,8 +132,8 @@ impl ExportSink for MarkdownSink {
 
 /// Render visible history as a Markdown transcript.
 ///
-/// Each message becomes a `### User` or `### Assistant` heading followed by
-/// its content blocks. Text is redacted, a tool call is shown as a fenced JSON
+/// Each message becomes a `### User`, `### Assistant` or `### Tool` heading
+/// followed by its content blocks. Text is redacted, a tool call is shown as a fenced JSON
 /// block, and a tool result is shown as a fenced block truncated at
 /// [`MAX_TOOL_RESULT_BYTES`].
 pub fn render_markdown(messages: &[StoredMessage]) -> String {
@@ -226,6 +226,27 @@ fn markdown_fence_len(content: &str) -> usize {
     longest.saturating_add(1).max(3)
 }
 
+/// Who a message is from. The wire format carries tool results in the user's
+/// role, and a message of nothing else is not something the user said.
+fn heading(message: &StoredMessage) -> &'static str {
+    let shown = || {
+        message
+            .content
+            .iter()
+            .filter(|block| block_renders(&message.role, block))
+    };
+    match message.role {
+        Role::Assistant => "Assistant",
+        Role::User
+            if shown().any(|block| matches!(block, ContentBlock::ToolResult { .. }))
+                && !shown().any(|block| matches!(block, ContentBlock::Text { .. })) =>
+        {
+            "Tool"
+        }
+        Role::User => "User",
+    }
+}
+
 /// Stream the redacted, truncated transcript directly into `sink`.
 pub(crate) fn stream_export(messages: &[StoredMessage], sink: &mut impl ExportSink) {
     let mut summary_scratch = String::new();
@@ -233,11 +254,7 @@ pub(crate) fn stream_export(messages: &[StoredMessage], sink: &mut impl ExportSi
         if !message.content.iter().any(|block| block_renders(&message.role, block)) {
             continue;
         }
-        let role = match message.role {
-            Role::User => "User",
-            Role::Assistant => "Assistant",
-        };
-        sink.begin_message(role);
+        sink.begin_message(heading(message));
         for block in &message.content {
             if is_internal_system_reminder_block(&message.role, block) {
                 continue;

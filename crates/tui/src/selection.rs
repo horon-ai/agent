@@ -250,33 +250,47 @@ impl Selection {
     /// the pane would draw them; there may be fewer when the range reaches the
     /// first row of the conversation. A row that starts with one of the `decor`
     /// glyphs (a card's rail) loses it and the blank after it: the rail marks
-    /// the card on screen and is not part of what the card says.
+    /// the card on screen and is not part of what the card says. Rows one line
+    /// was wrapped to are that line again.
     pub fn text(&self, rows: &[Line<'static>], width: u16, decor: &[&str]) -> String {
         let (first, last) = self.ordered();
         let mut out = String::with_capacity(rows.len().saturating_mul(32));
         let mut any = false;
+        let mut blanks = String::new();
         for (index, row) in rows.iter().enumerate() {
             let distance = last.distance + (rows.len() - 1 - index);
             let Some((from, to)) = Self::columns_between(first, last, distance, width) else {
                 continue;
             };
-            if any {
+            let joined = any && crate::wrap::continues(row);
+            if joined {
+                out.push_str(&blanks);
+            } else if any {
                 out.push('\n');
             }
             any = true;
-            push_sliced_columns(&mut out, row, from, to, decor);
+            blanks = push_sliced_columns(&mut out, row, from, to, decor, joined);
         }
         out
     }
 }
 
-/// Append the characters of `row` in columns `from..=to`, padding trimmed.
+/// Append the characters of `row` in columns `from..=to`, padding trimmed, and
+/// answer the blanks the text itself ended in. A `joined` row also loses the
+/// indent that keeps it under the row before.
 ///
 /// A first span that is one of the `decor` glyphs, and the blank span after
 /// it, still take their columns (the range is in screen columns) but add no
 /// characters. A row that also ends in that glyph is a table row, whose left
 /// border is text (the ascii rail and table border are both `|`), and keeps it.
-fn push_sliced_columns(out: &mut String, row: &Line<'static>, from: u16, to: u16, decor: &[&str]) {
+fn push_sliced_columns(
+    out: &mut String,
+    row: &Line<'static>,
+    from: u16,
+    to: u16,
+    decor: &[&str],
+    joined: bool,
+) -> String {
     let row_start = out.len();
     let from = usize::from(from);
     let to = usize::from(to);
@@ -294,7 +308,11 @@ fn push_sliced_columns(out: &mut String, row: &Line<'static>, from: u16, to: u16
         _ => 0,
     };
     let mut last_included = false;
-    'spans: for (index, span) in row.spans.iter().enumerate() {
+    // The last span of a railed row is the padding of its face.
+    let text = row.spans.len() - usize::from(railed && row.spans.len() > skipped);
+    let indented = joined && skipped + 1 < text && row.spans[skipped].content.chars().all(|c| c == ' ');
+    let skipped = skipped + usize::from(indented);
+    'spans: for (index, span) in row.spans[..text].iter().enumerate() {
         for grapheme in span.content.graphemes(true) {
             let width = crate::wrap::drawn_width(grapheme);
             if width == 0 {
@@ -319,7 +337,7 @@ fn push_sliced_columns(out: &mut String, row: &Line<'static>, from: u16, to: u16
         }
     }
     let trimmed_len = out[row_start..].trim_end().len();
-    out.truncate(row_start + trimmed_len);
+    out.split_off(row_start + trimmed_len)
 }
 
 impl crate::app::App {
@@ -434,5 +452,40 @@ mod tests {
         sel.extend(Point { column: 8, distance: 0 }, None);
         sel.finish();
         assert_eq!(sel.text(&[row], 20, &[]), "한국어");
+    }
+
+    #[test]
+    fn a_line_wrapped_to_several_rows_is_copied_as_one_line() {
+        use crate::wrap::{Indented, Sides, wrap_rows};
+        use ratatui::style::Style;
+        let url = "https://example.com/a/very/long/path?with=a&query=string";
+        let said = format!("한국어 문장이 길어서 여러 줄로 나뉘고 {url} 뒤에도  이어집니다");
+        let rail = Sides::rail("▌", Style::default(), Style::default());
+        let boxed = Sides::boxed("│", Style::default());
+        let copied = |lines: Vec<Indented>, width: u16| {
+            let rows = wrap_rows(lines, width);
+            let mut sel = Selection::start(Point {
+                column: 0,
+                distance: rows.len() - 1,
+            });
+            sel.extend(
+                Point {
+                    column: width - 1,
+                    distance: 0,
+                },
+                None,
+            );
+            sel.text(&rows, width, &["▌"])
+        };
+        for width in 12..60 {
+            let lines = vec![
+                Indented::new(Line::from(said.clone()), 2),
+                Indented::plain(Line::from("next line")),
+                Indented::boxed(Line::from(said.clone()), 0, rail),
+            ];
+            assert_eq!(copied(lines, width), format!("{said}\nnext line\n{said}"), "{width}");
+        }
+        let in_a_box = copied(vec![Indented::boxed(Line::from("one two three"), 0, boxed)], 12);
+        assert_eq!(in_a_box.lines().count(), 3, "{in_a_box}");
     }
 }

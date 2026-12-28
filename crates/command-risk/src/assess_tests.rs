@@ -246,3 +246,48 @@ fn issue_1753_substitutions_are_assessed_like_top_level_commands() {
         assert_eq!(level(command), RiskLevel::Catastrophic, "{command:?}");
     }
 }
+
+#[test]
+fn dd_is_judged_by_what_it_writes_not_by_what_it_reads() {
+    for command in [
+        "dd if=/dev/zero of=test.img bs=1M count=10",
+        "dd if=/dev/urandom of=/tmp/noise bs=1k count=4 2>/dev/null",
+        "dd if=/dev/sda bs=512 count=1 | xxd",
+    ] {
+        assert!(level(command) <= RiskLevel::Low, "{command}");
+    }
+    for command in [
+        "dd if=/dev/zero of=/dev/sda",
+        "dd of=/dev/sda if=disk.img",
+        "dd if=/dev/zero of=/etc/passwd",
+        "dd if=/dev/zero of=~/.ssh/id_ed25519",
+        "sudo dd if=/dev/zero of=$HOME",
+    ] {
+        assert_eq!(level(command), RiskLevel::Catastrophic, "{command}");
+    }
+    assert!(level("dd if=$SOURCE") >= RiskLevel::Confirm);
+    assert!(level("dd if=/dev/zero of=$TARGET") >= RiskLevel::Confirm);
+}
+
+#[test]
+fn a_redirect_to_the_terminal_or_a_socket_destroys_nothing() {
+    for command in [
+        "printf '\\a' > /dev/tty",
+        "echo > /dev/tcp/localhost/8080",
+        "until (echo > /dev/tcp/127.0.0.1/5432) 2>/dev/null; do sleep 1; done",
+        "rm --help",
+    ] {
+        assert_eq!(level(command), RiskLevel::Safe, "{command}");
+    }
+    assert_eq!(level("echo > /dev/tcp/${H}/$P"), RiskLevel::Confirm);
+    for command in [
+        "echo x > /dev/tcp/../sda",
+        "echo x > /dev/tcp/a/../../sda",
+        "echo x > /dev/tcp/$H/../../sda",
+        "echo x > /dev/sda",
+        "rm /dev/tty",
+        "rm --help ~",
+    ] {
+        assert_eq!(level(command), RiskLevel::Catastrophic, "{command}");
+    }
+}
