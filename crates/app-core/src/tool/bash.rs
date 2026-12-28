@@ -18,6 +18,7 @@ use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
+mod background_label;
 mod direnv;
 mod foreground_worker;
 mod login_state;
@@ -237,41 +238,6 @@ fn parse_progress_kind(kind: Option<&str>) -> BackgroundTaskProgressKind {
         Some("indeterminate") => BackgroundTaskProgressKind::Indeterminate,
         _ => BackgroundTaskProgressKind::Determinate,
     }
-}
-
-fn summarize_background_command(description: Option<&str>, command: &str) -> String {
-    if let Some(description) = description.map(str::trim).filter(|description| !description.is_empty()) {
-        return truncate_str(description, 28).to_string();
-    }
-
-    let trimmed = command.trim();
-    if trimmed.is_empty() {
-        return "bash".to_string();
-    }
-
-    let tokens: Vec<&str> = trimmed.split_whitespace().collect();
-    let start = tokens.iter().position(|token| !token.contains('=')).unwrap_or(0);
-    let tokens = &tokens[start..];
-    if tokens.is_empty() {
-        return truncate_str(trimmed, 28).to_string();
-    }
-
-    let label = match tokens {
-        ["python" | "python3" | "bash" | "sh" | "node", script, ..] => std::path::Path::new(script)
-            .file_name()
-            .and_then(|name| name.to_str())
-            .unwrap_or(script)
-            .to_string(),
-        ["cargo", subcommand, ..] => format!("cargo {}", subcommand),
-        ["npm" | "pnpm" | "yarn", command, script, ..] if *command == "run" => {
-            format!("{} {} {}", tokens[0], command, script)
-        }
-        [first, second, ..] => format!("{} {}", first, second),
-        [first] => first.to_string(),
-        [] => "bash".to_string(),
-    };
-
-    truncate_str(&label, 28).to_string()
 }
 
 fn parse_progress_marker_with_checkpoint(line: &str) -> Option<(BackgroundTaskProgress, bool)> {
@@ -1913,7 +1879,8 @@ impl BashTool {
                 // Timed out, but the command is still running. Instead of killing
                 // it, promote it to a background task so it keeps running, renders
                 // as a background-task card, and the agent is told where to find it.
-                let display_name = summarize_background_command(params.intent.as_deref(), &params.command);
+                let display_name =
+                    background_label::summarize_background_command(params.intent.as_deref(), &params.command);
                 let finalized = crate::background::global().subscribe_finalized();
                 let info = crate::background::global()
                     .adopt_with_options_for_tool_call(
@@ -2003,7 +1970,7 @@ impl BashTool {
         let started = Instant::now();
         let manager = crate::background::global();
         let info = manager.reserve_task_info()?;
-        let display_name = summarize_background_command(params.intent.as_deref(), &params.command);
+        let display_name = background_label::summarize_background_command(params.intent.as_deref(), &params.command);
 
         let session_cwd = bash_session_cwd_enabled();
         let start_dir = resolve_bash_start_dir(params.cwd.as_deref(), ctx, session_cwd)?;
@@ -2031,7 +1998,7 @@ impl BashTool {
         }
 
         let mut exits = horon_agent_platform::signal::ChildExits::watch();
-        let mut child = horon_agent_platform::spawn_detached(&mut cmd)?;
+        let mut child = foreground_worker::DetachedChild::new(horon_agent_platform::spawn_detached(&mut cmd)?);
         let pid = child.id();
         let resource_ticket =
             crate::session_processes::register(&ctx.session_id, pid, ProcessKind::Bash, &params.command);
@@ -2084,6 +2051,7 @@ impl BashTool {
                     .await;
                 // The manager adopts the pid, not this ticket.
                 resource_ticket.detach();
+                child.hand_over();
                 // Detached commands write straight to the output file, so no
                 // in-process reader sees their output. Follow the file to keep
                 // the task's progress bar live.
@@ -2125,6 +2093,11 @@ impl BashTool {
             }
 
             if shutdown_signal.as_ref().map(|signal| signal.is_set()).unwrap_or(false) {
+                // The same signal stops a turn that was cancelled. Only a reload
+                // comes back for the command.
+                if !crate::server::reload_requested() {
+                    anyhow::bail!("Foreground shell stopped with its cancelled turn");
+                }
                 manager
                     .register_detached_task(
                         &info,
@@ -2138,6 +2111,7 @@ impl BashTool {
                     )
                     .await;
                 resource_ticket.detach();
+                child.hand_over();
                 spawn_detached_progress_follower(info.task_id.clone(), info.output_file.clone());
                 let output = format!(
                     "Command continued in background due to reload.\n\nTask ID: {}\nOutput file: {}\nStatus file: {}\n\nUse `wait` with action=\"wait\" and task_id=\"{}\" after reload to wait for completion or the next progress checkpoint.",
@@ -2186,7 +2160,7 @@ impl BashTool {
         };
         let display_name = service
             .clone()
-            .unwrap_or_else(|| summarize_background_command(description.as_deref(), &command));
+            .unwrap_or_else(|| background_label::summarize_background_command(description.as_deref(), &command));
         let session_cwd = bash_session_cwd_enabled();
         let start_dir = resolve_bash_start_dir(params.cwd.as_deref(), &ctx, session_cwd)?;
         let direnv = direnv::load(start_dir.as_deref(), &ctx).await?;

@@ -427,8 +427,19 @@ static RELOAD_SIGNAL: std::sync::OnceLock<ReloadSignalChannel> = std::sync::Once
 
 static RELOAD_ACK: std::sync::OnceLock<ReloadAckChannel> = std::sync::OnceLock::new();
 
+#[cfg(test)]
+tokio::task_local! {
+    /// Whether the test runs as if a reload had been requested. The signal
+    /// itself is shared by all the tests of the process.
+    pub(crate) static IN_A_RELOAD: bool;
+}
+
 /// Whether this process is about to be replaced by a reload.
 pub(crate) fn reload_requested() -> bool {
+    #[cfg(test)]
+    if let Ok(requested) = IN_A_RELOAD.try_with(|requested| *requested) {
+        return requested;
+    }
     reload_signal().1.borrow().is_some()
 }
 

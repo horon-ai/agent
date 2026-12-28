@@ -602,7 +602,7 @@ pub use crate::plan::{SwarmTaskProgress, VersionedPlan};
 pub use self::await_members_state::pending_await_members_for_session;
 pub(crate) use self::reload_state::reload_requested;
 #[cfg(test)]
-pub(crate) use self::reload_state::subscribe_reload_signal_for_tests;
+pub(crate) use self::reload_state::{IN_A_RELOAD, subscribe_reload_signal_for_tests};
 pub use self::reload_state::{
     ReloadAck, ReloadPhase, ReloadSignal, ReloadState, ReloadWaitStatus, acknowledge_reload_signal,
     await_reload_handoff, clear_reload_marker, inspect_reload_wait_status, recent_reload_state, reload_marker_active,

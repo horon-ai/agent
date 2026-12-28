@@ -21,6 +21,69 @@ pub(super) fn prepare(
 /// How long a cancelled command has between SIGTERM and SIGKILL.
 const GRACE: Duration = Duration::from_secs(1);
 
+/// End the process group of `pid` on a thread of its own, then call `ended`.
+fn end_group(pid: u32, ended: impl FnOnce() + Send + 'static) -> std::io::Result<()> {
+    std::thread::Builder::new()
+        .name(format!("horon-agent-end-{pid}"))
+        .spawn(move || {
+            horon_agent_platform::terminate_process_group(pid, GRACE);
+            horon_agent_platform::process::kill_process_group(pid);
+            ended();
+        })
+        .map(drop)
+}
+
+/// The command of an unattended turn, which can outlive a reload of the server.
+///
+/// It ends with its call, unless the call handed it over to the background or a
+/// reload is what ended the call.
+pub(super) struct DetachedChild(Option<std::process::Child>);
+
+impl DetachedChild {
+    pub(super) fn new(child: std::process::Child) -> Self {
+        Self(Some(child))
+    }
+
+    pub(super) fn id(&self) -> u32 {
+        self.0.as_ref().map_or(0, std::process::Child::id)
+    }
+
+    /// The status of the command once it ended.
+    pub(super) fn try_wait(&mut self) -> std::io::Result<Option<std::process::ExitStatus>> {
+        let Some(child) = &mut self.0 else {
+            return Ok(None);
+        };
+        let status = child.try_wait()?;
+        if status.is_some() {
+            self.0 = None;
+        }
+        Ok(status)
+    }
+
+    /// Leave the command running for the background manager, which knows its pid.
+    pub(super) fn hand_over(&mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for DetachedChild {
+    fn drop(&mut self) {
+        let Some(mut child) = self.0.take().filter(|_| !crate::server::reload_requested()) else {
+            return;
+        };
+        let pid = child.id();
+        let reap = move || {
+            if let Err(error) = child.wait() {
+                crate::logging::warn(&format!("could not collect shell {pid}: {error}"));
+            }
+        };
+        if let Err(error) = end_group(pid, reap) {
+            crate::logging::warn(&format!("could not end shell {pid} gently: {error}"));
+            horon_agent_platform::process::kill_process_group(pid);
+        }
+    }
+}
+
 /// Covers cancellation of the parent tool task, including parallel dispatch.
 ///
 /// The worker is a task of its own, so a call that is dropped, as a cancelled
@@ -55,15 +118,8 @@ impl CancelOnDrop {
         // and the rest of its group is then no longer asked.
         if !self.at_once {
             let worker = worker.clone();
-            let ends = std::thread::Builder::new()
-                .name(format!("horon-agent-end-{pid}"))
-                .spawn(move || {
-                    horon_agent_platform::terminate_process_group(pid, GRACE);
-                    horon_agent_platform::process::kill_process_group(pid);
-                    worker.abort();
-                });
-            match ends {
-                Ok(_) => return,
+            match end_group(pid, move || worker.abort()) {
+                Ok(()) => return,
                 Err(error) => crate::logging::warn(&format!("could not end shell {pid} gently: {error}")),
             }
         }

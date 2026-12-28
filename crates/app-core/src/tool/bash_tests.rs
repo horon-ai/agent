@@ -163,10 +163,13 @@ async fn test_reload_persistable_bash_continues_in_background() {
         signal.fire();
     });
 
-    let result = tool
-        .execute(
-            json!({"command": "sleep 1; echo reload_persist_ok", "timeout": 10000}),
-            ctx,
+    let result = crate::server::IN_A_RELOAD
+        .scope(
+            true,
+            tool.execute(
+                json!({"command": "sleep 1; echo reload_persist_ok", "timeout": 10000}),
+                ctx,
+            ),
         )
         .await
         .expect("reload-persistable command should succeed");
@@ -801,6 +804,35 @@ async fn a_missing_session_directory_is_named_instead_of_the_command() {
     }
 }
 
+/// Start `tool` on a command that waits for a child, and answer the call with
+/// the pid of that child.
+async fn started(ctx: ToolContext) -> (std::pin::Pin<Box<dyn Future<Output = Result<ToolOutput>> + Send>>, u32) {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let pid_file = dir.path().join("pid");
+    let input = json!({
+        "command": format!("sleep 60 & echo $! > {0}.part && mv {0}.part {0}; wait", pid_file.display()),
+    });
+    let mut call: std::pin::Pin<Box<dyn Future<Output = Result<ToolOutput>> + Send>> =
+        Box::pin(async move { BashTool::new().execute(input, ctx).await });
+    loop {
+        tokio::select! {
+            ended = &mut call => panic!("the command ended by itself: {:?}", ended.map(|output| output.output)),
+            () = tokio::time::sleep(std::time::Duration::from_millis(20)) => {}
+        }
+        if let Ok(pid) = std::fs::read_to_string(&pid_file) {
+            return (call, pid.trim().parse().expect("a pid"));
+        }
+    }
+}
+
+async fn assert_ends(pid: u32) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while horon_agent_platform::is_process_running(pid) {
+        assert!(std::time::Instant::now() < deadline, "the command still runs");
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+}
+
 /// A cancelled turn drops the call. The command must end with it, also in a
 /// server, which lives on and has nothing that would list the command.
 #[tokio::test]
@@ -809,27 +841,26 @@ async fn a_dropped_call_ends_its_command_in_a_server() {
         return;
     }
     crate::server::reload::mark_process_reloads_in_place();
-    let dir = tempfile::tempdir().expect("tempdir");
-    let pid_file = dir.path().join("pid");
-    let input = json!({
-        "command": format!("sleep 60 & echo $! > {0}.part && mv {0}.part {0}; wait", pid_file.display()),
-    });
-    let tool = BashTool::new();
-    let mut call = Box::pin(tool.execute(input, make_ctx(None)));
-    let pid = loop {
-        tokio::select! {
-            _ = &mut call => panic!("the command ended by itself"),
-            () = tokio::time::sleep(std::time::Duration::from_millis(20)) => {}
-        }
-        if let Ok(pid) = std::fs::read_to_string(&pid_file) {
-            break pid.trim().parse::<u32>().expect("a pid");
-        }
-    };
-    drop(call);
+    let (attended, attended_pid) = started(make_ctx(None)).await;
+    let signal = horon_agent_agent_runtime::InterruptSignal::new();
+    let (unattended, unattended_pid) = started(make_agent_ctx(signal)).await;
+    crate::server::IN_A_RELOAD.sync_scope(false, || drop((attended, unattended)));
+    assert_ends(attended_pid).await;
+    assert_ends(unattended_pid).await;
+}
 
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    while horon_agent_platform::is_process_running(pid) {
-        assert!(std::time::Instant::now() < deadline, "the command still runs");
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+#[tokio::test]
+async fn a_cancelled_unattended_turn_does_not_leave_its_command_behind() {
+    if !horon_agent_platform::process::process_groups_supported() {
+        return;
     }
+    let signal = horon_agent_agent_runtime::InterruptSignal::new();
+    let (call, pid) = started(make_agent_ctx(signal.clone())).await;
+    signal.fire();
+    let error = match crate::server::IN_A_RELOAD.scope(false, call).await {
+        Ok(output) => panic!("the call did not report the stop: {}", output.output),
+        Err(error) => error,
+    };
+    assert!(error.to_string().contains("cancelled turn"), "{error}");
+    assert_ends(pid).await;
 }
