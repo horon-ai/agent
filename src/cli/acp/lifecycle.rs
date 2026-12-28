@@ -387,11 +387,8 @@ impl AcpRuntime {
     fn subscribe_for_session(&self, id: u64, setup: &SessionSetup, target_session_id: Option<String>) -> Request {
         let capabilities = self.client_capabilities();
         let mut acp = acp_subscribe_options(&capabilities, setup.additional_dirs.clone());
-        acp.task_transcript = self.profile.is_extended()
-            && capabilities
-                .pointer("/_meta/horon-agent/taskTranscript")
-                .and_then(Value::as_bool)
-                == Some(true);
+        acp.task_transcript = (self.profile.is_extended() && tern::client_requested_task_transcript(&capabilities))
+            || self.native_tern_presentation();
         let mut request = subscribe_request(
             id,
             Some(&setup.cwd),
@@ -661,7 +658,9 @@ impl AcpRuntime {
         if !self.record_readiness(provider_model.as_deref(), &available_models) {
             return Err(RpcError::auth_required());
         }
+        let sparse_catalog = available_models.len() <= 1;
         session.session_id = session_id;
+        session.tern_state.lock().await.set_session_id(&session.session_id);
         session.ui_state = Arc::new(Mutex::new(SessionUiState::from_history_fields(
             provider_name,
             provider_model,
@@ -674,6 +673,9 @@ impl AcpRuntime {
             configure_session_mcp(&session, setup.mcp_servers).await;
         }
         set_session_approval_mode(&session, AcpMode::Default.approval_mode()).await;
+        if sparse_catalog && self.is_tern_client() && self.daemon_connector.is_none() {
+            self.refresh_model_catalog_once(&session, true).await;
+        }
         self.prepare_v2_session(&session);
         self.install_session_bridge(&session);
         Ok(session)
@@ -948,6 +950,7 @@ impl AcpRuntime {
             None
         };
         session.session_id = target_session_id.to_string();
+        session.tern_state.lock().await.set_session_id(target_session_id);
         session.ui_state = Arc::new(Mutex::new(ui_state));
         session.remember_setup(setup);
         session.cwd = Arc::new(Mutex::new(Some(setup.cwd.clone())));
@@ -970,7 +973,12 @@ impl AcpRuntime {
     ) -> Result<()> {
         let mut options = MapperOptions::new(&self.client_capabilities(), Some(cwd.to_path_buf()));
         options.a2ui = self.is_a2ui_negotiated();
-        for update in replay_updates(messages, images, &options) {
+        let native_tern = self.native_tern_presentation();
+        let mut tern_replay = native_tern.then(|| tern::TernSessionState::new(session_id.to_owned(), None));
+        for mut update in replay_updates(messages, images, &options) {
+            if let Some(tern) = tern_replay.as_mut() {
+                tern.adapt_session_update(&mut update, Some(cwd), false, false);
+            }
             self.write_notification("session/update", json!({ "sessionId": session_id, "update": update }))
                 .await?;
         }

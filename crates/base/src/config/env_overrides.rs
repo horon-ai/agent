@@ -96,12 +96,14 @@ impl Config {
             let trimmed = v.trim().to_ascii_lowercase();
             if matches!(trimmed.as_str(), "standard" | "extended" | "full") {
                 self.acp.profile = trimmed;
+                self.acp.profile_explicit = true;
             }
         }
         if let Ok(v) = std::env::var("HORON_AGENT_ACP_TOOL_PROFILE") {
             let trimmed = v.trim();
             if !trimmed.is_empty() {
                 self.acp.tool_profile = trimmed.to_string();
+                self.acp.tool_profile_explicit = true;
             }
         }
         if let Ok(v) = std::env::var("HORON_AGENT_ACP_PROTOCOL_V2")

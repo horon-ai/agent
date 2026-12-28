@@ -282,28 +282,60 @@ impl AcpRuntime {
         &self,
         session: &DaemonSession,
         input: u64,
+        output: u64,
         cache_read_input: Option<u64>,
         cache_creation_input: Option<u64>,
     ) -> Result<()> {
-        let (provider_name, context_limit) = {
+        let (provider_name, model_name, context_limit) = {
             let state = session.ui_state.lock().await;
-            (state.provider_name.clone().unwrap_or_default(), state.context_limit())
+            (state.provider_name.clone(), state.model.clone(), state.context_limit())
         };
+        let provider_ref = provider_name.as_deref().unwrap_or("");
+        let model_ref = model_name.as_deref().unwrap_or("");
         let used = crate::compaction::effective_context_tokens_from_usage(
-            &provider_name,
+            provider_ref,
             input,
             cache_read_input,
             cache_creation_input,
         );
+        let mut update = json!({
+            "sessionUpdate": "usage_update",
+            "used": used,
+            "size": context_limit,
+        });
+        if self.native_tern_presentation() {
+            let configured_profile = self
+                .provider_profile
+                .as_deref()
+                .map(str::to_owned)
+                .or_else(|| {
+                    std::env::var("HORON_AGENT_PROVIDER_PROFILE")
+                        .into_iter()
+                        .find(|value| !value.trim().is_empty())
+                })
+                .or_else(|| crate::config::config().provider.default_provider.clone());
+            let cost = session.tern_state.lock().await.record_tokens(
+                provider_ref,
+                configured_profile.as_deref(),
+                model_ref,
+                tern::TokenCounts {
+                    input,
+                    output,
+                    cache_read: cache_read_input,
+                    cache_creation: cache_creation_input,
+                },
+            );
+            if let Some(cost) = cost
+                && let Some(obj) = update.as_object_mut()
+            {
+                obj.insert("cost".to_owned(), cost);
+            }
+        }
         self.write_notification(
             "session/update",
             json!({
                 "sessionId": session.session_id,
-                "update": {
-                    "sessionUpdate": "usage_update",
-                    "used": used,
-                    "size": context_limit,
-                }
+                "update": update,
             }),
         )
         .await
@@ -450,8 +482,10 @@ impl AcpRuntime {
             let _ = session.send(&Request::Cancel { id: cancel_id }).await;
         }
 
-        let mut options = MapperOptions::new(&self.client_capabilities(), session.cwd.lock().await.clone());
+        let session_cwd = session.cwd.lock().await.clone();
+        let mut options = MapperOptions::new(&self.client_capabilities(), session_cwd.clone());
         options.a2ui = self.is_a2ui_negotiated();
+        let native_tern = self.native_tern_presentation();
         let mut mapper = EventMapper::new(self.profile, options, turn_token(prompt_id));
         let mut outcome = TurnOutcome::default();
         let mut turn_usage = TurnUsage::default();
@@ -511,8 +545,34 @@ impl AcpRuntime {
                     cache_creation_input,
                 } => {
                     turn_usage.add(input, output, cache_read_input, cache_creation_input);
-                    self.write_usage_update(&session, input, cache_read_input, cache_creation_input)
+                    self.write_usage_update(&session, input, output, cache_read_input, cache_creation_input)
                         .await?;
+                }
+                ServerEvent::AvailableModelsUpdated {
+                    provider_name,
+                    provider_model,
+                    available_models,
+                    ..
+                } => {
+                    let changed = {
+                        let mut state = session.ui_state.lock().await;
+                        let changed = state.available_models != available_models
+                            || (provider_model.is_some() && state.model != provider_model)
+                            || (provider_name.is_some() && state.provider_name != provider_name);
+                        if provider_name.is_some() {
+                            state.provider_name = provider_name;
+                        }
+                        if provider_model.is_some() {
+                            state.model = provider_model;
+                        }
+                        if !available_models.is_empty() {
+                            state.available_models = available_models;
+                        }
+                        changed
+                    };
+                    if changed && self.is_tern_client() {
+                        self.write_config_option_update(&session).await?;
+                    }
                 }
                 ServerEvent::ModelChanged {
                     model,
@@ -534,8 +594,25 @@ impl AcpRuntime {
                     }
                 }
                 other => {
+                    if native_tern {
+                        let (consumed, live_updates) = session.tern_state.lock().await.on_server_event(&other, true);
+                        self.write_tern_updates(live_updates).await?;
+                        if consumed {
+                            continue;
+                        }
+                    }
                     outcome.observe(&other);
-                    for update in mapper.map_event(other) {
+                    for mut update in mapper.map_event(other) {
+                        let followups = if native_tern {
+                            session.tern_state.lock().await.adapt_session_update(
+                                &mut update,
+                                session_cwd.as_deref(),
+                                true,
+                                true,
+                            )
+                        } else {
+                            Vec::new()
+                        };
                         self.write_notification(
                             "session/update",
                             json!({
@@ -544,6 +621,7 @@ impl AcpRuntime {
                             }),
                         )
                         .await?;
+                        self.write_tern_updates(followups).await?;
                     }
                 }
             }
@@ -584,8 +662,11 @@ impl AcpRuntime {
         guard.release();
         match outcome.resolve(cancel.is_recorded(), end) {
             Ok(stop) => {
-                self.write_result(rpc_id, prompt_response(stop.as_str(), &turn_usage))
-                    .await
+                let mut response = prompt_response(stop.as_str(), &turn_usage);
+                if native_tern {
+                    tern::adapt_prompt_response(&mut response);
+                }
+                self.write_result(rpc_id, response).await
             }
             Err(message) => self.write_error_value(rpc_id, JSONRPC_INTERNAL_ERROR, message).await,
         }

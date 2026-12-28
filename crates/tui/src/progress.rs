@@ -210,7 +210,7 @@ impl Environment {
             || self.conemu_ansi.as_deref() == Some("ON");
         // An inner Herdr host owns its reporting path. Orca adds no OSC 9;4 support.
         let keep_idle = matches!(self.host, Some(Host::Core)) || (self.host.is_none() && self.orca_pane);
-        let program_status = keep_idle || (self.host.is_none() && named("ghostty"));
+        let program_status = keep_idle || (self.host.is_none() && (named("ghostty") || named("tern")));
         Capabilities {
             progress,
             program_status,
@@ -571,4 +571,28 @@ pub(crate) fn guard_panics() {
         clear_stdout();
         restoring(info);
     }));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tern_terminal_advertises_osc_7501_program_status() {
+        let env = Environment {
+            term: Some("xterm-256color".to_string()),
+            term_program: Some("tern".to_string()),
+            wt_session: None,
+            conemu_ansi: None,
+            orca_pane: false,
+            host: None,
+        };
+        assert!(env.capabilities().program_status);
+
+        let dumb = Environment {
+            term: Some("dumb".to_string()),
+            ..env
+        };
+        assert!(!dumb.capabilities().program_status);
+    }
 }

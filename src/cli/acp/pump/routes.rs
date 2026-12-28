@@ -37,8 +37,12 @@ pub(super) fn is_side_event(event: &ServerEvent) -> bool {
         event,
         ServerEvent::SessionRenamed { .. }
             | ServerEvent::ModelChanged { .. }
+            | ServerEvent::AvailableModelsUpdated { .. }
             | ServerEvent::PlanUpdated { .. }
             | ServerEvent::ToolDiff { .. }
+            | ServerEvent::SwarmStatus { .. }
+            | ServerEvent::BatchProgress { .. }
+            | ServerEvent::SidePaneImages { .. }
     ) || is_background_notice(event)
 }
 
@@ -62,6 +66,7 @@ pub(super) fn reply_id(event: &ServerEvent) -> Option<u64> {
         | ServerEvent::Error { id, .. }
         | ServerEvent::ModelChanged { id, .. }
         | ServerEvent::ReasoningEffortChanged { id, .. }
+        | ServerEvent::RuntimeCommandResult { id, .. }
         | ServerEvent::State { id, .. }
         | ServerEvent::ToolCallCancelResult { id, .. }
         | ServerEvent::UserMessageInserted { id, .. } => Some(*id),

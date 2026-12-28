@@ -137,6 +137,8 @@ pub fn run_auto_update() -> Result<()> {
 
     if let Err(e) = build::install_local_release(&repo_dir) {
         crate::logging::warn(&format!("auto-update install failed: {}", e));
+    } else {
+        super::tern_handoff::register_after_install();
     }
 
     let hash = ProcessCommand::new("git")
@@ -216,6 +218,7 @@ pub fn run_update() -> Result<()> {
                 super::output::print_centered(&format!("{} {}", label, update::format_download_progress_bar(progress)));
             })
             .map_err(|error| anyhow::anyhow!("{}", format_update_failure("Update install failed", &error)))?;
+            super::tern_handoff::register_after_install();
             super::output::print_centered(&format!("✅ Updated to {}", label));
             reload_server_after_update();
             super::output::print_centered(

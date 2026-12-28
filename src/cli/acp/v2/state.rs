@@ -514,10 +514,34 @@ impl V2Stream {
                 }
             }
         }
-        for update in updates {
+        let native_tern = self.runtime.native_tern_presentation();
+        let session_for_tern = native_tern.then(|| self.session.upgrade()).flatten();
+        let cwd = if session_for_tern.is_some() {
+            self.cwd().await
+        } else {
+            None
+        };
+        for mut update in updates {
+            let followups = if let Some(session) = session_for_tern.as_ref() {
+                session
+                    .tern_state
+                    .lock()
+                    .await
+                    .adapt_session_update(&mut update, cwd.as_deref(), true, true)
+            } else {
+                Vec::new()
+            };
             if let Err(err) = self.runtime.write_v2_update(&self.session_id, update).await {
                 crate::logging::warn(&format!(
                     "ACP: failed to write a v2 update for {}: {err:#}",
+                    self.session_id
+                ));
+            }
+            if !followups.is_empty()
+                && let Err(err) = self.runtime.write_tern_updates(followups).await
+            {
+                crate::logging::warn(&format!(
+                    "ACP: failed to write Tern follow-up updates for {}: {err:#}",
                     self.session_id
                 ));
             }
@@ -769,9 +793,9 @@ impl V2Stream {
             }
             ServerEvent::TokenUsage {
                 input,
+                output,
                 cache_read_input,
                 cache_creation_input,
-                ..
             } => {
                 let Some(session) = self.session.upgrade() else {
                     return;
@@ -780,10 +804,42 @@ impl V2Stream {
                 self.write_all(pre).await;
                 if let Err(err) = self
                     .runtime
-                    .write_usage_update(&session, input, cache_read_input, cache_creation_input)
+                    .write_usage_update(&session, input, output, cache_read_input, cache_creation_input)
                     .await
                 {
                     crate::logging::warn(&format!("ACP: failed to write usage_update: {err:#}"));
+                }
+            }
+            ServerEvent::AvailableModelsUpdated {
+                provider_name,
+                provider_model,
+                available_models,
+                ..
+            } => {
+                let Some(session) = self.session.upgrade() else {
+                    return;
+                };
+                let changed = {
+                    let mut state = session.ui_state.lock().await;
+                    let changed = state.available_models != available_models
+                        || (provider_model.is_some() && state.model != provider_model)
+                        || (provider_name.is_some() && state.provider_name != provider_name);
+                    if provider_name.is_some() {
+                        state.provider_name = provider_name;
+                    }
+                    if provider_model.is_some() {
+                        state.model = provider_model;
+                    }
+                    if !available_models.is_empty() {
+                        state.available_models = available_models;
+                    }
+                    changed
+                };
+                if changed
+                    && self.runtime.is_tern_client()
+                    && let Err(err) = self.runtime.write_config_option_update(&session).await
+                {
+                    crate::logging::warn(&format!("ACP: failed to write v2 config_option_update: {err:#}"));
                 }
             }
             // IS-4: one background item started or ended.
@@ -802,6 +858,22 @@ impl V2Stream {
             | ServerEvent::BackgroundWorkList { .. }
             | ServerEvent::ToolCallCancelResult { .. } => {}
             other => {
+                if self.runtime.native_tern_presentation()
+                    && let Some(session) = self.session.upgrade()
+                {
+                    let (consumed, live_updates) = session.tern_state.lock().await.on_server_event(&other, false);
+                    if !live_updates.is_empty()
+                        && let Err(err) = self.runtime.write_tern_updates(live_updates).await
+                    {
+                        crate::logging::warn(&format!(
+                            "ACP: failed to write v2 Tern live updates for {}: {err:#}",
+                            self.session_id
+                        ));
+                    }
+                    if consumed {
+                        return;
+                    }
+                }
                 if let ServerEvent::TurnStopped {
                     reason: TurnStopReason::Failure | TurnStopReason::Crash | TurnStopReason::Unknown,
                     message,

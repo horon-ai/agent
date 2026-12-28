@@ -190,7 +190,13 @@ assert(list[2].id == 'horon' and list[2].command == 'sh' and list[2].args[1] == 
 commands.ask(cx)
 assert(submitted.prompt == input and submitted.command == 'tern acp horon')
 assert(submitted.cwd == '/folder with spaces')
-list[2].command = 'unrelated'
+list[2] = {id = 'horon', name = 'Horon', command = '/opt/horon/bin/horon-agent', args = {'acp'}}
+assert(hooks.window_start(cx) == nil and message == nil)
+list[2] = {id = 'horon', name = 'Horon', command = 'C:\\Program Files\\Horon\\horon.exe', args = {'acp'}}
+commands.chat(cx)
+assert(opened.command == 'tern acp horon' and message == nil)
+opened = nil
+list[2] = {id = 'horon', name = 'My Agent', command = 'unrelated', args = {'--serve'}}
 commands.chat(cx)
 assert(not opened and message == 'error' and list[2].command == 'unrelated')
 commands.terminal(cx)
@@ -229,6 +235,10 @@ assert(opened.command == 'tern plain horon' and opened.cwd == '/folder with spac
                     (['--resume'], {}, True, ['tern', 'acp', 'horon', '--sessions']),
                     (['--resume', 'abc', '--model', 'a b'], {}, True,
                      ['tern', 'acp', 'horon', '--resume', 'abc', '--model', 'a b']),
+                    (['--cwd=' + tmp, '--model=test-b', '--add-dir=a b', '--resume=abc'],
+                     {'TERM_PROGRAM': '', 'TERN_WINDOW_PANE': '2'}, True,
+                     ['tern', 'acp', 'horon', '--model', 'test-b', '--add-dir', 'a b', '--resume', 'abc']),
+                    ([], {'HORON_NO_TERN': '1'}, True, ['horon']),
                     (['run', '$(exit 1)'], {}, True, ['horon', 'run', '$(exit 1)']),
                     (['acp'], {}, False, ['horon', 'acp']),
                     ([], {}, False, ['horon']),

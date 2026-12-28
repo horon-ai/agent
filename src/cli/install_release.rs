@@ -16,6 +16,7 @@ pub(crate) async fn run(assets: PathBuf, agent_version: String, source_binary: O
         let installed =
             crate::update::install_release_from_directory(&assets, &agent_version, source_binary.as_deref())?;
         super::paseo_plugin::register_after_install();
+        super::tern_handoff::register_after_install();
         Ok::<_, anyhow::Error>(installed)
     })
     .await?;

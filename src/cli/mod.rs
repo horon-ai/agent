@@ -30,5 +30,6 @@ pub mod ssh;
 pub mod ssh_transport;
 pub mod startup;
 pub mod terminal;
+pub mod tern_handoff;
 pub mod tui_handoff;
 pub mod volume;

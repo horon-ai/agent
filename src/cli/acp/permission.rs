@@ -339,6 +339,8 @@ pub(super) struct AcpSideChannel {
     /// A v2 session's foreground state, told about every request that waits
     /// on the user (IS-5 `requires_action`); `None` on v1.
     pub(super) user_actions: Option<v2::state::UserActions>,
+    /// Shared per-session Tern live translator (active only for direct Tern clients).
+    pub(super) tern_state: Arc<Mutex<tern::TernSessionState>>,
 }
 
 impl SideChannel for AcpSideChannel {
@@ -385,6 +387,45 @@ impl SideChannel for AcpSideChannel {
                 error: None,
                 ..
             } => Box::pin(async move { this.model_changed(model, provider_name).await }),
+            ServerEvent::AvailableModelsUpdated {
+                provider_name,
+                provider_model,
+                available_models,
+                ..
+            } => Box::pin(async move {
+                this.models_updated(provider_name, provider_model, available_models)
+                    .await;
+            }),
+            // A detached job, swarm status, batch progress, or image can arrive
+            // while the editor has no prompt open.
+            notice
+                if this.user_actions.is_none()
+                    && this.native_tern_presentation()
+                    && (is_background_notice(&notice)
+                        || matches!(
+                            notice,
+                            ServerEvent::SwarmStatus { .. }
+                                | ServerEvent::BatchProgress { .. }
+                                | ServerEvent::SidePaneImages { .. }
+                        )) =>
+            {
+                Box::pin(async move {
+                    let (_, updates) = this.tern_state.lock().await.on_server_event(&notice, true);
+                    for (target_session_id, update) in updates {
+                        let frame = json!({
+                            "jsonrpc": "2.0",
+                            "method": "session/update",
+                            "params": {
+                                "sessionId": target_session_id,
+                                "update": update,
+                            }
+                        });
+                        if let Err(err) = this.peer.write_value(frame).await {
+                            crate::logging::warn(&format!("ACP: failed to write Tern background update: {err:#}"));
+                        }
+                    }
+                })
+            }
             // A detached job can finish while the editor has no prompt open.
             // The v2 stream already owns these events whenever it is present.
             notice if this.extended && is_background_notice(&notice) => Box::pin(async move {
@@ -483,6 +524,70 @@ impl AcpSideChannel {
         }
     }
 
+    fn is_tern_client(&self) -> bool {
+        let connection = self
+            .connection
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        tern::is_tern_client_info(connection.client_info.as_ref())
+    }
+
+    fn native_tern_presentation(&self) -> bool {
+        let connection = self
+            .connection
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        tern::is_tern_client_info(connection.client_info.as_ref())
+            && !tern::client_requested_task_transcript(&connection.client_capabilities)
+    }
+
+    async fn models_updated(
+        &self,
+        provider_name: Option<String>,
+        provider_model: Option<String>,
+        available_models: Vec<String>,
+    ) {
+        let changed = {
+            let mut state = self.ui_state.lock().await;
+            let changed = state.available_models != available_models
+                || (provider_model.is_some() && state.model != provider_model)
+                || (provider_name.is_some() && state.provider_name != provider_name);
+            if provider_name.is_some() {
+                state.provider_name = provider_name;
+            }
+            if provider_model.is_some() {
+                state.model = provider_model;
+            }
+            if !available_models.is_empty() {
+                state.available_models = available_models;
+            }
+            changed
+        };
+        if !changed || !self.is_tern_client() {
+            return;
+        }
+        let config_options = current_config_options(&self.ui_state, &self.mode).await;
+        let update = if self.user_actions.is_some() {
+            v2::mapper::config_option_update(&config_options)
+        } else {
+            json!({
+                "sessionUpdate": "config_option_update",
+                "configOptions": config_options,
+            })
+        };
+        let notification = json!({
+            "jsonrpc": "2.0",
+            "method": "session/update",
+            "params": {
+                "sessionId": self.session_id,
+                "update": update,
+            }
+        });
+        if let Err(err) = self.peer.write_value(notification).await {
+            crate::logging::warn(&format!("ACP: failed to write config_option_update: {err:#}"));
+        }
+    }
+
     async fn model_changed(&self, model: String, provider_name: Option<String>) {
         {
             let mut state = self.ui_state.lock().await;
@@ -530,6 +635,7 @@ impl AcpRuntime {
             mode: Arc::clone(&session.mode),
             cwd: Arc::clone(&session.cwd),
             user_actions: session.v2.get().map(|v2| v2.user_actions()),
+            tern_state: Arc::clone(&session.tern_state),
         }));
     }
 }

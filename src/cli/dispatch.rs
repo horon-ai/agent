@@ -96,6 +96,16 @@ pub(crate) async fn run_main(mut args: Args, standalone: bool) -> Result<()> {
     if let Some(Command::Persona { ref command }) = args.command {
         return commands::persona_cli::run(command);
     }
+    args.promote_rpc_mode();
+    if args.command.is_none() && super::tern_handoff::is_eligible_args(&args) {
+        super::launch_overrides::refuse_managed(&args, &crate::config::Managed::current())?;
+        if let Some(code) = super::tern_handoff::maybe_handoff(&args) {
+            if code == 0 {
+                return Ok(());
+            }
+            crate::logging::exit(code);
+        }
+    }
     // Bare `--resume` on a terminal that can start the interactive client opens
     // that client's session list for this directory. Every other shape (a pipe,
     // `HORON_NO_TUI`, no `horon-tui`) keeps printing the list, which is what
@@ -157,7 +167,6 @@ pub(crate) async fn run_main(mut args: Args, standalone: bool) -> Result<()> {
         apply_default_tool_profile(args.tool_profile.as_deref());
     }
 
-    args.promote_rpc_mode();
     if let Some(Command::Rpc { session_dir }) = &args.command {
         return rpc::run_rpc_command(&args, session_dir.clone()).await;
     }
@@ -588,6 +597,10 @@ where
     } else {
         ResumeResolutionFailureAction::Exit
     }
+}
+
+pub(super) fn try_resolve_resume_id(resume_id: &str) -> Result<String> {
+    resolve_resume_id(resume_id)
 }
 
 fn resolve_resume_id(resume_id: &str) -> Result<String> {

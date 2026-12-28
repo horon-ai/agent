@@ -32,6 +32,7 @@ mod replay;
 mod rpc;
 mod session_configuration;
 mod session_list;
+mod tern;
 #[cfg(test)]
 mod tests;
 mod util;
@@ -110,7 +111,14 @@ impl AcpRuntime {
         let Some(session) = session else {
             return self.write_rpc_error(id, RpcError::session_not_found(&session_id)).await;
         };
-        let offered = current_config_options(&session.ui_state, &session.mode).await;
+        let mut offered = current_config_options(&session.ui_state, &session.mode).await;
+        if check_config_value(&offered, &config_id, &value).is_err()
+            && config_id == CONFIG_ID_MODEL
+            && self.is_tern_client()
+        {
+            self.refresh_model_catalog_for_selection(&session, &value).await;
+            offered = current_config_options(&session.ui_state, &session.mode).await;
+        }
         if let Err(err) = check_config_value(&offered, &config_id, &value) {
             return self.write_error_value(id, JSONRPC_INVALID_PARAMS, err).await;
         }
@@ -283,6 +291,84 @@ impl AcpRuntime {
         .await
     }
 
+    pub(super) async fn write_tern_updates(&self, updates: Vec<(String, Value)>) -> Result<()> {
+        for (target_session_id, update) in updates {
+            self.write_notification(
+                "session/update",
+                json!({
+                    "sessionId": target_session_id,
+                    "update": update,
+                }),
+            )
+            .await?;
+        }
+        Ok(())
+    }
+
+    pub(super) async fn refresh_model_catalog_once(
+        &self,
+        session: &DaemonSession,
+        trigger_provider_refresh: bool,
+    ) -> bool {
+        if trigger_provider_refresh && self.daemon_connector.is_none() {
+            match tokio::time::timeout(Duration::from_secs(3), request_refresh_model_list(session)).await {
+                Ok(Ok(models)) if !models.is_empty() => {
+                    let mut state = session.ui_state.lock().await;
+                    let changed = state.available_models != models;
+                    state.available_models = models;
+                    return changed;
+                }
+                Ok(Ok(_)) => {}
+                Ok(Err(err)) => {
+                    crate::logging::info(&format!("ACP: refresh_model_list returned error: {err:#}"));
+                }
+                Err(_) => {
+                    crate::logging::info("ACP: refresh_model_list timed out after 3s");
+                }
+            }
+        }
+        let reply = tokio::time::timeout(Duration::from_secs(5), request_model_catalog(session)).await;
+        let Ok(Ok(history)) = reply else {
+            return false;
+        };
+        let SessionHistory {
+            provider_name,
+            provider_model,
+            available_models,
+            ..
+        } = *history;
+        let mut state = session.ui_state.lock().await;
+        let changed = state.available_models != available_models
+            || (provider_model.is_some() && state.model != provider_model)
+            || (provider_name.is_some() && state.provider_name != provider_name);
+        if provider_name.is_some() {
+            state.provider_name = provider_name;
+        }
+        if provider_model.is_some() {
+            state.model = provider_model;
+        }
+        if !available_models.is_empty() {
+            state.available_models = available_models;
+        }
+        changed
+    }
+
+    async fn refresh_model_catalog_for_selection(&self, session: &DaemonSession, wanted: &str) {
+        let max_attempts = if self.daemon_connector.is_none() { 5 } else { 1 };
+        for attempt in 0..max_attempts {
+            self.refresh_model_catalog_once(session, attempt == 0).await;
+            let offered = current_config_options(&session.ui_state, &session.mode).await;
+            if check_config_value(&offered, CONFIG_ID_MODEL, wanted).is_ok() {
+                return;
+            }
+            let model_count = session.ui_state.lock().await.available_models.len();
+            if attempt + 1 >= max_attempts || model_count > 1 {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+    }
+
     async fn write_horon_agent_extension_event(&self, session_id: &str, event: &ServerEvent) -> Result<()> {
         self.write_notification(
             "_horon_agent/server_event",
@@ -304,19 +390,34 @@ pub(crate) async fn run_acp_command(
     crate::server::hosted_tenant::enforce_at_startup()?;
     crate::env::set_var("HORON_AGENT_NON_INTERACTIVE", "1");
     crate::env::set_var("HORON_AGENT_PROTOCOL_MODE", "acp");
-    let acp_config = crate::config::config().acp.clone();
+    let config = crate::config::config();
+    let acp_config = config.acp.clone();
+    let tern_fallback_profile = match std::env::var("HORON_AGENT_TOOL_PROFILE") {
+        Ok(value) if !value.trim().is_empty() => value.trim().to_owned(),
+        _ if !config.tools.profile.trim().is_empty() => config.tools.profile.trim().to_owned(),
+        _ => crate::config::CORE_TOOL_PROFILE.to_owned(),
+    };
+    let mut deferred_tool_profile = None;
     if !explicit_tool_profile {
-        crate::env::set_var("HORON_AGENT_TOOL_PROFILE", acp_config.tool_profile.trim());
-        crate::config::invalidate_config_cache();
+        if acp_config.tool_profile_explicit {
+            crate::env::set_var("HORON_AGENT_TOOL_PROFILE", acp_config.tool_profile.trim());
+            crate::config::invalidate_config_cache();
+        } else {
+            deferred_tool_profile = Some(DeferredToolProfile::new(
+                acp_config.tool_profile.clone(),
+                tern_fallback_profile,
+            ));
+        }
     }
     let profile = AcpProfile::parse(&acp_config.profile);
-    let runtime = AcpRuntime::new(
+    let mut runtime = AcpRuntime::new(
         profile,
         provider_choice,
         model,
         provider_profile,
         Box::new(tokio::io::stdout()),
     );
+    runtime.deferred_tool_profile = deferred_tool_profile;
     // The kill switch: with `[acp] protocol_v2 = false` (or
     // HORON_AGENT_ACP_PROTOCOL_V2=0) every client is answered exactly as v1.
     runtime.lock_connection().protocol_v2 = acp_config.protocol_v2;

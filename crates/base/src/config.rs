@@ -32,6 +32,8 @@ use std::path::PathBuf;
 use std::sync::{LazyLock, RwLock};
 use std::time::{Duration, Instant, SystemTime};
 
+mod acp;
+pub use acp::AcpConfig;
 mod artifact_output;
 pub use artifact_output::ArtifactOutputConfig;
 pub use config_file::managed::{Managed, worker_model_key};
@@ -474,34 +476,6 @@ impl WakeMode {
             "internal" => Some(Self::Internal),
             "external" => Some(Self::External),
             _ => None,
-        }
-    }
-}
-
-/// Agent Client Protocol adapter configuration.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(default)]
-pub struct AcpConfig {
-    /// Client compatibility profile: "standard" (default), "extended", or "full".
-    pub profile: String,
-    /// Tool profile to request when `horon-agent acp` starts a daemon itself.
-    pub tool_profile: String,
-    /// Answer ACP protocol version 2 to a client that asks for it. Off answers
-    /// every client exactly as protocol version 1 does.
-    #[serde(default = "acp_protocol_v2_default")]
-    pub protocol_v2: bool,
-}
-
-fn acp_protocol_v2_default() -> bool {
-    true
-}
-
-impl Default for AcpConfig {
-    fn default() -> Self {
-        Self {
-            profile: "standard".to_string(),
-            tool_profile: "acp".to_string(),
-            protocol_v2: acp_protocol_v2_default(),
         }
     }
 }

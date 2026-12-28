@@ -63,7 +63,7 @@ impl AcpRuntime {
     /// verdict the check subscribes once, reads History and disconnects
     /// without prompting; the daemon writes nothing to disk for an unprompted
     /// session.
-    async fn check_readiness(&self) -> Result<bool> {
+    pub(super) async fn check_readiness(&self) -> Result<bool> {
         if self.ready.load(Ordering::SeqCst) {
             return Ok(true);
         }
