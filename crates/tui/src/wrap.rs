@@ -294,6 +294,47 @@ pub fn wrap_indented(line: &Line<'static>, width: usize, indent: usize) -> Vec<L
     rows
 }
 
+/// Break the text of a table cell into rows of at most `width` columns, each
+/// with the columns it fills.
+///
+/// Unlike [`wrap_indented`] the blank a row breaks at is not drawn: the cell is
+/// padded to its column afterwards, and a blank left at either end would move
+/// aligned text off its edge.
+pub(crate) fn wrap_cell(line: &Line<'static>, width: usize) -> Vec<(Line<'static>, usize)> {
+    let width = width.max(1);
+    let mut cells: Cells = Vec::new();
+    fill(&mut cells, line);
+    let blank = |cell: &Cell| cell.0.is_whitespace();
+    let mut rows = Vec::new();
+    let mut start = 0;
+    loop {
+        start += cells[start..].iter().take_while(|cell| blank(cell)).count();
+        let (mut end, mut used, mut space) = (start, 0, None);
+        while let Some(cell) = cells.get(end) {
+            if blank(cell) {
+                space = Some(end);
+            }
+            if used > 0 && used + cell.1 > width {
+                break;
+            }
+            used += cell.1;
+            end += 1;
+        }
+        if end < cells.len() {
+            end = space.unwrap_or(end);
+        }
+        let drawn = end - cells[start..end].iter().rev().take_while(|cell| blank(cell)).count();
+        let columns = cells[start..drawn].iter().map(|cell| cell.1).sum();
+        if drawn > start || rows.is_empty() {
+            rows.push((row_of(&cells[start..drawn], line, 0, 0), columns));
+        }
+        if end >= cells.len() {
+            return rows;
+        }
+        start = end;
+    }
+}
+
 /// Wrap a rendered block, keeping every line's own indent and sides.
 #[cfg(test)]
 pub fn wrap_rows(lines: Vec<Indented>, width: u16) -> Vec<Line<'static>> {

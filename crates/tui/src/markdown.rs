@@ -51,7 +51,7 @@ const MAX_NEST: usize = 6;
 const MIN_TEXT_COLUMNS: usize = 3;
 
 /// The styles and marks one message is drawn with.
-struct Palette {
+pub(crate) struct Palette {
     /// Text outside any mark.
     text: Style,
     /// Text between backticks.
@@ -90,7 +90,7 @@ struct Palette {
 
 impl Palette {
     /// The palette a theme and a glyph set give.
-    fn new(theme: &Theme, symbols: Symbols) -> Self {
+    pub(crate) fn new(theme: &Theme, symbols: Symbols) -> Self {
         let heading = Style::default().fg(theme.surface.heading).add_modifier(Modifier::BOLD);
         let dim = Style::default().fg(theme.surface.dim);
         let face = theme
@@ -204,19 +204,24 @@ pub(crate) fn render_settling(text: &str, theme: &Theme, symbols: Symbols, width
             match open {
                 Fence::Code {
                     marker,
+                    indent,
                     mut highlighter,
                 } => {
                     if !closes_fence(line, marker) {
                         // Inside a fence the text is code as typed, marks and all.
-                        rows.push(code_line(line, &mut highlighter, theme, &palette));
-                        fence = Some(Fence::Code { marker, highlighter });
+                        rows.push(code_line(dedent(line, indent), &mut highlighter, theme, &palette));
+                        fence = Some(Fence::Code {
+                            marker,
+                            indent,
+                            highlighter,
+                        });
                     }
                 }
                 Fence::Diagram(mut diagram) => {
                     if closes_fence(line, diagram.marker) {
                         rows.extend(diagram_rows(diagram, theme, &palette, width, options));
                     } else {
-                        diagram.body.push(line);
+                        diagram.body.push(dedent(line, diagram.indent));
                         fence = Some(Fence::Diagram(diagram));
                     }
                 }
@@ -224,7 +229,7 @@ pub(crate) fn render_settling(text: &str, theme: &Theme, symbols: Symbols, width
                     if closes_fence(line, chart.marker) {
                         rows.extend(chart_rows(chart, theme, symbols, &palette, width, options));
                     } else {
-                        chart.body.push(line);
+                        chart.body.push(dedent(line, chart.indent));
                         fence = Some(Fence::Chart(chart));
                     }
                 }
@@ -245,6 +250,7 @@ pub(crate) fn render_settling(text: &str, theme: &Theme, symbols: Symbols, width
                     // flow is never drawn as a shorter one; until then it is source.
                     fence = Some(Fence::Diagram(Diagram {
                         marker: opened,
+                        indent,
                         label: complete,
                         body: Vec::new(),
                     }));
@@ -252,6 +258,7 @@ pub(crate) fn render_settling(text: &str, theme: &Theme, symbols: Symbols, width
                 Some(CHART_TAG) => {
                     fence = Some(Fence::Chart(Diagram {
                         marker: opened,
+                        indent,
                         label: complete,
                         body: Vec::new(),
                     }));
@@ -259,6 +266,7 @@ pub(crate) fn render_settling(text: &str, theme: &Theme, symbols: Symbols, width
                 tag => {
                     fence = Some(Fence::Code {
                         marker: opened,
+                        indent,
                         highlighter: Highlighter::new(Lang::from_info(info)),
                     });
                     if complete && let Some(label) = tag {
@@ -293,7 +301,11 @@ pub(crate) fn render_settling(text: &str, theme: &Theme, symbols: Symbols, width
         }
         if let Some((marker, text)) = list_marker(body) {
             flush_table(&mut table_buf, true, &tctx, &mut rows);
-            rows.push(list_line(marker, text, indent, width, &palette));
+            let mut parts = split_breaks(text).into_iter();
+            let item = list_line(marker, parts.next().unwrap_or(""), indent, width, &palette);
+            let hang = item.indent();
+            rows.push(item);
+            rows.extend(parts.map(|part| with_indent(hang, inline(part, palette.text, &palette, 0))));
             continue;
         }
         if body.contains('|') {
@@ -302,7 +314,9 @@ pub(crate) fn render_settling(text: &str, theme: &Theme, symbols: Symbols, width
         }
         flush_table(&mut table_buf, true, &tctx, &mut rows);
         // Syntax the renderer does not claim stays as typed.
-        rows.push(with_indent(indent, inline(body, palette.text, &palette, 0)));
+        for part in split_breaks(body) {
+            rows.push(with_indent(indent, inline(part, palette.text, &palette, 0)));
+        }
     }
     // Every line before the last was read to its break; the last one is whole
     // only when the text ends with one, and a half-received line may still grow.
@@ -338,6 +352,8 @@ enum Fence<'a> {
     /// A fenced code block, drawn as typed and coloured by its language.
     Code {
         marker: &'a str,
+        /// Columns the opening line was indented by, which are not the code's.
+        indent: usize,
         /// The lexer, which carries an open block comment from row to row.
         highlighter: Highlighter,
     },
@@ -351,6 +367,8 @@ enum Fence<'a> {
 struct Diagram<'a> {
     /// The fence marker that opened it.
     marker: &'a str,
+    /// Columns the opening line was indented by, which are not the body's.
+    indent: usize,
     /// Whether the opening line was complete enough to carry a label row.
     label: bool,
     /// The body lines, as written.
@@ -467,6 +485,67 @@ fn leading(line: &str) -> (usize, &str) {
         end += character.len_utf8();
     }
     (columns, &line[end..])
+}
+
+/// `line` without the blanks a fence's own indentation put in front of it.
+///
+/// A block inside a list is written under the item's text, so every line of it
+/// starts with the same blanks as its fence. A line with fewer loses only what
+/// it has.
+fn dedent(line: &str, indent: usize) -> &str {
+    let mut columns = 0;
+    for (at, character) in line.char_indices() {
+        columns += match character {
+            _ if columns >= indent => return &line[at..],
+            ' ' => 1,
+            '\t' => 2,
+            _ => return &line[at..],
+        };
+    }
+    ""
+}
+
+/// The parts of `text` between its `<br>` tags, leaving code spans whole.
+///
+/// A table cell has no other way to hold two lines, so models write the tag
+/// there. A tag at the very end breaks nothing and is dropped.
+fn split_breaks(text: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let (mut start, mut at) = (0, 0);
+    while let Some(found) = text[at..].find(['`', '<']) {
+        at += found;
+        let rest = &text[at..];
+        if rest.starts_with('`') {
+            let ticks = rest.bytes().take_while(|&byte| byte == b'`').count();
+            let after = &rest[ticks..];
+            at = text.len() - close_code_span(after, ticks).map_or(after, |(_, close)| close).len();
+            continue;
+        }
+        let tag = ["<br>", "<br/>", "<br />"]
+            .into_iter()
+            .find(|tag| rest.get(..tag.len()).is_some_and(|head| head.eq_ignore_ascii_case(tag)));
+        match tag {
+            Some(tag) => {
+                parts.push(text[start..at].trim_end());
+                at += tag.len();
+                start = at + (text[at..].len() - text[at..].trim_start().len());
+                at = start;
+            }
+            None => at += 1,
+        }
+    }
+    if start < text.len() || parts.is_empty() {
+        parts.push(&text[start..]);
+    }
+    parts
+}
+
+/// A table cell's Markdown as styled lines, one per part between `<br>` tags.
+pub(crate) fn cell_lines(raw: &str, style: Style, palette: &Palette) -> Vec<Line<'static>> {
+    split_breaks(raw)
+        .into_iter()
+        .map(|part| Line::from(inline(part, style, palette, 0)))
+        .collect()
 }
 
 /// The fence marker this line opens a code block with, and its info string.
@@ -660,8 +739,37 @@ fn quote_line(depth: usize, text: &str, width: u16, palette: &Palette) -> Indent
     for _ in 0..drawn_depth {
         spans.push(Span::styled(bar.clone(), palette.dim));
     }
-    spans.extend(inline(text, palette.quote, palette, 0));
-    Indented::new(Line::from(spans), drawn_depth * bar_width)
+    let mut hang = drawn_depth * bar_width;
+    let (indent, body) = leading(text);
+    if let Some((marker, item)) = list_marker(body) {
+        let (mark, mark_style) = list_mark(marker, palette);
+        let pad = (indent / NEST_COLUMNS).min(MAX_NEST) * NEST_COLUMNS;
+        let mark_width = pad + UnicodeWidthStr::width(mark.as_str());
+        if hang + mark_width + MIN_TEXT_COLUMNS <= usize::from(width) {
+            if pad > 0 {
+                spans.push(wrap::padding(pad));
+            }
+            spans.push(Span::styled(mark, mark_style));
+            spans.extend(inline(item, palette.quote, palette, 0));
+            hang += mark_width;
+            return Indented::new(Line::from(spans), hang);
+        }
+    }
+    match heading(body) {
+        Some((_, title)) => spans.extend(inline(title, palette.quote.add_modifier(Modifier::BOLD), palette, 0)),
+        None => spans.extend(inline(text, palette.quote, palette, 0)),
+    }
+    Indented::new(Line::from(spans), hang)
+}
+
+/// The glyph a list item is drawn with, a blank after it, and its style.
+fn list_mark(marker: Marker, palette: &Palette) -> (String, Style) {
+    match marker {
+        Marker::Bullet => (format!("{} ", palette.symbols.bullet), palette.bullet),
+        Marker::Number(number) => (format!("{number} "), palette.number),
+        Marker::Task(true) => (format!("{} ", palette.symbols.check_on), palette.check_on),
+        Marker::Task(false) => (format!("{} ", palette.symbols.check_off), palette.check_off),
+    }
 }
 
 /// One row of a list item, aligned under its own text and nested by its indent.
@@ -671,12 +779,7 @@ fn quote_line(depth: usize, text: &str, width: u16, palette: &Palette) -> Indent
 /// item a sub-list belongs to. Wrapped rows hang under the item's text, not under
 /// its marker, and the nesting gives way before the text does at a narrow width.
 fn list_line(marker: Marker, text: &str, indent: usize, width: u16, palette: &Palette) -> Indented {
-    let (mark, mark_style) = match marker {
-        Marker::Bullet => (format!("{} ", palette.symbols.bullet), palette.bullet),
-        Marker::Number(number) => (format!("{number} "), palette.number),
-        Marker::Task(true) => (format!("{} ", palette.symbols.check_on), palette.check_on),
-        Marker::Task(false) => (format!("{} ", palette.symbols.check_off), palette.check_off),
-    };
+    let (mark, mark_style) = list_mark(marker, palette);
     let mark_width = UnicodeWidthStr::width(mark.as_str());
     let room = usize::from(width).saturating_sub(mark_width + MIN_TEXT_COLUMNS);
     let depth = (indent / NEST_COLUMNS).min(MAX_NEST).min(room / NEST_COLUMNS);
@@ -711,7 +814,7 @@ fn inline(text: &str, style: Style, palette: &Palette, depth: usize) -> Vec<Span
     if depth > MAX_NESTING {
         return vec![Span::styled(text.to_string(), style)];
     }
-    if !text.bytes().any(|b| matches!(b, b'*' | b'_' | b'`' | b'~' | b'[')) {
+    if !text.bytes().any(opens_mark) {
         return if text.is_empty() {
             Vec::new()
         } else {
@@ -738,14 +841,29 @@ fn inline(text: &str, style: Style, palette: &Palette, depth: usize) -> Vec<Span
             previous = Some('`');
             continue;
         }
-        if let Some((label, url, taken)) = link(rest) {
+        if let Some((shown, taken)) = literal(rest) {
+            plain.push(shown);
+            rest = &rest[taken..];
+            previous = Some(shown);
+            continue;
+        }
+        if let Some(address) = autolink(rest) {
+            push_plain(&mut spans, &mut plain, style);
+            spans.push(Span::styled(address.to_string(), style.patch(palette.link)));
+            rest = &rest[address.len() + 2..];
+            previous = Some('>');
+            continue;
+        }
+        // An image cannot be drawn, so it reads as the link it holds.
+        let image = usize::from(rest.starts_with("!["));
+        if let Some((label, url, taken)) = link(&rest[image..]) {
             push_plain(&mut spans, &mut plain, style);
             spans.extend(inline(label, style.patch(palette.link), palette, depth + 1));
             // The address follows its text unless the text already is it.
             if url != label {
                 spans.push(Span::styled(format!(" ({url})"), palette.url));
             }
-            rest = &rest[taken..];
+            rest = &rest[image + taken..];
             previous = Some(')');
             continue;
         }
@@ -770,11 +888,7 @@ fn inline(text: &str, style: Style, palette: &Palette, depth: usize) -> Vec<Span
             }
         }
         let after_first = &rest[character.len_utf8()..];
-        let run_len = character.len_utf8()
-            + after_first
-                .bytes()
-                .position(|b| matches!(b, b'*' | b'_' | b'`' | b'~' | b'['))
-                .unwrap_or(after_first.len());
+        let run_len = character.len_utf8() + after_first.bytes().position(opens_mark).unwrap_or(after_first.len());
         let chunk = &rest[..run_len];
         plain.push_str(chunk);
         previous = chunk.chars().next_back();
@@ -782,6 +896,52 @@ fn inline(text: &str, style: Style, palette: &Palette, depth: usize) -> Vec<Span
     }
     push_plain(&mut spans, &mut plain, style);
     spans
+}
+
+/// Whether a byte may start a mark [`inline`] reads.
+fn opens_mark(byte: u8) -> bool {
+    matches!(byte, b'*' | b'_' | b'`' | b'~' | b'[' | b'\\' | b'&' | b'<' | b'!')
+}
+
+/// A character written so that it is not a mark: `\*`, `&lt;`. Answers the
+/// character and the bytes it took.
+///
+/// Only a backslash before a character that could be a mark goes away, so
+/// `C:\Users`, `dir\.git` and `\\server` keep theirs.
+fn literal(rest: &str) -> Option<(char, usize)> {
+    const ENTITIES: [(&str, char); 7] = [
+        ("&amp;", '&'),
+        ("&lt;", '<'),
+        ("&gt;", '>'),
+        ("&quot;", '"'),
+        ("&#39;", '\''),
+        ("&apos;", '\''),
+        ("&nbsp;", ' '),
+    ];
+    if let Some(after) = rest.strip_prefix('\\') {
+        let escaped = after.chars().next()?;
+        return matches!(
+            escaped,
+            '*' | '_' | '`' | '~' | '[' | ']' | '<' | '>' | '|' | '#' | '$' | '!'
+        )
+        .then_some((escaped, 1 + escaped.len_utf8()));
+    }
+    ENTITIES
+        .iter()
+        .find(|(entity, _)| rest.starts_with(entity))
+        .map(|&(entity, shown)| (shown, entity.len()))
+}
+
+/// The address of `<https://…>`, which the brackets only mark as one.
+fn autolink(rest: &str) -> Option<&str> {
+    let (address, _) = rest.strip_prefix('<')?.split_once('>')?;
+    let web = address.starts_with("https://") || address.starts_with("http://");
+    (web && !address.contains(|found: char| found.is_whitespace() || found == '<')).then_some(address)
+}
+
+/// Whether the character after `before` is escaped by an odd run of backslashes.
+fn is_escaped(before: &str) -> bool {
+    before.bytes().rev().take_while(|&byte| byte == b'\\').count() % 2 == 1
 }
 
 /// The marker `rest` starts with, and the style its body takes.
@@ -817,21 +977,44 @@ fn emphasis(rest: &str, previous: Option<char>, style: Style) -> Option<(&'stati
 /// Find the closing `marker` in `body`, requiring a non-whitespace preceding
 /// character for every delimiter and skipping intraword `_` / `__` when
 /// `bounded` is true so math (`2 * 3 * 4`, `2 ** 3 ** 4`) and identifiers
-/// (`_private_field`, `foo__bar__baz`) stay intact.
+/// (`_private_field`, `foo__bar__baz`) stay intact. A marker inside a code span
+/// is code and closes nothing.
 fn close_emphasis(body: &str, marker: &str, bounded: bool) -> Option<usize> {
     let mut from = 0;
     while let Some(rel) = body[from..].find(marker) {
+        if let Some(past) = past_code_span(body, from, from + rel) {
+            from = past;
+            continue;
+        }
         let end = from + rel;
         let before = &body[..end];
         let after = &body[end + marker.len()..];
         let prev_char = before.chars().next_back();
         let valid_close = end > 0
             && !prev_char.is_some_and(char::is_whitespace)
+            && !is_escaped(before)
             && (!bounded || (!after.chars().next().is_some_and(is_word_char) && prev_char != Some('_')));
         if valid_close {
             return Some(end);
         }
         from = end + marker.len();
+    }
+    None
+}
+
+/// Where the first code span opened in `body[from..until]` ends, if there is one.
+fn past_code_span(body: &str, from: usize, until: usize) -> Option<usize> {
+    let mut at = from;
+    while let Some(found) = body[at..until].find('`') {
+        at += found;
+        let ticks = body[at..].bytes().take_while(|&byte| byte == b'`').count();
+        if let Some((_, after)) = close_code_span(&body[at + ticks..], ticks) {
+            return Some(body.len() - after.len());
+        }
+        at += ticks;
+        if at >= until {
+            break;
+        }
     }
     None
 }

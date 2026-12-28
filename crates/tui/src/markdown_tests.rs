@@ -306,26 +306,32 @@ fn a_table_draws_with_the_preset_border_and_ascii_has_only_ascii_structure() {
 }
 
 #[test]
-fn a_table_wider_than_the_pane_cuts_cells_with_the_ellipsis_and_never_overflows() {
-    let source = "| description | owner |\n|---|---|\n| a very long description of the task | somebody |\n\n";
+fn a_table_wider_than_the_pane_wraps_its_cells_and_loses_none_of_their_text() {
+    let source =
+        "| description | owner |\n|---|---|\n| a very long `text` of [the](https://e.com) task | somebody |\n\n";
     let theme = Theme::default();
-    let rows = unicode(source, 24);
-    assert!(
-        rows.iter().any(|row| plain(row).contains('…')),
-        "{:?}",
-        rows.iter().map(plain).collect::<Vec<_>>()
-    );
-    for row in &rows {
-        assert!(wrap::drawn_width(&plain(row)) <= 24, "{:?}", plain(row));
+    for preset in [SymbolPreset::Unicode, SymbolPreset::Ascii] {
+        let rows = rows_of(source, 30, preset, ColorDepth::TrueColor, false);
+        for row in &rows {
+            assert!(wrap::drawn_width(&plain(row)) <= 30, "{:?}", plain(row));
+        }
+        let all: String = rows.iter().map(plain).collect::<String>().replace(['│', '|', ' '], "");
+        for word in [
+            "description",
+            "avery",
+            "textof",
+            "the",
+            "https://e.com",
+            "task",
+            "somebody",
+        ] {
+            assert!(all.contains(word), "{word} in {all}");
+        }
+        assert_eq!(span_with(&rows[1], "description").style.fg, Some(theme.surface.heading));
     }
-    let header = span_with(&rows[1], "descript…").style;
-    assert_eq!(header.fg, Some(theme.surface.heading));
-    assert!(header.add_modifier.contains(Modifier::BOLD));
-    assert_eq!(rows[0].spans[0].style.fg, Some(theme.surface.dim));
-
-    let ascii = rows_of(source, 24, SymbolPreset::Ascii, ColorDepth::None, false);
-    assert!(ascii.iter().any(|row| plain(row).contains("...")));
-    assert!(ascii.iter().all(|row| plain(row).is_ascii()));
+    let rows = unicode(source, 60);
+    let cells = rows.iter().find(|row| plain(row).contains("very")).expect("the row");
+    assert_eq!(span_with(cells, "text").style.fg, Some(theme.surface.code));
 }
 
 #[test]
@@ -420,4 +426,56 @@ fn deep_blockquotes_and_ultra_narrow_tables_keep_text_visible() {
         table_joined.contains("사과") && table_joined.contains('3'),
         "ultra-narrow table vanished instead of falling back to source: {table_joined:?}"
     );
+}
+
+#[test]
+fn escaped_marks_entities_and_bracketed_addresses_read_as_what_they_stand_for() {
+    for (source, shown) in [
+        (r"\*not italic\* and 5 \* 3", "*not italic* and 5 * 3"),
+        (r"*a \* b* c", "a * b c"),
+        (
+            r"C:\Users\me and dir\.git and \\server",
+            r"C:\Users\me and dir\.git and \\server",
+        ),
+        (r"`a \* &lt;`", r"a \* &lt;"),
+        ("a &lt;tag&gt; &amp; b&nbsp;c &copy;", "a <tag> & b c &copy;"),
+        ("see <https://e.com/a_b_c> now", "see https://e.com/a_b_c now"),
+        ("Vec<String> <br> x < y", "Vec<String>"),
+        ("![shot](a.png) wow!", "shot (a.png) wow!"),
+        ("**use `a**b` here**", "use a**b here"),
+    ] {
+        let rows = unicode(&format!("{source}\n"), 80);
+        assert_eq!(plain(&rows[0]).trim_end(), shown, "{source:?}");
+    }
+}
+
+#[test]
+fn a_block_inside_a_list_starts_where_its_fence_does() {
+    let source = "1. one\n   ```sh\n   if a; then\n     b\n   fi\n x\n   ```\n2. two<br>more\n";
+    let text: Vec<String> = unicode(source, 40)
+        .iter()
+        .map(|row| plain(row).trim_end().to_string())
+        .collect();
+    assert_eq!(
+        text,
+        [
+            "1. one",
+            "▏ sh",
+            "▏ if a; then",
+            "▏   b",
+            "▏ fi",
+            "▏ x",
+            "2. two",
+            "   more"
+        ]
+    );
+}
+
+#[test]
+fn a_quote_draws_the_lists_and_headings_it_holds() {
+    let text: Vec<String> = unicode("> ## Note\n> - one\n>   1. two\n> - [x] three\n", 40)
+        .iter()
+        .map(|row| plain(row).trim_end().to_string())
+        .collect();
+    assert_eq!(text, ["▏ Note", "▏ • one", "▏   1. two", "▏ ☑ three"]);
 }

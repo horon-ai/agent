@@ -8,6 +8,7 @@
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 
+use crate::markdown::{Palette, cell_lines};
 use crate::theme::symbols::Border;
 use crate::theme::{Symbols, Theme};
 use crate::wrap::{self, Indented};
@@ -91,133 +92,143 @@ fn border_row(left: &str, joint: &str, right: &str, widths: &[usize], horizontal
     Span::styled(text, style)
 }
 
+/// The fewest columns a table column is drawn in.
+const MIN_COLUMN: usize = 3;
+
+/// The longest word a column is kept wide enough for while others can give way.
+const WORD_COLUMNS: usize = 16;
+
+/// The width of each column, given the room their text has together.
+///
+/// The widest column gives way first, and none goes under its longest word
+/// while another still has room to give, so prose wraps before a name breaks.
+fn column_widths(natural: Vec<usize>, words: &[usize], budget: usize) -> Vec<usize> {
+    let mut widths = natural;
+    let mut excess = widths.iter().sum::<usize>().saturating_sub(budget);
+    for keep_words in [true, false] {
+        while excess > 0 {
+            let floor = |col: usize| match words.get(col) {
+                Some(word) if keep_words => (*word).clamp(MIN_COLUMN, WORD_COLUMNS),
+                _ => MIN_COLUMN,
+            };
+            let Some((_, widest)) = widths
+                .iter_mut()
+                .enumerate()
+                .filter(|(col, width)| **width > floor(*col))
+                .max_by_key(|(_, width)| **width)
+            else {
+                break;
+            };
+            *widest -= 1;
+            excess -= 1;
+        }
+    }
+    widths
+}
+
 /// Render an aligned GFM [`ParsedTable`] within `width` display columns, as a
 /// box whose corners and lines come from the glyph preset.
+///
+/// Text wider than its column wraps inside it, and a line then parts the rows.
+/// A pane with no room for every column draws nothing, and the caller shows the
+/// source instead.
 pub fn render_table_rows(table: &ParsedTable, theme: &Theme, symbols: Symbols, width: u16) -> Vec<Indented> {
     let col_count = table.column_count();
     let total_w = usize::from(width);
-    if col_count == 0 || total_w < 8 {
-        return Vec::new();
-    }
-    let border = symbols.border;
-    let ascii = border == Border::ASCII;
-    let joints = Junctions::of(&border);
     // `│ a │ b │`: one blank inside each side, one line and a blank each side
     // of a column joint.
     let overhead = 4 + 3 * col_count.saturating_sub(1);
-    let avail = total_w;
+    if col_count == 0 || total_w < 8 || total_w < overhead + col_count * MIN_COLUMN {
+        return Vec::new();
+    }
+    let border = symbols.border;
+    let joints = Junctions::of(&border);
+    let palette = Palette::new(theme, symbols);
+    let head_style = Style::default().fg(theme.surface.heading).add_modifier(Modifier::BOLD);
+    let body_style = Style::default().fg(theme.transcript.assistant_text);
+    let line_style = Style::default().fg(theme.surface.dim);
 
-    let mut widths: Vec<usize> = (0..col_count)
-        .map(|col| {
-            let head_w = table.headers.get(col).map_or(1, |c| wrap::drawn_width(&c.text).max(1));
-            let cell_w = table
-                .rows
-                .iter()
-                .filter_map(|r| r.get(col))
-                .map(|c| wrap::drawn_width(&c.text))
-                .max()
-                .unwrap_or(1);
-            head_w.max(cell_w).max(1)
-        })
-        .collect();
+    let row_text = |cells: &[RawCell], style: Style| -> Vec<Vec<Line<'static>>> {
+        (0..col_count)
+            .map(|col| {
+                cells
+                    .get(col)
+                    .map_or_else(Vec::new, |cell| cell_lines(&cell.raw, style, &palette))
+            })
+            .collect()
+    };
+    let head = row_text(&table.headers, head_style);
+    let body: Vec<_> = table.rows.iter().map(|row| row_text(row, body_style)).collect();
 
-    let min_col = 3usize;
-    if avail > overhead + col_count * min_col {
-        let budget = avail - overhead;
-        while widths.iter().sum::<usize>() > budget {
-            let Some((widest_idx, &widest_val)) = widths.iter().enumerate().max_by_key(|&(_, &w)| w) else {
-                break;
-            };
-            if widest_val <= min_col {
-                break;
-            }
-            if let Some(slot) = widths.get_mut(widest_idx) {
-                *slot -= 1;
+    let mut natural = vec![1; col_count];
+    let mut words = vec![0; col_count];
+    for row in std::iter::once(&head).chain(&body) {
+        for (cell, (natural, word)) in row.iter().zip(natural.iter_mut().zip(&mut words)) {
+            for line in cell {
+                let text: String = line.spans.iter().map(|span| span.content.as_ref()).collect();
+                *natural = (*natural).max(wrap::drawn_width(&text));
+                *word = text.split_whitespace().map(wrap::drawn_width).fold(*word, usize::max);
             }
         }
-    } else {
-        widths.fill(1.max(avail.saturating_sub(overhead) / col_count.max(1)));
     }
+    let widths = column_widths(natural, &words, total_w - overhead);
 
-    let mut out = Vec::with_capacity(table.rows.len() + 4);
-    let head_style = Style::default().fg(theme.surface.heading).add_modifier(Modifier::BOLD);
-    let line_style = Style::default().fg(theme.surface.dim);
     let edge = |text: &'static str| Span::styled(text, line_style);
     let border_line = |left: &str, joint: &str, right: &str| {
         let span = border_row(left, joint, right, &widths, border.horizontal, line_style);
-        Indented::plain(render::clamp_line(Line::from(vec![span]), total_w))
+        Indented::plain(Line::from(vec![span]))
     };
-    // One row of cells between the sides, `cell(col)` giving each cell's text
-    // and style.
-    let cells_row = |cell: &dyn Fn(usize) -> (String, Style)| {
-        let mut spans: Vec<Span<'static>> = Vec::with_capacity(col_count * 2 + 2);
-        spans.push(edge(border.vertical));
-        for (col, &col_w) in widths.iter().enumerate() {
-            if col > 0 {
+    // The drawn rows of one table row, every cell wrapped into its column.
+    let draw = |cells: &[Vec<Line<'static>>]| -> Vec<Indented> {
+        let mut columns: Vec<_> = cells
+            .iter()
+            .zip(&widths)
+            .map(|(cell, &width)| {
+                cell.iter()
+                    .flat_map(|line| wrap::wrap_cell(line, width))
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        let height = columns.iter().map(Vec::len).max().unwrap_or(0).max(1);
+        (0..height)
+            .map(|at| {
+                let mut spans: Vec<Span<'static>> = Vec::with_capacity(col_count * 4 + 2);
                 spans.push(edge(border.vertical));
-            }
-            let (text, style) = cell(col);
-            let align = table.alignments.get(col).copied().unwrap_or(ColumnAlign::Left);
-            spans.push(Span::raw(" "));
-            spans.push(Span::styled(align_cell(&text, col_w, align, ascii), style));
-            spans.push(Span::raw(" "));
-        }
-        spans.push(edge(border.vertical));
-        Indented::plain(render::clamp_line(Line::from(spans), total_w))
+                for (col, (rows, &width)) in columns.iter_mut().zip(&widths).enumerate() {
+                    if col > 0 {
+                        spans.push(edge(border.vertical));
+                    }
+                    let (text, used) = rows
+                        .get_mut(at)
+                        .map_or((Vec::new(), 0), |(line, used)| (std::mem::take(&mut line.spans), *used));
+                    let pad = width.saturating_sub(used);
+                    let left = match table.alignments.get(col) {
+                        Some(ColumnAlign::Right) => pad,
+                        Some(ColumnAlign::Center) => pad / 2,
+                        Some(ColumnAlign::Left) | None => 0,
+                    };
+                    spans.push(wrap::padding(1 + left));
+                    spans.extend(text);
+                    spans.push(wrap::padding(pad - left + 1));
+                }
+                spans.push(edge(border.vertical));
+                Indented::plain(Line::from(spans))
+            })
+            .collect()
     };
 
-    out.push(border_line(border.top_left, joints.top, border.top_right));
-    out.push(cells_row(&|col| {
-        let text = table.headers.get(col).map_or("", |c| c.text.as_str());
-        (text.to_string(), head_style)
-    }));
+    let mut out = vec![border_line(border.top_left, joints.top, border.top_right)];
+    out.extend(draw(&head));
     out.push(border_line(border.tee_left, joints.cross, border.tee_right));
-    for row in &table.rows {
-        out.push(cells_row(&|col| {
-            let (text, emphasis) = row.get(col).map_or(("", false), |c| (c.text.as_str(), c.emphasis));
-            let style = if emphasis {
-                Style::default().fg(theme.core.text).add_modifier(Modifier::BOLD)
-            } else {
-                Style::default().fg(theme.transcript.assistant_text)
-            };
-            (text.to_string(), style)
-        }));
+    let drawn: Vec<_> = body.iter().map(|row| draw(row)).collect();
+    let parted = drawn.iter().any(|rows| rows.len() > 1);
+    for (at, rows) in drawn.into_iter().enumerate() {
+        if parted && at > 0 {
+            out.push(border_line(border.tee_left, joints.cross, border.tee_right));
+        }
+        out.extend(rows);
     }
     out.push(border_line(border.bottom_left, joints.bottom, border.bottom_right));
-    out
-}
-
-fn push_spaces(out: &mut String, count: usize) {
-    const SPACES: &str = "                                                                ";
-    let mut remaining = count;
-    while remaining > 0 {
-        let chunk = remaining.min(SPACES.len());
-        out.push_str(&SPACES[..chunk]);
-        remaining -= chunk;
-    }
-}
-
-fn align_cell(text: &str, col_w: usize, align: ColumnAlign, ascii: bool) -> String {
-    let (trunc, used) = render::truncate_cols(text, col_w, ascii);
-    let pad = col_w.saturating_sub(used);
-    let mut out = String::with_capacity(trunc.len() + pad);
-    match align {
-        ColumnAlign::Left => {
-            out.push_str(&trunc);
-            push_spaces(&mut out, pad);
-        }
-        ColumnAlign::Right => {
-            push_spaces(&mut out, pad);
-            out.push_str(&trunc);
-        }
-        ColumnAlign::Center => {
-            let left = pad / 2;
-            let right = pad - left;
-            push_spaces(&mut out, left);
-            out.push_str(&trunc);
-            push_spaces(&mut out, right);
-        }
-    }
     out
 }
 
@@ -267,18 +278,41 @@ mod tests {
     }
 
     #[test]
-    fn too_narrow_a_table_cuts_columns_with_the_ellipsis_and_stays_inside_the_pane() {
+    fn text_wider_than_its_column_wraps_inside_it_and_a_line_parts_the_rows() {
         let parsed = table(&[
-            "| name | note |",
-            "|---|---|",
-            "| alpha | a note that is far too long |",
+            "| name | qty | note |",
+            "|---|--:|---|",
+            "| alpha | 1 | a note that is far too long |",
+            "| 한글 | 22 | 짧은 설명<br>**둘째** 줄 |",
         ]);
         let rows = text(
-            render_table_rows(&parsed, &Theme::default(), SymbolPreset::Unicode.symbols(), 20),
-            20,
+            render_table_rows(&parsed, &Theme::default(), SymbolPreset::Unicode.symbols(), 28),
+            28,
         );
-        assert!(rows.iter().any(|row| row.contains('…')), "{rows:?}");
-        assert!(rows.iter().all(|row| wrap::drawn_width(row) <= 20), "{rows:?}");
+        assert_eq!(
+            rows,
+            [
+                "╭───────┬─────┬────────────╮",
+                "│ name  │ qty │ note       │",
+                "├───────┼─────┼────────────┤",
+                "│ alpha │   1 │ a note     │",
+                "│       │     │ that is    │",
+                "│       │     │ far too    │",
+                "│       │     │ long       │",
+                "├───────┼─────┼────────────┤",
+                "│ 한글  │  22 │ 짧은 설명  │",
+                "│       │     │ 둘째 줄    │",
+                "╰───────┴─────┴────────────╯",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_pane_without_room_for_every_column_draws_no_table() {
+        let parsed = table(&["| a | b | c | d |", "|---|---|---|---|", "| 1 | 2 | 3 | 4 |"]);
+        let symbols = SymbolPreset::Unicode.symbols();
+        assert!(render_table_rows(&parsed, &Theme::default(), symbols, 24).is_empty());
+        assert!(!render_table_rows(&parsed, &Theme::default(), symbols, 25).is_empty());
     }
 
     #[test]
