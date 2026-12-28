@@ -264,11 +264,14 @@ impl SharedMcpPool {
         tool: &str,
         arguments: serde_json::Value,
     ) -> Result<super::protocol::ToolCallResult> {
-        let handles = self.handles.read().await;
-        let handle = handles
-            .get(server)
-            .filter(|handle| !handle.is_closed())
-            .with_context(|| format!("MCP server '{}' not connected", server))?;
+        let handle = {
+            let handles = self.handles.read().await;
+            handles
+                .get(server)
+                .filter(|handle| !handle.is_closed())
+                .cloned()
+                .with_context(|| format!("MCP server '{}' not connected", server))?
+        };
         handle.call_tool(tool, arguments).await
     }
 

@@ -221,8 +221,8 @@ fn mcp_tool_execute_releases_manager_read_lock_during_slow_call() {
     let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
     runtime.block_on(async {
         let calls = dir.path().join("calls");
-        let tools = json!([{ "name": "slow", "inputSchema": { "type": "object" } }]);
-        let config = server(&calls, tools, "sleep 30");
+        let tool_defs = json!([{ "name": "slow", "inputSchema": { "type": "object" } }]);
+        let config = server(&calls, tool_defs.clone(), "sleep 30");
         let mgr = Arc::new(RwLock::new(manager(config.clone())));
         mgr.read()
             .await
@@ -272,6 +272,38 @@ fn mcp_tool_execute_releases_manager_read_lock_during_slow_call() {
         assert!(
             call_outcome.is_err(),
             "reloading away the server should fail the interrupted tool call cleanly"
+        );
+
+        // SharedMcpPool::call_tool must also drop its `handles` read lock
+        // before awaiting the RPC so `disconnect_all` / `reload` does not stall.
+        let pool_calls = dir.path().join("pool_calls");
+        let pool_config = server(&pool_calls, tool_defs, "sleep 30");
+        let pool = Arc::new(crate::mcp::SharedMcpPool::new(crate::mcp::McpConfig::default()));
+        pool.connect_server("t", &pool_config)
+            .await
+            .expect("connect slow pool server");
+
+        let pool_for_call = Arc::clone(&pool);
+        let pool_in_flight = tokio::spawn(async move { pool_for_call.call_tool("t", "slow", json!({})).await });
+        let pool_deadline = Instant::now() + Duration::from_secs(5);
+        while !pool_calls.exists() || std::fs::read_to_string(&pool_calls).unwrap_or_default().is_empty() {
+            assert!(
+                Instant::now() < pool_deadline,
+                "slow pooled MCP tool call never reached server"
+            );
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+
+        tokio::time::timeout(Duration::from_secs(3), pool.disconnect_all())
+            .await
+            .expect("pool disconnect_all must not stall behind an in-flight SharedMcpPool::call_tool");
+        let pool_outcome = tokio::time::timeout(Duration::from_secs(3), pool_in_flight)
+            .await
+            .expect("disconnected pooled slow call should unwind promptly")
+            .expect("pooled tool task should not panic");
+        assert!(
+            pool_outcome.is_err(),
+            "disconnecting the pool should fail the interrupted tool call cleanly"
         );
     });
 }

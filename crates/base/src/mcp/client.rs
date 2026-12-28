@@ -1115,11 +1115,9 @@ impl McpClient {
     pub async fn shutdown(&mut self) {
         match &mut self.backend {
             Backend::Stdio(child) => {
-                let _ = self
-                    .handle
-                    .writer_tx
-                    .send("{\"jsonrpc\":\"2.0\",\"method\":\"shutdown\"}\n".to_string())
-                    .await;
+                // Non-blocking: a wedged child's full stdin queue must not stall reload.
+                let msg = "{\"jsonrpc\":\"2.0\",\"method\":\"shutdown\"}\n".to_string();
+                drop(self.handle.writer_tx.try_send(msg));
                 tokio::time::sleep(std::time::Duration::from_millis(100)).await;
                 child.stop();
             }
