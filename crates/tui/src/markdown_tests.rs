@@ -481,6 +481,30 @@ fn a_quote_draws_the_lists_and_headings_it_holds() {
 }
 
 #[test]
+fn a_quote_draws_the_code_block_and_the_alert_it_holds() {
+    let text: Vec<String> = unicode(
+        "> [!WARNING]\n> ```c\n> > *a = b * c;\n>\n>     **x**\n> ```\n> *done*\n> ~~~\n> open\nafter *it*\n",
+        40,
+    )
+    .iter()
+    .map(|row| plain(row).trim_end().to_string())
+    .collect();
+    assert_eq!(
+        text,
+        [
+            "▏ Warning",
+            "▏ c",
+            "▏ > *a = b * c;",
+            "▏",
+            "▏     **x**",
+            "▏ done",
+            "▏ open",
+            "after it"
+        ]
+    );
+}
+
+#[test]
 fn emoji_written_as_two_characters_neither_push_text_off_a_row_nor_bend_a_table() {
     let words: String = (0..12).map(|at| format!("⚠️ 경고{at} ")).collect();
     let rows = unicode(&words, 30);

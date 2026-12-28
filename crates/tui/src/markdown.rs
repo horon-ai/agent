@@ -200,8 +200,34 @@ pub(crate) fn render_settling(text: &str, theme: &Theme, symbols: Symbols, width
         // half-received ` ```ru ` must not flash a label that then changes.
         let complete = lines.peek().is_some() || text.ends_with('\n');
         let line = raw.trim_end();
+        if let Some(Fence::Quoted { depth, .. }) = &fence
+            && unquoted(line, *depth).is_none()
+        {
+            // The quote ended, and its block with it.
+            fence = None;
+        }
         if let Some(open) = fence.take() {
             match open {
+                Fence::Quoted {
+                    marker,
+                    depth,
+                    indent,
+                    mut highlighter,
+                } => {
+                    let code = unquoted(line, depth).unwrap_or(line);
+                    if !closes_fence(code, marker) {
+                        let (mut spans, hang) = quote_bars(depth, width, &palette);
+                        let code = expand_tabs(dedent(code, indent));
+                        spans.extend(highlighter.line(&code, theme, palette.block));
+                        rows.push(Indented::new(Line::from(spans), hang));
+                        fence = Some(Fence::Quoted {
+                            marker,
+                            depth,
+                            indent,
+                            highlighter,
+                        });
+                    }
+                }
                 Fence::Code {
                     marker,
                     indent,
@@ -296,7 +322,22 @@ pub(crate) fn render_settling(text: &str, theme: &Theme, symbols: Symbols, width
         }
         if let Some((depth, text)) = quote(body) {
             flush_table(&mut table_buf, true, &tctx, &mut rows);
-            rows.push(quote_line(depth, text, width, &palette));
+            let (inner, start) = leading(text);
+            let Some((marker, info)) = fence_info(start) else {
+                rows.push(quote_line(depth, text, width, &palette));
+                continue;
+            };
+            if complete && let Some(label) = info.split_whitespace().next() {
+                let (mut spans, hang) = quote_bars(depth, width, &palette);
+                spans.push(Span::styled(label.to_string(), palette.muted));
+                rows.push(Indented::new(Line::from(spans), hang));
+            }
+            fence = Some(Fence::Quoted {
+                marker,
+                depth,
+                indent: inner,
+                highlighter: Highlighter::new(Lang::from_info(info)),
+            });
             continue;
         }
         if let Some((marker, text)) = list_marker(body) {
@@ -355,6 +396,14 @@ enum Fence<'a> {
         /// Columns the opening line was indented by, which are not the code's.
         indent: usize,
         /// The lexer, which carries an open block comment from row to row.
+        highlighter: Highlighter,
+    },
+    /// A fenced code block inside a quote, drawn behind the quote's bars.
+    Quoted {
+        marker: &'a str,
+        depth: usize,
+        /// Columns the opening line was indented by inside the quote.
+        indent: usize,
         highlighter: Highlighter,
     },
     /// A diagram fence, held until its closing fence names the whole body.
@@ -635,6 +684,25 @@ fn quote(line: &str) -> Option<(usize, &str)> {
     Some((depth, rest))
 }
 
+/// The text of a quote line behind exactly `depth` marks, or `None` where the
+/// line has fewer: a mark past those belongs to the code it quotes.
+fn unquoted(line: &str, depth: usize) -> Option<&str> {
+    let mut rest = line.trim_start();
+    for _ in 0..depth {
+        let stripped = rest.strip_prefix('>')?;
+        rest = stripped.strip_prefix(' ').unwrap_or(stripped);
+    }
+    Some(rest)
+}
+
+/// The kind of a `[!NOTE]` line, which titles the quote it opens.
+fn alert(text: &str) -> Option<&'static str> {
+    let kind = text.trim().strip_prefix("[!")?.strip_suffix(']')?;
+    ["Note", "Tip", "Important", "Warning", "Caution"]
+        .into_iter()
+        .find(|title| title.eq_ignore_ascii_case(kind))
+}
+
 /// The mark a list item starts with, kept as the writer wrote it.
 enum Marker {
     /// An unordered item, drawn with the glyph set's bullet.
@@ -724,22 +792,30 @@ fn rule(palette: &Palette, width: u16) -> Indented {
     )))
 }
 
-/// One row of a block quote, with a thin bar per level of nesting.
+/// The thin bars in front of a quote's row, one per level of nesting, and the
+/// columns they take.
 ///
 /// Nesting is capped both by [`MAX_NEST`] and by the pane width (leaving at
 /// least [`MIN_TEXT_COLUMNS`] for the quoted text) so deeply nested quotes
 /// never crush text out of a narrow pane.
-fn quote_line(depth: usize, text: &str, width: u16, palette: &Palette) -> Indented {
+fn quote_bars(depth: usize, width: u16, palette: &Palette) -> (Vec<Span<'static>>, usize) {
     let bar = format!("{} ", palette.symbols.rail_thin);
     let bar_width = UnicodeWidthStr::width(bar.as_str()).max(1);
     let room = usize::from(width).saturating_sub(MIN_TEXT_COLUMNS);
     let max_by_width = (room / bar_width).max(1);
     let drawn_depth = depth.clamp(1, MAX_NEST).min(max_by_width);
-    let mut spans: Vec<Span<'static>> = Vec::with_capacity(drawn_depth + 2);
-    for _ in 0..drawn_depth {
-        spans.push(Span::styled(bar.clone(), palette.dim));
+    let bars = vec![Span::styled(bar, palette.dim); drawn_depth];
+    (bars, drawn_depth * bar_width)
+}
+
+/// One row of a block quote.
+fn quote_line(depth: usize, text: &str, width: u16, palette: &Palette) -> Indented {
+    let (mut spans, mut hang) = quote_bars(depth, width, palette);
+    let title = palette.quote.add_modifier(Modifier::BOLD);
+    if let Some(kind) = alert(text) {
+        spans.push(Span::styled(kind, title));
+        return Indented::new(Line::from(spans), hang);
     }
-    let mut hang = drawn_depth * bar_width;
     let (indent, body) = leading(text);
     if let Some((marker, item)) = list_marker(body) {
         let (mark, mark_style) = list_mark(marker, palette);
@@ -756,7 +832,7 @@ fn quote_line(depth: usize, text: &str, width: u16, palette: &Palette) -> Indent
         }
     }
     match heading(body) {
-        Some((_, title)) => spans.extend(inline(title, palette.quote.add_modifier(Modifier::BOLD), palette, 0)),
+        Some((_, text)) => spans.extend(inline(text, title, palette, 0)),
         None => spans.extend(inline(text, palette.quote, palette, 0)),
     }
     Indented::new(Line::from(spans), hang)

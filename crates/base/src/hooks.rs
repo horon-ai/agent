@@ -253,8 +253,11 @@ pub async fn transform_tool_input(session_id: &str, working_dir: Option<&str>, t
 /// side would wait for the other as soon as both pipes are full.
 ///
 /// A hook may exit without reading its input. That write then fails or never
-/// ends, and only the child's own answer counts. The caller sets the deadline.
-async fn exchange(mut child: tokio::process::Child, input: &[u8]) -> std::io::Result<std::process::Output> {
+/// ends, and only the child's own answer counts. It may also leave a helper
+/// running, such as a formatter's server, which keeps the pipes open: the
+/// answer is complete once the hook itself has ended and the pipes hold no
+/// more. The caller sets the deadline.
+pub async fn exchange(mut child: tokio::process::Child, input: &[u8]) -> std::io::Result<std::process::Output> {
     use tokio::io::AsyncWriteExt;
 
     let stdin = child.stdin.take();
@@ -266,12 +269,43 @@ async fn exchange(mut child: tokio::process::Child, input: &[u8]) -> std::io::Re
         }
         // Dropping stdin here is what tells the hook that its input ended.
     };
-    let answer = child.wait_with_output();
-    tokio::pin!(write, answer);
-    tokio::select! {
-        output = &mut answer => output,
-        () = &mut write => answer.await,
+    let (out, err) = (child.stdout.take(), child.stderr.take());
+    let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+    let status = {
+        let answer = async { tokio::try_join!(collect(out, &mut stdout), collect(err, &mut stderr)) };
+        tokio::pin!(write, answer);
+        let (mut written, mut answered) = (false, false);
+        let status = loop {
+            tokio::select! {
+                status = child.wait() => break status?,
+                read = &mut answer, if !answered => {
+                    read?;
+                    answered = true;
+                }
+                () = &mut write, if !written => written = true,
+            }
+        };
+        if !answered && let Ok(read) = tokio::time::timeout(LAST_OUTPUT_WAIT, &mut answer).await {
+            read?;
+        }
+        status
+    };
+    Ok(std::process::Output { status, stdout, stderr })
+}
+
+/// How long the pipes of a hook that ended are read when a helper it left
+/// running still holds them open.
+const LAST_OUTPUT_WAIT: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// Append everything `pipe` gives to `bytes`, which keeps what was read when
+/// the wait is given up.
+async fn collect(pipe: Option<impl tokio::io::AsyncRead + Unpin>, bytes: &mut Vec<u8>) -> std::io::Result<()> {
+    use tokio::io::AsyncReadExt;
+
+    if let Some(mut pipe) = pipe {
+        while pipe.read_buf(bytes).await? > 0 {}
     }
+    Ok(())
 }
 
 /// True when running inside a hook process (recursion guard).
@@ -556,9 +590,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_hook_that_writes_while_it_reads_or_never_reads_is_heard() {
+    async fn a_hook_that_writes_while_it_reads_never_reads_or_leaves_a_helper_is_heard() {
         let input = "x".repeat(1024 * 1024);
-        for (script, answer) in [("cat", input.as_str()), ("echo unread", "unread\n")] {
+        for (script, answer) in [
+            ("cat", input.as_str()),
+            ("echo unread", "unread\n"),
+            // A helper left running holds the pipes long after the answer.
+            ("sleep 30 & echo answered", "answered\n"),
+        ] {
             let child = tokio::process::Command::new("sh")
                 .args(["-c", script])
                 .stdin(std::process::Stdio::piped())

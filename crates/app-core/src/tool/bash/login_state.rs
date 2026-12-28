@@ -177,16 +177,19 @@ async fn report(flag: &str, given: &[(&str, &str)]) -> Result<Report> {
     shell
         .args([flag, REPORT])
         .stdin(Stdio::null())
+        .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .current_dir("/")
         .envs(given.iter().copied());
     horon_agent_platform::process::isolate_process_group(&mut shell);
     let mut shell = TokioCommand::from(shell);
     shell.kill_on_drop(true);
-    let output = tokio::time::timeout(READ_LIMIT, shell.output())
+    let shell = shell.spawn().context("bash did not start")?;
+    // A helper that the login files leave running does not hold the report up.
+    let output = tokio::time::timeout(READ_LIMIT, crate::hooks::exchange(shell, &[]))
         .await
         .with_context(|| format!("they did not finish within {} seconds", READ_LIMIT.as_secs()))?
-        .context("bash did not start")?;
+        .context("their output could not be read")?;
     parse(&output.stdout).context("bash ended before it had reported")
 }
 

@@ -131,6 +131,16 @@ pub(super) fn so_far_note(so_far: String, waits_for_keys: bool) -> String {
     note
 }
 
+/// Added to the result of a command that ended while a process it started, and
+/// that still holds its output, goes on as task `task_id`.
+pub(super) fn helper_note(task_id: &str, pipe_note: Option<&str>) -> String {
+    let pipe_note = pipe_note.map_or_else(String::new, |note| format!("\n{note}"));
+    format!(
+        "{pipe_note}\n\n[The command ended. A process it started still runs, now as background task {task_id}: \
+         `wait` action=\"output\" shows what it prints, action=\"cancel\" stops it.]"
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

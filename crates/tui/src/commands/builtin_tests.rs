@@ -130,6 +130,10 @@ fn a_mistyped_command_names_the_one_that_was_meant() {
         ("/help reusme", "/resume"),
         ("/help expo", "/export"),
         ("/help revw", "/review"),
+        ("/theme", "/settings"),
+        ("/rewind", "/fork"),
+        ("/cost", "/stats"),
+        ("/status", "/session"),
     ] {
         type_line(&mut app, typed);
         let line = last_line(&app);

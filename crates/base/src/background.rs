@@ -171,6 +171,9 @@ pub struct BackgroundTaskManager {
     /// Serializes progress status read-modify-write cycles so concurrent output
     /// readers cannot overwrite a newer high-water mark with a stale update.
     progress_updates: Arc<Mutex<()>>,
+    /// Process groups of finished commands whose helpers go on, such as a
+    /// server started with `&`. They end with the live tasks.
+    left_groups: std::sync::Mutex<Vec<u32>>,
     /// Live stall watchdogs by task id. Each entry is a spawned monitor that
     /// fires a [`BusEvent::BackgroundTaskStalled`] after its task produces no
     /// output bytes and no progress events for the configured window.
@@ -189,6 +192,12 @@ pub struct BackgroundTaskManager {
     /// Terminal-transition broadcast shared with spawned task bodies, which
     /// own no reference to this manager.
     finalizer: Arc<lifecycle::Finalizer>,
+}
+
+/// Whether a process is left in the group that `pid` led.
+fn group_lives(pid: u32) -> bool {
+    horon_agent_platform::process::process_groups_supported()
+        && horon_agent_platform::signal_detached_process_group(pid, 0).is_ok()
 }
 
 impl BackgroundTaskManager {
@@ -212,6 +221,7 @@ impl BackgroundTaskManager {
         Self {
             tasks: Arc::new(RwLock::new(HashMap::new())),
             progress_updates: Arc::new(Mutex::new(())),
+            left_groups: std::sync::Mutex::default(),
             stall_watchdogs: Arc::new(RwLock::new(HashMap::new())),
             output_dir,
             retention,
@@ -1065,6 +1075,16 @@ impl BackgroundTaskManager {
         }
     }
 
+    /// Leave the processes that the finished command `pid` started running
+    /// until [`Self::stop_live_tasks`].
+    pub fn leave_group(&self, pid: u32) {
+        let mut left = self.left_groups.lock().unwrap_or_else(|error| error.into_inner());
+        left.retain(|pid| group_lives(*pid));
+        if group_lives(pid) {
+            left.push(pid);
+        }
+    }
+
     /// Stop every live in-process task because this process goes away, `why`.
     ///
     /// Neither `exec` nor `exit` runs destructors, so without this the spawned
@@ -1077,19 +1097,20 @@ impl BackgroundTaskManager {
     ///
     /// Returns the number of tasks finalized.
     pub async fn stop_live_tasks(&self, why: &str) -> usize {
+        let left = std::mem::take(&mut *self.left_groups.lock().unwrap_or_else(|error| error.into_inner()));
         let tasks: Vec<RunningTask> = {
             let mut map = self.tasks.write().await;
             map.drain().map(|(_, task)| task).collect()
         };
-        let mut groups = Vec::new();
+        let end =
+            |pid| tokio::task::spawn_blocking(move || horon_agent_platform::terminate_process_group(pid, CANCEL_GRACE));
+        let mut groups: Vec<_> = left.into_iter().filter(|pid| group_lives(*pid)).map(end).collect();
         for task in &tasks {
             let status = self.read_status_file(&task.status_path).await;
             let live = status.filter(|status| status.status == BackgroundTaskStatus::Running);
             task.handle.abort();
             if let Some(pid) = live.and_then(|status| status.pid) {
-                groups.push(tokio::task::spawn_blocking(move || {
-                    horon_agent_platform::terminate_process_group(pid, CANCEL_GRACE)
-                }));
+                groups.push(end(pid));
             }
         }
         futures::future::join_all(groups).await;

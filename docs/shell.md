@@ -30,6 +30,7 @@
 - The result is what a terminal would show at the end: no color codes, and a progress bar that redraws its line is one line, with the number of earlier states left out. This holds for `eval` and background tasks too.
 - Output that is not UTF-8 is kept, with undecodable bytes shown as `�`. A binary file printed by accident becomes one line that says so. A shell that a signal killed ends with `Signal: <name>`.
 - A command has nothing to read: one that asks a question sees the end of its input at once. It has no terminal either, so `sudo`, `ssh` or `git` that want a password fail at once and say so.
+- A command ends when its shell does. A process it left running with `&`, such as a server, goes on: as a background task when it still holds the output of the command, else unseen. `horon run` and `horon repl` stop both when they end.
 - A command that reaches `timeout` is not stopped. It goes on as a background task; the result shows its last lines, and `wait` `output` shows what it printed since.
 - `HORON_AGENT_SCRATCH_DIR` and `TMPDIR` point at the session's scratch folder; `eval` cells get the same variables.
 - In a session of the daemon (the TUI, an editor, an SDK), a command has what your login files set up: the variables, functions and aliases of `~/.bash_profile` or `~/.profile`. A change to those files counts from the next command.

@@ -3,7 +3,9 @@
 use crate::tool::ToolContext;
 use horon_agent_agent_runtime::InterruptSignal;
 use horon_agent_platform::process::ProcessGroupGuard;
+use std::process::ExitStatus;
 use std::time::Duration;
+use tokio::sync::oneshot;
 use tokio::task::{AbortHandle, JoinError, JoinHandle};
 
 pub(super) fn prepare(
@@ -140,13 +142,44 @@ impl Drop for CancelOnDrop {
     }
 }
 
-/// A deadline yields the live worker for promotion; shutdown stops and joins it.
+/// How long the output of a command stays awaited after its shell ended. A
+/// process that holds the output longer was started to go on.
+const HELPER_GRACE: Duration = Duration::from_secs(1);
+
+/// What became of a foreground command.
+pub(super) enum Waited<T> {
+    Ended(Result<T, JoinError>),
+    /// It still runs at its deadline.
+    Deadline,
+    /// Its shell ended, and a process it started, such as a server, goes on.
+    HelperLeft(ExitStatus),
+}
+
+/// A deadline or a helper that goes on yields the live worker for promotion;
+/// shutdown stops and joins it. `shell` tells when the shell ended.
 pub(super) async fn wait<T>(
     shutdown: Option<&InterruptSignal>,
     timeout: Option<Duration>,
+    shell: oneshot::Receiver<ExitStatus>,
     worker: &mut JoinHandle<T>,
     owner: &mut CancelOnDrop,
-) -> anyhow::Result<Option<Result<T, JoinError>>> {
+) -> anyhow::Result<Waited<T>> {
+    let deadline = async {
+        match timeout {
+            Some(duration) => tokio::time::sleep(duration).await,
+            None => std::future::pending().await,
+        }
+    };
+    let helper = async {
+        match shell.await {
+            Ok(status) => {
+                tokio::time::sleep(HELPER_GRACE).await;
+                status
+            }
+            // The worker ended first, or a command that is never promoted runs.
+            Err(_) => std::future::pending().await,
+        }
+    };
     tokio::select! {
         biased;
         _ = async {
@@ -163,18 +196,11 @@ pub(super) async fn wait<T>(
             }
             anyhow::bail!("Foreground shell stopped during shutdown");
         }
-        result = async {
-            if let Some(duration) = timeout {
-                match tokio::time::timeout(duration, &mut *worker).await {
-                    Ok(result) => Some(result),
-                    Err(_deadline) => {
-                        crate::logging::debug("Foreground shell reached its handoff deadline");
-                        None
-                    }
-                }
-            } else {
-                Some((&mut *worker).await)
-            }
-        } => Ok(result),
+        result = &mut *worker => Ok(Waited::Ended(result)),
+        status = helper => Ok(Waited::HelperLeft(status)),
+        () = deadline => {
+            crate::logging::debug("Foreground shell reached its handoff deadline");
+            Ok(Waited::Deadline)
+        }
     }
 }

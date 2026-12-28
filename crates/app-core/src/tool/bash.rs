@@ -1718,6 +1718,7 @@ impl BashTool {
         let resource_ticket = (child_pid != 0).then(|| {
             crate::session_processes::register(&ctx.session_id, child_pid, ProcessKind::Bash, &params.command)
         });
+        let (shell_ended, shell) = tokio::sync::oneshot::channel();
         let mut work_handle: tokio::task::JoinHandle<Result<ToolOutput>> = tokio::spawn(async move {
             let _resource_ticket = resource_ticket;
             let stdout_task = tokio::spawn(stream::collect_output(stdout_handle, stdout_progress, stdout_stream));
@@ -1783,8 +1784,15 @@ impl BashTool {
 
             let status = child.wait().await?;
             drop(child);
-            if !cancel_on_shutdown {
-                process_group_guard.disarm();
+            if cancel_on_shutdown {
+                // What the command left running, such as a server, is there for
+                // the next command and ends with the run.
+                crate::background::global().leave_group(child_pid);
+            }
+            process_group_guard.disarm();
+            if !bridged {
+                // Nobody listens once the command is a background task.
+                let _promoted = shell_ended.send(status);
             }
 
             if let Some(task) = stdin_task {
@@ -1829,13 +1837,18 @@ impl BashTool {
         let _bridge_command = bridged.then(|| super::eval::AbortCommandOnDrop(work_handle.abort_handle()));
         let mut local_worker = foreground_worker::CancelOnDrop::new(cancel_on_shutdown, &work_handle, child_pid);
 
-        // `None` from this expression means the deadline passed while the
-        // command kept running: promote it rather than kill it. A `timeout: 0`
-        // call has no deadline at all and simply awaits completion.
-        let join_result =
-            foreground_worker::wait(shutdown, timeout.duration, &mut work_handle, &mut local_worker).await?;
-        match join_result {
-            Some(Ok(Ok(mut output))) => {
+        // A command that still runs at its deadline, or whose helper does, is
+        // promoted rather than killed. A `timeout: 0` call has no deadline.
+        let ended =
+            match foreground_worker::wait(shutdown, timeout.duration, shell, &mut work_handle, &mut local_worker)
+                .await?
+            {
+                foreground_worker::Waited::Ended(result) => Ok(result),
+                foreground_worker::Waited::HelperLeft(status) => Err(Some(status)),
+                foreground_worker::Waited::Deadline => Err(None),
+            };
+        match ended {
+            Ok(Ok(Ok(mut output))) => {
                 // The call returned here, so its end directory is known. A
                 // promoted command is not: it keeps running past this return,
                 // so only this branch may move the session directory.
@@ -1845,13 +1858,13 @@ impl BashTool {
                 output.output.push_str(&timeout_clamp_note(timeout.clamped_from));
                 Ok(output)
             }
-            Some(Ok(Err(e))) => Err(anyhow::anyhow!("Command failed: {}", e)),
-            Some(Err(join_err)) => Err(anyhow::anyhow!("Command task panicked: {}", join_err)),
-            None if bridged => anyhow::bail!("Python bridge shell command reached its foreground timeout"),
-            None => {
-                // Timed out, but the command is still running. Instead of killing
-                // it, promote it to a background task so it keeps running, renders
-                // as a background-task card, and the agent is told where to find it.
+            Ok(Ok(Err(e))) => Err(anyhow::anyhow!("Command failed: {}", e)),
+            Ok(Err(join_err)) => Err(anyhow::anyhow!("Command task panicked: {}", join_err)),
+            Err(_) if bridged => anyhow::bail!("Python bridge shell command reached its foreground timeout"),
+            Err(shell_status) => {
+                // Instead of killing what still runs, promote it to a background
+                // task so it keeps running, renders as a background-task card, and
+                // the agent is told where to find it.
                 let display_name =
                     background_label::summarize_background_command(params.intent.as_deref(), &params.command);
                 let finalized = crate::background::global().subscribe_finalized();
@@ -1895,6 +1908,30 @@ impl BashTool {
                 // so the task row shows real progress from the start and its
                 // output can be read while it runs.
                 let so_far = promoted_progress.attach_task(&info.task_id, &info.output_file).await;
+                if let Some(status) = shell_status {
+                    if let Some(capture) = cwd_capture.as_ref() {
+                        capture.finish(&ctx.session_id);
+                    }
+                    let output = format_command_output(
+                        &ctx.session_id,
+                        &params.command,
+                        so_far,
+                        status.code(),
+                        exit_signal_name(&status),
+                    );
+                    let mut metadata = exit_status_metadata(&status);
+                    metadata["background"] = json!(true);
+                    metadata["task_id"] = json!(info.task_id);
+                    metadata["display_name"] = json!(display_name);
+                    metadata["output_file"] = json!(info.output_file.to_string_lossy());
+                    metadata["status_file"] = json!(info.status_file.to_string_lossy());
+                    return Ok(ToolOutput::new(format!(
+                        "{output}{}",
+                        live_output::helper_note(&info.task_id, pipe_note)
+                    ))
+                    .with_title(title)
+                    .with_metadata(metadata));
+                }
                 let timeout_ms = timeout.duration.unwrap_or_default().as_millis() as u64;
 
                 let output = format!(

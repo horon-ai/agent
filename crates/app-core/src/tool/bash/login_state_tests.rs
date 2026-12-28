@@ -64,3 +64,23 @@ async fn a_command_finds_what_a_login_shell_sets_up() {
     state.apply(&mut plain);
     assert_eq!(output(plain, &[]), expected);
 }
+
+#[tokio::test]
+async fn a_helper_the_login_files_leave_running_does_not_hold_the_report_up() {
+    if !horon_agent_platform::term::shell_is_posix() {
+        return;
+    }
+    let home = tempfile::tempdir().expect("a home folder");
+    // It outlives the time the login files get.
+    std::fs::write(home.path().join(".bash_profile"), "export EXPORTED=yes\nsleep 30 &\n").expect("the login file");
+    let given = [("HOME", home.path().to_str().expect("a printable path"))];
+    let state = read(&given, &home.path().join("state").join("startup.bash"))
+        .await
+        .expect("the login files are read");
+    assert!(
+        state
+            .set
+            .iter()
+            .any(|(name, value)| name == "EXPORTED" && value == "yes")
+    );
+}

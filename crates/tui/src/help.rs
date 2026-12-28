@@ -192,10 +192,31 @@ pub const POPUP_ROWS: usize = 8;
 /// Spaces between the two columns of a listing.
 const GAP: usize = 2;
 
+/// The command here that does what other terminal agents call `name`, for a
+/// name too far from ours to pass for a typo.
+fn own_name(name: &str) -> Option<&'static str> {
+    Some(match name.to_ascii_lowercase().as_str() {
+        "config" | "statusline" | "theme" | "themes" | "vim" => "settings",
+        "bashes" | "tasks" => "jobs",
+        "checkpoint" | "rewind" | "undo" => "fork",
+        "cost" | "tokens" | "usage" => "stats",
+        "history" | "sessions" => "resume",
+        "keybindings" | "keymap" | "shortcuts" => "keys",
+        "models" => "model",
+        "reset" => "new",
+        "status" => "session",
+        "title" => "rename",
+        "upgrade" => "update",
+        _ => return None,
+    })
+}
+
 /// Localized unknown-command message shared by `/help` and the resolver.
 pub(crate) fn unknown_in(lang: horon_agent_tool_types::Language, name: &str, entries: &[Entry]) -> String {
     let mut text = crate::i18n::ui(lang, crate::i18n::UiKey::HelpUnknownCommand).replace("{name}", name);
-    if let Some(meant) = crate::fuzzy::closest(name, entries.iter().map(|entry| entry.name.as_str())) {
+    let names = || entries.iter().map(|entry| entry.name.as_str());
+    let same_job = names().find(|own| Some(*own) == own_name(name));
+    if let Some(meant) = same_job.or_else(|| crate::fuzzy::closest(name, names())) {
         text.push_str(&crate::i18n::help_catalog::did_you_mean(lang, meant));
     }
     text

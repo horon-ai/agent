@@ -152,6 +152,23 @@ async fn test_foreground_timeout_promotes_and_command_keeps_running() {
     );
 }
 
+#[tokio::test]
+async fn a_command_returns_when_its_shell_ends_and_its_helper_goes_on() {
+    if !horon_agent_platform::term::shell_is_posix() || !horon_agent_platform::process::process_groups_supported() {
+        return;
+    }
+    let input = json!({"command": "sleep 60 & echo ready; exit 3"});
+    let result = BashTool::new().execute(input, make_ctx(None)).await.expect("ran");
+    assert!(result.output.starts_with("ready"), "{}", result.output);
+    assert!(result.output.contains("Exit code: 3"), "{}", result.output);
+    let metadata = result.metadata.expect("metadata");
+    assert_eq!(metadata["exit_status"]["exit_code"], 3);
+    let task_id = metadata["task_id"].as_str().expect("the helper is a task").to_string();
+    assert!(result.output.contains(&task_id), "{}", result.output);
+    crate::background::global().cancel(&task_id).await.expect("cancelled");
+    assert_ne!(finished(&task_id).await.status, BackgroundTaskStatus::Running);
+}
+
 /// A server that a terminal client started shares that terminal, so a command
 /// that got the server's input would take the keys the user types.
 #[tokio::test]

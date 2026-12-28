@@ -73,6 +73,30 @@ async fn ending_the_process_ends_a_task_with_its_children_and_records_why() -> R
     Ok(())
 }
 
+#[tokio::test]
+async fn ending_the_process_ends_what_a_finished_command_left_running() -> Result<()> {
+    if !horon_agent_platform::process::process_groups_supported() {
+        return Ok(());
+    }
+    let tmp = tempdir()?;
+    let manager = BackgroundTaskManager::with_output_dir(tmp.path().to_path_buf());
+    let mut command = std::process::Command::new("sh");
+    command.args(["-c", "sleep 60 &"]);
+    horon_agent_platform::process::isolate_process_group(&mut command);
+    let started = std::time::Instant::now();
+    let mut child = command.stdout(std::process::Stdio::piped()).spawn()?;
+    let output = child.stdout.take().ok_or_else(|| anyhow!("no output"))?;
+    assert!(child.wait()?.success());
+    manager.leave_group(child.id());
+
+    manager.stop_live_tasks("the run ended").await;
+
+    // The pipe ends only once `sleep` is gone.
+    assert_eq!(std::io::read_to_string(output)?, "");
+    assert!(started.elapsed() < Duration::from_secs(30));
+    Ok(())
+}
+
 /// A task that could not write its files would run unseen, so it is refused.
 #[tokio::test]
 async fn a_task_is_refused_when_its_directory_is_not_usable() -> Result<()> {
