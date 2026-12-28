@@ -487,7 +487,7 @@ fn execute_linked_agentgrep(
             let allowed = |path: &Path| walk_path_allowed(path, ctx, skip_restricted);
             let mut result = run_grep_filtered(&root, &args, &allowed)?;
             // "0 matches" for `foo|bar` reads as neither being there.
-            if result.total_matches == 0 && !args.regex && args::reads_as_regex(&args.query) {
+            if result.total_files == 0 && !args.regex && args::reads_as_regex(&args.query) {
                 args.regex = true;
                 result = run_grep_filtered(&root, &args, &allowed)?;
                 regex_note = Some(args::literal_note(&args.query));

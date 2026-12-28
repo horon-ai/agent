@@ -289,22 +289,27 @@ async fn text_that_is_nowhere_and_reads_as_a_pattern_is_searched_as_one() {
     let temp = tempfile::tempdir().unwrap();
     fs::write(temp.path().join("a.txt"), "one Foo\ntwo bar\n").unwrap();
     fs::write(temp.path().join("b.txt"), "the text x|y itself\nx\n").unwrap();
-    let search = async |query: &str| {
+    let search = async |query: &str, paths_only: bool| {
         let ctx = test_ctx(temp.path());
         AgentGrepTool::new()
-            .execute(json!({"query": query}), ctx)
+            .execute(json!({"query": query, "paths_only": paths_only}), ctx)
             .await
             .unwrap()
             .output
     };
-    let output = search("Foo|bar").await;
+    let output = search("Foo|bar", false).await;
     assert!(
         output.contains("matches: 2 in 1 files") && output.contains("`regex: true`"),
         "{output}"
     );
-    let output = search("x|y").await;
+    let output = search("x|y", false).await;
     assert!(
         output.contains("matches: 1 in 1 files") && !output.contains("regex"),
         "{output}"
+    );
+    assert_eq!(
+        search("x|y", true).await.trim(),
+        "b.txt",
+        "found as text, so no other search"
     );
 }
