@@ -56,6 +56,8 @@ pub struct ParsedCommand {
 /// that never closes is not frontmatter either: the whole file is the body,
 /// because a missing delimiter must not silently delete text.
 pub fn parse(text: &str) -> ParsedCommand {
+    // Some editors on Windows put a byte order mark in front of a file.
+    let text = text.trim_start_matches('\u{feff}');
     let mut lines = text.lines();
     if lines.next().map(str::trim) != Some("---") {
         return ParsedCommand {

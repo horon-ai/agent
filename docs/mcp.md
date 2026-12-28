@@ -53,7 +53,7 @@ A connect, reload or list result names at most 20 tools per server and counts th
 
 ## Remote OAuth
 
-`horon mcp list` shows servers and local auth state without connecting. `horon mcp test <server>`, `login <server>`, `logout <server>` manage one remote server.
+`horon mcp list` shows servers and local auth state without connecting, and names a config file that could not be parsed. `horon mcp test <server>`, `login <server>`, `logout <server>` manage one remote server.
 
 ## Problems
 

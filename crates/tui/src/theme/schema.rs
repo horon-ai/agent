@@ -405,7 +405,8 @@ impl Theme {
 ///
 /// `origin` names the file the text came from and appears in every error.
 pub fn parse(text: &str, origin: &str) -> Result<Theme, String> {
-    let root: Value = serde_json::from_str(text).map_err(|error| format!("{origin}: {error}"))?;
+    let root: Value =
+        serde_json::from_str(text.trim_start_matches('\u{feff}')).map_err(|error| format!("{origin}: {error}"))?;
     let object = root
         .as_object()
         .ok_or_else(|| format!("{origin}: the theme must be a JSON object"))?;

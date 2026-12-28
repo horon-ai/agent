@@ -274,19 +274,13 @@ fn parse(path: &Path, format: Format) -> Parsed {
         }),
         Format::ClaudeJson => parse_claude_json(path),
     };
-    match result {
-        Ok(parsed) => parsed,
-        Err(error) => {
-            crate::logging::warn(&format!("MCP: cannot parse {}: {error}", path.display()));
-            Parsed::default()
-        }
-    }
+    super::unreadable::keep(path, result)
 }
 
 fn parse_claude_json(path: &Path) -> anyhow::Result<Parsed> {
-    let content = std::fs::read_to_string(path)?;
+    let content = std::fs::read(path)?;
     horon_agent_perf_counters::record_mcp_config_read(content.len() as u64);
-    let value: serde_json::Value = serde_json::from_str(&content)?;
+    let value: serde_json::Value = super::unreadable::json(&content)?;
     let servers_of = |entry: &serde_json::Value| -> Option<Servers> {
         match serde_json::from_value::<Servers>(entry.get("mcpServers")?.clone()) {
             Ok(servers) => Some(servers),

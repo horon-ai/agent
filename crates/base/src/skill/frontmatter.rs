@@ -83,9 +83,13 @@ pub(crate) struct ParsedFrontmatter {
     pub(crate) body: String,
 }
 
+/// The closing delimiter with the line break before it: three dashes inside a
+/// description do not end the frontmatter.
+const CLOSING: &str = "\n---";
+
 /// Parse YAML frontmatter from markdown.
 pub(crate) fn parse_text(content: &str) -> Result<ParsedFrontmatter> {
-    let content = content.trim();
+    let content = content.trim_start_matches(BYTE_ORDER_MARK).trim();
 
     if !content.starts_with("---") {
         anyhow::bail!("Missing YAML frontmatter");
@@ -93,11 +97,11 @@ pub(crate) fn parse_text(content: &str) -> Result<ParsedFrontmatter> {
 
     let rest = &content[3..];
     let end = rest
-        .find("---")
+        .find(CLOSING)
         .ok_or_else(|| anyhow::anyhow!("Unclosed frontmatter"))?;
 
     let yaml = &rest[..end];
-    let body = rest[end + 3..].trim().to_string();
+    let body = rest[end + CLOSING.len()..].trim().to_string();
 
     let frontmatter: SkillFrontmatter = serde_yaml::from_str(yaml)?;
 
@@ -191,11 +195,17 @@ fn frontmatter_prefix(buf: &[u8]) -> Option<&[u8]> {
         return None;
     }
     let rest = start + 3;
-    let closing = buf[rest..].windows(3).position(|window| window == b"---")?;
-    Some(&buf[start..rest + closing + 3])
+    let closing = buf[rest..]
+        .windows(CLOSING.len())
+        .position(|window| window == CLOSING.as_bytes())?;
+    Some(&buf[start..rest + closing + CLOSING.len()])
 }
 
-/// Byte offset of the first non-whitespace character.
+/// What some editors on Windows put in front of a file.
+const BYTE_ORDER_MARK: char = '\u{feff}';
+
+/// Byte offset of the first character that is neither whitespace nor a byte
+/// order mark.
 ///
 /// This matches the `str::trim()` that [`parse_text`] applies, so a file whose
 /// frontmatter only starts after a non-ASCII space (a no-break space, say) is
@@ -216,10 +226,40 @@ fn skip_leading_whitespace(buf: &[u8]) -> Option<usize> {
             });
             decoded?
         };
-        if !ch.is_whitespace() {
+        if !ch.is_whitespace() && ch != BYTE_ORDER_MARK {
             return Some(start);
         }
         start += width;
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dashes_in_a_description_and_a_byte_order_mark_leave_the_skill_whole() {
+        for (mark, eol) in [("", "\n"), ("\u{feff}", "\r\n")] {
+            let file = [
+                "---",
+                "name: split",
+                "description: Cuts --- and keeps",
+                "---",
+                "Do it.",
+                "---",
+                "More.",
+            ];
+            let file = format!("{mark}{}", file.join(eol));
+            let found = scan(file.as_bytes()).unwrap().expect("closed frontmatter");
+            assert_eq!(found.description, "Cuts --- and keeps");
+            let parsed = parse_text(&file).unwrap();
+            assert_eq!(parsed.frontmatter.description, "Cuts --- and keeps");
+            assert!(
+                parsed.body.starts_with("Do it.") && parsed.body.ends_with("More."),
+                "{}",
+                parsed.body
+            );
+        }
+    }
 }

@@ -18,17 +18,18 @@ use crate::settings::DaemonSettings;
 use crate::theme::{Symbols, Theme};
 use crate::wrap;
 
-/// Width of the label column on the daemon tab.
+/// The least and the most columns the label column of the daemon tab takes; it
+/// follows the longest name between them.
 ///
 /// The separator after it is printed whatever the label's length: a label
 /// wider than the column must not run into the value, or a row would read as
 /// one word ("Stream idle timeout (seconds)240").
-const DAEMON_LABEL_WIDTH: usize = 28;
+const DAEMON_LABEL_WIDTH: std::ops::RangeInclusive<usize> = 28..=36;
 
 /// The daemon tab's rows, in the order the server reported them.
 ///
-/// A row prints the label the server sent, its value, and where the value came
-/// from. None of the three is computed here: the client draws what it was told,
+/// A row prints the setting's name in the client's language, its value, and where
+/// the value came from. Value and source are drawn as the server sent them,
 /// which is what keeps this tab honest about values it cannot set.
 pub(super) fn daemon_lines(
     overlay: &SettingsOverlay,
@@ -51,13 +52,18 @@ pub(super) fn daemon_lines(
     }
     let rail_width = UnicodeWidthStr::width(symbols.rail) + 1;
     let avail = usize::from(width).saturating_sub(rail_width);
-    let label_col = DAEMON_LABEL_WIDTH.min(avail.saturating_sub(12).max(avail / 2));
-    overlay
-        .daemon()
-        .rows()
+    let rows = overlay.daemon().rows();
+    let names: Vec<String> = rows
         .iter()
+        .map(|row| look::sanitize_inline(&i18n::daemon_catalog::label(lang, &row.key, &row.label)).into_owned())
+        .collect();
+    let (least, most) = DAEMON_LABEL_WIDTH.into_inner();
+    let longest = names.iter().map(|name| wrap::drawn_width(name)).max().unwrap_or(0);
+    let label_col = longest.clamp(least, most).min(avail.saturating_sub(12).max(avail / 2));
+    rows.iter()
+        .zip(names)
         .enumerate()
-        .map(|(position, row)| {
+        .map(|(position, (row, clean_label))| {
             let chosen = position == overlay.daemon_row;
             let selected = theme.selected();
             let base = if chosen {
@@ -78,16 +84,15 @@ pub(super) fn daemon_lines(
             } else {
                 vec![Span::raw(" ".repeat(rail_width))]
             };
-            let clean_label = look::sanitize_inline(&row.label);
             let clean_value = look::sanitize_inline(&row.value);
-            let label_cells = wrap::drawn_width(clean_label.as_ref());
+            let label_cells = wrap::drawn_width(&clean_label);
             let value_cells = wrap::drawn_width(clean_value.as_ref());
             let shown_label = if avail >= 10 && label_cells + 1 + value_cells > avail {
                 let value_reserve = value_cells.min((avail / 3).max(4)).min(avail.saturating_sub(5));
                 let max_label = avail.saturating_sub(value_reserve + 1).max(3);
-                look::truncate_text(clean_label.as_ref(), max_label, symbols.ellipsis).into_owned()
+                look::truncate_text(&clean_label, max_label, symbols.ellipsis).into_owned()
             } else {
-                clean_label.into_owned()
+                clean_label
             };
             let shown_cells = wrap::drawn_width(&shown_label);
             let target_col = label_col.min(avail.saturating_sub(value_cells + 1));

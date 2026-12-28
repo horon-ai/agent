@@ -6,6 +6,7 @@
 //! spellings) stay untranslated across every language.
 
 pub mod action_catalog;
+pub mod daemon_catalog;
 pub mod detail_catalog;
 pub mod help_catalog;
 pub mod notice_catalog;

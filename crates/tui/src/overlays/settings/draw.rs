@@ -599,7 +599,7 @@ fn draw_details(
     };
 
     if let Some(row) = overlay.selected_daemon() {
-        add("", &row.label, heading);
+        add("", &i18n::daemon_catalog::label(lang, &row.key, &row.label), heading);
         add("", &row.key, muted);
         add(i18n::ui(lang, UiKey::SettingsDetailEffective), &row.value, normal);
         add(

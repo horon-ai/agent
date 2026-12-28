@@ -197,3 +197,10 @@ fn a_text_for_the_model_keeps_its_lines() {
         ["8h", "Fix", "these:", "\n-", "one", "\n\n    code", " x"]
     );
 }
+
+#[test]
+fn a_command_file_with_a_byte_order_mark_keeps_its_description() {
+    let command = parse::parse("\u{feff}---\r\ndescription: Cuts --- and keeps\r\n---\r\nSay $1");
+    assert_eq!(command.description.as_deref(), Some("Cuts --- and keeps"));
+    assert_eq!(command.body, "Say $1");
+}

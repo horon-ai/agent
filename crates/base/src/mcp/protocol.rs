@@ -668,9 +668,9 @@ where
 impl McpConfig {
     /// Load config from file
     pub fn load_from_file(path: &std::path::Path) -> anyhow::Result<Self> {
-        let content = std::fs::read_to_string(path)?;
+        let content = std::fs::read(path)?;
         horon_agent_perf_counters::record_mcp_config_read(content.len() as u64);
-        Ok(serde_json::from_str(&content)?)
+        super::unreadable::json(&content)
     }
 
     /// Save config to a JSON file
@@ -788,13 +788,13 @@ impl McpConfig {
     /// highest priority first: `.horon/mcp.json`, then `.mcp.json`
     /// (Claude Code project config), then `.claude/mcp.json` (legacy
     /// compatibility). An earlier file keeps a same-named server.
-    fn parse_project_locals(files: &[crate::workspace_trust::ProjectConfigFile]) -> Self {
+    fn parse_project_locals(root: &std::path::Path, files: &[crate::workspace_trust::ProjectConfigFile]) -> Self {
         let mut merged = Self::default();
         for file in files {
             horon_agent_perf_counters::record_mcp_config_read(file.bytes.len() as u64);
-            if let Ok(config) = serde_json::from_slice::<Self>(&file.bytes) {
-                super::sources::merge_lower(&mut merged.servers, config.servers);
-            }
+            let read = super::unreadable::json::<Self>(&file.bytes);
+            let config = super::unreadable::keep(&root.join(file.relative), read);
+            super::sources::merge_lower(&mut merged.servers, config.servers);
         }
         merged
     }
@@ -814,7 +814,7 @@ impl McpConfig {
                 Self::default()
             }
             crate::workspace_trust::ProjectConfigAccess::Allowed { snapshot } => {
-                Self::parse_project_locals(&snapshot.files)
+                Self::parse_project_locals(project_root, &snapshot.files)
             }
         }
     }

@@ -224,11 +224,10 @@ fn scheme_at(text: &str, start: usize) -> bool {
 /// The run of URL characters from `start`, and where it stopped.
 fn bare(text: &str, start: usize) -> (&str, usize) {
     let bytes = text.as_bytes();
-    let scheme_end = if text[start..].len() >= 8 && text[start..start + 8].eq_ignore_ascii_case("https://") {
-        start + 8
-    } else {
-        start + 7
-    };
+    let secure = text
+        .get(start..start + 8)
+        .is_some_and(|head| head.eq_ignore_ascii_case("https://"));
+    let scheme_end = start + if secure { 8 } else { 7 };
     let mut index = start;
     let mut in_authority = true;
     while index < bytes.len() {
@@ -378,6 +377,13 @@ mod tests {
         ] {
             assert!(normalized(url).is_none(), "{url} should be refused");
         }
+    }
+
+    /// The eighth byte of `http://한` is in the middle of a character.
+    #[test]
+    fn an_address_of_a_host_in_another_script_is_found() {
+        let found = extract("주소는 http://한국.kr 이고 http://가");
+        assert_eq!(found, ["http://xn--3e0b707e.kr/", "http://xn--o39a/"]);
     }
 
     #[test]
