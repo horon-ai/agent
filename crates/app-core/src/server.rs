@@ -2037,7 +2037,9 @@ impl Server {
                                     "⚠ File activity: {} — {} — {} previously {} this file{}{}",
                                     path.display(),
                                     scope,
-                                    prev_name.as_deref().unwrap_or(&prev.session_id[..8]),
+                                    prev_name
+                                        .as_deref()
+                                        .unwrap_or(prev.session_id.get(..8).unwrap_or(&prev.session_id)),
                                     prev.op.as_str(),
                                     prev.summary.as_ref().map(|s| format!(": {}", s)).unwrap_or_default(),
                                     intent_suffix

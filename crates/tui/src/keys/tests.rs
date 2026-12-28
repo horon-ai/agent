@@ -86,6 +86,37 @@ fn a_paste_does_not_answer_a_prompt() {
     );
 }
 
+/// "make it so" is a message, though it holds the `a` that allows for good.
+#[test]
+fn a_word_that_starts_with_no_answer_goes_to_the_draft() {
+    let mut app = app();
+    app.prompt = Some(Prompt::approval("r1".into(), "bash".into()));
+    for letter in "make it so".chars() {
+        assert_eq!(app.on_key(key(KeyCode::Char(letter))), None);
+    }
+    assert_eq!(app.input.text(), "make it so");
+    assert!(app.prompt.is_some());
+}
+
+/// The same keys with the Korean input method on.
+#[test]
+fn shortcuts_go_by_the_key_and_not_by_its_korean_letter() {
+    let mut app = app();
+    app.prompt = Some(Prompt::approval("r1".into(), "bash".into()));
+    assert!(matches!(
+        app.on_key(key(KeyCode::Char('ㅛ'))),
+        Some(Action::Approval {
+            approved: true,
+            always: false,
+            ..
+        })
+    ));
+    app.on_key(key(KeyCode::Char('ㅛ')));
+    assert_eq!(app.input.text(), "ㅛ", "a letter is a letter in the draft");
+    app.on_key(KeyEvent::new(KeyCode::Char('ㅕ'), KeyModifiers::CONTROL));
+    assert_eq!(app.input.text(), "", "ctrl+u clears the line");
+}
+
 #[test]
 fn one_key_needs_no_array_and_a_mistyped_action_names_the_one_that_was_meant() {
     let table = concat!(

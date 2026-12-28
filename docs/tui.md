@@ -67,7 +67,7 @@ Open a regular terminal pane in Orca and run `horon`. If Orca supplies its pane 
 | `alt+left`/`alt+b`, `alt+right`/`alt+f` | Move by word |
 | `ctrl+r` / `ctrl+g` / `ctrl+v` | Search sent drafts / edit in `$EDITOR` / attach clipboard image at the caret |
 | `tab` | Take the slash-menu selection or complete a path |
-| `y` / `a` / `n` | Approve once / always / deny a parked tool call. A prompt that comes up while you type takes the keys once the typing pauses |
+| `y` / `a` / `n` | Approve once / always / deny a parked tool call. A prompt that comes up while you type takes the keys once the typing pauses, and a word that starts with another letter goes to the draft. With a Korean input method on, `ㅛ` / `ㅁ` / `ㅜ` answer too, and shortcuts go by the key |
 
 `/keys` lists the keys in force. `/keys <text>` finds some of them and shows the action name that `keybindings.toml` uses, such as `"app.submit" = ["enter", "ctrl+y"]`.
 

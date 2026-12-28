@@ -137,7 +137,11 @@ impl ToolContext {
         if path.is_absolute() {
             path.to_path_buf()
         } else if let Some(ref base) = self.working_dir {
-            base.join(path)
+            match path.strip_prefix(".") {
+                Ok(rest) if rest.as_os_str().is_empty() => base.clone(),
+                Ok(rest) => base.join(rest),
+                Err(_) => base.join(path),
+            }
         } else {
             path.to_path_buf()
         }

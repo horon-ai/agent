@@ -18,6 +18,7 @@
 use std::sync::LazyLock;
 
 pub mod bindings;
+pub(crate) mod hangul;
 pub mod key;
 pub mod load;
 

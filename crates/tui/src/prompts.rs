@@ -338,6 +338,11 @@ impl Prompt {
         self.on_key_with(keys::default_bindings(), key)
     }
 
+    /// Whether `key` is one of the keys the prompt names.
+    pub(crate) fn answers_to(&self, bindings: &Bindings, key: KeyEvent) -> bool {
+        Key::from_event(keys::hangul::latin(key)).is_some_and(|key| bindings.resolve(Scope::Prompt, &key).is_some())
+    }
+
     /// Handle one keystroke through the given key map.
     ///
     /// Returns a [`Response`] only when the prompt is answered completely; a
@@ -345,7 +350,7 @@ impl Prompt {
     /// matched literally rather than through the map: a question is answered by
     /// pressing its number, which must keep working whatever the user bound.
     pub fn on_key_with(&mut self, bindings: &Bindings, key: KeyEvent) -> Option<Response> {
-        let key = Key::from_event(key)?;
+        let key = Key::from_event(keys::hangul::latin(key))?;
         match self {
             Self::Approval(approval) => {
                 let (approved, always) = match bindings.resolve(Scope::Prompt, &key) {

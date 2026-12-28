@@ -3,7 +3,7 @@
 
 use std::time::{Duration, Instant};
 
-use crossterm::event::KeyEvent;
+use crossterm::event::{KeyCode, KeyEvent};
 
 use crate::transcript::Decision;
 
@@ -36,6 +36,23 @@ impl App {
             self.typed_at = Some(now);
         }
         typing
+    }
+
+    /// Whether `key` begins a message instead of answering the prompt.
+    ///
+    /// A letter that no answer uses is the start of a word. Without this the
+    /// next letters would answer: the `a` of "make" allows a tool for good.
+    pub(crate) fn starts_typing(&mut self, key: &KeyEvent) -> bool {
+        let starts = matches!(key.code, KeyCode::Char(letter) if letter.is_alphabetic())
+            && super::opening::edits_draft(key)
+            && self
+                .prompt
+                .as_ref()
+                .is_some_and(|prompt| !prompt.answers_to(&self.bindings, *key));
+        if starts {
+            self.typed_at = Some(Instant::now());
+        }
+        starts
     }
 
     /// Drop the single oldest non-failover `ask` prompt once one `ask` tool

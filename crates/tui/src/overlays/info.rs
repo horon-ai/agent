@@ -99,6 +99,7 @@ impl InfoOverlay {
 
     /// Route one keystroke. Every key is consumed while the panel is open.
     pub fn on_key(&mut self, key: KeyEvent) -> Outcome {
+        let key = crate::keys::hangul::latin(key);
         let page = self.height.max(1);
         self.note = None;
         let chord = key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::SUPER);

@@ -15,14 +15,15 @@ use crate::transcript::Decision;
 impl App {
     /// Translate one keystroke into an action, if it produced one.
     ///
-    /// A live prompt takes every key first: a half-answered approval must not
-    /// let a stray character into the message being drafted. The key map
+    /// A live prompt takes every key first, except those of a message being
+    /// typed (see [`Self::still_typing`]). The key map
     /// decides what each key means; a printable character that no action claims
     /// is inserted, so a text field cannot lose a letter to a binding.
     pub fn on_key(&mut self, key: KeyEvent) -> Option<Action> {
         if self.input_blocked {
             return None;
         }
+        let key = keys::hangul::latin_chord(key);
         // A key means the user is at the client: a mark a finished or failed
         // turn left on the terminal tab has been seen, so it goes before this
         // key changes the state the next report carries.
@@ -184,7 +185,7 @@ impl App {
             }
             return None;
         }
-        let typing = self.still_typing(&key);
+        let typing = self.still_typing(&key) || self.starts_typing(&key);
         if !typing && let Some(prompt) = self.prompt.as_mut() {
             match prompt.on_key_with(&self.bindings, key) {
                 Some(Response::Approval {
