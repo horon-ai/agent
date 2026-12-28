@@ -713,6 +713,7 @@ impl App {
         }
         self.throughput.observe(event);
         self.transcript.measure_turn(event);
+        self.note_remote_turn_for_event(event);
         match event {
             ApiEvent::TextDelta { text, message_id, .. } => {
                 self.transcript.text_delta(message_id.as_deref(), text);
@@ -777,6 +778,9 @@ impl App {
                     Some(ToolState::Done | ToolState::Failed(_) | ToolState::Waiting(_) | ToolState::Settled(_, _))
                 );
                 let failure = crate::transcript::Transcript::failure_for_done(output, error.as_deref(), *verdict);
+                if name == "ask" {
+                    self.dismiss_answered_asks();
+                }
                 // Keeping this call's output folds the call that was open, which
                 // shrinks a block nothing else measures again: a held view would
                 // otherwise keep the height it counted while that call was open.
@@ -1035,14 +1039,7 @@ impl App {
                     .map(str::to_string);
             }
             ApiEvent::SessionStatus { session_id, status, .. } => {
-                self.session_id = Some(session_id.clone());
-                // `cancelled` restates the turn that just stopped; the session
-                // itself is idle, so the line must not keep saying `cancelled`.
-                self.session_status = Some(if status == "cancelled" {
-                    "idle".to_string()
-                } else {
-                    status.clone()
-                });
+                self.apply_session_status_event(session_id, status);
             }
             ApiEvent::TokenUsage {
                 session_id,

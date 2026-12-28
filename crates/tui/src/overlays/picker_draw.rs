@@ -372,6 +372,19 @@ fn wanted_preview(picker: &Picker) -> usize {
         .min(PREVIEW_MAX)
 }
 
+/// Strip terminal escape sequences and replace control characters on one picker
+/// line so daemon/MCP/skill/tool metadata never corrupts cell widths or leaks
+/// raw escapes to the terminal.
+pub(crate) fn sanitize_picker_line(text: &str) -> String {
+    let stripped = look::strip_ansi_escapes(text);
+    stripped
+        .chars()
+        .map(|character| if character.is_control() { ' ' } else { character })
+        .collect::<String>()
+        .trim_end()
+        .to_string()
+}
+
 /// The rule line and the selected row's body, wrapped to the pane's width.
 ///
 /// The body keeps the list rows' one-cell left margin, so its text lines up
@@ -407,7 +420,19 @@ fn render_preview(frame: &mut Frame<'_>, area: Rect, picker: &Picker, theme: &Th
     let width = usize::from(body.width);
     let mut rows: Vec<Line<'static>> = Vec::new();
     for line in &row.preview {
-        rows.extend(wrap_line(&Line::from(Span::styled(line.clone(), style)), width));
+        if line.contains('\n') {
+            for part in line.split('\n') {
+                rows.extend(wrap_line(
+                    &Line::from(Span::styled(sanitize_picker_line(part), style)),
+                    width,
+                ));
+            }
+        } else {
+            rows.extend(wrap_line(
+                &Line::from(Span::styled(sanitize_picker_line(line), style)),
+                width,
+            ));
+        }
     }
     // The body keeps more rows than the pane has only when the preview is
     // longer than the panel: the last kept row says so rather than stopping

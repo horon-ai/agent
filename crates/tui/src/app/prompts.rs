@@ -38,6 +38,19 @@ impl App {
         typing
     }
 
+    /// Drop non-failover `ask` prompts once the `ask` tool finishes (for
+    /// example because another attached client answered the question).
+    pub(crate) fn dismiss_answered_asks(&mut self) {
+        if matches!(&self.prompt, Some(Prompt::Ask(ask)) if !ask.is_failover()) {
+            self.prompt = None;
+        }
+        self.waiting_prompts
+            .retain(|prompt| !matches!(prompt, Prompt::Ask(ask) if !ask.is_failover()));
+        if self.prompt.is_none() {
+            self.prompt = self.waiting_prompts.pop_front();
+        }
+    }
+
     /// Drop the questions a turn was parked on.
     ///
     /// The `ask` tool waits on the connection for as long as its turn runs, so a

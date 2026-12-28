@@ -7,6 +7,6 @@
 mod frame;
 pub mod info;
 pub mod picker;
-mod picker_draw;
+pub(crate) mod picker_draw;
 pub mod settings;
 pub mod side;

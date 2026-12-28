@@ -124,4 +124,186 @@ impl App {
         }
         self.motion.glyph(self.symbols, self.motion_frame)
     }
+
+    /// Mark a turn started by another attached client or background wake as
+    /// active here so `Esc` cancels, typed text steers, and `=>` queues instead
+    /// of colliding with the running turn.
+    pub(super) fn note_remote_turn_for_event(&mut self, event: &horon_agent_sdk::api::ApiEvent) {
+        if matches!(
+            event,
+            horon_agent_sdk::api::ApiEvent::TextDelta { .. }
+                | horon_agent_sdk::api::ApiEvent::ReasoningDelta { .. }
+                | horon_agent_sdk::api::ApiEvent::ToolStart { .. }
+                | horon_agent_sdk::api::ApiEvent::ToolExec { .. }
+        ) && !self.pending_turn
+        {
+            self.pending_turn = true;
+            self.transcript.begin_turn();
+            self.session_status = Some("generating".to_string());
+        }
+    }
+
+    /// Apply a `SessionStatus` event from the daemon, aligning `pending_turn`.
+    pub(super) fn apply_session_status_event(&mut self, session_id: &str, status: &str) {
+        self.session_id = Some(session_id.to_string());
+        // `cancelled` restates the turn that just stopped; the session itself
+        // is idle, so the line must not keep saying `cancelled`.
+        self.session_status = Some(if status == "cancelled" {
+            "idle".to_string()
+        } else {
+            status.to_string()
+        });
+        if is_running_session_status(status) {
+            if !self.pending_turn {
+                self.pending_turn = true;
+                self.transcript.begin_turn();
+            }
+        } else if status == "cancelled" || (status == "idle" && self.in_flight.is_none()) {
+            self.pending_turn = false;
+        }
+    }
+}
+
+/// Whether a daemon session status string means a turn is currently running.
+pub(crate) fn is_running_session_status(status: &str) -> bool {
+    matches!(status, "running" | "generating")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{Action, App};
+    use horon_agent_sdk::api::ApiEvent;
+
+    fn test_app() -> App {
+        let (_tx, rx) = std::sync::mpsc::channel();
+        App::new(String::new(), rx)
+    }
+
+    #[test]
+    fn peer_client_turn_sets_pending_turn_and_tool_done_dismisses_answered_ask() {
+        let mut app = test_app();
+        app.session_id = Some("s-dual".into());
+
+        // Another attached client starts a turn: streaming events activate pending_turn
+        // so Esc cancels and `=>` queues instead of colliding with Action::Send.
+        app.apply_event(&ApiEvent::TextDelta {
+            session_id: "s-dual".into(),
+            text: "다른 클라이언트가 시작한 한글 스트림".into(),
+            message_id: None,
+        });
+        assert!(app.pending_turn);
+        assert_eq!(app.session_status.as_deref(), Some("generating"));
+        assert_eq!(
+            app.submit("=> 다음 대기 프롬프트"),
+            None,
+            "follow-up shorthand during peer turn must queue instead of sending immediately"
+        );
+        assert_eq!(app.queue.len(), 1);
+        assert_eq!(
+            app.on_key(crossterm::event::KeyEvent::new(
+                crossterm::event::KeyCode::Esc,
+                crossterm::event::KeyModifiers::NONE,
+            )),
+            Some(Action::Cancel),
+            "Esc must cancel a peer-started running turn"
+        );
+
+        // An `ask` prompt answered on another client closes when ToolDone("ask") arrives.
+        app.apply_event(&ApiEvent::AskRequested {
+            session_id: "s-dual".into(),
+            ask_id: "ask-1".into(),
+            questions: vec![horon_agent_tool_types::AskQuestion {
+                id: Some("q1".into()),
+                question: "선택하세요".into(),
+                header: Some("선택".into()),
+                options: vec![horon_agent_tool_types::AskOption {
+                    label: "가".into(),
+                    description: None,
+                }],
+                recommended: Some(0),
+                multi: false,
+            }],
+        });
+        assert!(app.prompt.is_some());
+        app.apply_event(&ApiEvent::ToolDone {
+            session_id: "s-dual".into(),
+            call_id: "call-ask-1".into(),
+            name: "ask".into(),
+            output: "Answered".into(),
+            error: None,
+            verdict: None,
+        });
+        assert!(app.prompt.is_none(), "answered ask prompt must close on peer clients");
+
+        // Attaching mid-turn to a running session starts with pending_turn=true.
+        app.attach_session(
+            crate::sdk_bridge::AttachedSession {
+                session_id: "s-running".into(),
+                title: None,
+                description: String::new(),
+                status: "running".into(),
+                model: Some("mock".into()),
+                effort: None,
+                history: Vec::new(),
+            },
+            false,
+        );
+        assert!(app.pending_turn);
+    }
+
+    #[test]
+    fn tools_skills_and_links_pickers_sanitize_ansi_multiline_and_preview_full_korean_url() {
+        let mut app = test_app();
+        app.open_tools();
+        app.show_tools(vec![horon_agent_sdk::api::SessionToolDefinition {
+            name: "mcp_\x1b[31m위험\x1b[0m".into(),
+            description: "첫째 줄 \x1b[32m초록\x1b[0m\n둘째 줄 설명".into(),
+            parameters: serde_json::Map::new(),
+        }]);
+        let picker = app.picker.as_ref().expect("tools picker");
+        let row = picker.selected_row().expect("tool row");
+        assert_eq!(row.label, "mcp_위험");
+        assert_eq!(row.preview, vec!["첫째 줄 초록", "둘째 줄 설명"]);
+
+        app.open_skills();
+        app.show_skills(vec![crate::sdk_bridge::SkillRow {
+            name: "kr-skill".into(),
+            description: "한글 \x1b[31m경고\x1b[0m 설명\n두번째 줄".into(),
+            path: Some("/tmp/\x1b[33m경로\x1b[0m".into()),
+            allowed_tools: vec!["bash\x07".into()],
+        }]);
+        let skill_row = app
+            .picker
+            .as_ref()
+            .expect("skills picker")
+            .selected_row()
+            .expect("skill row");
+        assert_eq!(skill_row.detail, "한글 경고 설명");
+        assert!(
+            skill_row
+                .preview
+                .iter()
+                .all(|line| !line.contains('\x1b') && !line.contains('\x07')),
+            "skill preview must strip ANSI and control chars: {:?}",
+            skill_row.preview
+        );
+        assert!(skill_row.preview.iter().any(|line| line == "두번째 줄"));
+
+        // `/links` preview includes the full URL above the open hint so narrow panes show the target.
+        app.transcript
+            .text_delta(None, "링크: [위키](https://ko.wikipedia.org/wiki/대한민국)");
+        app.transcript.text_done();
+        app.open_links();
+        let link_row = app
+            .picker
+            .as_ref()
+            .expect("links picker")
+            .selected_row()
+            .expect("link row");
+        assert!(
+            link_row.preview.len() >= 2 && link_row.preview[0].starts_with("https://ko.wikipedia.org/wiki/"),
+            "links preview must include full URL before hint: {:?}",
+            link_row.preview
+        );
+    }
 }

@@ -88,13 +88,16 @@ fn row(entry: &serde_json::Value) -> Option<SkillRow> {
     })
 }
 
-/// The first line of a text field, trimmed.
+/// The first line of a text field, trimmed and stripped of ANSI/control bytes.
 ///
 /// A description travels into a listing row and a picker column, both one line
-/// tall: a newline left in it would break the columns they share.
+/// tall: a newline or escape sequence left in it would break the columns they
+/// share or leak into the terminal.
 pub(super) fn one_line(text: &str) -> String {
     match text.lines().next() {
-        Some(line) => line.trim().to_string(),
+        Some(line) => crate::overlays::picker_draw::sanitize_picker_line(line)
+            .trim()
+            .to_string(),
         None => String::new(),
     }
 }

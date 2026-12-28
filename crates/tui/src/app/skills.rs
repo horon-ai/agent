@@ -68,8 +68,14 @@ fn skill_row(skill: &SkillRow) -> Row {
     // The name is the label and the value; the description is the second
     // column. Neither the path nor the tool list is searchable: a filter on
     // either would keep every skill read from the same directory.
-    Row::new(skill.name.clone(), skill.name.clone())
-        .with_detail(skill.description.clone())
+    let label = crate::overlays::picker_draw::sanitize_picker_line(&skill.name);
+    let detail = skill
+        .description
+        .lines()
+        .next()
+        .map_or_else(String::new, crate::overlays::picker_draw::sanitize_picker_line);
+    Row::new(label, skill.name.clone())
+        .with_detail(detail)
         .with_preview(skill_preview(skill))
 }
 
@@ -80,16 +86,32 @@ fn skill_row(skill: &SkillRow) -> Row {
 /// editor rather than acting.
 fn skill_preview(skill: &SkillRow) -> Vec<String> {
     let mut lines = Vec::with_capacity(4);
-    if !skill.description.is_empty() {
-        lines.push(skill.description.clone());
+    for desc_line in skill
+        .description
+        .lines()
+        .map(crate::overlays::picker_draw::sanitize_picker_line)
+        .filter(|line| !line.is_empty())
+    {
+        lines.push(desc_line);
     }
     if let Some(path) = &skill.path {
-        lines.push(format!("path: {path}"));
+        lines.push(format!(
+            "path: {}",
+            crate::overlays::picker_draw::sanitize_picker_line(path)
+        ));
     }
     if !skill.allowed_tools.is_empty() {
-        lines.push(format!("allowed tools: {}", skill.allowed_tools.join(", ")));
+        let tools: Vec<String> = skill
+            .allowed_tools
+            .iter()
+            .map(|tool| crate::overlays::picker_draw::sanitize_picker_line(tool))
+            .collect();
+        lines.push(format!("allowed tools: {}", tools.join(", ")));
     }
-    lines.push(format!("enter puts /skill:{} in the draft", skill.name));
+    lines.push(format!(
+        "enter puts /skill:{} in the draft",
+        crate::overlays::picker_draw::sanitize_picker_line(&skill.name)
+    ));
     lines
 }
 

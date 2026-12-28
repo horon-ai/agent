@@ -324,11 +324,14 @@ impl App {
         let rows = tools
             .into_iter()
             .map(|tool| {
-                let preview = (!tool.description.is_empty())
-                    .then_some(tool.description)
-                    .into_iter()
+                let name = crate::overlays::picker_draw::sanitize_picker_line(&tool.name);
+                let preview: Vec<String> = tool
+                    .description
+                    .lines()
+                    .map(crate::overlays::picker_draw::sanitize_picker_line)
+                    .filter(|line| !line.is_empty())
                     .collect();
-                Row::new(tool.name, "").with_preview(preview)
+                Row::new(name, "").with_preview(preview)
             })
             .collect();
         self.fill(Kind::Tools, rows);
@@ -588,7 +591,8 @@ impl App {
         // The branch origin belongs to the session being left; a fork answer
         // records its own right after this, in the handler that received it.
         self.fork_origin = None;
-        self.pending_turn = false;
+        let running = super::status::is_running_session_status(&session.status);
+        self.pending_turn = running;
         // A session the user switched to is a client they are watching, so an
         // outcome of the session before it is not worth a tab mark.
         self.note_user_attention();
@@ -752,6 +756,9 @@ impl App {
                 crate::i18n::screen(self.language, crate::i18n::ScreenKey::NoticeSessionLeftWaiting)
                     .replace("{n}", &left_waiting.to_string()),
             );
+        }
+        if running {
+            self.transcript.begin_turn();
         }
     }
 
