@@ -49,6 +49,7 @@ FULL_COMMON_PACKAGES: tuple[str, ...] = (
     "horon-agent-compaction-core",
     "horon-agent-platform",
     "horon-agent-import-core",
+    "horon-agent-update-core",
     "horon-agent-schema-dialect",
     "horon-agent-session-types",
     "horon-agent-logging",
