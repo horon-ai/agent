@@ -276,6 +276,7 @@ async fn wait_for_command_output(command: &str, args: &[&str]) {
     let mut command_builder = Command::new(command);
     command_builder
         .args(args)
+        .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null())
         .kill_on_drop(true);

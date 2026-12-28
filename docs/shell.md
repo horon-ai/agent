@@ -29,6 +29,7 @@
 - Output over 30,000 bytes becomes head, tail and the lines that mention errors, with the full text at an `artifact://` address.
 - The result is what a terminal would show at the end: no color codes, and a progress bar that redraws its line is one line, with the number of earlier states left out. This holds for `eval` and background tasks too.
 - Output that is not UTF-8 is kept, with undecodable bytes shown as `�`. A binary file printed by accident becomes one line that says so. A shell that a signal killed ends with `Signal: <name>`.
+- A command has nothing to read: one that asks a question sees the end of its input at once.
 - `HORON_AGENT_SCRATCH_DIR` and `TMPDIR` point at the session's scratch folder; `eval` cells get the same variables.
 - In a session of the daemon (the TUI, an editor, an SDK), a command has what your login files set up: the variables, functions and aliases of `~/.bash_profile` or `~/.profile`. A change to those files counts from the next command.
 - A command that looks destructive (for example `rm -rf` of a broad path) goes through the destructive-command gate ([safety.md](safety.md)).

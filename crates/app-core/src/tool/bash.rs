@@ -1672,11 +1672,14 @@ impl BashTool {
         let (pty_handle, pipe_note) = match plan {
             bash_pty::PtyPlan::Pipe { note } => {
                 command.stdout(Stdio::piped()).stderr(Stdio::piped());
-                if has_stdin_channel {
-                    command.stdin(Stdio::piped());
-                } else if bridged {
-                    command.stdin(Stdio::null());
-                }
+                // Never this process's own input: a server started from a terminal
+                // still has it open, and a command that reads would take the keys
+                // the user types into the client.
+                command.stdin(if has_stdin_channel {
+                    Stdio::piped()
+                } else {
+                    Stdio::null()
+                });
                 (None, note)
             }
             bash_pty::PtyPlan::Terminal(mut handle) => {
