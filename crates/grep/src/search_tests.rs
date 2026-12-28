@@ -371,6 +371,55 @@ fn globs_follow_the_rules_of_ignore_files() {
     );
     assert_eq!(with("lib.rs, *.log", None), ["notes.log", "src/lib.rs"]);
     assert_eq!(with("{lib,main}.rs", None), ["main.rs", "src/lib.rs", "src/main.rs"]);
+    // Negated comma lists, leading commas, escaped commas, root-only `./`,
+    // and trailing-slash search roots must all behave cleanly.
+    assert_eq!(with("!*.log, !main.rs", None), ["src/lib.rs", "src/sub/deep.rs"]);
+    assert_eq!(
+        with(", !*.log", None),
+        ["main.rs", "src/lib.rs", "src/main.rs", "src/sub/deep.rs"]
+    );
+    assert_eq!(
+        with("./", None),
+        ["main.rs", "notes.log", "src/lib.rs", "src/main.rs", "src/sub/deep.rs"]
+    );
+    assert_eq!(with(r"a\,b.rs", None), [""; 0]);
+    let trailing_root = std::path::PathBuf::from(format!("{}/", dir.path().display()));
+    let trailing_args = GrepArgs {
+        query: "needle".to_string(),
+        regex: false,
+        file_type: None,
+        paths_only: true,
+        hidden: false,
+        no_ignore: false,
+        path: None,
+        file: None,
+        glob: Some(format!("{}/src/*.rs", dir.path().display())),
+    };
+    let trailing_paths: Vec<String> = run_grep(&trailing_root, &trailing_args)
+        .unwrap()
+        .files
+        .into_iter()
+        .map(|file| file.path)
+        .collect();
+    assert_eq!(trailing_paths, ["src/lib.rs", "src/main.rs"]);
+    // Truncated `find` with `paths_only: true` stays pure paths without prose.
+    let find_args = crate::args::FindArgs {
+        query_parts: Vec::new(),
+        file_type: None,
+        paths_only: true,
+        debug_score: false,
+        max_files: 1,
+        hidden: false,
+        no_ignore: false,
+        path: None,
+        file: None,
+        glob: Some("*.rs".to_string()),
+    };
+    let find_result = crate::find::run_find(dir.path(), &find_args).unwrap();
+    assert!(find_result.total_files > 1);
+    let paths_only_out = crate::render::render_find_output(&find_result, &find_args);
+    assert_eq!(paths_only_out.lines().count(), 1, "{paths_only_out}");
+    assert!(!paths_only_out.contains("omitted"), "{paths_only_out}");
     // What a glob asks for is searched even when an ignore file names it.
     fs::write(dir.path().join(".ignore"), "*.log\n").unwrap();
     assert_eq!(with("*.log", None), ["notes.log"]);

@@ -472,8 +472,11 @@ fn execute_linked_agentgrep(
     context_json_path: Option<&Path>,
 ) -> Result<ToolOutput> {
     // The walk skips what it cannot read; for the one file a call names, that
-    // would read as the text not being there.
-    if let Some(named) = params.path.as_deref().or(params.file.as_deref()) {
+    // would read as the text not being there. `outline` handles its own lookup
+    // so non-UTF-8 `#b=` disambiguators and `did you mean:` suggestions stay intact.
+    if params.mode != "outline"
+        && let Some(named) = params.path.as_deref().or(params.file.as_deref())
+    {
         let path = resolve_path_arg(ctx, named);
         if path.is_file() {
             std::fs::File::open(&path).with_context(|| format!("cannot read {}", path.display()))?;
@@ -520,7 +523,10 @@ fn execute_linked_agentgrep(
             let rendered = if result.total_files == 0 {
                 args.paths_only = false;
                 let nothing = render_grep_output(&result, &args, None);
-                format!("{nothing}\n\n{}", args::searched_note(&args, result.searched_files))
+                format!(
+                    "{nothing}\n\n{}",
+                    args::searched_note(&args, result.searched_files, result.skipped_binary)
+                )
             } else if with_context {
                 render_grep_context(&ctx.resolve_path(Path::new(".")), &result, max_regions, before, after)?
             } else {
@@ -549,7 +555,10 @@ fn execute_linked_agentgrep(
                     ..args
                 };
                 let nothing = render_find_output(&result, &args);
-                format!("{nothing}\n\n{}", args::searched_note(&args::scope_of(args), searched))
+                format!(
+                    "{nothing}\n\n{}",
+                    args::searched_note(&args::scope_of(args), searched, 0)
+                )
             } else {
                 render_find_output(&result, &args)
             };

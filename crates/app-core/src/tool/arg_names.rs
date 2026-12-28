@@ -21,7 +21,7 @@ const SAME: [&[&str]; 12] = [
     &["task", "prompt"],
     &["agent", "subagenttype", "agenttype"],
     &["multi", "multiselect"],
-    &["patchtext", "patch", "input", "diff"],
+    &["patchtext", "patch", "diff"],
 ];
 
 /// Arguments that mean what they say even where a tool can do without them.
@@ -146,22 +146,26 @@ fn meant<'a>(
 ) -> Option<&'a str> {
     let sent = plain(key);
     let group = SAME.iter().find(|group| group.contains(&sent.as_str()));
-    // Two arguments that both could be meant on the sender's side leave the
-    // call as it is.
-    let rival = object.keys().any(|other| {
-        other != key && !properties.contains_key(other) && {
-            let other = plain(other);
-            other == sent || group.is_some_and(|group| group.contains(&other.as_str()))
-        }
-    });
-    if rival {
-        return None;
-    }
     let required = |name: &str| {
         schema["required"]
             .as_array()
             .is_some_and(|names| names.iter().any(|required| required == name))
     };
+    let is_patch_alias = |name: &str| matches!(name, "input" | "patch" | "diff" | "patchtext");
+    let patch_context = required("patch_text") && is_patch_alias(&sent);
+    // Two arguments that both could be meant on the sender's side leave the
+    // call as it is.
+    let rival = object.keys().any(|other| {
+        other != key && !properties.contains_key(other) && {
+            let other = plain(other);
+            other == sent
+                || group.is_some_and(|group| group.contains(&other.as_str()))
+                || (patch_context && is_patch_alias(&other))
+        }
+    });
+    if rival {
+        return None;
+    }
     let mut missing = properties.keys().map(String::as_str).filter(|name| {
         let wanted = plain(name);
         let same = group.is_some_and(|group| group.contains(&wanted.as_str()));
@@ -180,6 +184,12 @@ fn meant<'a>(
             .find_map(|(plain, name)| group.is_some_and(|group| group.contains(plain)).then_some(*name))
     {
         return (key != name && !object.contains_key(name)).then_some(name);
+    }
+    // Codex sends `apply_patch` payloads under `input`; map it one-way only
+    // when `patch_text` is required so unrelated tools declaring `input` are
+    // never rewritten from `patch` or `diff`.
+    if sent == "input" && required("patch_text") && !object.contains_key("patch_text") {
+        return properties.keys().map(String::as_str).find(|name| *name == "patch_text");
     }
     None
 }
@@ -287,12 +297,18 @@ mod tests {
     #[test]
     fn a_patch_under_another_name_is_understood() {
         let schema = json!({"properties": {"intent": {}, "patch_text": {}}, "required": ["patch_text"]});
-        for name in ["input", "patch"] {
+        for name in ["input", "patch", "diff"] {
             assert_eq!(
                 settle(&schema, &json!({name: "*** Begin Patch"})).map(|(input, _)| input),
                 Some(json!({"patch_text": "*** Begin Patch"}))
             );
         }
+        // Rival keys must not silently pick one.
+        assert_eq!(settle(&schema, &json!({"input": "a", "patch": "b"})), None);
+        // Unrelated external schemas with required `input` must never rewrite `patch` or `diff`.
+        let external = json!({"properties": {"input": {}}, "required": ["input"]});
+        assert_eq!(settle(&external, &json!({"patch": "x"})), None);
+        assert_eq!(settle(&external, &json!({"diff": "x"})), None);
     }
 
     #[test]

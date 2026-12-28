@@ -29,6 +29,8 @@ pub struct GrepResult {
     pub total_matches: usize,
     /// How many text files the search read.
     pub searched_files: usize,
+    /// How many files matched the path scope but were skipped as binary/unreadable.
+    pub skipped_binary: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -101,8 +103,12 @@ fn run_grep_inner(
         allow_path,
     };
     let searched = AtomicUsize::new(0);
+    let skipped_binary = AtomicUsize::new(0);
     let mut files = map_files(&scope, |file| {
-        let text = read_text_file(&file.path)?;
+        let Some(text) = read_text_file(&file.path) else {
+            skipped_binary.fetch_add(1, Ordering::Relaxed);
+            return None;
+        };
         searched.fetch_add(1, Ordering::Relaxed);
         search_file(file, &text, &matcher, args.paths_only)
     })?;
@@ -115,6 +121,7 @@ fn run_grep_inner(
         total_files: files.len(),
         total_matches: files.iter().map(|file| file.matches.len()).sum(),
         searched_files: searched.into_inner(),
+        skipped_binary: skipped_binary.into_inner(),
         files,
     })
 }

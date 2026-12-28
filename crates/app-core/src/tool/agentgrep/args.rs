@@ -44,15 +44,16 @@ pub(super) fn settle_grep_options(mut input: Value) -> Value {
         if ignore_case && let Some(regex) = regex_setting {
             let mut applied = false;
             for name in ["query", "pattern"] {
-                if let Some(Value::String(query)) = sent.get_mut(name)
-                    && !query.is_empty()
-                {
-                    *query = if regex {
-                        format!("(?i){query}")
-                    } else {
-                        format!("(?i){}", regex::escape(query))
-                    };
-                    applied = true;
+                if let Some(Value::String(query)) = sent.get_mut(name) {
+                    let trimmed = query.trim_end_matches(['\n', '\r']);
+                    if !trimmed.is_empty() {
+                        *query = if regex {
+                            format!("(?i){trimmed}")
+                        } else {
+                            format!("(?i){}", regex::escape(trimmed))
+                        };
+                        applied = true;
+                    }
                 }
             }
             if applied {
@@ -204,18 +205,24 @@ pub(super) fn reads_as_regex(query: &str) -> bool {
 
 /// What a search that found nothing went through, since "0 matches" alone reads
 /// as the text being nowhere.
-pub(super) fn searched_note(args: &GrepArgs, searched: usize) -> String {
+pub(super) fn searched_note(args: &GrepArgs, searched: usize, skipped_binary: usize) -> String {
     let mut note = format!("searched: {searched} files");
     if args.file.is_some() {
-        if searched == 0 {
+        if skipped_binary > 0 {
             note.push_str("; it is binary");
+        } else if searched == 0
+            && let Some(file_type) = args.file_type.as_deref()
+        {
+            note.push_str(&format!("; it does not fit type `{file_type}`"));
         }
     } else {
         let filters: Vec<String> = [("glob", &args.glob), ("type", &args.file_type)]
             .into_iter()
             .filter_map(|(name, value)| value.as_ref().map(|value| format!("{name} `{value}`")))
             .collect();
-        if searched == 0 && !filters.is_empty() {
+        if searched == 0 && skipped_binary > 0 {
+            note.push_str(&format!("; skipped {skipped_binary} binary files"));
+        } else if searched == 0 && !filters.is_empty() {
             note.push_str(&format!("; none fits {}", filters.join(" and ")));
         }
         let left_out: Vec<&str> = [

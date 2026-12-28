@@ -303,25 +303,97 @@ fn decode_utf16(bytes: &[u8], unit: fn([u8; 2]) -> u16) -> String {
 /// name matches at any depth, `*` stops at `/`, a leading `/` means the root and
 /// `!` leaves out. It matches the bytes of a path.
 ///
-/// Commas separate several, and a `./` or the root in front is left off: ignore
-/// files know neither, so such a glob would match nothing.
+/// Unescaped top-level commas separate several globs, and a leading `./` or
+/// `root/` prefix is stripped: ignore files know neither, so such a glob would
+/// match nothing.
 fn build_glob(root: &Path, glob: &str) -> Result<Override> {
     let mut builder = OverrideBuilder::new(root);
-    let mut globs = vec![glob];
-    if !glob.contains(['{', '[']) && glob.contains(',') {
-        globs.extend(glob.split(',').map(str::trim).filter(|glob| !glob.is_empty()));
-    }
-    let below_root = |glob: &str| {
-        let (not, glob) = glob.strip_prefix('!').map_or(("", glob), |glob| ("!", glob));
-        let rest = (glob.strip_prefix("./"))
-            .or_else(|| glob.strip_prefix(root.to_str()?).filter(|rest| rest.starts_with('/')))
-            .map(|rest| rest.trim_start_matches('/'));
-        rest.map_or_else(|| format!("{not}{glob}"), |rest| format!("{not}/{rest}"))
-    };
-    for glob in globs.into_iter().flat_map(|glob| names::spellings(&below_root(glob))) {
-        builder.add(&glob).map_err(|error| anyhow!("invalid glob: {error}"))?;
+    let root_norm = root
+        .to_str()
+        .map(|s| normalize_glob_separators(s).trim_end_matches('/').to_string());
+    let parts = split_top_level_commas(glob);
+    for raw in parts {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let Some(normalized) = normalize_below_root(root_norm.as_deref(), trimmed) else {
+            continue;
+        };
+        for spelling in names::spellings(&normalized) {
+            builder
+                .add(&spelling)
+                .map_err(|error| anyhow!("invalid glob: {error}"))?;
+        }
     }
     builder.build().map_err(|error| anyhow!("invalid glob: {error}"))
+}
+
+fn normalize_glob_separators(text: &str) -> std::borrow::Cow<'_, str> {
+    if std::path::MAIN_SEPARATOR == '\\' && text.contains('\\') {
+        std::borrow::Cow::Owned(text.replace('\\', "/"))
+    } else {
+        std::borrow::Cow::Borrowed(text)
+    }
+}
+
+/// Split comma-separated globs only at top level (outside `{...}`, `[...]`,
+/// and escaped `\,`). Returns `[glob]` unchanged when no top-level comma exists.
+fn split_top_level_commas(glob: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let mut start = 0;
+    let mut brace_depth = 0usize;
+    let mut in_bracket = false;
+    let mut escaped = false;
+    for (idx, ch) in glob.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        if ch == '\\' && std::path::MAIN_SEPARATOR != '\\' {
+            escaped = true;
+            continue;
+        }
+        match ch {
+            '[' if !in_bracket => in_bracket = true,
+            ']' if in_bracket => in_bracket = false,
+            '{' if !in_bracket => brace_depth += 1,
+            '}' if !in_bracket => brace_depth = brace_depth.saturating_sub(1),
+            ',' if !in_bracket && brace_depth == 0 => {
+                parts.push(&glob[start..idx]);
+                start = idx + 1;
+            }
+            _ => {}
+        }
+    }
+    parts.push(&glob[start..]);
+    parts
+}
+
+/// Strip leading `./` or `root/` prefixes from one glob pattern. Returns `None`
+/// when a positive glob resolves to the root itself (matches everything).
+fn normalize_below_root(root_norm: Option<&str>, glob: &str) -> Option<String> {
+    let (not, body) = glob.strip_prefix('!').map_or(("", glob), |rest| ("!", rest));
+    let work = normalize_glob_separators(body);
+    let mut rest: Option<&str> = None;
+    let mut stripped = work.as_ref();
+    while let Some(after) = stripped.strip_prefix("./") {
+        stripped = after;
+        rest = Some(stripped);
+    }
+    if rest.is_none()
+        && let Some(root_prefix) = root_norm.filter(|prefix| !prefix.is_empty())
+        && let Some(after) = stripped.strip_prefix(root_prefix)
+        && (after.is_empty() || after.starts_with('/'))
+    {
+        rest = Some(after.trim_start_matches('/'));
+    }
+    match rest {
+        Some("") if not.is_empty() => None,
+        Some("") => Some("!/**".to_string()),
+        Some(tail) => Some(format!("{not}/{tail}")),
+        None => Some(format!("{not}{work}")),
+    }
 }
 
 /// The files a type stands for: the name of a ripgrep type, such as `python` or

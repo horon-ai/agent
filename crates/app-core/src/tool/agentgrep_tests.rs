@@ -400,4 +400,23 @@ async fn a_search_that_finds_nothing_says_where_it_looked() {
         let missing = missing.unwrap_err().to_string();
         assert!(missing.contains("Path not found: nope/*.rs; use `glob`"), "{missing}");
     }
+
+    // A single text file excluded by `type` must not be misdiagnosed as binary.
+    let type_miss = output(json!({"query": "alpha", "path": "src/a.rs", "type": "ts"})).await;
+    assert!(
+        type_miss.contains("does not fit type `ts`") && !type_miss.contains("binary"),
+        "{type_miss}"
+    );
+    // A grep glob matching only binary files must report skipped binary files, not "none fits glob".
+    let bin_glob = output(json!({"query": "PNG", "glob": "*.png"})).await;
+    assert!(
+        bin_glob.contains("skipped 1 binary files") && !bin_glob.contains("none fits glob"),
+        "{bin_glob}"
+    );
+    // A newline-only pattern with `-i: true` must stay empty and be rejected rather than running `(?i)`.
+    let newline_err = run(json!({"pattern": "\n", "-i": true}))
+        .await
+        .expect_err("newline-only query with -i must be rejected")
+        .to_string();
+    assert!(newline_err.contains("non-empty 'query'"), "{newline_err}");
 }

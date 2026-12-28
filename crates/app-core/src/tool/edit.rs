@@ -364,11 +364,14 @@ fn replace_parameters_schema() -> Value {
 }
 
 /// An edit of nothing into something is how other agents make a file.
-fn no_file_to_edit(requested: &str, path: &Path, edits: &[EditOperation]) -> anyhow::Error {
+fn no_file_to_edit(requested: &str, path: &Path, edits: &[EditOperation], ctx: Option<&ToolContext>) -> anyhow::Error {
     if edits.iter().all(|edit| edit.old_string.is_empty()) {
         return anyhow::anyhow!("File not found: {requested}. Use write to create it.");
     }
-    super::read::file_not_found(requested, path, Vec::new())
+    match ctx {
+        Some(ctx) => super::read::file_not_found(requested, path, Vec::new(), ctx),
+        None => anyhow::anyhow!("File not found: {requested}"),
+    }
 }
 
 /// Apply one replace-grammar call. The caller has already run the path policy.
@@ -389,12 +392,12 @@ async fn execute_replace(input: Value, ctx: ToolContext) -> Result<ToolOutput> {
     let (content, from_local_disk) = match super::client_fs::read_text(&path, &ctx).await? {
         super::client_fs::TextRead::Client(text) => (text, false),
         super::client_fs::TextRead::NotFound => {
-            return Err(no_file_to_edit(&params.file_path, &path, &edits));
+            return Err(no_file_to_edit(&params.file_path, &path, &edits, None));
         }
         super::client_fs::TextRead::Local => match super::file_write::read_regular_text(&path).await {
             Ok(text) => (text, true),
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-                return Err(no_file_to_edit(&params.file_path, &path, &edits));
+                return Err(no_file_to_edit(&params.file_path, &path, &edits, Some(&ctx)));
             }
             Err(err) => return Err(super::file_write::unreadable_text(&params.file_path, &err)),
         },
@@ -890,20 +893,41 @@ mod tests {
     fn an_edit_of_no_file_names_what_makes_one_or_the_file_meant() {
         let folder = tempfile::tempdir().unwrap();
         std::fs::write(folder.path().join("main.rs"), "x").unwrap();
-        let error = |old: &str| {
+        std::fs::write(folder.path().join(".env"), "SECRET=1").unwrap();
+        let ctx = ToolContext {
+            session_id: "test-edit".to_string(),
+            message_id: "msg".to_string(),
+            tool_call_id: "call".to_string(),
+            working_dir: Some(folder.path().to_path_buf()),
+            stdin_request_tx: None,
+            graceful_shutdown_signal: None,
+            execution_mode: crate::tool::ToolExecutionMode::Direct,
+        };
+        let error = |requested: &str, old: &str| {
             let edit = EditOperation {
                 old_string: old.to_string(),
                 new_string: "y".to_string(),
                 replace_all: false,
             };
-            no_file_to_edit("Main.rs", &folder.path().join("Main.rs"), &[edit]).to_string()
+            no_file_to_edit(requested, &folder.path().join(requested), &[edit], Some(&ctx)).to_string()
         };
-        assert!(error("").contains("Use write to create it"));
+        assert!(error("Main.rs", "").contains("Use write to create it"));
+        let suggested = error("Main.rs", "x");
         assert!(
-            error("x").contains("Did you mean") && error("x").contains("main.rs"),
-            "{}",
-            error("x")
+            suggested.contains("Did you mean: main.rs") && !suggested.contains(&folder.path().display().to_string()),
+            "{suggested}"
         );
+        // Denied siblings like `.env` must never leak through suggestions.
+        let _policy = crate::tool::path_policy::register_session_path_policy(
+            "test-edit",
+            std::sync::Arc::new(|path| {
+                path.file_name()
+                    .is_some_and(|name| name == ".env")
+                    .then(|| "denied".to_string())
+            }),
+        );
+        let secret = error(".en", "x");
+        assert!(!secret.contains(".env"), "{secret}");
     }
 
     #[test]

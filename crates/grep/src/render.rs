@@ -215,8 +215,12 @@ pub fn compact_region_body_line(line: &str) -> String {
 
 pub fn render_find_output(result: &FindResult, args: &FindArgs) -> String {
     if args.paths_only {
-        let paths = result.files.iter().map(|file| file.path.clone());
-        return paths.chain(omitted_files(result)).collect::<Vec<_>>().join("\n");
+        return result
+            .files
+            .iter()
+            .map(|file| file.path.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
     }
 
     let mut lines = vec![

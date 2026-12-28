@@ -302,7 +302,7 @@ impl Tool for ReadTool {
         };
 
         if matches!(served, super::client_fs::TextRead::NotFound) {
-            return Err(file_not_found(&params.file_path, &path, candidates));
+            return Err(file_not_found_without_disk_scan(&params.file_path, candidates));
         }
 
         let mut broken_note = None;
@@ -311,27 +311,27 @@ impl Tool for ReadTool {
             super::client_fs::TextRead::Local | super::client_fs::TextRead::NotFound => match file_kind {
                 FileKind::Image => {
                     if !path.exists() {
-                        return Err(file_not_found(&params.file_path, &path, candidates));
+                        return Err(file_not_found(&params.file_path, &path, candidates, &ctx));
                     }
                     return show_image(&path, &params.file_path).await;
                 }
                 FileKind::Pdf => {
                     if !path.exists() {
-                        return Err(file_not_found(&params.file_path, &path, candidates));
+                        return Err(file_not_found(&params.file_path, &path, candidates, &ctx));
                     }
                     let pages = pages_named(&selector, range.filter(|_| explicit_range));
                     return read_media::handle_pdf_file(&path, &params.file_path, pages, &ctx.session_id).await;
                 }
                 FileKind::Binary => {
                     if !path.exists() {
-                        return Err(file_not_found(&params.file_path, &path, candidates));
+                        return Err(file_not_found(&params.file_path, &path, candidates, &ctx));
                     }
                     return Ok(ToolOutput::new(format!(
                         "Binary file detected: {}\nUse appropriate tools to handle binary files.",
                         params.file_path
                     )));
                 }
-                FileKind::Text => match read_local_text_or_binary(&path, &params.file_path, candidates).await? {
+                FileKind::Text => match read_local_text_or_binary(&path, &params.file_path, candidates, &ctx).await? {
                     LocalTextOutcome::Image => return show_image(&path, &params.file_path).await,
                     LocalTextOutcome::Pdf => {
                         let pages = pages_named(&selector, range.filter(|_| explicit_range));
@@ -861,12 +861,17 @@ enum LocalTextOutcome {
     Text(String),
 }
 
-async fn read_local_text_or_binary(path: &Path, requested: &str, candidates: Vec<String>) -> Result<LocalTextOutcome> {
+async fn read_local_text_or_binary(
+    path: &Path,
+    requested: &str,
+    candidates: Vec<String>,
+    ctx: &ToolContext,
+) -> Result<LocalTextOutcome> {
     let owned_path = path.to_path_buf();
     let outcome = tokio::task::spawn_blocking(move || read_local_text_or_binary_sync(&owned_path)).await?;
     match outcome {
         Ok(outcome) => Ok(outcome),
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Err(file_not_found(requested, path, candidates)),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Err(file_not_found(requested, path, candidates, ctx)),
         Err(err) => Err(super::file_write::unreadable_text(requested, &err)),
     }
 }
@@ -914,24 +919,33 @@ fn read_local_text_or_binary_sync(path: &Path) -> std::io::Result<LocalTextOutco
 /// The largest ZIP file read whole to tell a document from an archive.
 const MAX_ZIP_LOOK: usize = 32 * 1024 * 1024;
 
+fn file_not_found_without_disk_scan(requested: &str, candidates: Vec<String>) -> anyhow::Error {
+    if candidates.is_empty() {
+        anyhow::anyhow!("File not found: {requested}")
+    } else {
+        anyhow::anyhow!("File not found: {requested}\nDid you mean: {}", candidates.join(", "))
+    }
+}
+
 /// `candidates` are files elsewhere in the workspace that end with the path.
-pub(super) fn file_not_found(requested: &str, path: &Path, candidates: Vec<String>) -> anyhow::Error {
+pub(super) fn file_not_found(
+    requested: &str,
+    path: &Path,
+    candidates: Vec<String>,
+    ctx: &ToolContext,
+) -> anyhow::Error {
     if std::fs::symlink_metadata(path).is_ok_and(|meta| horon_agent_platform::fs::is_path_link(&meta)) {
         return anyhow::anyhow!("Broken symlink: {requested} (target does not exist)");
     }
     let suggestions = if candidates.is_empty() {
-        find_similar_files(path)
+        find_similar_files(path, ctx)
     } else {
         candidates
     };
-    if suggestions.is_empty() {
-        anyhow::anyhow!("File not found: {requested}")
-    } else {
-        anyhow::anyhow!("File not found: {requested}\nDid you mean: {}", suggestions.join(", "))
-    }
+    file_not_found_without_disk_scan(requested, suggestions)
 }
 
-fn find_similar_files(path: &Path) -> Vec<String> {
+fn find_similar_files(path: &Path, ctx: &ToolContext) -> Vec<String> {
     let parent = path.parent().unwrap_or(Path::new("."));
     let filename = path.file_name().map(|s| s.to_string_lossy().to_lowercase());
 
@@ -940,7 +954,12 @@ fn find_similar_files(path: &Path) -> Vec<String> {
     if let Ok(entries) = std::fs::read_dir(parent) {
         for entry in entries.filter_map(|e| e.ok()) {
             let entry_path = entry.path();
-            if entry_path == path || !entry_path.exists() {
+            if entry_path == path || !entry_path.is_file() {
+                continue;
+            }
+            if super::path_policy::enforce_path("read", &entry_path, ctx).is_err()
+                || crate::approval_grants::restricted_path_match(&entry_path, ctx.working_dir.as_deref()).is_some()
+            {
                 continue;
             }
             let name = entry.file_name().to_string_lossy().to_lowercase();
@@ -949,14 +968,22 @@ fn find_similar_files(path: &Path) -> Vec<String> {
                 let target_str: &str = target.as_ref();
                 let shortened = target_str.contains(&name as &str) && name.len() * 2 >= target_str.len();
                 if name.contains(target_str) || shortened {
-                    suggestions.push(entry_path.display().to_string());
-                    if suggestions.len() >= 3 {
-                        break;
+                    let shown = match ctx.working_dir.as_deref() {
+                        Some(root) => match entry_path.strip_prefix(root) {
+                            Ok(rel) => rel,
+                            Err(_) => &entry_path,
+                        },
+                        None => &entry_path,
                     }
+                    .display()
+                    .to_string();
+                    suggestions.push(shown);
                 }
             }
         }
     }
 
+    suggestions.sort();
+    suggestions.truncate(3);
     suggestions
 }

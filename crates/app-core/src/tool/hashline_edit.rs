@@ -593,7 +593,7 @@ pub(super) async fn execute(input: Value, ctx: ToolContext) -> Result<ToolOutput
         anyhow::bail!("{} is a dangling symbolic link", params.file_path);
     }
     if !path.exists() {
-        anyhow::bail!("File not found: {}", params.file_path);
+        return Err(super::read::file_not_found(&params.file_path, &path, Vec::new(), &ctx));
     }
     if let Some(refusal) = super::generated_guard::refusal(&path, &params.file_path) {
         anyhow::bail!(refusal);
