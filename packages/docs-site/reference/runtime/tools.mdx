@@ -495,6 +495,8 @@ The session that launched the job receives up to 20 matching lines. Each notice 
 
 ## Waiting on background work
 
+`wait action=list` shows this session's background tasks and what other sessions still run, and counts what ended in other sessions. `session_only: true` keeps to this session and `session_only: false` lists everything.
+
 `wait action=wait` blocks on background tasks. Two optional flags widen it to other events, and a call that sets neither keeps the behaviour it always had (`crates/app-core/src/tool/bg_wait.rs`).
 
 - `children: true` wakes when one of this session's child agents finishes. A child is reported once per daemon process: a delivered-once ledger keyed by parent and child stops a second wait from repeating it, and the result points at `agent://<session_id>` for the body.

@@ -384,6 +384,25 @@ async fn filtered_tasks(
     tasks
 }
 
+/// Drop what already ended in other sessions from a list that asked for no
+/// scope, returning how many were dropped.
+///
+/// A command another session still runs may hold a port or a file this one
+/// needs; one that ended there days ago only pushes this session's own tasks
+/// out of sight.
+fn leave_out_ended_elsewhere(
+    tasks: &mut Vec<background::TaskStatusFile>,
+    ctx: &ToolContext,
+    params: &BgInput,
+) -> usize {
+    if params.session_only.is_some() {
+        return 0;
+    }
+    let found = tasks.len();
+    tasks.retain(|task| task.session_id == ctx.session_id || task.status == BackgroundTaskStatus::Running);
+    found - tasks.len()
+}
+
 /// Resolve a `task_id` argument, which may also be a service name.
 ///
 /// A named `bash` service is addressed by the name the call gave it. A real
@@ -586,18 +605,23 @@ impl Tool for BgTool {
 
         match action.as_str() {
             "list" => {
-                let tasks = filtered_tasks(manager, &ctx, &params, false).await;
+                let mut tasks = filtered_tasks(manager, &ctx, &params, false).await;
+                let ended_elsewhere = leave_out_ended_elsewhere(&mut tasks, &ctx, &params);
+                let left_out = match ended_elsewhere {
+                    0 => String::new(),
+                    count => format!("\n{count} ended in other sessions, not shown: session_only=false lists them.\n"),
+                };
                 if tasks.is_empty() {
-                    return Ok(ToolOutput::new("No matching background tasks found.").with_title("wait list"));
+                    return Ok(
+                        ToolOutput::new(format!("No matching background tasks found.{left_out}"))
+                            .with_title("wait list"),
+                    );
                 }
 
-                let mut output = String::from("Background Tasks:\n\n");
-                output.push_str(&format!(
+                let mut output = format!(
                     "{:<12} {:<28} {:<10} {:<12} {:<10} {:<28} {}\n",
                     "TASK_ID", "NAME", "TOOL", "STATUS", "DURATION", "PROGRESS", "SESSION"
-                ));
-                output.push_str(&"-".repeat(121));
-                output.push('\n');
+                );
 
                 for task in &tasks {
                     let duration = task
@@ -607,6 +631,7 @@ impl Tool for BgTool {
                     let progress = task
                         .progress
                         .as_ref()
+                        .filter(|_| task.status == BackgroundTaskStatus::Running)
                         .map(|progress| crate::background::format_progress_display(progress, 10))
                         .unwrap_or_else(|| "-".to_string());
                     let display_name =
@@ -619,9 +644,14 @@ impl Tool for BgTool {
                         task.label(),
                         duration,
                         crate::util::truncate_str(&progress, 28),
-                        crate::util::truncate_str(&task.session_id, 8)
+                        if task.session_id == ctx.session_id {
+                            "this"
+                        } else {
+                            "other"
+                        }
                     ));
                 }
+                output.push_str(&left_out);
 
                 Ok(ToolOutput::new(output).with_title("wait list").with_metadata(json!({
                     "tasks": tasks.iter().map(|task| task_metadata(manager, task)).collect::<Vec<_>>(),

@@ -12,6 +12,7 @@ use super::{
 };
 use crate::message::{ContentBlock, Role};
 use anyhow::{Context, Result, bail};
+use horon_agent_import_core::text_the_user_wrote;
 use std::cell::Cell;
 use std::fs::File;
 use std::io::{BufRead, BufReader};
@@ -176,7 +177,8 @@ fn preview_from_session(
         first_prompt: messages
             .iter()
             .filter(|message| message.role == Role::User)
-            .find_map(|message| text_of(&message.content)),
+            .filter_map(|message| text_of(&message.content))
+            .find_map(|text| Some(text_the_user_wrote(&text)?.to_string())),
         source_id,
     }
 }

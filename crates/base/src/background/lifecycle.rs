@@ -972,8 +972,9 @@ impl BackgroundTaskManager {
     ///
     /// Rules, deliberately conservative because the task dir is shared by
     /// every horon-agent process of this user:
-    /// - Terminal, detached, or pid-bearing files are never orphans here
-    ///   (detached reconciliation is `finalize_detached_status_if_needed`).
+    /// - Terminal and detached files are never orphans here (detached
+    ///   reconciliation is `finalize_detached_status_if_needed`), and neither
+    ///   is a file whose child process still runs.
     /// - Files owned by this exact process image are never orphans: the
     ///   initial status file is written before the task lands in the live
     ///   map, so "Running + not in map + my instance" can simply mean the
@@ -987,7 +988,7 @@ impl BackgroundTaskManager {
     ///   alone; only the explicit startup sweep in
     ///   [`Self::reconcile_orphaned_tasks`] handles those.
     pub(super) fn status_is_reconcilable_orphan(status: &TaskStatusFile) -> bool {
-        if status.status != BackgroundTaskStatus::Running || status.detached || status.pid.is_some() {
+        if status.status != BackgroundTaskStatus::Running || status.detached {
             return false;
         }
         let Some(owner_pid) = status.owner_pid else {
@@ -996,10 +997,8 @@ impl BackgroundTaskManager {
         if status.owner_instance.as_deref() == Some(model::process_instance_token()) {
             return false;
         }
-        if owner_pid == std::process::id() {
-            return true;
-        }
-        !horon_agent_platform::is_process_running(owner_pid)
+        let running = horon_agent_platform::is_process_running;
+        (owner_pid == std::process::id() || !running(owner_pid)) && !status.pid.is_some_and(running)
     }
 
     /// Finalize an orphaned non-detached `Running` status file as `Failed`.

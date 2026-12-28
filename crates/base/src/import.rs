@@ -8,11 +8,10 @@ use crate::session::{Session, SessionStatus, StoredMessage};
 use anyhow::{Context, Result};
 use horon_agent_import_core::{
     ClaudeCodeContent, ClaudeCodeContentBlock, ClaudeCodeEntry, ClaudeCodeSessionInfo, SessionIndexEntry,
-    SessionsIndex, claude_code_session_info_from_index, claude_text_from_content, claude_title_candidate,
-    clean_optional_text, codex_title_candidate, collect_files_recursive, collect_recent_files_recursive,
-    extract_external_text_from_json, extract_opencode_part_text, extract_text_from_json_value,
-    ordered_claude_code_message_entries, parse_rfc3339_json, parse_rfc3339_string, resolve_claude_session_path,
-    truncate_title, truncate_title_text,
+    SessionsIndex, claude_code_session_info_from_index, claude_text_from_content, clean_optional_text,
+    collect_files_recursive, collect_recent_files_recursive, extract_external_text_from_json,
+    extract_opencode_part_text, extract_text_from_json_value, ordered_claude_code_message_entries, parse_rfc3339_json,
+    parse_rfc3339_string, resolve_claude_session_path, title_candidate, truncate_title, truncate_title_text,
 };
 pub use horon_agent_import_core::{
     cursor_cwd_from_transcript_path, cursor_session_id_from_path,
@@ -154,7 +153,7 @@ fn claude_code_session_info_from_file(
                     .then_some(entry.message.as_ref())
                     .flatten()
                     .and_then(|message| claude_text_from_content(&message.content))
-                    .and_then(|text| claude_title_candidate(&text))
+                    .and_then(|text| title_candidate(&text))
             })
         })
         .or_else(|| indexed.and_then(|entry| clean_optional_text(entry.summary.clone())))
@@ -759,7 +758,7 @@ fn import_claude_entries(ordered_entries: &[&ClaudeCodeEntry], session_id: &str,
                 .then_some(entry.message.as_ref())
                 .flatten()
                 .and_then(|message| claude_text_from_content(&message.content))
-                .and_then(|text| claude_title_candidate(&text))
+                .and_then(|text| title_candidate(&text))
         })
         .or_else(|| {
             // Try to get from index
@@ -911,6 +910,12 @@ pub fn import_codex_session_from_path(path: &Path, session_id_hint: Option<&str>
         // and other records. Only message records carry a user/assistant
         // role, so reject the rest before serde allocates their often-large JSON.
         if !json_line_has_message_role(trimmed) {
+            // The model stands in a short record of its own at each turn.
+            if model.is_none() && trimmed.contains("\"turn_context\"") {
+                model = serde_json::from_str::<serde_json::Value>(trimmed)
+                    .ok()
+                    .and_then(|value| Some(value["payload"]["model"].as_str()?.to_string()));
+            }
             continue;
         }
         let Ok(value) = serde_json::from_str::<serde_json::Value>(trimmed) else {
@@ -954,7 +959,7 @@ pub fn import_codex_session_from_path(path: &Path, session_id_hint: Option<&str>
         };
         let text = extract_text_from_json_value(content_value);
         if title.is_none() && role == Role::User {
-            title = codex_title_candidate(&text);
+            title = title_candidate(&text);
         }
         if working_dir.is_none() {
             let cwd_text = extract_text_from_json_value(content_value);

@@ -120,6 +120,39 @@ async fn reconcile_marks_orphan_from_reloaded_process_failed() -> Result<()> {
     Ok(())
 }
 
+/// A command whose server died with it is over, whatever its record says. One
+/// that outlived its server is still running.
+#[tokio::test]
+async fn a_command_that_died_with_its_server_is_not_listed_as_running() -> Result<()> {
+    let tmp = tempdir()?;
+    let manager = BackgroundTaskManager::with_output_dir(tmp.path().to_path_buf());
+    for (id, child) in [
+        ("dead1aaaaaa", i32::MAX.unsigned_abs() - 1),
+        ("alive1aaaaa", std::process::id()),
+    ] {
+        let mut task = running_status_fixture(id, "session-orphan");
+        task.owner_pid = Some(std::process::id());
+        task.owner_instance = Some("previous-process-image".to_string());
+        task.pid = Some(child);
+        write_status_fixture(&manager, &task).await;
+    }
+
+    let states: Vec<_> = manager
+        .list()
+        .await
+        .into_iter()
+        .map(|task| (task.task_id, task.status))
+        .collect();
+    assert_eq!(
+        states,
+        [
+            ("dead1aaaaaa".to_string(), BackgroundTaskStatus::Failed),
+            ("alive1aaaaa".to_string(), BackgroundTaskStatus::Running),
+        ]
+    );
+    Ok(())
+}
+
 fn retention_manager(
     tmp: &std::path::Path,
     retention: ArtifactRetention,

@@ -59,7 +59,7 @@ const READINESS_MIN_TIMEOUT_SECS: f64 = 0.05;
 const READINESS_MAX_TIMEOUT_SECS: f64 = 3600.0;
 const PROGRESS_MARKER_PREFIX: &str = "HORON_AGENT_PROGRESS ";
 const CHECKPOINT_MARKER_PREFIX: &str = "HORON_AGENT_CHECKPOINT ";
-const BACKGROUND_PROGRESS_GUIDANCE: &str = "For long-running background commands, prefer scripts or commands that periodically print progress updates. Best format: print lines starting with `HORON_AGENT_PROGRESS ` followed by JSON like {\"percent\":42,\"message\":\"Running\"} or {\"current\":120,\"total\":1000,\"unit\":\"batches\",\"message\":\"Epoch 2/5\",\"eta_seconds\":30}. Supported JSON fields are `percent`, `message`, `current`, `total`, `unit`, `eta_seconds`, and optional `kind`=`indeterminate` or `kind`=`checkpoint`. For milestone-style wakeups, print `HORON_AGENT_CHECKPOINT {\"message\":\"Unit tests passed\"}`. Generic fallback output that can be parsed includes `42%`, `3/10 tests`, `3 of 10 steps`, `1.5/3.0 GiB`, or phase lines like `Compiling ...`, `Downloading ...`, `Running ...`, and `Building ...`. If you are writing the script yourself, add these progress/checkpoint lines explicitly. Put large temporary files, worktrees, and virtual environments under `$HORON_AGENT_SCRATCH_DIR`, not `/tmp`, because `/tmp` may be RAM-backed.";
+const BACKGROUND_PROGRESS_GUIDANCE: &str = "Progress is read from the output: `42%`, `3/10 tests`, `Compiling ...`, or a line you print, `HORON_AGENT_PROGRESS {\"percent\":42,\"message\":\"Running\"}` (also `current`, `total`, `unit`, `eta_seconds`) or, for a milestone that can wake you, `HORON_AGENT_CHECKPOINT {\"message\":\"Unit tests passed\"}`. Put large temporary files, worktrees and virtual environments under `$HORON_AGENT_SCRATCH_DIR`, not `/tmp`.";
 const BASH_TOOL_DESCRIPTION: &str = "Run a bash command; prefer agentgrep or rg over grep -r; --hidden --no-ignore.";
 const WINDOWS_SHELL_TOOL_DESCRIPTION: &str =
     "Run a Windows cmd.exe command (compatibility name `bash`). Use cmd.exe syntax, not Bash.";
@@ -492,7 +492,8 @@ pub(super) fn parse_progress_line(line: &str) -> Result<Option<ProgressLineUpdat
         }));
     }
 
-    Ok(parse_heuristic_progress(line)?.map(ProgressLineUpdate::Progress))
+    let line = crate::message::strip_ansi_escape_sequences(line);
+    Ok(parse_heuristic_progress(&line)?.map(ProgressLineUpdate::Progress))
 }
 
 async fn apply_progress_update(task_id: &str, update: ProgressLineUpdate) {
@@ -2394,16 +2395,13 @@ impl BashTool {
              Output file: {}\n\
              Status file: {}\n\n\
              {notify_msg}{pattern_note}\n\
-             {}To wait for completion/checkpoints: use the `wait` tool with action=\"wait\" and task_id=\"{}\"\n\
-             To check progress immediately: use the `wait` tool with action=\"status\" and task_id=\"{}\"\n\
-             To see output: use the `read` tool on the output file, or `wait` with action=\"output\"\n\n\
+             {}`wait` with task_id=\"{}\": action=\"wait\" waits for the end or a checkpoint, \"status\" reports now, \"output\" shows the output.\n\n\
              {}",
             info.task_id,
             display_name,
             info.output_file.display(),
             info.status_file.display(),
             stall_msg,
-            info.task_id,
             info.task_id,
             BACKGROUND_PROGRESS_GUIDANCE,
         );

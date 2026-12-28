@@ -1,5 +1,7 @@
 mod lossy_lines;
+mod user_text;
 pub use lossy_lines::LossyLines;
+pub use user_text::{text_the_user_wrote, title_candidate};
 
 use horon_agent_time::Timestamp;
 use serde::Deserialize;
@@ -1067,54 +1069,6 @@ pub fn truncate_title(s: &str) -> String {
         out.push_str("...");
         out
     }
-}
-
-pub fn codex_title_candidate(text: &str) -> Option<String> {
-    let cleaned = text.replace("<environment_context>", "");
-    let cleaned = cleaned.trim();
-    if cleaned.is_empty() {
-        return None;
-    }
-    if cleaned.starts_with("# AGENTS.md instructions")
-        || cleaned.starts_with("<permissions instructions>")
-        || cleaned.contains("\n<INSTRUCTIONS>")
-    {
-        return None;
-    }
-    Some(truncate_title(cleaned))
-}
-
-/// Decide whether a Claude Code user message makes a good session title.
-///
-/// Claude Code injects synthetic "user" messages for slash commands, command
-/// output, and local-command caveats (wrapped in tags like
-/// `<local-command-caveat>`, `<command-name>`, `<local-command-stdout>`). Using
-/// the raw first user message as the title surfaces this noise (observed on
-/// real data: a session titled `<local-command-caveat>Caveat: ...`). Skip those
-/// wrapper messages so the first *real* prompt becomes the title instead.
-pub fn claude_title_candidate(text: &str) -> Option<String> {
-    let cleaned = text.trim();
-    if cleaned.is_empty() {
-        return None;
-    }
-    const WRAPPER_PREFIXES: [&str; 6] = [
-        "<local-command-caveat>",
-        "<local-command-stdout>",
-        "<local-command-stderr>",
-        "<command-name>",
-        "<command-message>",
-        "<command-args>",
-    ];
-    if WRAPPER_PREFIXES.iter().any(|prefix| cleaned.starts_with(prefix)) {
-        return None;
-    }
-    // Caveat blocks sometimes lead with stray whitespace/newlines before the
-    // tag; catch those too without being so broad we drop legitimate prompts
-    // that merely mention a command.
-    if cleaned.contains("<local-command-caveat>") && cleaned.starts_with("Caveat: The messages below were generated") {
-        return None;
-    }
-    Some(truncate_title(cleaned))
 }
 
 pub fn imported_claude_code_session_id(session_id: &str) -> String {

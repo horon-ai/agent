@@ -141,3 +141,54 @@ fn wait_tool_cleanup_with_extreme_max_age_and_list_with_utf8_session_id_do_not_p
         );
     });
 }
+
+/// Another session's finished commands stay out of a plain list and are only
+/// counted; what still runs there is shown, because it may hold a port or a
+/// file this session needs.
+#[test]
+fn a_plain_list_leaves_out_what_ended_in_other_sessions() {
+    let _guard = crate::storage::lock_test_env();
+    let _env = TestEnv::new("");
+
+    run(async {
+        let manager = crate::background::global();
+        let list = |params: serde_json::Value| async move {
+            let mut params = params;
+            params["action"] = json!("list");
+            BgTool::new()
+                .execute(params, ctx("list-mine"))
+                .await
+                .expect("list")
+                .output
+        };
+        let done = |_| async { Ok(crate::background::TaskResult::completed(Some(0))) };
+        let mine = manager.spawn("bash", "list-mine", done).await.expect("mine");
+        let theirs = manager.spawn("bash", "list-theirs", done).await.expect("theirs");
+        let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+        let running = manager
+            .spawn("bash", "list-theirs", |_| async {
+                assert!(stopped.await.is_ok());
+                Ok(crate::background::TaskResult::completed(Some(0)))
+            })
+            .await
+            .expect("running");
+        for id in [&mine.task_id, &theirs.task_id] {
+            while manager.status(id).await.is_none_or(|task| task.completed_at.is_none()) {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        }
+
+        let plain = list(json!({})).await;
+        assert!(
+            plain.contains(&mine.task_id) && plain.contains(&running.task_id),
+            "{plain}"
+        );
+        assert!(!plain.contains(&theirs.task_id), "{plain}");
+        assert!(plain.contains("ended in other sessions"), "{plain}");
+        let all = list(json!({"session_only": false})).await;
+        assert!(all.contains(&theirs.task_id), "{all}");
+        let own = list(json!({"session_only": true})).await;
+        assert!(own.contains(&mine.task_id) && !own.contains(&running.task_id), "{own}");
+        stop.send(()).expect("the task still waits");
+    });
+}

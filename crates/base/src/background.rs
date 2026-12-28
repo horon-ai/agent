@@ -495,10 +495,9 @@ impl BackgroundTaskManager {
     /// Whether the process that owns this task is still alive.
     ///
     /// A persisted `Running` status outlives its task: a cancelled task and a
-    /// task whose process died both leave the file behind, and an in-process
-    /// task that recorded a child pid is deliberately skipped by the orphan
-    /// reconciler. The live map answers for this process; a process check
-    /// answers for another one.
+    /// task whose process died both leave the file behind, and a child that
+    /// outlives its owner keeps the orphan reconciler away. The live map answers
+    /// for this process; a process check answers for another one.
     pub fn task_owner_is_live(&self, task: &TaskStatusFile) -> bool {
         match task.owner_pid {
             Some(owner) if owner == std::process::id() => self.is_live_task(&task.task_id),
