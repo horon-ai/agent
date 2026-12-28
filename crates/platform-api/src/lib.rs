@@ -317,6 +317,13 @@ pub trait PlatformAdapter {
     /// same ground and are not created here.
     fn isolate_process_group(command: &mut Command);
 
+    /// Like [`PlatformAdapter::isolate_process_group`], and without the
+    /// terminal of this process: a child that opens `/dev/tty` to ask for a
+    /// password gets an error instead of the user's screen and keys.
+    fn detach_from_terminal(command: &mut Command) {
+        Self::isolate_process_group(command);
+    }
+
     /// Summarize this process's file-descriptor usage for debugging `EMFILE`
     /// and similar failures.
     fn fd_diagnostic_snapshot() -> String;

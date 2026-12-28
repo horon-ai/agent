@@ -2,6 +2,7 @@ use super::{StdinInputRequest, Tool, ToolContext, ToolEffects, ToolOutput};
 use super::{bash_interceptor, git_guard};
 use crate::background::TaskResult;
 use crate::bus::{BackgroundTaskProgress, BackgroundTaskProgressKind, BackgroundTaskProgressSource};
+use crate::config::BashPtyMode;
 use crate::session_processes::ToolProcessKind as ProcessKind;
 use crate::util::truncate_str;
 use anyhow::Result;
@@ -1052,11 +1053,15 @@ impl BashTool {
         Self { disable_pty: true }
     }
 
-    fn pty_mode(&self, params: &BashInput) -> crate::config::BashPtyMode {
-        if self.disable_pty {
-            crate::config::BashPtyMode::Off
+    /// `auto` gives a terminal only where someone can type into it: without
+    /// that, `sudo`, a pager or an editor would wait for keys until the timeout.
+    fn pty_mode(&self, params: &BashInput, ctx: &ToolContext) -> BashPtyMode {
+        let mode = params.pty.unwrap_or_else(|| crate::config::config().tools.bash_pty);
+        let nobody_types = mode == BashPtyMode::Auto && ctx.stdin_request_tx.is_none();
+        if self.disable_pty || nobody_types {
+            BashPtyMode::Off
         } else {
-            params.pty.unwrap_or_else(|| crate::config::config().tools.bash_pty)
+            mode
         }
     }
 }
@@ -1094,7 +1099,7 @@ struct BashInput {
     /// Terminal allocation override: "off", "auto", or "always". Omitted
     /// means the `[tools] bash_pty` session default.
     #[serde(default)]
-    pty: Option<crate::config::BashPtyMode>,
+    pty: Option<BashPtyMode>,
     /// Start directory for this call only. Overrides both the directory the
     /// session's previous call ended in and the session working directory.
     #[serde(default)]
@@ -1538,14 +1543,14 @@ fn file_edit_hint(command: &str) -> Option<&'static str> {
 impl BashTool {
     async fn execute_foreground(&self, params: &BashInput, ctx: &ToolContext, bridged: bool) -> Result<ToolOutput> {
         let pty_mode = if bridged {
-            crate::config::BashPtyMode::Off
+            BashPtyMode::Off
         } else {
-            self.pty_mode(params)
+            self.pty_mode(params, ctx)
         };
         let wants_terminal = match pty_mode {
-            crate::config::BashPtyMode::Always => true,
-            crate::config::BashPtyMode::Off => false,
-            crate::config::BashPtyMode::Auto => bash_pty::command_wants_terminal(&params.command),
+            BashPtyMode::Always => true,
+            BashPtyMode::Off => false,
+            BashPtyMode::Auto => bash_pty::command_wants_terminal(&params.command),
         };
 
         // A terminal's master descriptor lives in this process, so a command that
@@ -1629,7 +1634,7 @@ impl BashTool {
         // A terminal already starts the child in its own session; every other
         // child becomes a process-group leader so signals reach its whole tree.
         if !has_terminal {
-            horon_agent_platform::process::isolate_process_group(command.as_std_mut());
+            horon_agent_platform::process::detach_from_terminal(command.as_std_mut());
         }
 
         let (pty_handle, pipe_note) = match plan {
@@ -2146,7 +2151,7 @@ impl BashTool {
         let start_dir = resolve_bash_start_dir(params.cwd.as_deref(), &ctx, session_cwd)?;
         let direnv = direnv::load(start_dir.as_deref(), &ctx).await?;
         let session_id_env = ctx.session_id.clone();
-        let pty_mode = self.pty_mode(&params);
+        let pty_mode = self.pty_mode(&params, &ctx);
         // A service runs until cancelled: its `timeout` would kill the very
         // thing the caller asked to keep alive, so readiness owns the wait.
         let timeout = if service.is_some() {
@@ -2207,7 +2212,7 @@ impl BashTool {
                             // A terminal already starts the child in its own
                             // session; every other child becomes a process-group
                             // leader so group signals reach its whole tree.
-                            horon_agent_platform::process::isolate_process_group(cmd.as_std_mut());
+                            horon_agent_platform::process::detach_from_terminal(cmd.as_std_mut());
                             None
                         }
                         bash_pty::PtyPlan::Terminal(mut handle) => {

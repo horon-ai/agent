@@ -356,7 +356,7 @@ fn git_in(
     if stdin.is_some() {
         command.stdin(Stdio::piped());
     }
-    process::isolate_process_group(&mut command);
+    process::detach_from_terminal(&mut command);
     let mut child = command
         .spawn()
         .map_err(|problem| Refusal::Git(format!("cannot be started: {problem}")))?;

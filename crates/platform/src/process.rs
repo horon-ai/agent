@@ -20,6 +20,13 @@ pub fn isolate_process_group(command: &mut Command) {
     Current::isolate_process_group(command);
 }
 
+/// Place `command`'s child in its own process group and take this process's
+/// terminal from it, so it can neither read the user's keys nor write over the
+/// screen through `/dev/tty`.
+pub fn detach_from_terminal(command: &mut Command) {
+    Current::detach_from_terminal(command);
+}
+
 /// Summarize this process's file-descriptor usage for debugging `EMFILE` and
 /// similar failures.
 pub fn fd_diagnostic_snapshot() -> String {

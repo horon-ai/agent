@@ -271,8 +271,17 @@ pub(crate) fn atomic_symlink_swap(src: &Path, dst: &Path, temp: &Path) -> io::Re
 /// crash restore, etc.) so the new client survives if the invoking horon-agent
 /// process exits or its terminal closes.
 pub(crate) fn spawn_detached(cmd: &mut Command) -> io::Result<Child> {
+    detach_from_terminal(cmd);
+    cmd.spawn()
+}
+
+/// Start the child in a session of its own, which has no terminal and is a
+/// process group too.
+pub(crate) fn detach_from_terminal(cmd: &mut Command) {
     use std::os::unix::process::CommandExt;
 
+    // Safety: the closure runs between fork and exec and only calls `setsid`,
+    // which is async-signal-safe.
     unsafe {
         cmd.pre_exec(|| {
             if libc::setsid() == -1 {
@@ -281,8 +290,6 @@ pub(crate) fn spawn_detached(cmd: &mut Command) -> io::Result<Child> {
             Ok(())
         });
     }
-
-    cmd.spawn()
 }
 
 /// Spawn a fire-and-forget child that must never flash a console window.

@@ -389,7 +389,7 @@ impl Kernel {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
-        horon_agent_platform::process::isolate_process_group(command.as_std_mut());
+        horon_agent_platform::process::detach_from_terminal(command.as_std_mut());
         horon_agent_platform::process::hide_console_window(command.as_std_mut());
         let mut child = command
             .spawn()

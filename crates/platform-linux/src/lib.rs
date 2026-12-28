@@ -201,6 +201,10 @@ impl PlatformAdapter for Adapter {
         command.process_group(0);
     }
 
+    fn detach_from_terminal(command: &mut Command) {
+        unix::detach_from_terminal(command);
+    }
+
     fn fd_diagnostic_snapshot() -> String {
         unix::process_fd_diagnostic_snapshot()
     }

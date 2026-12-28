@@ -236,6 +236,10 @@ impl PlatformAdapter for Adapter {
         command.process_group(0);
     }
 
+    fn detach_from_terminal(command: &mut Command) {
+        unix::detach_from_terminal(command);
+    }
+
     fn fd_diagnostic_snapshot() -> String {
         // The shared Unix reader looks for `/proc`, which macOS lacks, so it
         // reports an empty descriptor table with unknown limits rather than

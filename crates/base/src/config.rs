@@ -521,7 +521,8 @@ impl McpToolsMode {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum BashPtyMode {
-    /// Allocate a terminal only for commands that need one (default).
+    /// Allocate a terminal only for commands that need one, and only where
+    /// someone can type into it (default).
     #[default]
     Auto,
     /// Never allocate a terminal; always use pipes.

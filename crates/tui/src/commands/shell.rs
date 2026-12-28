@@ -18,7 +18,7 @@
 //!
 //! Process control belongs to the platform adapter. This module builds the
 //! shell with `process::shell_command`, places it in its own group with
-//! `process::isolate_process_group`, and stops the tree with the platform's
+//! `process::detach_from_terminal`, and stops the tree with the platform's
 //! terminate helpers, so there is no operating-system branch here.
 
 use std::collections::VecDeque;
@@ -232,8 +232,9 @@ fn run(command: &str, cwd: &Path) -> Result<Run, ShellError> {
         .stdout(stdout)
         .stderr(stderr);
     // Its own group, so the timeout and the client's exit can end the children
-    // too. The platform adapter decides what that means on this build.
-    process::isolate_process_group(&mut command);
+    // too, and no terminal: a question asked at `/dev/tty` would be written over
+    // the screen this client draws.
+    process::detach_from_terminal(&mut command);
     let mut child = command
         .spawn()
         .map_err(|error| ShellError::new(format!("cannot start a shell in {}: {error}", cwd.display())))?;

@@ -136,3 +136,20 @@ async fn a_command_that_goes_on_shows_what_it_printed_and_keeps_adding_to_it() {
     assert_eq!(status.status, BackgroundTaskStatus::Running);
     manager.cancel(&task_id).await.expect("cancel");
 }
+
+/// A terminal nobody can type into makes `sudo` and editors wait for keys
+/// until the timeout, so only a call that asks for one gets it.
+#[tokio::test]
+async fn a_terminal_is_given_only_where_someone_can_type_or_it_was_asked_for() {
+    let command = "top() { if [ -t 0 ]; then echo terminal; else echo pipe; fi; }; top";
+    for (input, expected) in [
+        (json!({"command": command, "pty": "auto"}), "pipe"),
+        (json!({"command": command, "pty": "always"}), "terminal"),
+    ] {
+        let result = BashTool::new()
+            .execute(input, notify_ctx("no-keys"))
+            .await
+            .expect("the command runs");
+        assert_eq!(result.output.trim(), expected);
+    }
+}
