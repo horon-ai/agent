@@ -103,8 +103,7 @@ async fn reconcile_marks_orphan_from_reloaded_process_failed() -> Result<()> {
     orphan.owner_instance = Some("previous-process-image".to_string());
     write_status_fixture(&manager, &orphan).await;
 
-    let reconciled = manager.reconcile_orphaned_tasks().await;
-    assert_eq!(reconciled, 1);
+    manager.end_orphaned_tasks().await;
 
     let status = manager
         .status("orphan1aaaa")

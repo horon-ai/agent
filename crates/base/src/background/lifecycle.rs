@@ -985,9 +985,17 @@ impl BackgroundTaskManager {
     /// - Files owned by another PID are orphans only once that process is
     ///   dead.
     /// - Files without owner metadata (written by older builds) are left
-    ///   alone; only the explicit startup sweep in
-    ///   [`Self::reconcile_orphaned_tasks`] handles those.
+    ///   alone.
     pub(super) fn status_is_reconcilable_orphan(status: &TaskStatusFile) -> bool {
+        Self::owner_is_gone(status) && !status.pid.is_some_and(horon_agent_platform::is_process_running)
+    }
+
+    /// Whether the command of a task still runs although its server is gone.
+    pub(super) fn outlived_its_owner(status: &TaskStatusFile) -> bool {
+        Self::owner_is_gone(status) && status.pid.is_some_and(horon_agent_platform::is_process_running)
+    }
+
+    fn owner_is_gone(status: &TaskStatusFile) -> bool {
         if status.status != BackgroundTaskStatus::Running || status.detached {
             return false;
         }
@@ -997,8 +1005,7 @@ impl BackgroundTaskManager {
         if status.owner_instance.as_deref() == Some(model::process_instance_token()) {
             return false;
         }
-        let running = horon_agent_platform::is_process_running;
-        (owner_pid == std::process::id() || !running(owner_pid)) && !status.pid.is_some_and(running)
+        owner_pid == std::process::id() || !horon_agent_platform::is_process_running(owner_pid)
     }
 
     /// Finalize an orphaned non-detached `Running` status file as `Failed`.
@@ -1035,6 +1042,10 @@ impl BackgroundTaskManager {
         );
         self.write_status_file(status_path, &status).await;
         self.emit_finalized(&status, false);
+        crate::logging::info(&format!(
+            "background task {} ended with its server process",
+            status.task_id
+        ));
 
         let output_path = self.output_path_for(&status.task_id);
         let output = read_task_output(&output_path, &status.task_id).await;

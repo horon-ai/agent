@@ -6,7 +6,8 @@ pub use horon_agent_update_core::{
     format_download_progress_bar, summarize_update_error, summary_is_divergence,
 };
 use horon_agent_update_core::{
-    get_asset_name, summarize_git_pull_failure, verify_asset_checksum_text, version_is_newer,
+    get_asset_name, is_prerelease, next_prerelease, summarize_git_pull_failure, verify_asset_checksum_text,
+    version_is_newer,
 };
 
 use std::fs;
@@ -416,8 +417,29 @@ fn check_for_stable_update_blocking() -> Result<Option<UpdateCandidate>> {
     Ok(None)
 }
 
+/// The next prerelease for a build that is one. A list that cannot be read
+/// must not fail the update check: the finished release was already looked up.
+fn next_prerelease_blocking(latest: &GitHubRelease) -> Option<GitHubRelease> {
+    let current = current_update_semver();
+    if !is_prerelease(current) || version_is_newer(&latest.tag_name, current) || release_url_override().is_some() {
+        return None;
+    }
+    let url = format!("https://api.github.com/repos/{GITHUB_REPO}/releases?per_page=30");
+    let token = horon_agent_base::github::github_public_api_token();
+    let listed =
+        updater_client().and_then(|client| github_fetch::fetch_recent_releases(client, &url, token.as_deref()));
+    match listed {
+        Ok(listed) => next_prerelease(listed, current),
+        Err(error) => {
+            crate::logging::warn(&format!("update: could not look for a newer prerelease: {error:#}"));
+            None
+        }
+    }
+}
+
 fn check_for_stable_update_explicit_blocking() -> Result<ExplicitUpdateCheck> {
-    let release = fetch_latest_release_blocking()?;
+    let latest = fetch_latest_release_blocking()?;
+    let release = next_prerelease_blocking(&latest).unwrap_or(latest);
     check_for_stable_update_explicit_with(
         release,
         current_update_semver(),

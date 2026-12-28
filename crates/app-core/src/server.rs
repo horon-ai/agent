@@ -1222,24 +1222,14 @@ impl Server {
         // indexing cost while leaving exhaustive searches available on demand.
         crate::tool::spawn_recent_index_warmup();
 
-        // Reconcile background-task status files orphaned by a previous
-        // process image (crash or exec-based reload). Non-detached tasks die
-        // with their owning process but their status files still say Running,
-        // which leaves phantom entries in `wait list` and blocks `wait action=wait`
-        // until timeout. Detached tasks are untouched (they survive reloads
-        // and reconcile via their real pid).
-        tokio::spawn(async move {
-            let reconciled = crate::background::global().reconcile_orphaned_tasks().await;
-            if reconciled > 0 {
-                crate::logging::info(&format!(
-                    "Marked {} orphaned background task(s) from a previous server process as failed",
-                    reconciled
-                ));
-            }
-        });
+        // End the background tasks a previous process image left as Running
+        // (crash or exec-based reload): they would be phantom entries in
+        // `wait list` and block `wait action=wait` until its timeout. Detached
+        // tasks survive reloads and reconcile via their real pid.
+        tokio::spawn(crate::background::global().end_orphaned_tasks());
 
         // Enforce the background artifact budget on the shared task directory.
-        // Runs after reconciliation so a phantom Running entry is already
+        // Runs after that sweep so a phantom Running entry is already
         // terminal and therefore eligible; running, detached, recently
         // finished and waited-on tasks stay protected.
         tokio::spawn(async move {

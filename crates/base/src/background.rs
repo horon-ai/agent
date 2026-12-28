@@ -286,37 +286,25 @@ impl BackgroundTaskManager {
         }
     }
 
-    /// Startup/reload sweep: mark orphaned non-detached `Running` status
-    /// files as `Failed` with a "server reloaded" note.
+    /// Startup/reload sweep: mark the `Running` tasks whose server is gone as
+    /// `Failed`, by the rules of [`Self::status_is_reconcilable_orphan`], then
+    /// keep an eye on the commands that outlived it.
     ///
-    /// Only owner-tagged files are considered, using the liveness rules of
-    /// [`Self::status_is_reconcilable_orphan`]. Files without owner metadata
-    /// (written by older builds, or by processes that legitimately still run
-    /// them) are left untouched: every process of this user shares the task
-    /// dir, so nothing else tells a phantom from a live task. Returns the count.
-    pub async fn reconcile_orphaned_tasks(&self) -> usize {
-        let mut reconciled = 0;
-        let Ok(mut entries) = fs::read_dir(&self.output_dir).await else {
-            return reconciled;
-        };
-        while let Ok(Some(entry)) = entries.next_entry().await {
-            let path = entry.path();
-            if path.extension().and_then(|ext| ext.to_str()) != Some("json") {
-                continue;
+    /// Such a command is left alone while it runs. Without the watch, its
+    /// session would learn that it is over only when something asks about it.
+    pub async fn end_orphaned_tasks(&self) {
+        const LOOK_AGAIN: Duration = Duration::from_secs(5);
+        let mut outlived = self.list().await;
+        loop {
+            outlived.retain(Self::outlived_its_owner);
+            if outlived.is_empty() {
+                return;
             }
-            let Some(status) = self.read_status_file(&path).await else {
-                continue;
-            };
-            if !Self::status_is_reconcilable_orphan(&status) {
-                continue;
+            tokio::time::sleep(LOOK_AGAIN).await;
+            for task in &outlived {
+                self.status(&task.task_id).await;
             }
-            if self.tasks.read().await.contains_key(&status.task_id) {
-                continue;
-            }
-            self.finalize_orphaned_status_if_needed(status, &path).await;
-            reconciled += 1;
         }
-        reconciled
     }
 
     pub fn reserve_task_info(&self) -> Result<BackgroundTaskInfo> {

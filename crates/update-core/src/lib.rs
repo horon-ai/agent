@@ -35,6 +35,15 @@ pub struct GitHubRelease {
     pub _target_commitish: String,
 }
 
+/// One entry of GitHub's release list. A token that may push sees drafts too.
+#[derive(Debug, Clone, Deserialize)]
+pub struct ListedRelease {
+    #[serde(default)]
+    pub draft: bool,
+    #[serde(flatten)]
+    pub release: GitHubRelease,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GitHubAsset {
     pub name: String,
@@ -313,6 +322,34 @@ pub fn version_is_newer(release: &str, current: &str) -> bool {
     release_core.cmp(&current_core).then_with(prerelease_order) == Ordering::Greater
 }
 
+/// Whether `version` names a prerelease such as `v0.2.0-beta`.
+pub fn is_prerelease(version: &str) -> bool {
+    split_version(version).1.is_some()
+}
+
+/// The newest published prerelease of the version that `current` is a
+/// prerelease of, if it is newer than `current`.
+///
+/// GitHub's "latest release" is never a prerelease, so whoever runs a beta
+/// would not hear of the next one.
+pub fn next_prerelease(listed: Vec<ListedRelease>, current: &str) -> Option<GitHubRelease> {
+    let (core, Some(_)) = split_version(current) else {
+        return None;
+    };
+    listed
+        .into_iter()
+        .filter(|entry| !entry.draft && split_version(&entry.release.tag_name).0 == core)
+        .map(|entry| entry.release)
+        .filter(|release| version_is_newer(&release.tag_name, current))
+        .reduce(|newest, release| {
+            if version_is_newer(&release.tag_name, &newest.tag_name) {
+                release
+            } else {
+                newest
+            }
+        })
+}
+
 /// `[v]MAJOR.MINOR.PATCH[-PRERELEASE][+BUILD]` as its numbers and prerelease.
 fn split_version(version: &str) -> ((u32, u32, u32), Option<&str>) {
     let version = version.trim().trim_start_matches('v');
@@ -420,5 +457,37 @@ mod tests {
             }
         }
         assert!(!version_is_newer("v0.2.0+build.2", "0.2.0"));
+    }
+
+    #[test]
+    fn a_beta_is_followed_by_the_next_one_of_its_version() {
+        let listed = |tags: &[(&str, bool)]| -> Vec<ListedRelease> {
+            tags.iter()
+                .map(|(tag, draft)| ListedRelease {
+                    draft: *draft,
+                    release: GitHubRelease {
+                        tag_name: tag.to_string(),
+                        _name: None,
+                        _html_url: String::new(),
+                        _published_at: None,
+                        assets: Vec::new(),
+                        _target_commitish: String::new(),
+                    },
+                })
+                .collect()
+        };
+        let next = |tags: &[(&str, bool)], current| next_prerelease(listed(tags), current).map(|found| found.tag_name);
+
+        let published = [
+            ("v0.3.0-beta", false),
+            ("v0.2.0-beta.3", true),
+            ("v0.2.0-beta.1", false),
+            ("v0.2.0-beta.2", false),
+            ("v0.2.0-beta", false),
+            ("v0.1.36", false),
+        ];
+        assert_eq!(next(&published, "0.2.0-beta").as_deref(), Some("v0.2.0-beta.2"));
+        assert_eq!(next(&published, "v0.2.0-beta.2"), None);
+        assert_eq!(next(&published, "0.1.36"), None);
     }
 }

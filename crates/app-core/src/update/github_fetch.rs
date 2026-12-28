@@ -16,7 +16,7 @@
 //!    so every asset download still verifies against `SHA256SUMS`.
 
 use anyhow::{Context, Result, bail};
-use horon_agent_update_core::{GitHubAsset, GitHubRelease, parse_sha256sums};
+use horon_agent_update_core::{GitHubAsset, GitHubRelease, ListedRelease, parse_sha256sums};
 use std::collections::BTreeSet;
 use std::process::Command;
 
@@ -246,6 +246,16 @@ pub(super) fn fetch_latest_release_with_fallback(
     };
     let release: GitHubRelease = response.json().context("Failed to parse release info")?;
     Ok((release, etag))
+}
+
+/// The published releases, newest first, as far as one page reaches.
+pub(super) fn fetch_recent_releases(
+    client: &reqwest::blocking::Client,
+    api_url: &str,
+    token: Option<&str>,
+) -> Result<Vec<ListedRelease>> {
+    let response = send_github_api_get(client, api_url, token, None).context("Failed to list the releases")?;
+    Ok(response.error_for_status()?.json()?)
 }
 
 /// Fetch one tagged release from GitHub API with public `SHA256SUMS` fallback.

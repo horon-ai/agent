@@ -73,6 +73,8 @@ Every run writes `$HORON_HOME/setup.json`; delete it to have the installer or th
 
 The shared server switches versions automatically after the last client disconnects, the reconnect grace expires and all work finishes. There is no forced timeout. A server without safe reload support picks up the installed version on its next start. After a separate installation, `horon server reload --when-idle` requests the same behavior. A plain `horon server reload` restarts the server immediately and clients have to reconnect.
 
+Releases that are finished versions are offered. `horon update` on a prerelease such as `v0.2.0-beta` also takes the next prerelease of the same version, and the finished version once it is out. To install a certain version, set `HORON_AGENT_VERSION=v0.2.0-beta.1` for the installer.
+
 `horon changelog [VERSION]` shows release notes without updating. `horon serve` checks for updates only when asked. `--no-update` skips the check everywhere.
 
 ## Linux servers
