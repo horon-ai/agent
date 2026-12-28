@@ -9,7 +9,7 @@ horon provider add my-gw --type openai-compatible --base-url https://llm.example
 horon provider current --json     # "ready": true when local setup resolves
 ```
 
-The first profile also becomes `[provider] default_provider`; pass `--set-default` to make a later one the default. Choose a profile name that is not a built-in provider ID or alias; the profile name and the `--type` value are separate. `provider current` checks whether the local configuration can initialize a provider. A successful report is not a connectivity, credential, or model-access test.
+The first profile also becomes `[provider] default_provider`; pass `--set-default` to make a later one the default. Choose a profile name that is not a built-in provider ID or alias; the profile name and the `--type` value are separate. A `[providers.<name>]` written by hand under a built-in ID replaces that built-in for launches, resumes and `/model`. `provider current` checks whether the local configuration can initialize a provider. A successful report is not a connectivity, credential, or model-access test.
 
 Or write it in `<home>/config.toml`:
 
@@ -128,6 +128,8 @@ After its own retries and the profile's `fallback_models`, a prompt the active p
 Effort maps per wire: `reasoning_effort` (Chat Completions), `reasoning.effort` (Responses), `output_config.effort` or `thinking.budget_tokens` (Anthropic), `generationConfig.thinkingConfig` (Gemini). In the TUI, `shift+tab` cycles the session's effort and the status line shows the chosen level at once. Words such as "think hard" in a prompt raise effort for that turn when `[features] effort_keywords` is on.
 
 Anthropic thinking blocks are signed over the system prompt, the tools and the messages before them. When a compaction, an edited `AGENTS.md`, a new skill or another persona changed those, a current model refuses the blocks; the request is sent once more without them and they stay out from then on. The model loses that earlier reasoning, not the conversation.
+
+On Chat Completions, DeepSeek and Kimi models get the `reasoning_content` of their earlier answers back, because a thinking conversation that uses tools is refused without it. Other models get it once their endpoint asks for it, and an endpoint that refuses the field stops getting it.
 
 ## Through magpie
 

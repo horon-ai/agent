@@ -11,6 +11,8 @@ use horon_agent_message_types::{Message, ToolDefinition, sanitize_tool_id};
 use serde_json::{Value, json};
 use std::collections::HashSet;
 
+use super::reasoning_replay::with_reasoning_first;
+
 /// Path appended to a provider `base_url` for one streaming completion.
 pub const CHAT_COMPLETIONS_PATH: &str = "chat/completions";
 
@@ -27,27 +29,35 @@ pub fn build_chat_completions_request(
     system: &str,
     reasoning_effort: Option<&str>,
 ) -> Value {
-    build_chat_completions_request_reporting(model, messages, tools, system, reasoning_effort, None)
+    build_chat_completions_request_reporting(model, messages, tools, system, reasoning_effort, false, None)
 }
 
 /// [`build_chat_completions_request`], also reporting every degradation the
 /// tool catalog suffered on the way into the body.
+///
+/// `replay_reasoning` gives every assistant message the `reasoning_content` it
+/// was streamed with.
 pub fn build_chat_completions_request_reporting(
     model: &str,
     messages: &[Message],
     tools: &[ToolDefinition],
     system: &str,
     reasoning_effort: Option<&str>,
+    replay_reasoning: bool,
     sink: Option<&mut Vec<DegradationReceipt>>,
 ) -> Value {
-    let input = crate::request::build_responses_input(messages);
+    let input = if replay_reasoning {
+        crate::request::build_responses_input(&with_reasoning_first(messages))
+    } else {
+        crate::request::build_responses_input(messages)
+    };
     let tool_definitions = build_chat_tools_reporting(tools, sink);
 
     let mut chat_messages = Vec::with_capacity(input.len() + 1);
     if !system.trim().is_empty() {
         chat_messages.push(json!({ "role": "system", "content": system }));
     }
-    chat_messages.extend(responses_input_to_chat_messages(&input));
+    chat_messages.extend(chat_messages_from_input(&input, replay_reasoning));
 
     let mut request = json!({
         "model": model,
@@ -78,8 +88,18 @@ pub fn build_chat_completions_request_reporting(
 /// `supports_deferred_tools() == false`, so the agent never routes deferred
 /// definitions through it.
 pub fn responses_input_to_chat_messages(input: &[Value]) -> Vec<Value> {
+    chat_messages_from_input(input, false)
+}
+
+/// Stands in for the reasoning of an assistant message that has none stored,
+/// such as one from another model. The endpoints that require the field count
+/// an empty string as missing.
+const NO_REASONING: &str = " ";
+
+fn chat_messages_from_input(input: &[Value], replay_reasoning: bool) -> Vec<Value> {
     let mut out: Vec<Value> = Vec::with_capacity(input.len());
     let mut assistant: Option<Value> = None;
+    let mut reasoning: Option<&str> = None;
 
     for item in input {
         match item.get("type").and_then(Value::as_str) {
@@ -91,9 +111,14 @@ pub fn responses_input_to_chat_messages(input: &[Value]) -> Vec<Value> {
                     // function_call attaches to this turn instead of opening a
                     // second assistant message before the tool output.
                     flush_assistant(&mut assistant, &mut out);
-                    assistant = Some(json!({ "role": "assistant", "content": content }));
+                    let mut message = json!({ "role": "assistant", "content": content });
+                    if replay_reasoning {
+                        message["reasoning_content"] = json!(reasoning.take().unwrap_or(NO_REASONING));
+                    }
+                    assistant = Some(message);
                 } else {
                     flush_assistant(&mut assistant, &mut out);
+                    reasoning = None;
                     if !content.is_null() {
                         out.push(json!({ "role": role, "content": content }));
                     }
@@ -101,7 +126,13 @@ pub fn responses_input_to_chat_messages(input: &[Value]) -> Vec<Value> {
             }
             Some("function_call") | Some("custom_tool_call") => {
                 let call = chat_tool_call(item);
-                let message = assistant.get_or_insert_with(|| json!({ "role": "assistant", "content": Value::Null }));
+                let message = assistant.get_or_insert_with(|| {
+                    let mut message = json!({ "role": "assistant", "content": Value::Null });
+                    if replay_reasoning {
+                        message["reasoning_content"] = json!(reasoning.take().unwrap_or(NO_REASONING));
+                    }
+                    message
+                });
                 push_tool_call(message, call);
             }
             Some("function_call_output") | Some("custom_tool_call_output") => {
@@ -113,6 +144,10 @@ pub fn responses_input_to_chat_messages(input: &[Value]) -> Vec<Value> {
                     .unwrap_or_else(|| "unknown".to_string());
                 let content = tool_output_text(item.get("output"));
                 out.push(json!({ "role": "tool", "tool_call_id": call_id, "content": content }));
+            }
+            Some("reasoning") if replay_reasoning => {
+                flush_assistant(&mut assistant, &mut out);
+                reasoning = item["summary"][0]["text"].as_str();
             }
             _ => {}
         }

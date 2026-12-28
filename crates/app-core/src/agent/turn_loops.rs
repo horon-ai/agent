@@ -692,7 +692,7 @@ impl Agent {
             let mut usage_cache_creation: Option<u64> = None;
             let mut saw_message_end = false;
             let mut stop_reason: Option<String> = None;
-            let mut _thinking_start: Option<Instant> = None;
+            let mut thinking_line_open = false;
             let provider_name = self.provider.name().to_string();
             let store_reasoning_content = crate::provider::stores_reasoning_content_for_context(&provider_name);
             let mut reasoning_content = String::new();
@@ -805,14 +805,15 @@ impl Agent {
                 let (event, input_tool_id) = call_ids.enter(event, current_tool.as_ref(), &self.session);
                 match event {
                     StreamEvent::ThinkingStart => {
-                        // Track start but don't print - wait for ThinkingDone
-                        _thinking_start = Some(Instant::now());
+                        // Printed with its first text, ended by ThinkingDone.
                     }
                     StreamEvent::ThinkingDelta(thinking_text) => {
                         // Display reasoning content only if enabled
                         if print_output && !self.is_graceful_shutdown() && crate::config::config().display.show_thinking
                         {
-                            println!("💭 {}", thinking_text);
+                            print!("{}{thinking_text}", if thinking_line_open { "" } else { "💭 " });
+                            io::stdout().flush()?;
+                            thinking_line_open = true;
                         }
                         // Always capture reasoning text so it can be persisted as a
                         // history-only trace, regardless of provider replay support.
@@ -825,11 +826,13 @@ impl Agent {
                     }
                     StreamEvent::ThinkingEnd => {
                         // Don't print here - ThinkingDone has accurate timing
-                        _thinking_start = None;
                     }
                     StreamEvent::ThinkingDone { duration_secs } => {
                         // Bridge provides accurate wall-clock timing
                         if print_output && !self.is_graceful_shutdown() {
+                            if std::mem::take(&mut thinking_line_open) {
+                                println!();
+                            }
                             println!("Thought for {:.1}s\n", duration_secs);
                         }
                     }

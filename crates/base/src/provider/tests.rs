@@ -87,6 +87,35 @@ fn write_provider_config(contents: &str) {
     crate::config::Config::invalidate_cache();
 }
 
+/// A resume and `/model` switch by `<profile>:<model>`. With a profile of the
+/// user's own that shares a built-in provider's name, that spec used to go to
+/// the built-in endpoint and ask for its key.
+#[test]
+fn a_configured_profile_wins_over_the_built_in_provider_of_its_name() {
+    with_clean_provider_test_env(|| {
+        write_provider_config(
+            r#"
+[providers.deepseek]
+type = "openai-compatible"
+base_url = "http://127.0.0.1:18080/v1"
+auth = "none"
+default_model = "one"
+
+[[providers.deepseek.models]]
+id = "one"
+
+[[providers.deepseek.models]]
+id = "two"
+"#,
+        );
+        let provider = MultiProvider::from_named_provider_profile("deepseek").expect("build the profile runtime");
+        provider
+            .set_model("deepseek:two")
+            .expect("select the profile's own model");
+        assert_eq!(provider.model(), "two");
+    });
+}
+
 /// An explicit `openai:` prefix names the built-in [OI] runtime, so it must
 /// never be absorbed by the active [OI]-compatible profile. This build ships
 /// only the direct runtime, so the switch has to fail and name both the

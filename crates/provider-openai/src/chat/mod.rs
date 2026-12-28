@@ -8,6 +8,7 @@
 
 mod model_list;
 mod prompt_cache;
+mod reasoning_replay;
 pub mod request;
 pub mod schema_recovery;
 pub mod stream;
@@ -123,6 +124,7 @@ pub struct OpenAiCompatibleProvider {
     /// Rejections shared by a profile's forks, so one refused request is not
     /// replayed by every later turn.
     anthropic_state: Arc<AnthropicState>,
+    reasoning_replay: Arc<reasoning_replay::ReasoningReplay>,
 
     profile_id: Option<String>,
     display_name: String,
@@ -192,6 +194,7 @@ impl OpenAiCompatibleProvider {
             prompt_cache_options: None,
             anthropic_cache_retention: AnthropicCacheRetention::Short,
             anthropic_state: Arc::default(),
+            reasoning_replay: Arc::default(),
 
             profile_id: None,
             display_name,
@@ -427,7 +430,16 @@ impl OpenAiCompatibleProvider {
         let mut tools_text: Option<&serde_json::value::RawValue> = None;
         let mut body = match self.wire {
             WireProtocol::ChatCompletions => {
-                build_chat_completions_request_reporting(&model, messages, &[], system, reasoning.as_deref(), None)
+                let replay = self.reasoning_replay.wanted(&model);
+                build_chat_completions_request_reporting(
+                    &model,
+                    messages,
+                    &[],
+                    system,
+                    reasoning.as_deref(),
+                    replay,
+                    None,
+                )
             }
             WireProtocol::Responses => {
                 build_responses_request(&model, messages, &[], system, reasoning.as_deref(), None)
@@ -624,6 +636,14 @@ impl OpenAiCompatibleProvider {
                     )));
                     continue;
                 }
+            }
+            if self.wire == WireProtocol::ChatCompletions
+                && self.reasoning_replay.learn(status.as_u16(), &error_body, &self.model())
+            {
+                horon_agent_logging::warn(&self.sanitize(format!(
+                    "{label} provider at {endpoint} answered about reasoning_content; retrying the other way"
+                )));
+                continue;
             }
             if self.wire == WireProtocol::AnthropicMessages
                 && self
@@ -1044,6 +1064,7 @@ impl OpenAiCompatibleProvider {
             // A rejection is a fact about the endpoint, not this adapter, so a
             // fork inherits what the parent already learned.
             anthropic_state: Arc::clone(&self.anthropic_state),
+            reasoning_replay: Arc::clone(&self.reasoning_replay),
 
             profile_id: self.profile_id.clone(),
             display_name: self.display_name.clone(),

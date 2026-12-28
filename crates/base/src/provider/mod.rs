@@ -334,14 +334,14 @@ impl MultiProvider {
 
     fn openai_compatible_model_prefix(model: &str) -> Option<(crate::provider_catalog::OpenAiCompatibleProfile, &str)> {
         let (prefix, rest) = model.split_once(':')?;
-        if explicit_model_provider_prefix(model).is_some() {
-            return None;
-        }
         let rest = rest.trim();
-        if rest.is_empty() {
+        // A launch starts the `[providers.<id>]` of that name, so a resume or a switch does too.
+        if rest.is_empty()
+            || explicit_model_provider_prefix(model).is_some()
+            || crate::config::config().providers.contains_key(prefix.trim())
+        {
             return None;
         }
-
         let profile = crate::provider_catalog::openai_compatible_profile_by_id(prefix)?;
         Some((profile, rest))
     }
@@ -391,7 +391,7 @@ impl MultiProvider {
 
     /// Parse a `<name>:<model>` spec whose prefix is a user-defined named
     /// provider profile from config (`[providers.<name>]`). Built-in provider
-    /// prefixes and catalog profile ids take precedence and never reach here.
+    /// prefixes take precedence and never reach here.
     fn named_provider_profile_model_prefix(model: &str) -> Option<(String, String)> {
         let (prefix, rest) = model.split_once(':')?;
         if explicit_model_provider_prefix(model).is_some()
