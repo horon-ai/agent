@@ -90,7 +90,7 @@ impl AmbientManager {
             repeat: request.repeat,
         };
 
-        self.queue.push(item);
+        self.queue.try_push(item)?;
         Ok(id)
     }
 
@@ -100,10 +100,10 @@ impl AmbientManager {
         // Its last run leaves nothing in the queue that could have been stopped.
         let last = item.after_delivery(Timestamp::now()).is_none();
         if self.queue.remove_by_id(&item.id)?.is_some() || last {
-            self.queue.push(ScheduledItem {
+            self.queue.try_push(ScheduledItem {
                 scheduled_for: Timestamp::now() + delay,
                 ..item.clone()
-            });
+            })?;
         }
         Ok(())
     }

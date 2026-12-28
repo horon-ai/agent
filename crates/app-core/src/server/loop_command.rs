@@ -20,7 +20,7 @@ pub(in crate::server) fn command(session_id: &str, args: &[String]) -> Result<(V
         [] => list(session_id),
         [verb] if matches!(verb.as_str(), "list" | "status") => list(session_id),
         [verb] if is_stop(verb) => stop(session_id, None),
-        [verb, id] if is_stop(verb) && id.starts_with("sched_") => stop(session_id, Some(id)),
+        [verb, id] if is_stop(verb) => stop(session_id, Some(id)),
         _ => start(session_id, &Loop::parse(args)?),
     }
 }

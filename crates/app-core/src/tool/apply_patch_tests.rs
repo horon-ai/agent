@@ -297,3 +297,49 @@ async fn edits_of_the_first_line_keep_a_byte_order_mark() {
         "\u{feff}using System.IO;\nEND\n"
     );
 }
+
+#[tokio::test]
+async fn preflight_rejects_non_regular_targets_before_mutating_earlier_korean_files() {
+    let _env = TestEnv::new();
+    let dir = tempfile::tempdir().expect("temp dir");
+    let good = dir.path().join("한글.txt");
+    let original = "첫째줄\n둘째줄\n";
+    std::fs::write(&good, original).expect("seed good");
+    std::fs::create_dir(dir.path().join("existing_dir")).expect("mkdir");
+
+    // Hunk 1 is valid, Hunk 2 tries to overwrite or delete a directory -> preflight must leave 한글.txt untouched.
+    for second_hunk in [
+        "*** Add File: existing_dir\n+nope",
+        "*** Delete File: existing_dir",
+        "*** Update File: 한글.txt\n*** Move to: existing_dir\n@@\n-첫째줄\n+변경",
+    ] {
+        let patch =
+            format!("*** Begin Patch\n*** Update File: 한글.txt\n@@\n-둘째줄\n+수정됨\n{second_hunk}\n*** End Patch");
+        let out = run_patch(dir.path(), "preflight-non-regular", &patch).await;
+        assert_eq!(out.verdict, Some(crate::tool::ToolVerdict::Failed), "{second_hunk}");
+        assert_eq!(
+            std::fs::read_to_string(&good).expect("read good"),
+            original,
+            "earlier hunk must stay untouched when preflight rejects {second_hunk}"
+        );
+    }
+
+    // FIFO destination must also be rejected before mutating 한글.txt or blocking.
+    let fifo = dir.path().join("pipe.fifo");
+    if std::process::Command::new("mkfifo")
+        .arg(&fifo)
+        .status()
+        .is_ok_and(|s| s.success() && fifo.exists())
+    {
+        let patch = "*** Begin Patch\n*** Update File: 한글.txt\n@@\n-둘째줄\n+수정됨\n*** Add File: pipe.fifo\n+blocked\n*** End Patch";
+        let err = ApplyPatchTool
+            .execute(json!({ "patch_text": patch }), ctx(dir.path(), "preflight-fifo"))
+            .await
+            .expect_err("FIFO destination must be rejected");
+        assert!(
+            err.to_string().contains("named pipe") || err.to_string().contains("not a regular file"),
+            "{err}"
+        );
+        assert_eq!(std::fs::read_to_string(&good).expect("read good"), original);
+    }
+}

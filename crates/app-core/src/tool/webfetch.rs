@@ -439,13 +439,23 @@ fn page_text(body: &[u8], content_type: &str, format: &str) -> String {
 /// The page's text in the encoding the server, or the page itself, names.
 fn decode_body(body: &[u8], content_type: &str) -> String {
     let named = |text: &str| {
-        let at = text.to_ascii_lowercase().find("charset")?;
-        let label = text[at + "charset".len()..].trim_start().strip_prefix('=')?;
-        let label = label.trim_start_matches(|c: char| c.is_ascii_whitespace() || matches!(c, '"' | '\''));
-        let end = label.find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | ':' | '.')));
-        encoding_rs::Encoding::for_label(&label.as_bytes()[..end.unwrap_or(label.len())])
+        let lower = text.to_ascii_lowercase();
+        let mut cursor = 0usize;
+        while let Some(offset) = lower[cursor..].find("charset") {
+            let after = cursor + offset + "charset".len();
+            cursor = after;
+            let Some(label) = text[after..].trim_start().strip_prefix('=') else {
+                continue;
+            };
+            let label = label.trim_start_matches(|c: char| c.is_ascii_whitespace() || matches!(c, '"' | '\''));
+            let end = label.find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | ':' | '.')));
+            if let Some(encoding) = encoding_rs::Encoding::for_label(&label.as_bytes()[..end.unwrap_or(label.len())]) {
+                return Some(encoding);
+            }
+        }
+        None
     };
-    let head = String::from_utf8_lossy(&body[..body.len().min(1024)]);
+    let head = String::from_utf8_lossy(&body[..body.len().min(4096)]);
     let encoding = named(content_type)
         .or_else(|| is_html(content_type, &head).then(|| named(&head)).flatten())
         .unwrap_or(encoding_rs::UTF_8);
@@ -646,6 +656,20 @@ mod tests {
         let meta = [b"<meta charset=\"euc-kr\"><p>".as_slice(), korean].concat();
         assert_eq!(
             page("200 OK\r\nContent-Type: text/html", &meta, "text").await.unwrap(),
+            "가나"
+        );
+        // Earlier prose mentioning "charset" without `=` must not prevent finding `<meta charset="euc-kr">`.
+        let late_meta = [
+            b"<!-- charset note -->".as_slice(),
+            &vec![b' '; 1200],
+            b"<meta charset=\"euc-kr\"><p>".as_slice(),
+            korean,
+        ]
+        .concat();
+        assert_eq!(
+            page("200 OK\r\nContent-Type: text/html", &late_meta, "text")
+                .await
+                .unwrap(),
             "가나"
         );
         // Tags in a text that is no page are part of the text.

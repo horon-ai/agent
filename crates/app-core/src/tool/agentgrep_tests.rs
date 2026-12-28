@@ -119,3 +119,66 @@ async fn zero_max_files_and_max_regions_clamp_to_at_least_one() {
         assert!(output.contains("src/demo.rs"), "{search}: {output}");
     }
 }
+
+#[tokio::test]
+async fn ast_edit_handles_korean_paths_and_rejects_duplicate_paths_and_fifos() {
+    let temp = tempfile::tempdir().unwrap();
+    let kr_file = temp.path().join("한글모듈.rs");
+    fs::write(&kr_file, "fn 인사() { let msg = old_call(\"안녕\"); }\n").unwrap();
+
+    // Duplicate spellings of the same file must be rejected before mutating disk.
+    let dup = super::super::ast_tools::AstEditTool::new()
+        .execute(
+            json!({
+                "ops": [{"pattern": "old_call($A)", "rewrite": "new_call($A)"}],
+                "paths": ["한글모듈.rs", "./한글모듈.rs"],
+                "expected_replacements": 2
+            }),
+            test_ctx(temp.path()),
+        )
+        .await
+        .expect_err("duplicate paths must fail");
+    assert!(dup.to_string().contains("Duplicate path"), "{dup}");
+    assert!(fs::read_to_string(&kr_file).unwrap().contains("old_call"));
+
+    // Clean Korean rewrite works when path is listed once.
+    let edited = super::super::ast_tools::AstEditTool::new()
+        .execute(
+            json!({
+                "ops": [{"pattern": "old_call($A)", "rewrite": "new_call($A)"}],
+                "paths": ["한글모듈.rs"],
+                "expected_replacements": 1
+            }),
+            test_ctx(temp.path()),
+        )
+        .await
+        .expect("korean ast_edit");
+    assert!(edited.output.contains("1 replacement"), "{}", edited.output);
+    assert_eq!(
+        fs::read_to_string(&kr_file).unwrap(),
+        "fn 인사() { let msg = new_call(\"안녕\"); }\n"
+    );
+
+    // FIFO must be rejected immediately without blocking.
+    let fifo = temp.path().join("trap.rs");
+    if std::process::Command::new("mkfifo")
+        .arg(&fifo)
+        .status()
+        .is_ok_and(|s| s.success() && fifo.exists())
+    {
+        let err = super::super::ast_tools::AstEditTool::new()
+            .execute(
+                json!({
+                    "ops": [{"pattern": "old_call($A)", "rewrite": "new_call($A)"}],
+                    "paths": ["trap.rs"]
+                }),
+                test_ctx(temp.path()),
+            )
+            .await
+            .expect_err("FIFO must be refused");
+        assert!(
+            err.to_string().to_ascii_lowercase().contains("not a regular file"),
+            "{err}"
+        );
+    }
+}

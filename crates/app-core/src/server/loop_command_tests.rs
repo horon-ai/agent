@@ -121,3 +121,24 @@ fn a_loop_stopped_while_it_waits_for_its_session_stays_stopped() {
     let (left, _) = run("ses_busy", "list");
     assert_eq!(left["loops"], json!([]));
 }
+
+#[test]
+fn stop_with_unknown_non_sched_id_errors_instead_of_starting_a_new_loop() {
+    let _home = home();
+    let err = command("ses_typo", &words("stop typo_id")).expect_err("unknown id must error");
+    assert!(err.to_string().contains("No loop typo_id"), "{err}");
+    let (listed, _) = run("ses_typo", "list");
+    assert_eq!(listed["loops"], json!([]));
+}
+
+#[test]
+fn korean_prompt_loops_start_list_and_stop_cleanly() {
+    let _home = home();
+    let (started, msg) = run("ses_kr", "5m x3 배포 상태를 한글로 확인해 주세요");
+    let id = started["started"].as_str().expect("id").to_owned();
+    assert!(msg.contains("배포 상태를 한글로 확인해 주세요"), "{msg}");
+    let (listed, _) = run("ses_kr", "list");
+    assert_eq!(listed["loops"][0]["prompt"], "배포 상태를 한글로 확인해 주세요");
+    let (stopped, _) = run("ses_kr", &format!("stop {id}"));
+    assert_eq!(stopped["stopped"], json!([id]));
+}

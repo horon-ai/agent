@@ -180,10 +180,15 @@ impl AdaptiveScheduler {
         }
     }
 
+    fn interval_bounds(&self) -> (Duration, Duration) {
+        let a = Duration::from_secs(self.config.min_interval_minutes as u64 * 60);
+        let b = Duration::from_secs(self.config.max_interval_minutes as u64 * 60);
+        if a <= b { (a, b) } else { (b, a) }
+    }
+
     /// Core interval calculation for the ambient scheduler.
     pub fn calculate_interval(&self, rate_limit_info: Option<&RateLimitInfo>) -> Duration {
-        let max = Duration::from_secs(self.config.max_interval_minutes as u64 * 60);
-        let min = Duration::from_secs(self.config.min_interval_minutes as u64 * 60);
+        let (min, max) = self.interval_bounds();
 
         // If no rate limit info, fall back to max interval.
         let info = match rate_limit_info {
@@ -217,7 +222,7 @@ impl AdaptiveScheduler {
         let ambient_fraction = 1.0 - self.config.user_budget_reserve as f64;
         let ambient_budget = (tokens_remaining - user_projected) * ambient_fraction;
 
-        if ambient_budget <= 0.0 {
+        if !ambient_budget.is_finite() || ambient_budget <= 0.0 {
             // No headroom — wait until window resets.
             return self.apply_backoff(max);
         }
@@ -225,7 +230,11 @@ impl AdaptiveScheduler {
         // Estimate cost per ambient cycle from recent cycles.
         let tokens_per_cycle = self.usage_log.avg_tokens_per_ambient_cycle(5).unwrap_or(10_000.0); // conservative default
 
-        let cycles_available = ambient_budget / tokens_per_cycle;
+        let cycles_available = if tokens_per_cycle > 0.0 {
+            ambient_budget / tokens_per_cycle
+        } else {
+            0.0
+        };
 
         let interval_secs = if cycles_available > 0.0 {
             window_remaining_secs / cycles_available
@@ -233,7 +242,11 @@ impl AdaptiveScheduler {
             window_remaining_secs
         };
 
-        let interval = Duration::from_secs_f64(interval_secs);
+        let interval = if interval_secs.is_finite() && interval_secs >= 0.0 {
+            Duration::from_secs_f64(interval_secs.min(max.as_secs_f64()))
+        } else {
+            max
+        };
         self.apply_backoff(interval.clamp(min, max))
     }
 
@@ -260,8 +273,7 @@ impl AdaptiveScheduler {
     // -- internal --
 
     fn apply_backoff(&self, interval: Duration) -> Duration {
-        let min = Duration::from_secs(self.config.min_interval_minutes as u64 * 60);
-        let max = Duration::from_secs(self.config.max_interval_minutes as u64 * 60);
+        let (min, max) = self.interval_bounds();
         let adjusted = interval.saturating_mul(self.backoff_multiplier);
         adjusted.clamp(min, max)
     }

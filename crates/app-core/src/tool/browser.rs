@@ -456,7 +456,14 @@ fn address(wanted: &str, ctx: &ToolContext) -> Result<String> {
         super::path_policy::refuse_special_file(&path)?;
         return Ok(url.into());
     }
-    if wanted == "about:blank" || wanted.starts_with("http://") || wanted.starts_with("https://") {
+    if wanted == "about:blank" {
+        return Ok(wanted.to_string());
+    }
+    if wanted.starts_with("http://") || wanted.starts_with("https://") {
+        let parsed = url::Url::parse(wanted).context("that is not a valid http(s) address")?;
+        if parsed.host().is_none() {
+            bail!("{wanted:?} is missing a host");
+        }
         return Ok(wanted.to_string());
     }
     let host = wanted.split(['/', '?', '#']).next().unwrap_or(wanted);

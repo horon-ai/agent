@@ -109,13 +109,18 @@ impl Tool for ApplyPatchTool {
         // deleting one loses the change. Refuse the whole patch before anything
         // is written; `apply_patch` is atomic anyway.
         for hunk in &hunks {
-            let path = match hunk {
-                PatchHunk::UpdateFile { path, .. } | PatchHunk::DeleteFile { path } => path,
+            let paths: Vec<&str> = match hunk {
+                PatchHunk::UpdateFile { path, move_to, .. } => {
+                    std::iter::once(path.as_str()).chain(move_to.as_deref()).collect()
+                }
+                PatchHunk::DeleteFile { path } => vec![path.as_str()],
                 PatchHunk::AddFile { .. } => continue,
             };
-            let resolved = ctx.resolve_path(Path::new(path));
-            if let Some(refusal) = super::generated_guard::refusal(&resolved, path) {
-                anyhow::bail!(refusal);
+            for path in paths {
+                let resolved = ctx.resolve_path(Path::new(path));
+                if let Some(refusal) = super::generated_guard::refusal(&resolved, path) {
+                    anyhow::bail!(refusal);
+                }
             }
         }
 
@@ -168,10 +173,35 @@ impl Tool for ApplyPatchTool {
         let mut planned: HashMap<PathBuf, Option<String>> = HashMap::new();
         let mut computed: Vec<Option<(String, String)>> = Vec::with_capacity(hunks.len());
         let mut failures = Vec::new();
+        let non_regular_local_destination =
+            |resolved: &Path, planned: &HashMap<PathBuf, Option<String>>| -> Option<&'static str> {
+                if matches!(planned.get(resolved), Some(None)) {
+                    return None;
+                }
+                if live.get(resolved).is_some_and(|entry| entry.uses_client) {
+                    return None;
+                }
+                let Ok(meta) = std::fs::metadata(resolved) else {
+                    return None;
+                };
+                if meta.is_dir() {
+                    Some("target is a directory")
+                } else if !meta.is_file() {
+                    Some("target is not a regular file")
+                } else {
+                    None
+                }
+            };
+
         for hunk in &hunks {
             match hunk {
                 PatchHunk::AddFile { path, contents } => {
-                    planned.insert(ctx.resolve_path(Path::new(path)), Some(contents.clone()));
+                    let resolved = ctx.resolve_path(Path::new(path));
+                    if let Some(reason) = non_regular_local_destination(&resolved, &planned) {
+                        failures.push(format!("✗ {path}: {reason}"));
+                    } else {
+                        planned.insert(resolved, Some(contents.clone()));
+                    }
                     computed.push(None);
                 }
                 PatchHunk::DeleteFile { path } => {
@@ -180,6 +210,10 @@ impl Tool for ApplyPatchTool {
                         failures.push(refusal);
                     } else if !planned_exists(&planned, &live, &resolved) {
                         failures.push(format!("✗ {path}: file does not exist"));
+                    } else if !matches!(planned.get(&resolved), Some(Some(_)))
+                        && std::fs::symlink_metadata(&resolved).is_ok_and(|meta| meta.is_dir())
+                    {
+                        failures.push(format!("✗ {path}: cannot delete directory"));
                     } else {
                         planned.insert(resolved, None);
                     }
@@ -196,18 +230,23 @@ impl Tool for ApplyPatchTool {
                         },
                     };
                     match original.and_then(|old| compute_update(&old, &resolved, chunks).map(|new| (old, new))) {
-                        Ok((old, new)) => {
-                            match move_to {
-                                Some(dest) => {
+                        Ok((old, new)) => match move_to {
+                            Some(dest) => {
+                                let dest_resolved = ctx.resolve_path(Path::new(dest));
+                                if let Some(reason) = non_regular_local_destination(&dest_resolved, &planned) {
+                                    failures.push(format!("✗ {dest}: {reason}"));
+                                    computed.push(None);
+                                } else {
                                     planned.insert(resolved, None);
-                                    planned.insert(ctx.resolve_path(Path::new(dest)), Some(new.clone()));
-                                }
-                                None => {
-                                    planned.insert(resolved, Some(new.clone()));
+                                    planned.insert(dest_resolved, Some(new.clone()));
+                                    computed.push(Some((old, new)));
                                 }
                             }
-                            computed.push(Some((old, new)));
-                        }
+                            None => {
+                                planned.insert(resolved, Some(new.clone()));
+                                computed.push(Some((old, new)));
+                            }
+                        },
                         Err(error) => {
                             failures.push(format!("✗ {path}: {error}"));
                             computed.push(None);

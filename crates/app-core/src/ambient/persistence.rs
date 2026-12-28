@@ -75,9 +75,17 @@ impl ScheduledQueue {
         storage::write_json(&self.path, &self.items)
     }
 
-    pub fn push(&mut self, item: ScheduledItem) {
+    pub fn try_push(&mut self, item: ScheduledItem) -> Result<()> {
         self.items.push(item);
-        let _ = self.save();
+        if let Err(error) = self.save() {
+            self.items.pop();
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    pub fn push(&mut self, item: ScheduledItem) {
+        let _ = self.try_push(item);
     }
 
     /// Remove a scheduled item by ID, persisting the queue when found.
@@ -180,15 +188,22 @@ impl AmbientLock {
     pub fn try_acquire() -> Result<Option<Self>> {
         let path = lock_path()?;
 
-        // Check existing lock
-        if path.exists() {
-            if let Ok(contents) = std::fs::read_to_string(&path)
-                && let Ok(pid) = contents.trim().parse::<u32>()
-                && is_pid_alive(pid)
-            {
-                return Ok(None); // Another instance is running
+        // Check existing lock without following symlinks or blocking on FIFOs.
+        match std::fs::symlink_metadata(&path) {
+            Ok(meta) if meta.is_file() => {
+                if let Ok(contents) = std::fs::read_to_string(&path)
+                    && let Ok(pid) = contents.trim().parse::<u32>()
+                    && is_pid_alive(pid)
+                {
+                    return Ok(None); // Another instance is running
+                }
+                let _ = std::fs::remove_file(&path);
             }
-            let _ = std::fs::remove_file(&path);
+            Ok(_) => {
+                anyhow::bail!("ambient lock path {} is not a regular file", path.display());
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
         }
 
         // Write our PID
@@ -968,6 +983,49 @@ mod blocked_approval_tests {
                 WRITERS * PER_WRITER,
                 "every increment must survive; a lost update means the lock is not serializing read-modify-write"
             );
+        });
+    }
+
+    #[test]
+    fn ambient_lock_refuses_fifo_without_blocking() {
+        with_temp_home(|| {
+            let path = lock_path().expect("lock path");
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent).expect("mkdir ambient");
+            }
+            if std::process::Command::new("mkfifo")
+                .arg(&path)
+                .status()
+                .is_ok_and(|s| s.success() && path.exists())
+            {
+                let err = AmbientLock::try_acquire()
+                    .err()
+                    .expect("FIFO ambient.lock must be refused");
+                assert!(err.to_string().contains("not a regular file"), "{err}");
+            }
+        });
+    }
+
+    #[test]
+    fn adaptive_scheduler_does_not_panic_when_min_exceeds_max_or_reserve_is_nan() {
+        with_temp_home(|| {
+            let mut scheduler =
+                super::super::scheduler::AdaptiveScheduler::new(super::super::scheduler::AmbientSchedulerConfig {
+                    min_interval_minutes: 60,
+                    max_interval_minutes: 10,
+                    pause_on_active_session: false,
+                    user_budget_reserve: f32::NAN,
+                });
+            let interval = scheduler.calculate_interval(Some(&super::super::scheduler::RateLimitInfo {
+                limit_tokens: Some(200_000),
+                remaining_tokens: Some(100_000),
+                limit_requests: None,
+                remaining_requests: None,
+                reset_at: Some(Timestamp::now() + TimeDelta::hours(1)),
+            }));
+            assert_eq!(interval, Duration::from_secs(60 * 60));
+            scheduler.on_rate_limit_hit();
+            assert_eq!(scheduler.calculate_interval(None), Duration::from_secs(60 * 60));
         });
     }
 }
