@@ -1,5 +1,6 @@
 use super::*;
 
+#[cfg(feature = "pdf")]
 /// A PDF with one line of text on every page, and none where it is empty.
 fn pdf(pages: &[&str]) -> Vec<u8> {
     let kids = (0..pages.len())
@@ -50,6 +51,7 @@ async fn read(folder: &Path, call: serde_json::Value) -> Result<ToolOutput> {
     super::super::ReadTool::new().execute(call, ctx).await
 }
 
+#[cfg(feature = "pdf")]
 #[tokio::test]
 async fn a_pdf_is_read_by_its_pages() {
     let folder = tempfile::tempdir().unwrap();

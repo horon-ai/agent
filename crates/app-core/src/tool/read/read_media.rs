@@ -1,7 +1,9 @@
 //! Files that `read` shows as something else than their text: images, PDFs, and
 //! the notice for those it can't show.
 
-use super::{Selector, ToolOutput, artifacts};
+#[cfg(feature = "pdf")]
+use super::artifacts;
+use super::{Selector, ToolOutput};
 use anyhow::Result;
 use std::path::Path;
 
@@ -56,6 +58,7 @@ pub(super) fn handle_image_file(path: &Path, file_path: &str) -> Result<ToolOutp
 }
 
 /// Context budget for extracted PDF text, which is not on disk to re-read.
+#[cfg(feature = "pdf")]
 const PDF_OUTPUT_BUDGET_BYTES: usize = 64 * 1024;
 
 /// Handle reading a PDF file: the text of the pages the selector names.
