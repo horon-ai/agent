@@ -147,6 +147,7 @@ fn list(roots: &Roots, json: bool, out: &mut impl Write) -> Result<()> {
     // the runtime would use, as the listing did before it showed settings.
     let config = Config::load();
     let definitions = roots.discover();
+    crate::unusable_files::warn_on_stderr(crate::unusable_files::Kind::Agent);
     if json {
         let entries: Vec<Value> = definitions
             .iter()
@@ -193,6 +194,7 @@ fn find(roots: &Roots, name: &str) -> Result<AgentDefinition> {
     if let Some(definition) = definitions.iter().find(|definition| definition.name == name) {
         return Ok(definition.clone());
     }
+    crate::unusable_files::warn_on_stderr(crate::unusable_files::Kind::Agent);
     let known: Vec<_> = definitions.iter().map(|definition| definition.name.as_str()).collect();
     bail!("Unknown subagent '{name}'. Known subagents: {}", known.join(", "))
 }
@@ -248,6 +250,9 @@ fn write_entry(out: &mut impl Write, definition: &AgentDefinition, selection: &S
     write_choice(out, "effort", selection.effort.as_deref(), selection.effort_from)?;
     if let Some(tools) = &definition.tools {
         writeln!(out, "  configured tools: {tools:?}")?;
+        for tool in tools.iter().filter(|tool| tool.contains('(')) {
+            writeln!(out, "    {tool:?} grants nothing: a role names whole tools")?;
+        }
     }
     Ok(())
 }

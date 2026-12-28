@@ -9,6 +9,8 @@ use horon_agent_tool_types::Language;
 /// Typed keys for the redesigned screen's strings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ScreenKey {
+    /// A `SKILL.md` that `/skills` cannot list.
+    SkillUnusable,
     /// A tool call whose arguments are still arriving.
     ToolStatePreparing,
     /// A running call the reader stopped with the turn.
@@ -258,6 +260,7 @@ pub enum ScreenKey {
 impl ScreenKey {
     /// Every key, for the test that every language has every string.
     pub const ALL: &'static [Self] = &[
+        Self::SkillUnusable,
         Self::ToolStatePreparing,
         Self::ToolStateCancelled,
         Self::ToolStateEnded,
@@ -1145,6 +1148,12 @@ pub const fn lookup(lang: Language, key: ScreenKey) -> Option<&'static str> {
         (L::Jp, K::JobsHintNoCancel) => "ツール呼び出しジョブはこの一覧からキャンセルできません",
         (L::Zh, K::JobsHintNoCancel) => "无法从此列表中取消工具调用任务",
         (L::Es, K::JobsHintNoCancel) => "un trabajo de llamada a herramienta no puede cancelarse desde esta lista",
+
+        (L::En, K::SkillUnusable) => "skill file not used: {path}: {reason}",
+        (L::Ko, K::SkillUnusable) => "쓸 수 없는 스킬 파일: {path}: {reason}",
+        (L::Jp, K::SkillUnusable) => "使えないスキルファイル: {path}: {reason}",
+        (L::Zh, K::SkillUnusable) => "无法使用的技能文件：{path}：{reason}",
+        (L::Es, K::SkillUnusable) => "archivo de skill no utilizado: {path}: {reason}",
         // lane: gallery
     };
     Some(value)

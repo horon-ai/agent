@@ -182,13 +182,24 @@ impl Assignment {
             "Invalid task label"
         );
         let role_tools = role.tools.as_deref();
-        let allowed = permitted
+        let allowed: Vec<String> = permitted
             .iter()
             .copied()
             .filter(|name| role_tools.is_some() || !MEMORY_CHILD_TOOLS.contains(name))
             .filter(|name| grants(role_tools, name) && grants(self.tools.as_deref(), name))
             .map(str::to_owned)
             .collect();
+        if allowed.is_empty() {
+            let named = [role_tools, self.tools.as_deref()].into_iter().flatten().flatten();
+            let named: Vec<&str> = named.map(String::as_str).collect();
+            ensure!(
+                named.is_empty(),
+                "Task {} would run without tools: none of these can be used by role `{}`: {}",
+                index + 1,
+                role.name,
+                named.join(", ")
+            );
+        }
         Ok(Prepared {
             label: format!("task: {name}"),
             name,

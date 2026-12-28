@@ -1,6 +1,8 @@
 //! Tests for agent-definition discovery and `project > user > bundled` shadowing.
 
-use super::{AgentDefinitionSource, resolve, resolve_fallback};
+use super::{AgentDefinition, AgentDefinitionSource, parse_text, resolve, resolve_fallback};
+use std::path::PathBuf;
+
 /// A sandboxed `HORON_HOME`, so a test never reads the real `~/.horon/agents`.
 ///
 /// The guard is held for the whole test: `HORON_HOME` is process-wide state.
@@ -248,4 +250,22 @@ fn discover_and_resolve_refuse_restricted_paths_and_fifos() {
     }
 
     crate::config::invalidate_config_cache();
+}
+
+#[test]
+fn a_star_in_the_tools_line_restricts_nothing() {
+    for (line, tools) in [
+        ("tools: *", None),
+        ("tools: all", None),
+        ("tools: Read, Bash", Some(["Read", "Bash"])),
+    ] {
+        let (header, prompt) = parse_text(&format!("---\nname: x\n{line}\n---\nWork.")).unwrap();
+        let definition =
+            AgentDefinition::from_parts("x".into(), header, prompt, AgentDefinitionSource::User, PathBuf::new());
+        assert_eq!(
+            definition.tools,
+            tools.map(|tools| tools.map(String::from).to_vec()),
+            "{line}"
+        );
+    }
 }

@@ -228,7 +228,7 @@ pub(crate) fn drain_events(app: &mut App) -> Redraw {
             Incoming::Swarm(rows) => app.show_swarm(rows),
             Incoming::ArchivedSessions(rows) => app.show_archived_sessions(rows),
             Incoming::SessionsChecked { gone, unverified } => app.sessions_checked(&gone, unverified),
-            Incoming::Skills(rows) => app.show_skills(rows),
+            Incoming::Skills { rows, unusable } => app.show_skills(rows, &unusable),
             Incoming::PackageCommands(commands) => app.show_package_commands(commands),
             Incoming::PackageCommand(outcome) => app.package_command(*outcome),
             Incoming::BackgroundJobs(rows) => app.show_jobs(rows),

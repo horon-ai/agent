@@ -111,7 +111,7 @@ impl AgentDefinition {
             tools: frontmatter
                 .tools
                 .map(ToolList::into_tools)
-                .filter(|tools| !tools.is_empty()),
+                .filter(|tools| !tools.is_empty() && !names_every_tool(tools)),
             model: clean(frontmatter.model),
             effort: clean(frontmatter.effort),
             output_schema: frontmatter.output_schema,
@@ -143,6 +143,15 @@ pub(super) struct DefinitionFrontmatter {
 pub(super) enum ToolList {
     CommaDelimited(String),
     Sequence(Vec<String>),
+}
+
+/// `tools: *` and `tools: all` say what leaving the line out says.
+fn names_every_tool(tools: &[String]) -> bool {
+    tools.iter().any(|tool| {
+        ["*", "all", "all tools"]
+            .iter()
+            .any(|every| tool.eq_ignore_ascii_case(every))
+    })
 }
 
 impl ToolList {
@@ -363,11 +372,15 @@ fn read_dir(directory: &Path, source: AgentDefinitionSource, working_dir: Option
     paths.sort();
     paths
         .iter()
-        .filter_map(|path| match parse_definition(path, source, working_dir) {
-            Ok(definition) => Some(definition),
-            Err(error) => {
-                crate::logging::debug(&format!("Agent definitions: {} is not usable: {error}", path.display()));
-                None
+        .filter_map(|path| {
+            let parsed = parse_definition(path, source, working_dir);
+            crate::unusable_files::note(crate::unusable_files::Kind::Agent, path, &parsed);
+            match parsed {
+                Ok(definition) => Some(definition),
+                Err(error) => {
+                    crate::logging::debug(&format!("Agent definitions: {} is not usable: {error}", path.display()));
+                    None
+                }
             }
         })
         .collect()
@@ -415,7 +428,7 @@ pub(super) fn parse_text(content: &str) -> Result<(DefinitionFrontmatter, String
     let end = rest
         .find("\n---")
         .ok_or_else(|| anyhow::anyhow!("unclosed YAML frontmatter"))?;
-    let frontmatter: DefinitionFrontmatter = serde_yaml::from_str(&rest[..end])?;
+    let frontmatter: DefinitionFrontmatter = crate::markdown_header::read(&rest[..end])?;
     Ok((frontmatter, rest[end + 4..].trim().to_string()))
 }
 

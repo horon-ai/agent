@@ -18,7 +18,6 @@ pub mod schema_cache;
 mod sources;
 mod tool;
 mod tool_result;
-mod unreadable;
 
 pub use client::{
     DEFAULT_MCP_REQUEST_TIMEOUT, McpClient, McpHandle, PROMPTS_LIST_CHANGED_NOTIFICATION,
@@ -35,4 +34,3 @@ pub use tool::{
     dispatch_names, render_prompt_result, render_resource_body, take_accept_large_output,
 };
 pub use tool_result::tool_output;
-pub use unreadable::unreadable_configs;

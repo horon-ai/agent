@@ -78,6 +78,8 @@ effort: high
 You review the change you are given and report concrete defects.
 ```
 
+`tools` names whole tools; without the line, or with `*`, the role gets every child tool. A role whose list names no tool that exists fails the call.
+
 Explicit spawn arguments override the definition. Both `swarm` `action: "list_agent_defs"` and `horon agents` label each entry's scope (`project`, `user`, or `bundled`).
 
 ## Subagent model and effort

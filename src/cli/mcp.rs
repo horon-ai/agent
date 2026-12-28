@@ -105,9 +105,7 @@ pub(crate) async fn run(action: McpCommand) -> Result<()> {
     let policy = crate::hosting::current()?;
     crate::workspace_trust::set_explicit_cli(true);
     let config = McpConfig::load();
-    for (path, why) in crate::mcp::unreadable_configs() {
-        eprintln!("warning: {} is not used: {why}", path.display());
-    }
+    crate::unusable_files::warn_on_stderr(crate::unusable_files::Kind::Mcp);
     match action {
         McpCommand::Test { server: name } => {
             let server = config.servers.get(&name).with_context(|| {

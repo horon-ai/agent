@@ -342,7 +342,11 @@ pub enum Incoming {
     /// saying a turn runs while nothing does.
     RetryRefused(String),
     /// The skills the harness reports for the session it serves.
-    Skills(Vec<SkillRow>),
+    Skills {
+        rows: Vec<SkillRow>,
+        /// Files that name no skill because of a mistake in them, with why.
+        unusable: Vec<(String, String)>,
+    },
     /// The slash commands the installed packages supply for that session.
     ///
     /// Replaces the whole list, like [`Self::Skills`]: the answer names one

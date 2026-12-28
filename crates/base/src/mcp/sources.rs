@@ -274,13 +274,25 @@ fn parse(path: &Path, format: Format) -> Parsed {
         }),
         Format::ClaudeJson => parse_claude_json(path),
     };
-    super::unreadable::keep(path, result)
+    keep(path, result)
+}
+
+/// The parsed file, or an empty one in place of a file that failed.
+pub(super) fn keep<T: Default>(path: &Path, result: anyhow::Result<T>) -> T {
+    crate::unusable_files::note(crate::unusable_files::Kind::Mcp, path, &result);
+    match result {
+        Ok(value) => value,
+        Err(error) => {
+            crate::logging::warn(&format!("MCP: cannot parse {}: {error}", path.display()));
+            T::default()
+        }
+    }
 }
 
 fn parse_claude_json(path: &Path) -> anyhow::Result<Parsed> {
     let content = std::fs::read(path)?;
     horon_agent_perf_counters::record_mcp_config_read(content.len() as u64);
-    let value: serde_json::Value = super::unreadable::json(&content)?;
+    let value: serde_json::Value = super::protocol::json(&content)?;
     let servers_of = |entry: &serde_json::Value| -> Option<Servers> {
         match serde_json::from_value::<Servers>(entry.get("mcpServers")?.clone()) {
             Ok(servers) => Some(servers),
@@ -312,3 +324,25 @@ fn parse_claude_json(path: &Path) -> anyhow::Result<Parsed> {
 #[cfg(test)]
 #[path = "sources_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod unusable_tests {
+    use super::*;
+    use crate::unusable_files::{Kind, list};
+
+    #[test]
+    fn a_marked_file_is_read_and_a_broken_one_is_named() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("mcp.json");
+        std::fs::write(&path, "\u{feff}{\"mcpServers\":{\"one\":{\"command\":\"true\"}}}").unwrap();
+        assert!(parse(&path, Format::Mcp).servers.contains_key("one"));
+
+        let named = || list(Kind::Mcp).into_iter().find(|(file, _)| *file == path);
+        std::fs::write(&path, "{\"mcpServers\":{},}").unwrap();
+        assert!(parse(&path, Format::Mcp).servers.is_empty());
+        assert!(named().expect("the file is named").1.contains("line 1"));
+        std::fs::write(&path, "{}").unwrap();
+        parse(&path, Format::Mcp);
+        assert_eq!(named(), None);
+    }
+}

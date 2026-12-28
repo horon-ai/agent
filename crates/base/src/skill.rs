@@ -252,7 +252,9 @@ impl SkillRegistry {
     }
 
     fn parse_skill_with_stats(path: &Path) -> Result<(Skill, frontmatter::ReadStats)> {
-        Self::parse_skill_inner_with_stats(path).map_err(|error| {
+        let parsed = Self::parse_skill_inner_with_stats(path);
+        crate::unusable_files::note(crate::unusable_files::Kind::Skill, path, &parsed);
+        parsed.map_err(|error| {
             crate::logging::warn(&format!("Failed to parse skill file '{}': {}", path.display(), error));
             error
         })

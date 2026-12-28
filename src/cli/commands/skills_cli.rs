@@ -36,6 +36,7 @@ struct Row {
 fn run_skills_list_command(json: bool) -> Result<()> {
     let working_dir = std::env::current_dir()?;
     let registry = SkillRegistry::load_for_working_dir(Some(&working_dir))?;
+    crate::unusable_files::warn_on_stderr(crate::unusable_files::Kind::Skill);
     let locks = skill_install::read_lock()?;
     let mut rows: Vec<Row> = registry
         .list()
@@ -56,7 +57,8 @@ fn run_skills_list_command(json: bool) -> Result<()> {
         println!("No skills found.");
     }
     for row in rows {
-        println!("{}: {}", row.name, row.description);
+        let description: Vec<&str> = row.description.split_whitespace().collect();
+        println!("{}: {}", row.name, description.join(" "));
         println!("  path: {}", row.path);
         match row.provenance {
             Some(lock) => {

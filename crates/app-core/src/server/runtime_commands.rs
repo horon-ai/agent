@@ -513,6 +513,13 @@ fn skills_report(data: &Value) -> String {
             skill["path"].as_str().unwrap_or("")
         ));
     }
+    for file in data["unusable"].as_array().map(Vec::as_slice).unwrap_or(&[]) {
+        report.push_str(&format!(
+            "- Not used: `{}`: {}\n",
+            file["path"].as_str().unwrap_or(""),
+            file["reason"].as_str().unwrap_or("")
+        ));
+    }
     report.push_str("\n## Endorsed skills (recommended by HoronAgent)\n\n");
     for skill in data["endorsed"].as_array().map(Vec::as_slice).unwrap_or(&[]) {
         report.push_str(&format!(

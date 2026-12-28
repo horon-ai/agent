@@ -39,7 +39,10 @@ pub(super) fn listed(output: &RuntimeCommandOutput, followed: &str) -> Option<In
     if output.session_id != followed {
         return None;
     }
-    Some(Incoming::Skills(rows(&output.data)))
+    Some(Incoming::Skills {
+        rows: rows(&output.data),
+        unusable: unusable(&output.data),
+    })
 }
 
 /// The rows of one `data` document.
@@ -51,6 +54,18 @@ pub(super) fn rows(data: &serde_json::Value) -> Vec<SkillRow> {
         return Vec::new();
     };
     list.iter().filter_map(row).collect()
+}
+
+/// The skill files the harness could not use, each with its reason.
+fn unusable(data: &serde_json::Value) -> Vec<(String, String)> {
+    let Some(files) = data.get("unusable").and_then(serde_json::Value::as_array) else {
+        return Vec::new();
+    };
+    let text = |file: &serde_json::Value, key: &str| Some(one_line(file.get(key)?.as_str()?));
+    files
+        .iter()
+        .filter_map(|file| Some((text(file, "path")?, text(file, "reason")?)))
+        .collect()
 }
 
 /// One row, or nothing when the entry cannot name a skill.

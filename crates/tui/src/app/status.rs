@@ -409,12 +409,18 @@ mod tests {
         assert_eq!(row.preview, vec!["첫째 줄 초록", "둘째 줄 설명"]);
 
         app.open_skills();
-        app.show_skills(vec![crate::sdk_bridge::SkillRow {
-            name: "kr-skill".into(),
-            description: "한글 \x1b[31m경고\x1b[0m 설명\n두번째 줄".into(),
-            path: Some("/tmp/\x1b[33m경로\x1b[0m".into()),
-            allowed_tools: vec!["bash\x07".into()],
-        }]);
+        let broken = [("/s/x/SKILL.md".to_string(), "missing field `name`".to_string())];
+        app.show_skills(
+            vec![crate::sdk_bridge::SkillRow {
+                name: "kr-skill".into(),
+                description: "한글 \x1b[31m경고\x1b[0m 설명\n두번째 줄".into(),
+                path: Some("/tmp/\x1b[33m경로\x1b[0m".into()),
+                allowed_tools: vec!["bash\x07".into()],
+            }],
+            &broken,
+        );
+        let named = |item: &crate::transcript::Item| matches!(item, crate::transcript::Item::Warning(text) if text.contains("/s/x/SKILL.md"));
+        assert!(app.transcript.items().iter().any(named), "the broken file is named");
         let skill_row = app
             .picker
             .as_ref()

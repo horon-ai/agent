@@ -42,7 +42,25 @@ impl Agent {
                 })
             })
             .collect();
-        serde_json::json!({"skills": skills, "endorsed": endorsed, "active_skill": self.active_skill})
+        serde_json::json!({
+            "skills": skills, "endorsed": endorsed, "active_skill": self.active_skill,
+            "unusable": self.unusable_skills(),
+        })
+    }
+
+    /// Skill files this session would list if they could be read. The daemon
+    /// also serves other folders, whose files are not this session's.
+    fn unusable_skills(&self) -> Vec<serde_json::Value> {
+        let mut roots: Vec<std::path::PathBuf> = self.working_dir().map(std::path::PathBuf::from).into_iter().collect();
+        roots.extend(crate::storage::horon_agent_dir());
+        for home in [".claude", ".agents", ".codex"] {
+            roots.extend(crate::storage::user_home_path(home));
+        }
+        crate::unusable_files::list(crate::unusable_files::Kind::Skill)
+            .into_iter()
+            .filter(|(path, _)| roots.iter().any(|root| path.starts_with(root)))
+            .map(|(path, reason)| serde_json::json!({"path": path, "reason": reason}))
+            .collect()
     }
 
     pub(crate) fn runtime_agent_model_overrides(&self) -> serde_json::Value {

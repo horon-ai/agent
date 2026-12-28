@@ -1,6 +1,6 @@
 # Skills
 
-A skill is a folder with a `SKILL.md` (YAML frontmatter `name` and `description`, then instructions) and any files it refers to. The system prompt lists only skill names and one-line descriptions; the body is read when the skill is used.
+A skill is a folder with a `SKILL.md` (YAML frontmatter `name` and `description`, then instructions) and any files it refers to. The system prompt lists only skill names and one-line descriptions; the body is read when the skill is used. A colon in the description needs no quotes.
 
 ## Where skills come from
 
@@ -33,7 +33,7 @@ In the terminal client a skill read shows as `✓ Read skill://<name>`.
 
 | Need | How |
 | --- | --- |
-| See every skill and where it came from | `horon skills list [--json]` |
+| See every skill and where it came from | `horon skills list [--json]`, which also names a `SKILL.md` that cannot be used and why |
 | Install from a repository | `horon skills install <source> [--ref REF] [--name NAME] --approve` (`https://`, `ssh://`, `file://`, `user@host:path`, or a local folder, which is copied when it is not a git repository; `--ref` takes a branch, tag or commit; plain `http://` and `git://` are refused) |
 | Let the model write one | `manage_skill` `create`, `update`, `delete`, `install`; these touch only `~/.horon/managed-skills` |
 | A project skill for everyone in the repo | Commit `./.horon/skills/<name>/SKILL.md` |

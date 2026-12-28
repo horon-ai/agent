@@ -103,7 +103,7 @@ pub(crate) fn parse_text(content: &str) -> Result<ParsedFrontmatter> {
     let yaml = &rest[..end];
     let body = rest[end + CLOSING.len()..].trim().to_string();
 
-    let frontmatter: SkillFrontmatter = serde_yaml::from_str(yaml)?;
+    let frontmatter: SkillFrontmatter = crate::markdown_header::read(yaml)?;
 
     Ok(ParsedFrontmatter { frontmatter, body })
 }

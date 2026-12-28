@@ -40,7 +40,17 @@ impl App {
     /// The replacement is whole, because the answer names one session's skills.
     /// A list the client is not showing is filled too: `fill` keeps rows for
     /// the list that asked for them and drops the rest.
-    pub fn show_skills(&mut self, rows: Vec<SkillRow>) {
+    ///
+    /// A file with a mistake in it is named only to a user who asked for the
+    /// list: the client reads it for itself after every attach.
+    pub fn show_skills(&mut self, rows: Vec<SkillRow>, unusable: &[(String, String)]) {
+        if self.picker.as_ref().is_some_and(|picker| picker.kind() == Kind::Skills) {
+            for (path, reason) in unusable {
+                let text = crate::i18n::screen(self.language, crate::i18n::ScreenKey::SkillUnusable);
+                self.transcript
+                    .push_warning(text.replace("{path}", path).replace("{reason}", reason));
+            }
+        }
         self.commands.set_skills(rows.iter().map(skill_entry).collect());
         self.skills = rows;
         let rows = self.skill_rows();
