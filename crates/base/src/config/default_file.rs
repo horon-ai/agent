@@ -729,6 +729,14 @@ max_notes_per_update = 4
 # User turns after a blocker interrupt when nothing interrupts again.
 immune_turns = 3
 
+[autoreview]
+# Review the files after each turn that changed some, as `/review` does, by an
+# agent that does not edit. Each review costs an agent's work.
+# (default: false; `/autoreview on` turns it on for one session)
+# enabled = false
+# Model of the reviewer, also for `/review`. Omit to use the session's.
+# model = ""
+
 [hooks]
 # Synchronous tool-input transformers. Each receives the tool input JSON on
 # stdin and may print replacement JSON on stdout. Failures and empty output

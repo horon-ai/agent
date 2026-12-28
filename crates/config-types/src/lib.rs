@@ -752,8 +752,7 @@ impl Default for HooksConfig {
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct AutoReviewConfig {
-    /// The stored choice for automatic reviews (default: false). No review
-    /// starts by itself yet; `/review` starts one.
+    /// Review the files a turn changed when it ends (default: false).
     pub enabled: bool,
     /// The model `/review` runs its reviewer session on.
     pub model: Option<String>,
