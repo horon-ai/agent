@@ -12,6 +12,8 @@ use serde_json::{Map, Value, json};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+#[cfg(test)]
+mod idle_tests;
 mod live;
 pub(super) mod menu;
 pub(super) mod run;
