@@ -21,6 +21,7 @@
 //!   costing a full re-scan per token.
 
 use super::*;
+use crate::terminal_println as println;
 use serde_json::Value;
 use std::collections::BTreeMap;
 

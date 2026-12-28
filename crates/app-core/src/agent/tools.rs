@@ -9,7 +9,7 @@ macro_rules! turn_print {
         let text = ::std::format!($($arg)*);
         ::std::io::Write::write_all(
             &mut ::std::io::stdout(),
-            $crate::output_style::terminal_text(&text).as_bytes(),
+            $crate::output_style::stdout_text(&text).as_bytes(),
         )?
     }};
 }
@@ -22,7 +22,7 @@ macro_rules! turn_println {
         text.push('\n');
         ::std::io::Write::write_all(
             &mut ::std::io::stdout(),
-            $crate::output_style::terminal_text(&text).as_bytes(),
+            $crate::output_style::stdout_text(&text).as_bytes(),
         )?
     }};
 }

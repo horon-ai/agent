@@ -31,6 +31,8 @@
 | Separate or resume sessions | `--isolated-profile <name>` (separate config, sessions, credentials and sockets), `--show-profile`, `--resume [<id>]`, `--continue` (latest session) |
 | Control startup and output | `--quiet`, `--trace`, `--no-update` |
 
+On a terminal, `horon run`, `horon repl` and the session commands leave control sequences out of answers, tool output, titles and paths, so a file or a web page cannot change the window title, the clipboard or lines already printed. A pipe or a file gets every byte.
+
 ## Providers and models
 
 | Command | Purpose |

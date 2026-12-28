@@ -10,6 +10,7 @@ use std::sync::Arc;
 use crate::ambient_runner::AmbientRunnerHandle;
 use crate::safety::{PermissionRequest, SafetySystem};
 use crate::server;
+use crate::terminal_println as println;
 
 pub enum AmbientSubcommand {
     Status,

@@ -4,6 +4,7 @@ use anyhow::{Result, bail};
 use serde_json::{Value, json};
 
 use crate::import::{TranscriptFormat, TranscriptPreview, preview_and_import_transcript, preview_transcript};
+use crate::terminal_println as println;
 
 fn parse_format(raw: Option<&str>) -> Result<Option<TranscriptFormat>> {
     match raw {

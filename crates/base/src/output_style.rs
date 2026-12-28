@@ -4,5 +4,5 @@
 //! boundary stays visible in the API surface.
 
 pub use horon_agent_core::output_style::{
-    emoji_enabled, replace_emoji_with_ascii, set_emoji_enabled, terminal_text, terminal_text_with_emoji,
+    emoji_enabled, replace_emoji_with_ascii, set_emoji_enabled, stdout_text, terminal_text, terminal_text_with_emoji,
 };

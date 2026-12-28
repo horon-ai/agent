@@ -157,5 +157,8 @@ mod tests {
         let summary = summary().unwrap();
         assert_eq!((summary.priced_requests, summary.unpriced_requests), (2, 1));
         assert!(summary.warned && summary.stopped);
+        // The cap would refuse the model requests of every later test.
+        ACTIVE.store(false, Ordering::Release);
+        *ledger() = None;
     }
 }

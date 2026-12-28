@@ -15,6 +15,7 @@ use std::path::{Component, Path, PathBuf};
 use crate::cli::args::SessionCommand;
 use crate::session;
 use crate::session::event_store_api as store;
+use crate::terminal_println as println;
 
 mod anonymize;
 mod branches;

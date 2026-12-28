@@ -1,4 +1,6 @@
 use std::borrow::Cow;
+use std::io::IsTerminal;
+use std::sync::LazyLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 use unicode_properties::emoji::{
     EmojiStatus, UnicodeEmoji, is_emoji_presentation_selector, is_regional_indicator, is_text_presentation_selector,
@@ -12,7 +14,7 @@ static EMOJI_ENABLED: AtomicBool = AtomicBool::new(true);
 macro_rules! terminal_print {
     ($($arg:tt)*) => {{
         let message = ::std::format!($($arg)*);
-        ::std::print!("{}", $crate::output_style::terminal_text(&message));
+        ::std::print!("{}", $crate::output_style::stdout_text(&message));
     }};
 }
 
@@ -21,7 +23,7 @@ macro_rules! terminal_println {
     () => { ::std::println!() };
     ($($arg:tt)*) => {{
         let message = ::std::format!($($arg)*);
-        ::std::println!("{}", $crate::output_style::terminal_text(&message));
+        ::std::println!("{}", $crate::output_style::stdout_text(&message));
     }};
 }
 
@@ -29,7 +31,7 @@ macro_rules! terminal_println {
 macro_rules! terminal_eprint {
     ($($arg:tt)*) => {{
         let message = ::std::format!($($arg)*);
-        ::std::eprint!("{}", $crate::output_style::terminal_text(&message));
+        ::std::eprint!("{}", $crate::output_style::stderr_text(&message));
     }};
 }
 
@@ -38,7 +40,7 @@ macro_rules! terminal_eprintln {
     () => { ::std::eprintln!() };
     ($($arg:tt)*) => {{
         let message = ::std::format!($($arg)*);
-        ::std::eprintln!("{}", $crate::output_style::terminal_text(&message));
+        ::std::eprintln!("{}", $crate::output_style::stderr_text(&message));
     }};
 }
 
@@ -50,6 +52,70 @@ pub fn set_emoji_enabled(enabled: bool) {
 /// Return whether terminal-facing output may contain emoji.
 pub fn emoji_enabled() -> bool {
     EMOJI_ENABLED.load(Ordering::Relaxed)
+}
+
+/// Text of a model, a tool or a file as it is printed on standard output.
+pub fn stdout_text(text: &str) -> Cow<'_, str> {
+    static TERMINAL: LazyLock<bool> = LazyLock::new(|| std::io::stdout().is_terminal());
+    for_stream(text, *TERMINAL)
+}
+
+/// Like [`stdout_text`], for standard error.
+pub fn stderr_text(text: &str) -> Cow<'_, str> {
+    static TERMINAL: LazyLock<bool> = LazyLock::new(|| std::io::stderr().is_terminal());
+    for_stream(text, *TERMINAL)
+}
+
+/// A terminal obeys what it is sent, so it gets the text without control
+/// sequences. A file or a pipe gets every byte.
+fn for_stream(text: &str, terminal: bool) -> Cow<'_, str> {
+    if !terminal || !text.contains(is_unsafe_control) {
+        return terminal_text(text);
+    }
+    Cow::Owned(terminal_text(&without_controls(text)).into_owned())
+}
+
+fn is_unsafe_control(ch: char) -> bool {
+    ch.is_control() && !matches!(ch, '\n' | '\t')
+}
+
+/// Drop control characters, and with an escape character the sequence it starts.
+/// A sequence that is cut off ends with its line or with the text.
+fn without_controls(text: &str) -> String {
+    let mut output = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        // The 8-bit form of a sequence is one character.
+        let kind = match ch {
+            '\u{1b}' => chars.next_if(|next| matches!(next, ' '..='~')),
+            '\u{9b}' => Some('['),
+            '\u{90}' | '\u{98}' | '\u{9d}'..='\u{9f}' => Some(']'),
+            _ if is_unsafe_control(ch) => None,
+            _ => {
+                output.push(ch);
+                None
+            }
+        };
+        match kind {
+            Some('[') => {
+                while let Some(next) = chars.next_if(|next| matches!(next, ' '..='~')) {
+                    if matches!(next, '@'..='~') {
+                        break;
+                    }
+                }
+            }
+            Some(']' | 'P' | 'X' | '^' | '_') => {
+                while let Some(next) = chars.next_if(|next| *next != '\n') {
+                    let closed = next == '\u{1b}' && chars.next_if_eq(&'\\').is_some();
+                    if closed || matches!(next, '\u{7}' | '\u{9c}') {
+                        break;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    output
 }
 
 /// Adapt terminal-facing text to the configured emoji preference.
@@ -121,4 +187,26 @@ fn grapheme_is_emoji(grapheme: &str) -> bool {
                     | EmojiStatus::EmojiPresentationAndModifierAndEmojiComponent
             )
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_terminal_gets_no_sequences_and_a_pipe_gets_every_byte() {
+        for (raw, shown) in [
+            ("한글 🙂\tline\n", "한글 🙂\tline\n"),
+            ("\u{1b}[31mred\u{1b}[0m\r\nnext", "red\nnext"),
+            ("a\u{1b}]0;title\u{7}b\u{1b}]52;c;aGk=\u{1b}\\c", "abc"),
+            ("a\u{9b}2Jb\u{9d}0;t\u{9c}c\u{8}\u{7f}", "abc"),
+            // Cut off, as at the end of a piece of a streamed answer.
+            ("a\u{1b}[3", "a"),
+            ("a\u{1b}]0;title\nb", "a\nb"),
+            ("a\u{1b}", "a"),
+        ] {
+            assert_eq!(for_stream(raw, true), shown, "{raw:?}");
+            assert_eq!(for_stream(raw, false), raw);
+        }
+    }
 }

@@ -9,6 +9,7 @@
 use anyhow::{Result, bail};
 
 use super::args::{RuntimeStateAction, RuntimeStateCommand};
+use crate::terminal_println as println;
 
 pub(crate) fn run(command: RuntimeStateCommand) -> Result<()> {
     match command.action {
