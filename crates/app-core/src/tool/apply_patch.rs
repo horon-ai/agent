@@ -769,20 +769,7 @@ fn compute_update(original: &str, path: &Path, chunks: &[UpdateFileChunk]) -> Re
     }
     let mixed_eol = !crlf && any_trailing_cr;
 
-    // A Mac program can store letters in pieces, which a model writes whole. New lines follow the file.
-    let mut respelled;
-    let mut replacements = compute_replacements(&lines, path, chunks);
-    if replacements.is_err() && names::has_pieces(original) {
-        respelled = chunks.to_vec();
-        for chunk in &mut respelled {
-            let lines = chunk.old_lines.iter_mut().chain(&mut chunk.new_lines);
-            lines
-                .chain(&mut chunk.change_context)
-                .for_each(|line| *line = names::in_pieces(line));
-        }
-        replacements = compute_replacements(&lines, path, &respelled).or(replacements);
-    }
-    let replacements = replacements?;
+    let replacements = compute_replacements(&lines, path, chunks)?;
     let new_lines = apply_replacements(&lines, &replacements, mixed_eol);
 
     let separator = if crlf { "\r\n" } else { "\n" };
@@ -871,7 +858,11 @@ fn compute_replacements<'a>(
             let anchor = rest
                 .iter()
                 .position(|line| line.trim_end() == ctx_line)
-                .or_else(|| rest.iter().position(|line| line.trim() == ctx_line.trim()));
+                .or_else(|| rest.iter().position(|line| line.trim() == ctx_line.trim()))
+                .or_else(|| {
+                    let wanted = names::composed(ctx_line.trim());
+                    rest.iter().position(|line| names::composed(line.trim()) == wanted)
+                });
             if let Some(offset) = anchor {
                 line_index += offset + 1;
             } else {
@@ -936,20 +927,10 @@ fn apply_replacements<'a>(
             let start = start_idx.min(original_lines.len());
             let end = start.saturating_add(old_len).min(original_lines.len());
             out.extend(original_lines[cursor..start].iter().copied().map(Cow::Borrowed));
-            if mixed_eol && start < end {
-                let mut next = 0usize;
-                for line in new_segment {
-                    let same = original_lines[start + next..end]
-                        .iter()
-                        .position(|original| original.strip_suffix('\r').unwrap_or(original) == line);
-                    match same {
-                        Some(offset) => {
-                            out.push(Cow::Borrowed(original_lines[start + next + offset]));
-                            next += offset + 1;
-                        }
-                        None => out.push(Cow::Borrowed(line.as_str())),
-                    }
-                }
+            let replaced: Vec<Cow<'a, str>> = original_lines[start..end].iter().copied().map(Cow::Borrowed).collect();
+            let has_pieces = replaced.iter().any(|line| names::has_pieces(line));
+            if (mixed_eol || has_pieces) && !replaced.is_empty() {
+                out.extend(keep_unchanged_bytes(&replaced, new_segment, has_pieces));
             } else {
                 out.extend(new_segment.iter().map(|line| Cow::Borrowed(line.as_str())));
             }
@@ -963,12 +944,16 @@ fn apply_replacements<'a>(
     for &(start_idx, old_len, new_segment) in replacements.iter().rev() {
         let start = start_idx.min(lines.len());
         let end = start.saturating_add(old_len).min(lines.len());
-        if mixed_eol && start < end {
-            let replaced: Vec<Cow<'a, str>> = lines.drain(start..end).collect();
-            let segment = keep_unchanged_bytes(&replaced, new_segment);
+        let replaced: Vec<Cow<'a, str>> = lines.drain(start..end).collect();
+        let has_pieces = replaced.iter().any(|line| names::has_pieces(line));
+        if (mixed_eol || has_pieces) && !replaced.is_empty() {
+            let segment = keep_unchanged_bytes(&replaced, new_segment, has_pieces);
             lines.splice(start..start, segment);
         } else {
-            lines.splice(start..end, new_segment.iter().map(|line| Cow::Borrowed(line.as_str())));
+            lines.splice(
+                start..start,
+                new_segment.iter().map(|line| Cow::Borrowed(line.as_str())),
+            );
         }
     }
     lines
@@ -978,43 +963,54 @@ fn apply_replacements<'a>(
 /// byte for byte.
 ///
 /// A patch line has no carriage return, so in a file with mixed endings a
-/// context line copied from the patch would silently lose its `\r`. A line of
-/// the segment that equals the next unconsumed replaced line, ignoring only
-/// that line's trailing `\r`, is the same line and keeps its original bytes.
-fn keep_unchanged_bytes<'a>(replaced: &[Cow<'a, str>], segment: &'a [String]) -> Vec<Cow<'a, str>> {
+/// context line copied from the patch would silently lose its `\r`. Likewise,
+/// when a replaced slice holds decomposed (NFD) letters, untouched context lines
+/// keep their exact bytes while changed lines follow the slice's NFD spelling.
+fn keep_unchanged_bytes<'a>(replaced: &[Cow<'a, str>], segment: &'a [String], in_pieces: bool) -> Vec<Cow<'a, str>> {
     let mut out = Vec::with_capacity(segment.len());
     let mut next = 0;
     for line in segment {
-        let same = replaced[next..]
-            .iter()
-            .position(|original| original.strip_suffix('\r').unwrap_or(original) == line);
+        let same = replaced[next..].iter().position(|original| {
+            let stripped = original.strip_suffix('\r').unwrap_or(original);
+            stripped == line || (in_pieces && names::composed(stripped) == names::composed(line))
+        });
         match same {
             Some(offset) => {
                 out.push(replaced[next + offset].clone());
                 next += offset + 1;
             }
+            None if in_pieces => out.push(Cow::Owned(names::in_pieces(line))),
             None => out.push(Cow::Borrowed(line.as_str())),
         }
     }
     out
 }
 
-/// The first place at or after `start` where the file has exactly `pattern`.
-///
-/// Only the `\r` a patch line cannot carry is ignored: a nearby match with other
-/// whitespace would write the patch's context over lines it did not change.
+/// The first place at or after `start` where the file has `pattern`, trying
+/// exact bytes first and falling back to NFC-canonical line equality when the
+/// file or pattern contains decomposed characters.
 fn seek_sequence(lines: &[&str], pattern: &[String], start: usize, eof: bool) -> Option<usize> {
     if pattern.is_empty() {
         return Some(start);
     }
     let last_start = lines.len().checked_sub(pattern.len())?;
     let search_start = if eof { last_start } else { start };
-    (search_start..=last_start).find(|&index| {
-        lines[index..index + pattern.len()]
-            .iter()
-            .zip(pattern)
-            .all(|(line, wanted)| line.strip_suffix('\r').unwrap_or(line) == wanted)
-    })
+    (search_start..=last_start)
+        .find(|&index| {
+            lines[index..index + pattern.len()]
+                .iter()
+                .zip(pattern)
+                .all(|(line, wanted)| line.strip_suffix('\r').unwrap_or(line) == wanted)
+        })
+        .or_else(|| {
+            let composed_pat: Vec<Cow<'_, str>> = pattern.iter().map(|wanted| names::composed(wanted)).collect();
+            (search_start..=last_start).find(|&index| {
+                lines[index..index + pattern.len()]
+                    .iter()
+                    .zip(&composed_pat)
+                    .all(|(line, wanted)| names::composed(line.strip_suffix('\r').unwrap_or(line)) == *wanted)
+            })
+        })
 }
 
 /// A line that would otherwise be dropped, together with the hunks after it.

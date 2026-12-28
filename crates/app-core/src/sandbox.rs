@@ -77,28 +77,50 @@ pub(crate) fn check_child_folder(session_id: &str, workspace: Option<&Path>, fol
 /// Why a confined command may have failed, for the model that has to choose what
 /// to do next. `None` when its output shows no sign of the sandbox.
 pub(crate) fn denial_note(output: &str, exit_code: Option<i32>) -> Option<String> {
+    denial_note_for(&crate::config::config().sandbox, output, exit_code)
+}
+
+fn denial_note_for(config: &crate::config::SandboxConfig, output: &str, exit_code: Option<i32>) -> Option<String> {
     const SIGNS: [&str; 5] = [
-        "Operation not permitted",
-        "Permission denied",
-        "PermissionError",
-        "EPERM",
-        "EACCES",
+        "operation not permitted",
+        "permission denied",
+        "permissionerror",
+        "eperm",
+        "eacces",
     ];
-    const NETWORK_SIGNS: [&str; 5] = [
+    const NETWORK_SIGNS: [&str; 13] = [
         "resolve host",
         "name resolution",
-        "EAI_AGAIN",
-        "ENOTFOUND",
+        "nodename nor servname",
+        "eai_again",
+        "enotfound",
+        "eai_noname",
         "connect to server",
+        "network is unreachable",
+        "enetunreach",
+        "ehostunreach",
+        "no route to host",
+        "npm error network",
+        "npm err! network",
     ];
     if exit_code.is_none_or(|code| code == 0) {
         return None;
     }
-    let config = &crate::config::config().sandbox;
     let notice = config.notice()?;
-    let shows = |signs: &[&str]| signs.iter().any(|sign| output.contains(sign));
+    let shows = |signs: &[&str]| signs.iter().any(|sign| contains_ascii_icase(output, sign));
     let denied = shows(&SIGNS) || (!config.network && shows(&NETWORK_SIGNS));
     denied.then(|| format!("\n[sandbox: {notice}. Only a person can change this, in `[sandbox]` of config.toml.]"))
+}
+
+fn contains_ascii_icase(haystack: &str, needle_lower: &str) -> bool {
+    let needle = needle_lower.as_bytes();
+    if needle.is_empty() {
+        return true;
+    }
+    haystack
+        .as_bytes()
+        .windows(needle.len())
+        .any(|window| window.eq_ignore_ascii_case(needle))
 }
 
 fn from_home(folder: &str) -> PathBuf {

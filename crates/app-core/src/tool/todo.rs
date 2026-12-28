@@ -600,20 +600,20 @@ fn normalize_todo_input(mut input: Value) -> Value {
             }
         }
 
-        if key == "todos"
-            && let Value::Array(items) = entries
-        {
-            complete_todos(items);
-        }
-
         if let Value::Array(items) = entries {
+            // Parse stringified JSON objects before filling defaults so completed
+            // fields and explicit IDs see every item in its object form.
             for item in items.iter_mut() {
-                // Individual item sent as a stringified JSON object.
                 if let Value::String(raw) = item
                     && let Ok(parsed @ Value::Object(_)) = serde_json::from_str::<Value>(raw.trim())
                 {
                     *item = parsed;
                 }
+            }
+            if key == "todos" {
+                complete_todos(items);
+            }
+            for item in items.iter_mut() {
                 let Some(fields) = item.as_object_mut() else {
                     continue;
                 };
@@ -651,28 +651,40 @@ fn normalize_todo_input(mut input: Value) -> Value {
 }
 
 /// Give each todo of a new list what the model left out: a bare text becomes an
-/// item, an item without a status waits, without a priority has a medium one,
-/// and without an id gets its place in the list, or the next free number.
+/// item, a numeric id becomes text, an item without a status waits, without a
+/// priority has a medium one, and without an id gets its place in the list, or
+/// the next free number.
 fn complete_todos(items: &mut [Value]) {
     for item in items.iter_mut() {
-        if let Value::String(text) = item
-            && !text.trim_start().starts_with('{')
-        {
+        if let Value::String(text) = item {
             *item = json!({ "content": text });
+        } else if let Some(fields) = item.as_object_mut()
+            && let Some(Value::Number(id)) = fields.get("id")
+        {
+            let text = id.to_string();
+            fields.insert("id".to_string(), json!(text));
         }
     }
+    let is_missing = |value: Option<&Value>| -> bool {
+        matches!(value, None | Some(Value::Null))
+            || matches!(value, Some(Value::String(text)) if text.trim().is_empty())
+    };
     let mut taken: HashSet<String> = items
         .iter()
-        .filter_map(|item| item.get("id")?.as_str().map(str::to_string))
+        .filter_map(|item| item.get("id")?.as_str())
+        .filter(|id| !id.trim().is_empty())
+        .map(str::to_string)
         .collect();
     for (place, item) in (1..).zip(items.iter_mut()) {
         let Some(fields) = item.as_object_mut().filter(|fields| fields.contains_key("content")) else {
             continue;
         };
         for (name, value) in [("status", "pending"), ("priority", "medium")] {
-            fields.entry(name).or_insert_with(|| json!(value));
+            if is_missing(fields.get(name)) {
+                fields.insert(name.to_string(), json!(value));
+            }
         }
-        if !fields.contains_key("id") {
+        if is_missing(fields.get("id")) {
             let mut number: usize = place;
             while !taken.insert(number.to_string()) {
                 number += 1;

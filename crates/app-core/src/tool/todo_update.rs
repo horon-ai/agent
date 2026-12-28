@@ -152,4 +152,41 @@ mod tests {
         let old = r#"[{"id":"7","content":"old","status":"pending","priority":"low"}] Goals:"#;
         assert_eq!(shown(json!({"goals": []}), old).as_deref(), Some("pending"));
     }
+
+    #[test]
+    fn new_list_completes_stringified_numeric_null_and_brace_items() {
+        let mut input = super::super::TodoInput::parse(json!({"todos": [
+            "{api} add endpoint",
+            r#"{"content": "stringified"}"#,
+            r#"{"id": "1", "content": "explicit-one", "status": "done", "priority": "high"}"#,
+            {"id": 2, "content": "numeric-two", "status": null, "priority": ""},
+            {"id": "", "content": "blank-id", "status": "  ", "priority": null},
+        ]}))
+        .expect("normalized list");
+        let todos = input.next_list(&[]).expect("todos");
+        let seen: Vec<_> = todos
+            .iter()
+            .map(|todo| [&*todo.id, &*todo.content, &*todo.status, &*todo.priority])
+            .collect();
+        assert_eq!(
+            seen,
+            [
+                ["3", "{api} add endpoint", "pending", "medium"],
+                ["4", "stringified", "pending", "medium"],
+                ["1", "explicit-one", "completed", "high"],
+                ["2", "numeric-two", "pending", "medium"],
+                ["5", "blank-id", "pending", "medium"],
+            ]
+        );
+
+        let mut bad = super::super::TodoInput::parse(json!({"todos": [
+            {"content": "bad-status", "status": "started"}
+        ]}))
+        .expect("parses before status check");
+        let err = bad
+            .next_list(&[])
+            .expect_err("invalid status must still fail")
+            .to_string();
+        assert!(err.contains("invalid todo status"), "{err}");
+    }
 }

@@ -422,6 +422,29 @@ fn a_patch_follows_the_spelling_of_a_file_with_letters_in_pieces() {
     };
     let updated = compute_update(&names::in_pieces("첫째\n둘째\n끝\n"), Path::new("f.txt"), &[chunk]);
     assert_eq!(updated.unwrap(), names::in_pieces("첫째\n셋째\n끝\n"));
+
+    // A mixed NFC/NFD file with two chunks and an NFD @@ context anchor keeps NFC
+    // in the NFC chunk and NFD in the NFD chunk.
+    let mixed = format!("첫째\n{}\n{}\n", names::in_pieces("제목"), names::in_pieces("둘째"));
+    let chunks = [
+        UpdateFileChunk {
+            change_context: None,
+            old_lines: vec!["첫째".into()],
+            new_lines: vec!["하나".into()],
+            is_end_of_file: false,
+        },
+        UpdateFileChunk {
+            change_context: Some("제목".into()),
+            old_lines: vec!["둘째".into()],
+            new_lines: vec!["셋째".into()],
+            is_end_of_file: false,
+        },
+    ];
+    let updated = compute_update(&mixed, Path::new("f.txt"), &chunks).expect("mixed file patch");
+    assert_eq!(
+        updated,
+        format!("하나\n{}\n{}\n", names::in_pieces("제목"), names::in_pieces("셋째"))
+    );
 }
 
 /// What `git diff` prints, with the changes that have no hunks.

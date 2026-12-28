@@ -143,6 +143,69 @@ async fn execute_rejects_with_the_allow_check_before_the_deny_check() {
     assert_eq!(Arc::strong_count(&kept), 2);
 }
 
+#[tokio::test]
+async fn unknown_tool_guidance_respects_hidden_tools_empty_profiles_and_mcp_boundaries() {
+    let session = "policy-route-unknown-guidance";
+    let _cleanup = Cleanup(session);
+    let registry = Registry::new(Arc::new(MockProvider)).await;
+    registry
+        .register_inactive("secret_lazy_tool".to_string(), Arc::new(ls::LsTool::new()))
+        .await;
+    registry.record_mcp_connection("internal", McpConnection::Failed("secret-host:9999".to_string()));
+
+    set_session_tool_policy(session, Some(names(&["agentgrep", "edit"])), HashSet::new());
+    let glob_err = registry
+        .execute("glob", json!({}), context(session))
+        .await
+        .expect_err("glob does not exist")
+        .to_string();
+    assert!(
+        glob_err.contains("Unknown tool: glob.") && glob_err.contains("use agentgrep with mode \"find\""),
+        "{glob_err}"
+    );
+
+    let replace_err = registry
+        .execute("str_replace_editor", json!({}), context(session))
+        .await
+        .expect_err("str_replace_editor does not exist")
+        .to_string();
+    assert!(
+        replace_err.contains("Did you mean: edit?"),
+        "expected edit suggestion: {replace_err}"
+    );
+
+    let lazy_err = registry
+        .execute("secret_lazy_tool", json!({}), context(session))
+        .await
+        .expect_err("hidden lazy tool outside allow-list must stay hidden")
+        .to_string();
+    assert!(
+        lazy_err.contains("Unknown tool: secret_lazy_tool.") && !lazy_err.contains("not allowed"),
+        "{lazy_err}"
+    );
+
+    let mcp_err = registry
+        .execute("mcp__internal__query", json!({}), context(session))
+        .await
+        .expect_err("disallowed MCP server error must not leak")
+        .to_string();
+    assert!(
+        mcp_err.contains("Unknown tool: mcp__internal__query.") && !mcp_err.contains("secret-host:9999"),
+        "{mcp_err}"
+    );
+
+    set_session_tool_policy(session, Some(HashSet::new()), HashSet::new());
+    let none_err = registry
+        .execute("glob", json!({}), context(session))
+        .await
+        .expect_err("empty profile unknown tool")
+        .to_string();
+    assert!(
+        none_err.contains("Available tools: none."),
+        "empty allow-list should report none: {none_err}"
+    );
+}
+
 /// Starting a command through `monitor` or `mcp` is running a process: the
 /// approval gate and the command patterns must see it the way they see `bash`.
 #[test]

@@ -264,6 +264,8 @@ impl Default for WebFetchTool {
 struct WebFetchInput {
     #[serde(rename = "intent", default)]
     _intent: Option<String>,
+    #[serde(rename = "prompt", default)]
+    _prompt: Option<String>,
     #[serde(rename = "accept_large_output", default)]
     _accept_large_output: Option<bool>,
     url: String,
@@ -731,6 +733,11 @@ mod tests {
             .await
             .expect_err("unknown field must fail");
         assert!(unknown.to_string().contains("unknown field"), "{unknown}");
+
+        let with_prompt: WebFetchInput =
+            serde_json::from_value(json!({"url": "https://example.com", "prompt": "summarize"}))
+                .expect("WebFetch alias prompt field must deserialize");
+        assert_eq!(with_prompt.url, "https://example.com");
     }
 
     #[tokio::test]

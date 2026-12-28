@@ -1339,11 +1339,9 @@ impl Agent {
             }
             if let Some(enabled) = config.enabled {
                 let allowed = enabled.into_iter().collect();
-                anyhow::ensure!(
-                    self.registry.tool_is_allowed(&allowed, name),
-                    "Tool '{}' is not allowed",
-                    name
-                );
+                if !self.registry.tool_is_allowed(&allowed, name) {
+                    return Err(self.registry.not_allowed_error(&allowed, &disabled, name));
+                }
                 sdk_enabled = true;
             }
         }

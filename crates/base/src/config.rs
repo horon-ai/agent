@@ -13,10 +13,10 @@ pub use horon_agent_config_types::{
     MemoryBackendSelectionConfig, MnemopiConfig, MnemopiEmbeddingVariant, MnemopiLlmMode, MnemopiScoping,
     ModelReference, NamedProviderAuth, NamedProviderConfig, NamedProviderModelConfig, NamedProviderType, PowerConfig,
     PrewalkConfig, PrewalkConfigError, ProviderConfig, ReasoningDisplayMode, RecallRelevanceMode,
-    SUBAGENT_EFFORT_LEVELS, SUBAGENT_INHERIT, SafetyConfig, SecretsMode, SharpshooterConfig, StorageConfig,
-    StorageSyncMode, StreamRuleConfig, StreamRuleDelivery, StreamRuleRepeat, SubagentSettings, SwarmDelegationMode,
-    SwarmSpawnMode, TurnRecoveryMode, UpdateChannel, WebSearchConfig, WebSearchEngine, is_subagent_effort,
-    parse_model_reference, resolve_memory_backend_kind, rewind_summary,
+    SUBAGENT_EFFORT_LEVELS, SUBAGENT_INHERIT, SafetyConfig, SandboxConfig, SecretsMode, SharpshooterConfig,
+    StorageConfig, StorageSyncMode, StreamRuleConfig, StreamRuleDelivery, StreamRuleRepeat, SubagentSettings,
+    SwarmDelegationMode, SwarmSpawnMode, TurnRecoveryMode, UpdateChannel, WebSearchConfig, WebSearchEngine,
+    is_subagent_effort, parse_model_reference, resolve_memory_backend_kind, rewind_summary,
 };
 pub use horon_agent_tool_types::{
     AskPolicy, Language, LanguageSetting, ParseLanguageError, ParseTimezoneError, Timezone, TimezoneSetting,

@@ -34,7 +34,7 @@ pub fn as_spelled_in(content: &str, text: &str) -> Option<String> {
         return None;
     }
     let pieces = in_pieces(text);
-    (pieces != text).then_some(pieces)
+    (pieces != text && content.contains(&pieces)).then_some(pieces)
 }
 
 /// `path` spelled as its names are stored, when it names something under `base`
@@ -115,5 +115,18 @@ mod tests {
         assert_eq!(stored(&split("폴더/한글.txt")), None);
         assert_eq!(stored("plain.txt"), None);
         std::fs::remove_dir_all(&base).expect("cleanup");
+    }
+
+    #[test]
+    fn as_spelled_in_only_rewrites_when_content_holds_the_decomposed_text() {
+        let nfd_file = in_pieces("첫째 줄\n둘째 줄\n");
+        assert_eq!(as_spelled_in(&nfd_file, "둘째 줄"), Some(in_pieces("둘째 줄")));
+        assert_eq!(as_spelled_in(&nfd_file, "없는 줄"), None);
+
+        // Unrelated NFD or a non-NFC singleton (Ohm U+2126) must not rewrite NFC text.
+        let mixed = format!("// {}\n서울\r\n부산\r\n", in_pieces("café"));
+        assert_eq!(as_spelled_in(&mixed, "서울\n부산"), None);
+        let singleton = "\u{2126}\r\n서울\r\n부산\r\n";
+        assert_eq!(as_spelled_in(singleton, "서울\n부산"), None);
     }
 }

@@ -1,7 +1,8 @@
 //! Which git folder the sandbox opens, and which a confined command cannot make
 //! it open.
 
-use super::git_folder;
+use super::{denial_note_for, git_folder};
+use crate::config::SandboxConfig;
 use std::path::{Path, PathBuf};
 
 fn repository(folder: &Path) -> PathBuf {
@@ -69,4 +70,54 @@ fn a_rewritten_git_entry_opens_nothing_outside_the_workspace() {
     {
         assert_eq!(git_folder(&workspace), None, "a FIFO .git must not block");
     }
+}
+
+#[test]
+fn denial_note_follows_sandbox_enabled_and_network_settings() {
+    let disabled = SandboxConfig::default();
+    assert_eq!(denial_note_for(&disabled, "Operation not permitted", Some(1)), None);
+
+    let no_network = SandboxConfig {
+        enabled: true,
+        network: false,
+        writable: Vec::new(),
+    };
+    assert_eq!(denial_note_for(&no_network, "EAI_AGAIN", Some(0)), None);
+    for sample in [
+        "curl: (7) Failed to connect to 1.1.1.1 port 80: Couldn't connect to server",
+        "curl: (7) Failed to connect to 1.1.1.1 port 80: Network is unreachable",
+        "npm error code EAI_AGAIN",
+        "npm error code ENOTFOUND",
+        "npm error network request failed",
+        "socket.gaierror: [Errno 8] nodename nor servname provided, or not known",
+        "dial tcp 1.1.1.1:443: connect: operation not permitted",
+    ] {
+        let note = denial_note_for(&no_network, sample, Some(1))
+            .unwrap_or_else(|| panic!("expected sandbox note for: {sample}"));
+        assert!(note.contains("[sandbox:"), "{note}");
+        assert!(note.contains("network"), "{note}");
+    }
+
+    let with_network = SandboxConfig {
+        enabled: true,
+        network: true,
+        writable: Vec::new(),
+    };
+    for sample in [
+        "curl: (6) Could not resolve host: nonexistent.invalid",
+        "Temporary failure in name resolution",
+        "npm error code EAI_AGAIN",
+        "npm error code ENOTFOUND",
+        "curl: (7) Failed to connect to 1.1.1.1 port 80: Couldn't connect to server",
+        "nodename nor servname provided, or not known",
+    ] {
+        assert_eq!(
+            denial_note_for(&with_network, sample, Some(1)),
+            None,
+            "network=true must not blame sandbox for: {sample}"
+        );
+    }
+    let fs_denied = denial_note_for(&with_network, "EACCES: permission denied, open '/etc/x'", Some(1))
+        .expect("filesystem EACCES still explains the sandbox");
+    assert!(fs_denied.contains("[sandbox:"), "{fs_denied}");
 }

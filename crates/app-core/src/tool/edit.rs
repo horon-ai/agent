@@ -167,40 +167,47 @@ fn apply_edits(
             failures.push(format!("{}old_string must not be empty", label(index)));
             continue;
         }
-        // A file written on a Mac can hold its letters in pieces, which a model
-        // cannot see and writes whole. The new text follows the file.
-        let respelled;
-        let edit = match horon_agent_core::names::as_spelled_in(&content, &edit.old_string) {
-            Some(old_string) => {
-                respelled = EditOperation {
-                    old_string,
-                    new_string: horon_agent_core::names::in_pieces(&edit.new_string),
-                    replace_all: edit.replace_all,
-                };
-                &respelled
-            }
-            None => edit,
-        };
-        // A model writes `\n` even where the file uses `\r\n`. A string that
-        // does not occur as written is tried again in the file's CRLF, so the
-        // edit lands instead of failing on a difference nobody can see, and the
-        // file keeps its line endings.
+        // Try exact text first, then CRLF adaptation (a model writes `\n` even
+        // where the file uses `\r\n`), and only if neither matches try the NFD
+        // spelling a macOS program may have stored on disk.
         let mut scan = scan_matches(&content, &edit.old_string, edit.replace_all);
-        let mut crlf_strings = None;
-        if matches!(&scan, Ok(offsets) if offsets.is_empty())
-            && edit.old_string.contains('\n')
-            && !edit.old_string.contains('\r')
-            && content.contains("\r\n")
-        {
-            let crlf_old = edit.old_string.replace('\n', "\r\n");
+        let mut adapted_strings: Option<(String, String)> = None;
+        let try_crlf = |old: &str, new: &str| -> Option<(Result<Vec<usize>, usize>, String, String)> {
+            if !old.contains('\n') || old.contains('\r') || !content.contains("\r\n") {
+                return None;
+            }
+            let crlf_old = old.replace('\n', "\r\n");
             let crlf_scan = scan_matches(&content, &crlf_old, edit.replace_all);
-            if !matches!(&crlf_scan, Ok(offsets) if offsets.is_empty()) {
-                let crlf_new = edit.new_string.replace("\r\n", "\n").replace('\n', "\r\n");
-                scan = crlf_scan;
-                crlf_strings = Some((crlf_old, crlf_new));
+            if matches!(&crlf_scan, Ok(offsets) if offsets.is_empty()) {
+                return None;
+            }
+            let crlf_new = new.replace("\r\n", "\n").replace('\n', "\r\n");
+            Some((crlf_scan, crlf_old, crlf_new))
+        };
+        if matches!(&scan, Ok(offsets) if offsets.is_empty())
+            && let Some((crlf_scan, crlf_old, crlf_new)) = try_crlf(&edit.old_string, &edit.new_string)
+        {
+            scan = crlf_scan;
+            adapted_strings = Some((crlf_old, crlf_new));
+        }
+        if matches!(&scan, Ok(offsets) if offsets.is_empty())
+            && !edit.old_string.is_ascii()
+            && horon_agent_core::names::has_pieces(&content)
+        {
+            let nfd_old = horon_agent_core::names::in_pieces(&edit.old_string);
+            if nfd_old != edit.old_string {
+                let nfd_new = horon_agent_core::names::in_pieces(&edit.new_string);
+                let nfd_scan = scan_matches(&content, &nfd_old, edit.replace_all);
+                if !matches!(&nfd_scan, Ok(offsets) if offsets.is_empty()) {
+                    scan = nfd_scan;
+                    adapted_strings = Some((nfd_old, nfd_new));
+                } else if let Some((crlf_scan, crlf_old, crlf_new)) = try_crlf(&nfd_old, &nfd_new) {
+                    scan = crlf_scan;
+                    adapted_strings = Some((crlf_old, crlf_new));
+                }
             }
         }
-        let (old_string, new_string) = match &crlf_strings {
+        let (old_string, new_string) = match &adapted_strings {
             Some((old, new)) => (old.as_str(), new.as_str()),
             None => (edit.old_string.as_str(), edit.new_string.as_str()),
         };
@@ -210,6 +217,11 @@ fn apply_edits(
                 Some(found) if fuzzy && found.unique => {
                     let matched_text = &content[found.start_byte..found.end_byte];
                     let replacement = reindent(new_string, old_string, matched_text);
+                    let replacement = if horon_agent_core::names::has_pieces(matched_text) {
+                        horon_agent_core::names::in_pieces(&replacement)
+                    } else {
+                        replacement
+                    };
                     if let Some(evidence) = evidence.as_mut() {
                         evidence.replace(&content, file_path, found.start_byte, found.end_byte, &replacement)?;
                     }
@@ -708,16 +720,24 @@ fn closest_match(content: &str, old_string: &str) -> Option<FuzzyMatch> {
             unique: hits.len() == 1,
         })
     };
+    let composed_lines: Vec<std::borrow::Cow<'_, str>> = lines
+        .iter()
+        .map(|(_, _, text)| horon_agent_core::names::composed(text))
+        .collect();
+    let composed_old: Vec<std::borrow::Cow<'_, str>> = old_lines
+        .iter()
+        .map(|old| horon_agent_core::names::composed(old))
+        .collect();
     for compare in [
         |a: &str, b: &str| a.trim_end() == b.trim_end(),
         |a: &str, b: &str| a.trim() == b.trim(),
     ] {
         let hits: Vec<usize> = (0..=lines.len() - window)
             .filter(|&i| {
-                lines[i..i + window]
+                composed_lines[i..i + window]
                     .iter()
-                    .zip(&old_lines)
-                    .all(|((_, _, t), o)| compare(t, o))
+                    .zip(&composed_old)
+                    .all(|(t, o)| compare(t, o))
             })
             .collect();
         if let Some(found) = exact_hit(hits) {
@@ -725,11 +745,14 @@ fn closest_match(content: &str, old_string: &str) -> Option<FuzzyMatch> {
         }
     }
 
-    let norm_lines: Vec<String> = lines
+    let norm_lines: Vec<String> = composed_lines
         .iter()
-        .map(|(_, _, text)| normalize_typography(text.trim()))
+        .map(|text| normalize_typography(text.trim()))
         .collect();
-    let norm_old: Vec<String> = old_lines.iter().map(|old| normalize_typography(old.trim())).collect();
+    let norm_old: Vec<String> = composed_old
+        .iter()
+        .map(|old| normalize_typography(old.trim()))
+        .collect();
     let norm_hits: Vec<usize> = (0..=lines.len() - window)
         .filter(|&i| norm_lines[i..i + window] == norm_old[..])
         .collect();
@@ -878,6 +901,57 @@ mod tests {
         let file = pieces("첫째 줄\n둘째 줄 안녕\n");
         let edited = apply_edits(&file, &[op("둘째 줄 안녕", "둘째 줄 반가워")], "f.txt", false, None);
         assert_eq!(edited.unwrap().0, pieces("첫째 줄\n둘째 줄 반가워\n"));
+
+        // NFD + CRLF also matches and keeps both CRLF and NFD.
+        let crlf_nfd = pieces("첫째 줄\r\n둘째 줄 안녕\r\n");
+        let edited = apply_edits(
+            &crlf_nfd,
+            &[op("첫째 줄\n둘째 줄 안녕", "첫째 줄\n둘째 줄 반가워")],
+            "f.txt",
+            false,
+            None,
+        );
+        assert_eq!(edited.unwrap().0, pieces("첫째 줄\r\n둘째 줄 반가워\r\n"));
+
+        // An unrelated NFD comment or NFC singleton in a CRLF file must not break an NFC edit.
+        let mixed_crlf = format!("// {}\r\n서울\r\n부산\r\n", pieces("café"));
+        let edited = apply_edits(&mixed_crlf, &[op("서울\n부산", "대전\n대구")], "f.txt", false, None);
+        assert_eq!(edited.unwrap().0, format!("// {}\r\n대전\r\n대구\r\n", pieces("café")));
+
+        // Fuzzy edit on an NFC line inside a mixed file keeps NFC bytes, while an NFD miss
+        // still reports the real NFD line as closest match instead of an unrelated short line.
+        let mixed = format!(
+            "// {}\n    let msg = \"안녕하세요\";\n    return msg;\n",
+            pieces("café")
+        );
+        let fuzzy = apply_edits(
+            &mixed,
+            &[op(
+                "let msg = \"안녕하세요\";\nreturn msg;",
+                "let msg = \"반갑습니다\";\nreturn msg;",
+            )],
+            "f.rs",
+            true,
+            None,
+        )
+        .unwrap()
+        .0;
+        assert_eq!(
+            fuzzy,
+            format!(
+                "// {}\n    let msg = \"반갑습니다\";\n    return msg;\n",
+                pieces("café")
+            )
+        );
+
+        let nfd_miss = format!("ab\n{}\n", pieces("안녕하세요 반갑습니다"));
+        let err = apply_edits(&nfd_miss, &[op("안녕하세요 반가워요", "바꿈")], "f.txt", false, None)
+            .expect_err("typo must fail")
+            .to_string();
+        assert!(
+            err.contains("line 2"),
+            "closest match should point to the NFD line: {err}"
+        );
     }
 
     #[test]

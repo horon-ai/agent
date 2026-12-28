@@ -1,9 +1,10 @@
-use super::{McpConnection, Registry, ToolRejected};
-use std::collections::HashSet;
+use super::{McpConnection, Registry, Tool, ToolRejected};
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 impl Registry {
-    /// Error for a name outside the session's allow-list. A name that no tool
-    /// has is answered with the tools the session does have, because "not
+    /// Error for a name outside the session's allow-list. A name that no active
+    /// tool has is answered with the tools the session does have, because "not
     /// allowed" would send the model looking for a permission.
     pub(crate) fn not_allowed_error(
         &self,
@@ -11,11 +12,34 @@ impl Registry {
         disabled: &HashSet<String>,
         name: &str,
     ) -> anyhow::Error {
+        if let Ok(tools) = self.tools.try_read() {
+            return self.not_allowed_error_with_tools(&tools, allowed, disabled, name);
+        }
+        let resolved = Self::resolve_tool_name(name);
+        ToolRejected(format!("Tool '{resolved}' is not allowed")).into()
+    }
+
+    pub(super) async fn not_allowed_error_async(
+        &self,
+        allowed: &HashSet<String>,
+        disabled: &HashSet<String>,
+        name: &str,
+    ) -> anyhow::Error {
+        let tools = self.tools.read().await;
+        self.not_allowed_error_with_tools(&tools, allowed, disabled, name)
+    }
+
+    fn not_allowed_error_with_tools(
+        &self,
+        tools: &HashMap<String, Arc<dyn Tool>>,
+        allowed: &HashSet<String>,
+        disabled: &HashSet<String>,
+        name: &str,
+    ) -> anyhow::Error {
+        let resolved = Self::resolve_tool_name(name);
         let overlay = self.session_mcp();
-        if let Ok(tools) = self.tools.try_read()
-            && Self::visible_tool(&tools, overlay.as_ref(), name).is_none()
-        {
-            let mut available: Vec<String> = Self::visible_tools(&tools, overlay.as_ref())
+        if Self::visible_tool(tools, overlay.as_ref(), resolved).is_none() || self.is_lazy_inactive(resolved) {
+            let mut available: Vec<String> = Self::visible_tools(tools, overlay.as_ref())
                 .map(|(known, _)| known)
                 .filter(|known| {
                     self.tool_is_allowed(allowed, known)
@@ -25,13 +49,22 @@ impl Registry {
                 .cloned()
                 .collect();
             available.sort_unstable();
-            return self.unknown_tool_error(name, &available);
+            return self.unknown_tool_error_inner(name, &available, false);
         }
-        ToolRejected(format!("Tool '{name}' is not allowed")).into()
+        ToolRejected(format!("Tool '{resolved}' is not allowed")).into()
     }
 
     /// Error for a name that resolves to no callable tool.
     pub(super) fn unknown_tool_error(&self, requested: &str, available: &[String]) -> anyhow::Error {
+        self.unknown_tool_error_inner(requested, available, true)
+    }
+
+    fn unknown_tool_error_inner(
+        &self,
+        requested: &str,
+        available: &[String],
+        include_mcp_hints: bool,
+    ) -> anyhow::Error {
         let names: Vec<&str> = available.iter().map(String::as_str).collect();
         let suggestions = Self::closest_tool_names(requested, &names);
         let mut msg = format!("Unknown tool: {requested}.");
@@ -41,17 +74,23 @@ impl Registry {
         if requested.eq_ignore_ascii_case("glob") && names.contains(&"agentgrep") {
             msg.push_str(" To find files by name, use agentgrep with mode \"find\" and `glob`.");
         }
-        msg.push_str(&format!(" Available tools: {}.", names.join(", ")));
-        let index = self.mcp_policy.read().unwrap_or_else(|e| e.into_inner());
-        for (server, connection) in &index.connections {
-            if requested.starts_with(&crate::mcp::dispatch_name(server, "")) {
-                msg.push_str(&match connection {
-                    McpConnection::Connected => continue,
-                    McpConnection::Failed(reason) => format!(" MCP server '{server}' is not connected: {reason}"),
-                    McpConnection::Connecting => {
-                        format!(" MCP server '{server}' is still connecting; try again in a moment.")
-                    }
-                });
+        if names.is_empty() {
+            msg.push_str(" Available tools: none.");
+        } else {
+            msg.push_str(&format!(" Available tools: {}.", names.join(", ")));
+        }
+        if include_mcp_hints {
+            let index = self.mcp_policy.read().unwrap_or_else(|e| e.into_inner());
+            for (server, connection) in &index.connections {
+                if requested.starts_with(&crate::mcp::dispatch_name(server, "")) {
+                    msg.push_str(&match connection {
+                        McpConnection::Connected => continue,
+                        McpConnection::Failed(reason) => format!(" MCP server '{server}' is not connected: {reason}"),
+                        McpConnection::Connecting => {
+                            format!(" MCP server '{server}' is still connecting; try again in a moment.")
+                        }
+                    });
+                }
             }
         }
         ToolRejected(msg).into()

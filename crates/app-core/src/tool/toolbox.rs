@@ -375,7 +375,7 @@ fn ensure_reachable(
         if let Some(allowed) = policy.allowed_tools.as_ref()
             && !registry.tool_is_allowed(allowed, name)
         {
-            bail!("Tool '{name}' is not allowed in this session");
+            return Err(registry.not_allowed_error(allowed, &policy.disabled_tools, name));
         }
         if registry.tool_is_disabled(&policy.disabled_tools, name) {
             bail!("Tool '{name}' is disabled in this session");

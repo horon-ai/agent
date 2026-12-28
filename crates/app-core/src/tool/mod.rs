@@ -1822,7 +1822,9 @@ impl Registry {
                 && let Some(allowed) = policy.allowed_tools.as_ref()
                 && !self.tool_is_allowed(allowed, resolved_name)
             {
-                return Err(self.not_allowed_error(allowed, &policy.disabled_tools, resolved_name));
+                return Err(self
+                    .not_allowed_error_async(allowed, &policy.disabled_tools, resolved_name)
+                    .await);
             }
             if self.tool_is_disabled(&policy.disabled_tools, resolved_name) {
                 return Err(ToolRejected(format!("Tool '{}' is disabled", resolved_name)).into());
