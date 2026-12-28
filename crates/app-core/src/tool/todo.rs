@@ -12,7 +12,7 @@ use anyhow::{Result, bail};
 use async_trait::async_trait;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 #[path = "todo_blocked.rs"]
 mod blocked;
@@ -97,7 +97,7 @@ impl TodoInput {
         let mut todos = match self.todos.take() {
             Some(todos) => {
                 // `update` finds a todo by its id, so the second could never be finished.
-                let mut ids = std::collections::HashSet::new();
+                let mut ids = HashSet::new();
                 if let Some(todo) = todos.iter().find(|todo| !ids.insert(todo.id.as_str())) {
                     bail!("two todos have the id {:?}; give each its own", todo.id);
                 }
@@ -600,6 +600,12 @@ fn normalize_todo_input(mut input: Value) -> Value {
             }
         }
 
+        if key == "todos"
+            && let Value::Array(items) = entries
+        {
+            complete_todos(items);
+        }
+
         if let Value::Array(items) = entries {
             for item in items.iter_mut() {
                 // Individual item sent as a stringified JSON object.
@@ -642,6 +648,38 @@ fn normalize_todo_input(mut input: Value) -> Value {
         }
     }
     input
+}
+
+/// Give each todo of a new list what the model left out: a bare text becomes an
+/// item, an item without a status waits, without a priority has a medium one,
+/// and without an id gets its place in the list, or the next free number.
+fn complete_todos(items: &mut [Value]) {
+    for item in items.iter_mut() {
+        if let Value::String(text) = item
+            && !text.trim_start().starts_with('{')
+        {
+            *item = json!({ "content": text });
+        }
+    }
+    let mut taken: HashSet<String> = items
+        .iter()
+        .filter_map(|item| item.get("id")?.as_str().map(str::to_string))
+        .collect();
+    for (place, item) in (1..).zip(items.iter_mut()) {
+        let Some(fields) = item.as_object_mut().filter(|fields| fields.contains_key("content")) else {
+            continue;
+        };
+        for (name, value) in [("status", "pending"), ("priority", "medium")] {
+            fields.entry(name).or_insert_with(|| json!(value));
+        }
+        if !fields.contains_key("id") {
+            let mut number: usize = place;
+            while !taken.insert(number.to_string()) {
+                number += 1;
+            }
+            fields.insert("id".to_string(), json!(number.to_string()));
+        }
+    }
 }
 
 /// Coerce an empty or whitespace-only string to `null` so an omitted-but-sent
@@ -898,6 +936,30 @@ mod tests {
             graceful_shutdown_signal: None,
             execution_mode: crate::tool::ToolExecutionMode::Direct,
         }
+    }
+
+    /// Models leave out what they see no need for, or send bare texts.
+    #[test]
+    fn a_new_list_is_completed() {
+        let mut input = TodoInput::parse(json!({"todos": [
+            "first",
+            {"id": "1", "content": "second", "status": "in_progress"},
+            {"content": "third", "priority": "high"},
+        ]}))
+        .expect("a list");
+        let todos = input.next_list(&[]).expect("todos");
+        let seen: Vec<_> = todos
+            .iter()
+            .map(|todo| [&*todo.id, &*todo.content, &*todo.status, &*todo.priority])
+            .collect();
+        assert_eq!(
+            seen,
+            [
+                ["2", "first", "pending", "medium"],
+                ["1", "second", "in_progress", "medium"],
+                ["3", "third", "pending", "high"],
+            ]
+        );
     }
 
     /// Issue #695, end to end through the real tool: finish task one, then

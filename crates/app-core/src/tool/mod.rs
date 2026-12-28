@@ -1822,7 +1822,7 @@ impl Registry {
                 && let Some(allowed) = policy.allowed_tools.as_ref()
                 && !self.tool_is_allowed(allowed, resolved_name)
             {
-                return Err(ToolRejected(format!("Tool '{}' is not allowed", resolved_name)).into());
+                return Err(self.not_allowed_error(allowed, &policy.disabled_tools, resolved_name));
             }
             if self.tool_is_disabled(&policy.disabled_tools, resolved_name) {
                 return Err(ToolRejected(format!("Tool '{}' is disabled", resolved_name)).into());
@@ -2375,30 +2375,6 @@ impl Registry {
             .collect();
         names.sort_unstable();
         names
-    }
-
-    /// Error for a name that resolves to no callable tool.
-    fn unknown_tool_error(&self, requested: &str, available: &[String]) -> anyhow::Error {
-        let names: Vec<&str> = available.iter().map(String::as_str).collect();
-        let suggestions = Self::closest_tool_names(requested, &names);
-        let mut msg = format!("Unknown tool: {requested}.");
-        if !suggestions.is_empty() {
-            msg.push_str(&format!(" Did you mean: {}?", suggestions.join(", ")));
-        }
-        msg.push_str(&format!(" Available tools: {}.", names.join(", ")));
-        let index = self.mcp_policy.read().unwrap_or_else(|e| e.into_inner());
-        for (server, connection) in &index.connections {
-            if requested.starts_with(&crate::mcp::dispatch_name(server, "")) {
-                msg.push_str(&match connection {
-                    McpConnection::Connected => continue,
-                    McpConnection::Failed(reason) => format!(" MCP server '{server}' is not connected: {reason}"),
-                    McpConnection::Connecting => {
-                        format!(" MCP server '{server}' is still connecting; try again in a moment.")
-                    }
-                });
-            }
-        }
-        ToolRejected(msg).into()
     }
 
     /// Disable PTYs on this registry's built-in shell tool, if enabled.

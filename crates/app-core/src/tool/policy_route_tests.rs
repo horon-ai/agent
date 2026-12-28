@@ -122,6 +122,16 @@ async fn execute_rejects_with_the_allow_check_before_the_deny_check() {
         "{not_allowed}"
     );
 
+    let unknown = registry
+        .execute("glob", json!({}), context(session))
+        .await
+        .expect_err("no tool has this name");
+    let unknown = unknown.to_string();
+    assert!(
+        unknown.contains("Unknown tool: glob") && unknown.contains("Available tools: read."),
+        "{unknown}"
+    );
+
     let disabled = registry
         .execute("bash", json!({ "command": "true" }), context(session))
         .await

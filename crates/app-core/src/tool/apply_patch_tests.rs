@@ -412,6 +412,18 @@ fn names_in_a_diff_are_read_as_git_writes_them() {
     assert_eq!(same_path("diff --git "), None);
 }
 
+#[test]
+fn a_patch_follows_the_spelling_of_a_file_with_letters_in_pieces() {
+    let chunk = UpdateFileChunk {
+        change_context: None,
+        old_lines: vec!["첫째".into(), "둘째".into()],
+        new_lines: vec!["첫째".into(), "셋째".into()],
+        is_end_of_file: false,
+    };
+    let updated = compute_update(&names::in_pieces("첫째\n둘째\n끝\n"), Path::new("f.txt"), &[chunk]);
+    assert_eq!(updated.unwrap(), names::in_pieces("첫째\n셋째\n끝\n"));
+}
+
 /// What `git diff` prints, with the changes that have no hunks.
 #[tokio::test]
 async fn a_git_diff_applies_with_quoted_names_and_empty_files() {

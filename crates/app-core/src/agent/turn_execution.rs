@@ -1353,7 +1353,7 @@ impl Agent {
         if let Some(allowed) = self.allowed_tools.as_ref()
             && !self.registry.tool_is_allowed(allowed, name)
         {
-            return Err(anyhow::anyhow!("Tool '{}' is not allowed", name));
+            return Err(self.registry.not_allowed_error(allowed, &self.disabled_tools, name));
         }
         if self.registry.tool_is_disabled(&self.disabled_tools, name) {
             return Err(anyhow::anyhow!("Tool '{}' is disabled", name));

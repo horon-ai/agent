@@ -167,6 +167,20 @@ fn apply_edits(
             failures.push(format!("{}old_string must not be empty", label(index)));
             continue;
         }
+        // A file written on a Mac can hold its letters in pieces, which a model
+        // cannot see and writes whole. The new text follows the file.
+        let respelled;
+        let edit = match horon_agent_core::names::as_spelled_in(&content, &edit.old_string) {
+            Some(old_string) => {
+                respelled = EditOperation {
+                    old_string,
+                    new_string: horon_agent_core::names::in_pieces(&edit.new_string),
+                    replace_all: edit.replace_all,
+                };
+                &respelled
+            }
+            None => edit,
+        };
         // A model writes `\n` even where the file uses `\r\n`. A string that
         // does not occur as written is tried again in the file's CRLF, so the
         // edit lands instead of failing on a difference nobody can see, and the
@@ -856,6 +870,14 @@ mod tests {
         assert!(error.contains("No changes written to f.rs"), "{error}");
         assert!(error.contains("1 of 3 edits failed"), "{error}");
         assert!(error.contains("Edit 2: old_string not found"), "{error}");
+    }
+
+    #[test]
+    fn an_edit_keeps_the_spelling_of_a_file_with_letters_in_pieces() {
+        let pieces = horon_agent_core::names::in_pieces;
+        let file = pieces("첫째 줄\n둘째 줄 안녕\n");
+        let edited = apply_edits(&file, &[op("둘째 줄 안녕", "둘째 줄 반가워")], "f.txt", false, None);
+        assert_eq!(edited.unwrap().0, pieces("첫째 줄\n둘째 줄 반가워\n"));
     }
 
     #[test]

@@ -1,6 +1,62 @@
-use super::Registry;
+use super::{McpConnection, Registry, ToolRejected};
+use std::collections::HashSet;
 
 impl Registry {
+    /// Error for a name outside the session's allow-list. A name that no tool
+    /// has is answered with the tools the session does have, because "not
+    /// allowed" would send the model looking for a permission.
+    pub(crate) fn not_allowed_error(
+        &self,
+        allowed: &HashSet<String>,
+        disabled: &HashSet<String>,
+        name: &str,
+    ) -> anyhow::Error {
+        let overlay = self.session_mcp();
+        if let Ok(tools) = self.tools.try_read()
+            && Self::visible_tool(&tools, overlay.as_ref(), name).is_none()
+        {
+            let mut available: Vec<String> = Self::visible_tools(&tools, overlay.as_ref())
+                .map(|(known, _)| known)
+                .filter(|known| {
+                    self.tool_is_allowed(allowed, known)
+                        && !self.tool_is_disabled(disabled, known)
+                        && !self.is_lazy_inactive(known)
+                })
+                .cloned()
+                .collect();
+            available.sort_unstable();
+            return self.unknown_tool_error(name, &available);
+        }
+        ToolRejected(format!("Tool '{name}' is not allowed")).into()
+    }
+
+    /// Error for a name that resolves to no callable tool.
+    pub(super) fn unknown_tool_error(&self, requested: &str, available: &[String]) -> anyhow::Error {
+        let names: Vec<&str> = available.iter().map(String::as_str).collect();
+        let suggestions = Self::closest_tool_names(requested, &names);
+        let mut msg = format!("Unknown tool: {requested}.");
+        if !suggestions.is_empty() {
+            msg.push_str(&format!(" Did you mean: {}?", suggestions.join(", ")));
+        }
+        if requested.eq_ignore_ascii_case("glob") && names.contains(&"agentgrep") {
+            msg.push_str(" To find files by name, use agentgrep with mode \"find\" and `glob`.");
+        }
+        msg.push_str(&format!(" Available tools: {}.", names.join(", ")));
+        let index = self.mcp_policy.read().unwrap_or_else(|e| e.into_inner());
+        for (server, connection) in &index.connections {
+            if requested.starts_with(&crate::mcp::dispatch_name(server, "")) {
+                msg.push_str(&match connection {
+                    McpConnection::Connected => continue,
+                    McpConnection::Failed(reason) => format!(" MCP server '{server}' is not connected: {reason}"),
+                    McpConnection::Connecting => {
+                        format!(" MCP server '{server}' is still connecting; try again in a moment.")
+                    }
+                });
+            }
+        }
+        ToolRejected(msg).into()
+    }
+
     /// Suggest up to 3 available tool names that look similar to `name`.
     /// Uses cheap, dependency-free heuristics: case-insensitive equality,
     /// prefix/substring containment, then bounded edit distance. Helps the

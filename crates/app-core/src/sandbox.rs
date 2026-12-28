@@ -77,20 +77,27 @@ pub(crate) fn check_child_folder(session_id: &str, workspace: Option<&Path>, fol
 /// Why a confined command may have failed, for the model that has to choose what
 /// to do next. `None` when its output shows no sign of the sandbox.
 pub(crate) fn denial_note(output: &str, exit_code: Option<i32>) -> Option<String> {
-    const SIGNS: [&str; 7] = [
+    const SIGNS: [&str; 5] = [
         "Operation not permitted",
         "Permission denied",
         "PermissionError",
         "EPERM",
         "EACCES",
-        "Could not resolve host",
+    ];
+    const NETWORK_SIGNS: [&str; 5] = [
+        "resolve host",
         "name resolution",
+        "EAI_AGAIN",
+        "ENOTFOUND",
+        "connect to server",
     ];
     if exit_code.is_none_or(|code| code == 0) {
         return None;
     }
-    let notice = crate::config::config().sandbox.notice()?;
-    let denied = SIGNS.iter().any(|sign| output.contains(sign));
+    let config = &crate::config::config().sandbox;
+    let notice = config.notice()?;
+    let shows = |signs: &[&str]| signs.iter().any(|sign| output.contains(sign));
+    let denied = shows(&SIGNS) || (!config.network && shows(&NETWORK_SIGNS));
     denied.then(|| format!("\n[sandbox: {notice}. Only a person can change this, in `[sandbox]` of config.toml.]"))
 }
 

@@ -200,8 +200,10 @@ pub fn resolve_tool_name(name: &str) -> &str {
     match name {
         "communicate" => "swarm",
         "subagent" | "task_runner" => "task",
-        "shell" => "bash",
-        "shell_exec" => "bash",
+        "shell" | "shell_exec" | "run_shell_command" | "execute_command" => "bash",
+        "list_dir" | "list_directory" | "LS" => "ls",
+        "WebFetch" | "web_fetch" => "webfetch",
+        "WebSearch" | "websearch" => "web_search",
         "read_file" => "read",
         "file_read" => "read",
         "write_file" => "write",
@@ -221,7 +223,7 @@ pub fn resolve_tool_name(name: &str) -> &str {
         // work as-is.
         "grep" | "file_grep" => "agentgrep",
         "skill" | "Skill" => "manage_skill",
-        "todoread" | "todowrite" | "todo_read" | "todo_write" | "todos" => "todo",
+        "todoread" | "todowrite" | "todo_read" | "todo_write" | "todos" | "TodoRead" | "TodoWrite" => "todo",
         // The goal tool shipped as `initiative`; sessions resumed from that
         // vocabulary still emit the old name.
         "initiative" | "Initiative" => "goal",
@@ -264,5 +266,7 @@ mod tests {
         assert_eq!(resolve_tool_name("ScheduleWakeup"), "schedule");
         assert_eq!(resolve_tool_name("Skill"), "manage_skill");
         assert_eq!(resolve_tool_name("functions.Read"), "read");
+        assert_eq!(resolve_tool_name("LS"), "ls");
+        assert_eq!(resolve_tool_name("WebFetch"), "webfetch");
     }
 }

@@ -2,6 +2,7 @@ use super::{Tool, ToolContext, ToolOutput, ToolVerdict};
 use crate::bus::{FileOp, FileTouch};
 use anyhow::Result;
 use async_trait::async_trait;
+use horon_agent_core::names;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use similar::ChangeTag;
@@ -768,7 +769,20 @@ fn compute_update(original: &str, path: &Path, chunks: &[UpdateFileChunk]) -> Re
     }
     let mixed_eol = !crlf && any_trailing_cr;
 
-    let replacements = compute_replacements(&lines, path, chunks)?;
+    // A Mac program can store letters in pieces, which a model writes whole. New lines follow the file.
+    let mut respelled;
+    let mut replacements = compute_replacements(&lines, path, chunks);
+    if replacements.is_err() && names::has_pieces(original) {
+        respelled = chunks.to_vec();
+        for chunk in &mut respelled {
+            let lines = chunk.old_lines.iter_mut().chain(&mut chunk.new_lines);
+            lines
+                .chain(&mut chunk.change_context)
+                .for_each(|line| *line = names::in_pieces(line));
+        }
+        replacements = compute_replacements(&lines, path, &respelled).or(replacements);
+    }
+    let replacements = replacements?;
     let new_lines = apply_replacements(&lines, &replacements, mixed_eol);
 
     let separator = if crlf { "\r\n" } else { "\n" };

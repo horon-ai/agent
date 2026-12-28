@@ -111,7 +111,7 @@ A template metavariable the pattern does not capture is refused, as is a capture
 ## Guards on every write
 
 - `~/…` and `file://…` name the file they stand for, in every tool that takes a path. A folder that is really called `~` is `./~`. Addresses such as `skill://` and `history://` are read-only.
-- macOS programs store a name such as `한글.txt` or `café.md` with its letters in pieces. A path with whole letters finds that file, a search finds text in either form, and writing to it changes that file and makes no second one. A shell command still needs the stored name; a pattern such as `*.txt` matches it.
+- macOS programs store a name such as `한글.txt` or `café.md` with its letters in pieces. A path with whole letters finds that file, a search finds text in either form, an edit or a V4A patch finds such letters inside a file and writes the new text the same way, and writing to it changes that file and makes no second one. A shell command still needs the stored name; a pattern such as `*.txt` matches it.
 - Paths outside the workspace are writable by absolute path, `~/`, `..` or a symlink, the same as from `bash`; `[tools] approval_mode` and `restricted_paths` decide whether the call asks first ([safety.md](safety.md)). A hosted process (`HORON_AGENT_HOSTING_MODE` set) keeps writes inside the workspace and `--add-dir` roots, across `..` and symlinks.
 - Files marked as generated are refused when `[tools] block_auto_generated = true` (the default).
 - Deleting a protected path (the workspace root, home, system folders) is refused ([safety.md](safety.md)).

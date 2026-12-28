@@ -18,6 +18,25 @@ pub fn composed(text: &str) -> Cow<'_, str> {
     }
 }
 
+/// Whether some letter of `text` is stored in parts.
+pub fn has_pieces(text: &str) -> bool {
+    !text.is_ascii() && !is_nfc(text)
+}
+
+/// `text` with each letter split into its parts.
+pub fn in_pieces(text: &str) -> String {
+    text.nfd().collect()
+}
+
+/// `text` spelled in pieces, when `content` holds it only that way.
+pub fn as_spelled_in(content: &str, text: &str) -> Option<String> {
+    if text.is_ascii() || content.contains(text) || !has_pieces(content) {
+        return None;
+    }
+    let pieces = in_pieces(text);
+    (pieces != text).then_some(pieces)
+}
+
 /// `path` spelled as its names are stored, when it names something under `base`
 /// that exists only in the other spelling.
 ///
