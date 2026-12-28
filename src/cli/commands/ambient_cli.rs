@@ -104,13 +104,15 @@ fn decide(system: &SafetySystem, id: &str, approved: bool, note: Option<String>)
     let Some(request) = waiting(system).into_iter().find(|request| request.id == id) else {
         anyhow::bail!("no permission request is waiting under `{id}`; `horon permissions` lists them");
     };
-    let decision = system.record_decision(id, approved, "cli", note)?;
-    // An unreadable history turns an approval into a refusal.
-    let answer = if decision.decision().approved {
-        "Approved"
-    } else {
-        "Denied"
+    let recorded = match system.record_decision(id, approved, "cli", note)? {
+        crate::safety::RecordDecisionOutcome::Recorded(decision) => decision,
+        crate::safety::RecordDecisionOutcome::AlreadyDecided { existing } => {
+            let answer = if existing.approved { "approved" } else { "denied" };
+            anyhow::bail!("{id} was already {answer} at {}", existing.decided_at.to_rfc3339());
+        }
     };
+    // An unreadable history turns an approval into a refusal.
+    let answer = if recorded.approved { "Approved" } else { "Denied" };
     Ok(format!("{answer} {id}: {}  {}", request.action, request.description))
 }
 

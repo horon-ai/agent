@@ -86,7 +86,7 @@ pub mod run_approval;
 pub(crate) mod sdk;
 pub(crate) mod serde_coerce;
 pub(crate) mod session_mcp;
-mod session_policy;
+pub(crate) mod session_policy;
 #[cfg(test)]
 pub(in crate::tool) use session_policy::SESSION_TOOL_POLICIES;
 pub(in crate::tool) use session_policy::SessionToolPolicy;

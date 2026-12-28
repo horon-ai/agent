@@ -291,6 +291,32 @@ impl Agent {
         crate::tool::allow_session_tool(&self.session.id, name);
     }
 
+    /// Widen this ambient cycle's tool surface by one ambient-only tool while
+    /// respecting `[tools] disabled`, explicit `[tools.load_mode]` entries,
+    /// and an explicit empty allow-list (`profile = "none"` /
+    /// `disable_base_tools = true`).
+    pub(crate) fn allow_ambient_tool(&mut self, name: &str) {
+        let name = name.trim();
+        if name.is_empty() || self.disabled_tools.contains(name) {
+            return;
+        }
+        let explicit = self.load_tiers.overrides().get(&name.to_ascii_lowercase()).copied();
+        if explicit == Some(crate::config::LoadMode::Off) {
+            return;
+        }
+        if let Some(allowed) = self.allowed_tools.as_mut() {
+            if allowed.is_empty() {
+                return;
+            }
+            allowed.insert(name.to_string());
+        }
+        if explicit.is_none() {
+            self.load_tiers.force_essential(name);
+            crate::tool::register_session_load_tiers(&self.session.id, self.load_tiers.clone());
+        }
+        crate::tool::session_policy::allow_session_ambient_tool(&self.session.id, name);
+    }
+
     /// Widen this session's allow-list for a user-installed package tool
     /// without forcing its load tier eager.
     ///

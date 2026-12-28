@@ -114,6 +114,24 @@ pub(crate) fn allow_session_tool(session_id: &str, tool_name: &str) {
     }
 }
 
+/// Widen one registered session's non-empty allow-list by an ambient-only tool
+/// without overriding `disabled_tools` or an empty (`none`) allow-list.
+pub(crate) fn allow_session_ambient_tool(session_id: &str, tool_name: &str) {
+    let mut policies = SESSION_TOOL_POLICIES
+        .write()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(policy) = policies.get_mut(session_id).map(Arc::make_mut) {
+        if policy.disabled_tools.contains(tool_name) {
+            return;
+        }
+        if let Some(allowed) = policy.allowed_tools.as_mut()
+            && !allowed.is_empty()
+        {
+            allowed.insert(tool_name.to_string());
+        }
+    }
+}
+
 pub(crate) fn register_session_tool_policy(
     session_id: &str,
     allowed_tools: Option<HashSet<String>>,

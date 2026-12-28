@@ -24,6 +24,12 @@ impl EnvVarGuard {
         crate::env::set_var(key, value);
         Self { key, prev }
     }
+
+    fn unset(key: &'static str) -> Self {
+        let prev = std::env::var_os(key);
+        crate::env::remove_var(key);
+        Self { key, prev }
+    }
 }
 
 impl Drop for EnvVarGuard {
@@ -39,11 +45,21 @@ impl Drop for EnvVarGuard {
 #[derive(Clone, Default)]
 struct StreamingTestProvider {
     responses: Arc<StdMutex<VecDeque<Vec<StreamEvent>>>>,
+    advertised_tools: Arc<StdMutex<Vec<Vec<String>>>>,
 }
 
 impl StreamingTestProvider {
     fn queue_response(&self, events: Vec<StreamEvent>) {
         self.responses.lock().unwrap().push_back(events);
+    }
+
+    fn first_tool_names(&self) -> Vec<String> {
+        self.advertised_tools
+            .lock()
+            .unwrap()
+            .first()
+            .cloned()
+            .unwrap_or_default()
     }
 }
 
@@ -52,10 +68,14 @@ impl Provider for StreamingTestProvider {
     async fn complete(
         &self,
         _messages: &[Message],
-        _tools: &[ToolDefinition],
+        tools: &[ToolDefinition],
         _system: &str,
         _resume_session_id: Option<&str>,
     ) -> Result<EventStream> {
+        self.advertised_tools
+            .lock()
+            .unwrap()
+            .push(tools.iter().map(|tool| tool.name.clone()).collect());
         let events = self.responses.lock().unwrap().pop_front().unwrap_or_default();
         let stream = stream! {
             for event in events {
@@ -308,12 +328,16 @@ fn provider_errors_on_all_attempts_fail_the_cycle_without_dropping_due_tasks() {
     crate::config::invalidate_config_cache();
 }
 
-/// The default tool profile lists none of the tools a cycle ends with.
+/// The default `core` tool profile lists none of the tools a cycle ends with,
+/// yet ambient cycles advertise them eagerly while still honoring explicit
+/// `[tools] disabled`, `[tools.load_mode] = "off"`, and `profile = "none"`.
 #[test]
 fn a_cycle_can_ask_for_its_next_wake_and_end() {
     let _guard = crate::storage::lock_test_env();
+    let _profile_env = EnvVarGuard::unset("HORON_AGENT_TOOL_PROFILE");
     let temp = tempfile::tempdir().expect("isolated home");
     let _home = EnvVarGuard::set_path("HORON_HOME", temp.path());
+    std::fs::write(temp.path().join("config.toml"), "[tools]\nprofile = \"core\"\n").expect("config");
     crate::config::invalidate_config_cache();
     let answers = StreamingTestProvider::default();
     for (id, name, input) in [
@@ -340,7 +364,7 @@ fn a_cycle_can_ask_for_its_next_wake_and_end() {
             },
         ]);
     }
-    let provider: Arc<dyn Provider> = Arc::new(answers);
+    let provider: Arc<dyn Provider> = Arc::new(answers.clone());
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -348,29 +372,105 @@ fn a_cycle_can_ask_for_its_next_wake_and_end() {
     let runner = AmbientRunnerHandle::new(Arc::new(crate::safety::SafetySystem::new()));
     let result = runtime.block_on(runner.run_cycle(&provider)).expect("the cycle runs");
     assert_eq!(result.summary, "tidied up");
+    let seen = answers.first_tool_names();
+    for required in crate::tool::ambient::AMBIENT_TOOLS {
+        assert!(
+            seen.iter().any(|name| name == required),
+            "expected {required} advertised eagerly under core profile: {seen:?}"
+        );
+    }
     let queue = crate::ambient::AmbientManager::new().expect("the queue");
     assert_eq!(queue.queue().items()[0].context, "look again");
+
+    // Explicit restrictions (disabled, load_mode = "off", profile = "none") must win.
+    let run_with_config = |toml_body: &str| -> Vec<String> {
+        std::fs::write(temp.path().join("config.toml"), toml_body).expect("config");
+        crate::config::invalidate_config_cache();
+        let probe = StreamingTestProvider::default();
+        for _ in 0..2 {
+            probe.queue_response(vec![
+                StreamEvent::TextDelta("done".to_string()),
+                StreamEvent::MessageEnd { stop_reason: None },
+            ]);
+        }
+        let provider: Arc<dyn Provider> = Arc::new(probe.clone());
+        let _ = runtime.block_on(runner.run_cycle(&provider)).expect("cycle finishes");
+        probe.first_tool_names()
+    };
+
+    let restricted = run_with_config(
+        "[tools]\nprofile = \"core\"\ndisabled = [\"schedule_ambient\"]\n\
+         [tools.load_mode]\nrequest_permission = \"off\"\n",
+    );
+    assert!(
+        restricted.iter().any(|name| name == "end_ambient_cycle"),
+        "unrestricted ambient tool stays eager: {restricted:?}"
+    );
+    assert!(
+        !restricted.iter().any(|name| name == "schedule_ambient"),
+        "disabled ambient tool must stay hidden: {restricted:?}"
+    );
+    assert!(
+        !restricted.iter().any(|name| name == "request_permission"),
+        "load_mode=off ambient tool must stay hidden: {restricted:?}"
+    );
+
+    let none_profile = run_with_config("[tools]\nprofile = \"none\"\n");
+    for tool_name in crate::tool::ambient::AMBIENT_TOOLS {
+        assert!(
+            !none_profile.iter().any(|name| name == tool_name),
+            "profile=none must stay empty, found {tool_name}: {none_profile:?}"
+        );
+    }
     crate::config::invalidate_config_cache();
 }
 
 /// A cycle is only told to do what its tools and the settings let it do.
 #[test]
 fn the_instructions_follow_the_scope_of_the_cycle() {
-    use crate::ambient::{CycleScope, cycle_instructions, gather_memory_graph_health};
+    use crate::ambient::{
+        AmbientState, CycleScope, ResourceBudget, build_ambient_system_prompt, gather_memory_graph_health,
+    };
     let _guard = crate::storage::lock_test_env();
     let temp = tempfile::tempdir().expect("isolated home");
     let _home = EnvVarGuard::set_path("HORON_HOME", temp.path());
-    let narrow = cycle_instructions(&CycleScope {
-        graph_health: None,
-        proactive_branch_prefix: None,
-    });
+    let state = AmbientState::default();
+    let budget = ResourceBudget {
+        provider: "test".into(),
+        tokens_remaining_desc: "unknown".into(),
+        window_resets_desc: "unknown".into(),
+        user_usage_rate_desc: "unknown".into(),
+        cycle_budget_desc: "stay under 50k tokens".into(),
+    };
+    let narrow = build_ambient_system_prompt(
+        &state,
+        &[],
+        &CycleScope {
+            graph_health: None,
+            proactive_branch_prefix: None,
+        },
+        &[],
+        &[],
+        &budget,
+        0,
+    );
+    assert!(!narrow.contains("## Memory Graph Health"), "{narrow}");
     assert!(!narrow.contains("`memory`") && !narrow.contains("Garden"), "{narrow}");
     assert!(narrow.contains("proactive work off"), "{narrow}");
     let health = gather_memory_graph_health(&crate::memory::MemoryManager::new());
-    let wide = cycle_instructions(&CycleScope {
-        graph_health: Some(health),
-        proactive_branch_prefix: Some("bot/".to_string()),
-    });
+    let wide = build_ambient_system_prompt(
+        &state,
+        &[],
+        &CycleScope {
+            graph_health: Some(health),
+            proactive_branch_prefix: Some("bot/".to_string()),
+        },
+        &[],
+        &[],
+        &budget,
+        0,
+    );
+    assert!(wide.contains("## Memory Graph Health"), "{wide}");
     assert!(
         wide.contains("2. Garden") && wide.contains("3. Scout") && wide.contains("`bot/<topic>`"),
         "{wide}"

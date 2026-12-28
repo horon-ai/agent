@@ -1003,7 +1003,7 @@ impl AmbientRunnerHandle {
         let mut agent = Agent::new(cycle_provider.clone(), registry);
         // No tool profile lists these, and a cycle cannot end without them.
         for name in tool::ambient::AMBIENT_TOOLS {
-            agent.allow_tool(name);
+            agent.allow_ambient_tool(name);
         }
         self.set_running_detail("gathering context").await;
         let tends_memory = agent.effective_memory_backend() == crate::config::MemoryBackendKind::Wiki;
