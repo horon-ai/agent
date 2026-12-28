@@ -94,7 +94,17 @@ impl TodoInput {
 
     /// The list this write leaves, from the one that was saved before it.
     fn next_list(&mut self, saved: &[TodoItem]) -> Result<Vec<TodoItem>> {
-        let mut todos = self.todos.take().unwrap_or_else(|| saved.to_vec());
+        let mut todos = match self.todos.take() {
+            Some(todos) => {
+                // `update` finds a todo by its id, so the second could never be finished.
+                let mut ids = std::collections::HashSet::new();
+                if let Some(todo) = todos.iter().find(|todo| !ids.insert(todo.id.as_str())) {
+                    bail!("two todos have the id {:?}; give each its own", todo.id);
+                }
+                todos
+            }
+            None => saved.to_vec(),
+        };
         if let Some(changes) = self.update.take() {
             update::apply(&mut todos, changes)?;
         }

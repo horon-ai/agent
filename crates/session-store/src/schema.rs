@@ -785,6 +785,13 @@ pub struct SessionMetadata {
     pub legacy_extensions: BTreeMap<String, Value>,
 }
 
+impl SessionMetadata {
+    /// An entry this build stores where older builds carry it through untouched.
+    pub fn extension(&self, key: &str) -> Option<&Value> {
+        self.legacy_extensions.get(key)
+    }
+}
+
 /// SessionCreated payload: the session's complete durable metadata.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SessionCreatedPayload {

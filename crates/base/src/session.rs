@@ -208,7 +208,7 @@ pub struct Session {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provider_key: Option<String>,
 
-    /// Legacy native plugin backend id.
+    /// Native plugin backend id of an older session.
     ///
     /// Sessions and journals written before the plugin runtime was removed
     /// still carry this field. It is read for deserialization compatibility and

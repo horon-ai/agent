@@ -883,7 +883,7 @@ impl Registry {
             mcp_policy: Arc::default(),
             configured_mcp_servers: Arc::default(),
             skills: skills.clone(),
-            compaction: compaction.clone(),
+            compaction,
             lazy_activation: Arc::default(),
             session_mcp: Arc::default(),
         };
@@ -903,7 +903,7 @@ impl Registry {
         Self::insert_tool(
             &mut tools_map,
             "conversation_search",
-            conversation_search::ConversationSearchTool::new(compaction),
+            conversation_search::ConversationSearchTool,
         );
         // Each of these has a switch in `[tools]`, and a tool that is off is never built.
         if codemode::enabled() {
