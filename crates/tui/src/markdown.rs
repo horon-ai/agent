@@ -1071,7 +1071,9 @@ fn close_emphasis(body: &str, marker: &str, bounded: bool) -> Option<usize> {
             && !is_escaped(before)
             && (!bounded || (!after.chars().next().is_some_and(is_word_char) && prev_char != Some('_')));
         if valid_close {
-            return Some(end);
+            // Of `***`, the first star closes the italics opened inside.
+            let inner_open = marker == "**" && body[end..].starts_with("***") && before.matches('*').count() % 2 == 1;
+            return Some(end + usize::from(inner_open));
         }
         from = end + marker.len();
     }

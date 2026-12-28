@@ -9,20 +9,21 @@
 use serde_json::{Map, Value};
 
 /// Names that mean one thing in the tools a model has seen.
-const SAME: [&[&str]; 9] = [
+const SAME: [&[&str]; 10] = [
     &["path", "filepath", "file", "filename"],
     &["oldstring", "oldstr", "oldtext"],
     &["newstring", "newstr", "newtext"],
     &["command", "cmd"],
     &["content", "contents", "filetext"],
     &["cwd", "workdir", "workingdirectory", "workingdir"],
-    &["intent", "description"],
+    &["intent", "description", "explanation"],
+    &["runinbackground", "isbackground"],
     &["task", "prompt"],
     &["agent", "subagenttype", "agenttype"],
 ];
 
 /// Arguments that mean what they say even where a tool can do without them.
-const CLEAR: [&str; 5] = ["oldstring", "newstring", "cwd", "intent", "agent"];
+const CLEAR: [&str; 6] = ["oldstring", "newstring", "cwd", "intent", "agent", "runinbackground"];
 
 /// `input` with each such argument under the name `schema` gives it, and what
 /// changed. `None` when nothing did.
@@ -246,6 +247,23 @@ mod tests {
         assert_eq!(
             settle(&json!({"type": "object"}), &json!({"description": "ticket body"})),
             None
+        );
+    }
+
+    #[test]
+    fn a_shell_call_of_another_agent_is_understood() {
+        let schema = json!({
+            "type": "object",
+            "properties": {"command": {}, "intent": {}, "run_in_background": {}},
+            "required": ["command"],
+        });
+        assert_eq!(
+            settle(
+                &schema,
+                &json!({"command": "ls", "explanation": "look", "isBackground": false})
+            )
+            .map(|(input, _)| input),
+            Some(json!({"command": "ls", "intent": "look", "run_in_background": false}))
         );
     }
 

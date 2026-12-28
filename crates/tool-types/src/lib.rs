@@ -202,8 +202,9 @@ pub fn resolve_tool_name(name: &str) -> &str {
     match name {
         "communicate" => "swarm",
         "subagent" | "task_runner" => "task",
-        "shell" | "shell_exec" | "run_shell_command" | "execute_command" => "bash",
-        "list_dir" | "list_directory" | "LS" => "ls",
+        "shell" | "shell_exec" | "run_shell_command" | "execute_command" | "exec_command" | "run_command"
+        | "run_terminal_cmd" | "run_in_terminal" => "bash",
+        "list_dir" | "list_directory" | "list_files" | "LS" => "ls",
         "WebFetch" | "web_fetch" => "webfetch",
         "WebSearch" | "websearch" => "web_search",
         "read_file" => "read",
@@ -223,7 +224,7 @@ pub fn resolve_tool_name(name: &str) -> &str {
         // still frequently call `grep` (and OAuth's `file_grep`). agentgrep's
         // grep mode accepts `pattern` as an alias for `query`, so these calls
         // work as-is.
-        "grep" | "file_grep" => "agentgrep",
+        "grep" | "file_grep" | "grep_search" | "search_file_content" => "agentgrep",
         "skill" | "Skill" => "manage_skill",
         "todoread" | "todowrite" | "todo_read" | "todo_write" | "todos" | "TodoRead" | "TodoWrite" => "todo",
         // The goal tool shipped as `initiative`; sessions resumed from that
@@ -270,5 +271,9 @@ mod tests {
         assert_eq!(resolve_tool_name("functions.Read"), "read");
         assert_eq!(resolve_tool_name("LS"), "ls");
         assert_eq!(resolve_tool_name("WebFetch"), "webfetch");
+        assert_eq!(resolve_tool_name("run_terminal_cmd"), "bash");
+        assert_eq!(resolve_tool_name("exec_command"), "bash");
+        assert_eq!(resolve_tool_name("list_files"), "ls");
+        assert_eq!(resolve_tool_name("grep_search"), "agentgrep");
     }
 }

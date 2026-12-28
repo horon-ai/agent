@@ -521,3 +521,26 @@ fn emoji_written_as_two_characters_neither_push_text_off_a_row_nor_bend_a_table(
         assert_eq!(row.width(), wide, "{:?}", plain(row));
     }
 }
+
+#[test]
+fn bold_and_italic_together_leave_no_star() {
+    let shown = |text: &str| {
+        unicode(text, 60)
+            .iter()
+            .map(plain)
+            .collect::<String>()
+            .trim_end()
+            .to_string()
+    };
+    assert_eq!(shown("***both*** end\n"), "both end");
+    assert_eq!(shown("**bold *inner*** end\n"), "bold inner end");
+    assert_eq!(shown("**bold** and *it*\n"), "bold and it");
+    assert_eq!(shown("2 ** 3 ** 4\n"), "2 ** 3 ** 4");
+    let rows = unicode("***both***\n", 60);
+    let styled = rows[0]
+        .spans
+        .iter()
+        .find(|span| span.content == "both")
+        .expect("the word");
+    assert!(styled.style.add_modifier.contains(Modifier::BOLD | Modifier::ITALIC));
+}
