@@ -77,4 +77,4 @@ On a terminal, `horon run`, `horon repl` and the session commands leave control 
 
 ## Maintenance
 
-`horon install-release`, `horon update`, `horon version [--json]`, `horon changelog [VERSION]`, `horon completions bash|zsh|fish`, `horon images ...` (generated images), `horon stream-rules [TEXT]`, `horon compact-text <FILE>`, `horon debug <command>`, `horon cloud move|return|where|attach|doctor`, `horon pair`, `horon permissions`, `horon ambient status|log|trigger|stop`.
+`horon install-release`, `horon update`, `horon version [--json]`, `horon changelog [VERSION]`, `horon completions bash|zsh|fish`, `horon images ...` (generated images), `horon stream-rules [TEXT]`, `horon compact-text <FILE>`, `horon debug <command>`, `horon cloud move|return|where|attach|doctor`, `horon pair`, `horon permissions [approve|deny <id> [--note <text>]]` (what ambient mode asks to do), `horon ambient status|log|trigger|stop`.

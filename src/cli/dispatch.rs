@@ -425,7 +425,7 @@ pub(crate) async fn run_main(mut args: Args, standalone: bool) -> Result<()> {
             super::cloud_move::run_cli(subcmd)?;
         }
         Some(Command::Pair { list, revoke }) => commands::run_pair_command(list, revoke)?,
-        Some(Command::Permissions) => commands::run_permissions_command()?,
+        Some(Command::Permissions(args)) => commands::run_permissions_command(args.command)?,
         Some(Command::ApiCredentials(args)) => super::api_credentials::run(args.action)?,
         Some(Command::Approvals { action }) => match action {
             ApprovalsCommand::Resolve {

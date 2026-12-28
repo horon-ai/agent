@@ -30,3 +30,30 @@ pub(crate) enum GrantsAction {
         yes: bool,
     },
 }
+
+/// `horon permissions`: without a command, the list.
+#[derive(clap::Args, Debug)]
+pub(crate) struct PermissionsArgs {
+    #[command(subcommand)]
+    pub(crate) command: Option<PermissionsCommand>,
+}
+
+#[derive(clap::Subcommand, Debug)]
+pub(crate) enum PermissionsCommand {
+    /// Allow the action that a request asks for
+    Approve {
+        /// Request ID, as `horon permissions` lists it
+        id: String,
+        /// Message the agent reads with the answer
+        #[arg(long, value_name = "TEXT")]
+        note: Option<String>,
+    },
+    /// Refuse the action that a request asks for
+    Deny {
+        /// Request ID, as `horon permissions` lists it
+        id: String,
+        /// Message the agent reads with the answer, such as the reason
+        #[arg(long, value_name = "TEXT")]
+        note: Option<String>,
+    },
+}

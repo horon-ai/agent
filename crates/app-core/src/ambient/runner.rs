@@ -925,7 +925,11 @@ impl AmbientRunnerHandle {
 
     /// Build the ambient system prompt, initial message, and the IDs of ambient
     /// tasks already due at that moment for a cycle.
-    async fn build_cycle_context(&self, provider: &Arc<dyn Provider>) -> anyhow::Result<(String, String, Vec<String>)> {
+    async fn build_cycle_context(
+        &self,
+        provider: &Arc<dyn Provider>,
+        tends_memory: bool,
+    ) -> anyhow::Result<(String, String, Vec<String>)> {
         let state = self.inner.state.read().await.clone();
 
         let now = Timestamp::now();
@@ -938,7 +942,11 @@ impl AmbientRunnerHandle {
             .collect();
 
         let memory_manager = MemoryManager::new();
-        let graph_health = ambient::gather_memory_graph_health(&memory_manager);
+        let config = &config().ambient;
+        let scope = ambient::CycleScope {
+            graph_health: tends_memory.then(|| ambient::gather_memory_graph_health(&memory_manager)),
+            proactive_branch_prefix: config.proactive_work.then(|| config.work_branch_prefix.clone()),
+        };
         let recent_sessions = ambient::gather_recent_sessions(state.last_run);
         let feedback_memories = ambient::gather_feedback_memories(&memory_manager);
 
@@ -961,7 +969,7 @@ impl AmbientRunnerHandle {
         let system_prompt = super::prompt::build_ambient_system_prompt_at(
             &state,
             &queue_items,
-            &graph_health,
+            &scope,
             &recent_sessions,
             &feedback_memories,
             &budget,
@@ -969,7 +977,8 @@ impl AmbientRunnerHandle {
             now,
         );
 
-        let initial_message = "Begin your ambient cycle. Check the scheduled queue, assess memory graph health, and plan your work using the `todo` tool.".to_string();
+        let initial_message =
+            "Begin your ambient cycle. Check the scheduled queue and plan your work using the `todo` tool.".to_string();
 
         Ok((system_prompt, initial_message, due_ids))
     }
@@ -985,9 +994,6 @@ impl AmbientRunnerHandle {
     async fn run_cycle_inner(&self, provider: &Arc<dyn Provider>) -> anyhow::Result<(AmbientCycleResult, Vec<String>)> {
         let started_at = Timestamp::now();
 
-        self.set_running_detail("gathering context").await;
-        let (system_prompt, initial_message, due_ids) = self.build_cycle_context(provider).await?;
-
         self.set_running_detail("setting up tools").await;
 
         let cycle_provider = provider.fork();
@@ -995,6 +1001,13 @@ impl AmbientRunnerHandle {
         registry.register_ambient_tools().await;
 
         let mut agent = Agent::new(cycle_provider.clone(), registry);
+        // No tool profile lists these, and a cycle cannot end without them.
+        for name in tool::ambient::AMBIENT_TOOLS {
+            agent.allow_tool(name);
+        }
+        self.set_running_detail("gathering context").await;
+        let tends_memory = agent.effective_memory_backend() == crate::config::MemoryBackendKind::Wiki;
+        let (system_prompt, initial_message, due_ids) = self.build_cycle_context(provider, tends_memory).await?;
         agent.set_debug(true);
         // A cycle that cannot use the chosen model must not run on another one,
         // which may cost far more.

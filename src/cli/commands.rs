@@ -27,7 +27,8 @@ mod skills_cli;
 mod thoughts;
 mod tool_preview;
 
-pub use ambient_cli::{AmbientSubcommand, run_ambient_command, run_permissions_command};
+pub(crate) use ambient_cli::run_permissions_command;
+pub use ambient_cli::{AmbientSubcommand, run_ambient_command};
 pub(crate) use server_stop::run_server_stop_command;
 pub(crate) use session_delete::run_session_delete_command;
 pub(crate) use session_move::run_session_move_command;

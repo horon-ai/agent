@@ -545,6 +545,10 @@ impl SafetySystem {
         {
             history.push(decision.clone());
         }
+        // Answered by another process, it must not go back into the queue file.
+        if let Ok(mut queue) = self.queue.lock() {
+            queue.retain(|request| request.id != decision.request_id);
+        }
     }
 
     fn notify_decision_once(&self, decision: &Decision) {

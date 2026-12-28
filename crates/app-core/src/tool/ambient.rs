@@ -18,6 +18,9 @@ use std::collections::HashSet;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
+/// The tools of an ambient session, see [`Registry::register_ambient_tools`](super::Registry::register_ambient_tools).
+pub(crate) const AMBIENT_TOOLS: [&str; 3] = ["end_ambient_cycle", "schedule_ambient", "request_permission"];
+
 // ---------------------------------------------------------------------------
 // Global state for ambient tools
 // ---------------------------------------------------------------------------

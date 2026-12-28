@@ -5,7 +5,7 @@ use super::provider_init::ProviderChoice;
 mod api_credentials;
 pub(crate) use api_credentials::{ApiCredentialsAction, ApiCredentialsArgs};
 mod approval_grants;
-pub(crate) use approval_grants::{GrantsAction, GrantsArgs};
+pub(crate) use approval_grants::{GrantsAction, GrantsArgs, PermissionsArgs, PermissionsCommand};
 mod mcp;
 mod session_move;
 #[allow(unused_imports)]
@@ -565,8 +565,8 @@ pub(crate) enum Command {
         revoke: Option<String>,
     },
 
-    /// List the permission requests that wait for an answer
-    Permissions,
+    /// List the permission requests that wait for an answer, or answer one
+    Permissions(PermissionsArgs),
 
     /// Record a human verdict for an unattended run that stopped waiting on a person
     Approvals {

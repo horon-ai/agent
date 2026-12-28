@@ -307,3 +307,72 @@ fn provider_errors_on_all_attempts_fail_the_cycle_without_dropping_due_tasks() {
     );
     crate::config::invalidate_config_cache();
 }
+
+/// The default tool profile lists none of the tools a cycle ends with.
+#[test]
+fn a_cycle_can_ask_for_its_next_wake_and_end() {
+    let _guard = crate::storage::lock_test_env();
+    let temp = tempfile::tempdir().expect("isolated home");
+    let _home = EnvVarGuard::set_path("HORON_HOME", temp.path());
+    crate::config::invalidate_config_cache();
+    let answers = StreamingTestProvider::default();
+    for (id, name, input) in [
+        (
+            "1",
+            "schedule_ambient",
+            r#"{"wake_in_minutes": 20, "context": "look again"}"#,
+        ),
+        (
+            "2",
+            "end_ambient_cycle",
+            r#"{"summary": "tidied up", "memories_modified": 0, "compactions": 0}"#,
+        ),
+    ] {
+        answers.queue_response(vec![
+            StreamEvent::ToolUseStart {
+                id: id.to_string(),
+                name: name.to_string(),
+            },
+            StreamEvent::ToolInputDelta(input.to_string()),
+            StreamEvent::ToolUseEnd,
+            StreamEvent::MessageEnd {
+                stop_reason: Some("tool_use".to_string()),
+            },
+        ]);
+    }
+    let provider: Arc<dyn Provider> = Arc::new(answers);
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("test runtime");
+    let runner = AmbientRunnerHandle::new(Arc::new(crate::safety::SafetySystem::new()));
+    let result = runtime.block_on(runner.run_cycle(&provider)).expect("the cycle runs");
+    assert_eq!(result.summary, "tidied up");
+    let queue = crate::ambient::AmbientManager::new().expect("the queue");
+    assert_eq!(queue.queue().items()[0].context, "look again");
+    crate::config::invalidate_config_cache();
+}
+
+/// A cycle is only told to do what its tools and the settings let it do.
+#[test]
+fn the_instructions_follow_the_scope_of_the_cycle() {
+    use crate::ambient::{CycleScope, cycle_instructions, gather_memory_graph_health};
+    let _guard = crate::storage::lock_test_env();
+    let temp = tempfile::tempdir().expect("isolated home");
+    let _home = EnvVarGuard::set_path("HORON_HOME", temp.path());
+    let narrow = cycle_instructions(&CycleScope {
+        graph_health: None,
+        proactive_branch_prefix: None,
+    });
+    assert!(!narrow.contains("`memory`") && !narrow.contains("Garden"), "{narrow}");
+    assert!(narrow.contains("proactive work off"), "{narrow}");
+    let health = gather_memory_graph_health(&crate::memory::MemoryManager::new());
+    let wide = cycle_instructions(&CycleScope {
+        graph_health: Some(health),
+        proactive_branch_prefix: Some("bot/".to_string()),
+    });
+    assert!(
+        wide.contains("2. Garden") && wide.contains("3. Scout") && wide.contains("`bot/<topic>`"),
+        "{wide}"
+    );
+}

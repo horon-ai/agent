@@ -1160,9 +1160,9 @@ pub struct AmbientConfig {
     pub max_interval_minutes: u32,
     /// Pause ambient when user has active session (default: true)
     pub pause_on_active_session: bool,
-    /// Read by nothing; kept so that older files still load
+    /// Let a cycle look for useful work that nobody asked for (default: true)
     pub proactive_work: bool,
-    /// Read by nothing; kept so that older files still load
+    /// How the branches of that work start (default: "ambient/")
     pub work_branch_prefix: String,
     /// How long an unattended run waits for a human decision on a permission
     /// request before it applies `approval_default_on_timeout`, in seconds

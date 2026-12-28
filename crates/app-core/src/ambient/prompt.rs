@@ -239,6 +239,14 @@ pub fn gather_recent_sessions(since: Option<Timestamp>) -> Vec<RecentSessionInfo
     recent
 }
 
+/// What a cycle may work on besides the tasks that are due.
+pub struct CycleScope {
+    /// The state of the memory graph, when the cycle can tend it.
+    pub graph_health: Option<MemoryGraphHealth>,
+    /// How the branches of proactive work start, when the cycle may do some.
+    pub proactive_branch_prefix: Option<String>,
+}
+
 /// Build the dynamic system prompt for an ambient cycle.
 ///
 /// Populates the prompt template with real data from the current state,
@@ -246,7 +254,7 @@ pub fn gather_recent_sessions(since: Option<Timestamp>) -> Vec<RecentSessionInfo
 pub fn build_ambient_system_prompt(
     state: &AmbientState,
     queue: &[ScheduledItem],
-    graph_health: &MemoryGraphHealth,
+    scope: &CycleScope,
     recent_sessions: &[RecentSessionInfo],
     feedback_memories: &[String],
     budget: &ResourceBudget,
@@ -255,7 +263,7 @@ pub fn build_ambient_system_prompt(
     build_ambient_system_prompt_at(
         state,
         queue,
-        graph_health,
+        scope,
         recent_sessions,
         feedback_memories,
         budget,
@@ -268,7 +276,7 @@ pub fn build_ambient_system_prompt(
 pub(super) fn build_ambient_system_prompt_at(
     state: &AmbientState,
     queue: &[ScheduledItem],
-    graph_health: &MemoryGraphHealth,
+    scope: &CycleScope,
     recent_sessions: &[RecentSessionInfo],
     feedback_memories: &[String],
     budget: &ResourceBudget,
@@ -364,30 +372,32 @@ pub(super) fn build_ambient_system_prompt_at(
     prompt.push('\n');
 
     // --- Memory Graph Health ---
-    prompt.push_str("## Memory Graph Health\n");
-    prompt.push_str(&format!(
-        "- Total memories: {} ({} active, {} inactive)\n",
-        graph_health.total, graph_health.active, graph_health.inactive,
-    ));
-    prompt.push_str(&format!(
-        "- Memories with confidence < 0.1: {}\n",
-        graph_health.low_confidence,
-    ));
-    prompt.push_str(&format!(
-        "- Unresolved contradictions: {}\n",
-        graph_health.contradictions,
-    ));
-    prompt.push_str(&format!(
-        "- Memories without embeddings: {}\n",
-        graph_health.missing_embeddings,
-    ));
-    if let Some(ts) = graph_health.last_consolidation {
-        let ago = format_duration_rough(Timestamp::now() - ts);
-        prompt.push_str(&format!("- Last consolidation: {} ago\n", ago));
-    } else {
-        prompt.push_str("- Last consolidation: never\n");
+    if let Some(graph_health) = &scope.graph_health {
+        prompt.push_str("## Memory Graph Health\n");
+        prompt.push_str(&format!(
+            "- Total memories: {} ({} active, {} inactive)\n",
+            graph_health.total, graph_health.active, graph_health.inactive,
+        ));
+        prompt.push_str(&format!(
+            "- Memories with confidence < 0.1: {}\n",
+            graph_health.low_confidence,
+        ));
+        prompt.push_str(&format!(
+            "- Unresolved contradictions: {}\n",
+            graph_health.contradictions,
+        ));
+        prompt.push_str(&format!(
+            "- Memories without embeddings: {}\n",
+            graph_health.missing_embeddings,
+        ));
+        if let Some(ts) = graph_health.last_consolidation {
+            let ago = format_duration_rough(Timestamp::now() - ts);
+            prompt.push_str(&format!("- Last consolidation: {} ago\n", ago));
+        } else {
+            prompt.push_str("- Last consolidation: never\n");
+        }
+        prompt.push('\n');
     }
-    prompt.push('\n');
 
     // --- User Feedback History ---
     prompt.push_str("## User Feedback History\n");
@@ -413,53 +423,72 @@ pub(super) fn build_ambient_system_prompt_at(
     prompt.push('\n');
 
     // --- Instructions ---
-    prompt.push_str(
+    prompt.push_str(&cycle_instructions(scope));
+
+    prompt
+}
+
+pub(crate) fn cycle_instructions(scope: &CycleScope) -> String {
+    let memory = scope.graph_health.is_some();
+    let mut text = String::from(
         "## Instructions\n\n\
-         Use the tools that are already available to you in this session. Do \
-         not search for tools — there is no tool-search/discovery tool, and \
-         the tools you need are listed below and in your tool definitions.\n\n\
          Key tools for this cycle (use these exact names):\n\
          - `todo` — plan and track what you'll do this cycle.\n\
          - `end_ambient_cycle` — REQUIRED to finish the cycle (see below).\n\
          - `schedule_ambient` — schedule your next wake time.\n\
-         - `request_permission` — get approval before any code change.\n\
-         Standard tools (`bash`, `read`, `write`, `edit`, `memory`, etc.) are \
-         also available.\n\n\
+         - `request_permission` — get approval before any code change.\n",
+    );
+    if memory {
+        text.push_str("- `memory` — read, merge and remove memories.\n");
+    }
+    text.push_str(
+        "Standard tools (`bash`, `read`, `write`, `edit`, etc.) are also available.\n\n\
          Start by using the `todo` tool to plan what you'll do this cycle.\n\n\
          Priority order:\n\
          1. Execute the scheduled queue items that are due now first; the others wait for \
-            their time.\n\
-         2. Garden the memory graph -- consolidate duplicates, resolve \
-            contradictions, prune dead memories, verify stale facts, \
-            extract from missed sessions.\n\
-         3. Scout for proactive work (only if enabled and past cold start) -- \
-            look at recent sessions and git history to identify useful work \
-            the user would appreciate.\n\n\
-         For gardening: focus on highest-value maintenance first. Duplicates \
-         and contradictions before pruning. Verify stale facts only if you \
-         have budget left.\n\n\
-         For proactive work: be conservative. A bad surprise is worse than \
-         no surprise. Check the user feedback memories -- if they've rejected \
-         similar work before, don't do it. Code changes must go on a worktree \
-         branch with a PR via request_permission.\n\n\
-         Every request_permission call must be reviewer-ready. Include:\n\
+            their time.\n",
+    );
+    let mut number = 1;
+    if memory {
+        number += 1;
+        text.push_str(&format!(
+            "{number}. Garden the memory graph -- consolidate duplicates, resolve \
+             contradictions, prune dead memories, verify stale facts, \
+             extract from missed sessions. Highest-value maintenance first: duplicates \
+             and contradictions before pruning, stale facts only if you have budget left.\n"
+        ));
+    }
+    match &scope.proactive_branch_prefix {
+        Some(prefix) => {
+            number += 1;
+            text.push_str(&format!(
+                "{number}. Scout for proactive work -- look at recent sessions and git history \
+                 to identify useful work the user would appreciate.\n\n\
+                 For proactive work: be conservative. A bad surprise is worse than \
+                 no surprise. Check the user feedback memories -- if they've rejected \
+                 similar work before, don't do it. Code changes must go on a worktree \
+                 branch named `{prefix}<topic>` with a PR via request_permission.\n\n\
+                 Good sources for scouting proactive work:\n\
+                 - Git history — recent commits, open branches, stale PRs\n\
+                 - Session history — patterns in what the user works on\n\
+                 - Task lists and calendars, when an MCP server offers them\n\n"
+            ));
+        }
+        None => text.push_str("\nDo no other work: the user switched proactive work off.\n\n"),
+    }
+    text.push_str(
+        "Every request_permission call must be reviewer-ready. Include:\n\
          - description: concise summary of what you are about to do\n\
          - rationale: why approval is needed right now\n\
          - context.summary: what you are working on in this cycle\n\
          - context.why_permission_needed: explicit justification for permission\n\
          - context.planned_steps, context.files, context.commands (if known)\n\
          - context.risks and context.rollback_plan (if relevant)\n\n\
-         Good sources for scouting proactive work:\n\
-         - Todoist (via MCP) — check for relevant tasks and deadlines\n\
-         - Canvas (via MCP) — check for upcoming assignments or deadlines\n\
-         - Git history — recent commits, open branches, stale PRs\n\
-         - Session history — patterns in what the user works on\n\n\
          When done, you MUST call end_ambient_cycle with a summary of \
          everything you did, including compaction count. Always schedule \
          your next wake time with context for what you plan to do next.\n",
     );
-
-    prompt
+    text
 }
 
 pub fn format_scheduled_session_message(item: &ScheduledItem) -> String {

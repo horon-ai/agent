@@ -8,6 +8,7 @@ use anyhow::Result;
 use std::sync::Arc;
 
 use crate::ambient_runner::AmbientRunnerHandle;
+use crate::cli::args::PermissionsCommand;
 use crate::safety::{PermissionRequest, SafetySystem};
 use crate::server;
 use crate::terminal_println as println;
@@ -67,16 +68,50 @@ fn needs_server(action: &str) -> String {
     )
 }
 
-/// List the permission requests that still wait for an answer.
-pub fn run_permissions_command() -> Result<()> {
-    let now = horon_agent_time::Timestamp::now();
-    let waiting: Vec<_> = SafetySystem::new()
-        .pending_requests()
-        .into_iter()
-        .filter(|request| !request.is_expired_at(now))
-        .collect();
-    println!("{}", permissions_report(&waiting));
+/// List the permission requests that still wait for an answer, or answer one.
+pub(crate) fn run_permissions_command(command: Option<PermissionsCommand>) -> Result<()> {
+    let system = SafetySystem::new();
+    let answer = match command {
+        None => permissions_report(&waiting(&system)),
+        Some(_) if std::env::var_os("HORON_AGENT_SESSION_ID").is_some() => {
+            anyhow::bail!(
+                "a person answers a permission request: run this in your own terminal, not in an agent's shell"
+            )
+        }
+        Some(PermissionsCommand::Approve { id, note }) => decide(&system, &id, true, note)?,
+        Some(PermissionsCommand::Deny { id, note }) => decide(&system, &id, false, note)?,
+    };
+    println!("{answer}");
     Ok(())
+}
+
+/// The requests nobody has answered. Another process may have answered one that
+/// is still in the queue.
+fn waiting(system: &SafetySystem) -> Vec<PermissionRequest> {
+    let now = horon_agent_time::Timestamp::now();
+    let mut waiting = system.pending_requests();
+    waiting.retain(|request| !request.is_expired_at(now) && system.decision_for(&request.id).is_none());
+    waiting
+}
+
+/// Answer the request `id`. The agent that waits for it, or the server that
+/// goes on with it later, reads the answer from disk.
+fn decide(system: &SafetySystem, id: &str, approved: bool, note: Option<String>) -> Result<String> {
+    if let Some(earlier) = system.decision_for(id) {
+        let answer = if earlier.approved { "approved" } else { "denied" };
+        anyhow::bail!("{id} was already {answer} at {}", earlier.decided_at.to_rfc3339());
+    }
+    let Some(request) = waiting(system).into_iter().find(|request| request.id == id) else {
+        anyhow::bail!("no permission request is waiting under `{id}`; `horon permissions` lists them");
+    };
+    let decision = system.record_decision(id, approved, "cli", note)?;
+    // An unreadable history turns an approval into a refusal.
+    let answer = if decision.decision().approved {
+        "Approved"
+    } else {
+        "Denied"
+    };
+    Ok(format!("{answer} {id}: {}  {}", request.action, request.description))
 }
 
 fn permissions_report(waiting: &[PermissionRequest]) -> String {
@@ -95,7 +130,7 @@ fn permissions_report(waiting: &[PermissionRequest]) -> String {
     }
     lines.push(String::new());
     lines.push(
-        "Answer in the client that shows the request, or with `horon debug ambient:approve:<id>` / `horon debug ambient:deny:<id>` when the server runs with `debug_socket = true`.".to_string(),
+        "Answer in the client that shows the request, or with `horon permissions approve <id>` or `horon permissions deny <id>`.".to_string(),
     );
     lines.join("\n")
 }
@@ -125,5 +160,44 @@ mod tests {
             "{report}"
         );
         assert_eq!(permissions_report(&[]), "No permission request is waiting.");
+    }
+
+    #[test]
+    fn a_request_is_answered_once_and_leaves_the_list() {
+        let _guard = crate::storage::lock_test_env();
+        let home = tempfile::tempdir().unwrap();
+        let previous = std::env::var_os("HORON_HOME");
+        crate::env::set_var("HORON_HOME", home.path());
+        let server = SafetySystem::new();
+        let request: PermissionRequest = serde_json::from_value(serde_json::json!({
+            "id": "req_1", "action": "push", "description": "Push it", "rationale": "",
+            "urgency": "low", "wait": true, "created_at": horon_agent_time::Timestamp::now().to_rfc3339()
+        }))
+        .unwrap();
+        server.request_permission(request);
+
+        let cli = SafetySystem::new();
+        assert!(decide(&cli, "req_2", true, None).is_err());
+        let answer = decide(&cli, "req_1", false, Some("not now".into())).unwrap();
+        assert_eq!(answer, "Denied req_1: push  Push it");
+        assert!(
+            decide(&cli, "req_1", true, None)
+                .unwrap_err()
+                .to_string()
+                .contains("already denied")
+        );
+        assert!(waiting(&SafetySystem::new()).is_empty());
+
+        // The server learns of it from disk, and does not bring the request back.
+        let decision = server.decision_for("req_1").unwrap();
+        assert_eq!(
+            (decision.approved, decision.message.as_deref()),
+            (false, Some("not now"))
+        );
+        assert!(server.pending_requests().is_empty());
+        match previous {
+            Some(previous) => crate::env::set_var("HORON_HOME", previous),
+            None => crate::env::remove_var("HORON_HOME"),
+        }
     }
 }
