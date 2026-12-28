@@ -28,6 +28,38 @@ pub(crate) struct Match {
     pub positions: Vec<usize>,
 }
 
+/// The one of `names` that needs the fewest changes to become `typed`, if that
+/// is few enough for a typo.
+pub(crate) fn closest<'a>(typed: &str, names: impl IntoIterator<Item = &'a str>) -> Option<&'a str> {
+    let typed = typed.to_lowercase();
+    names
+        .into_iter()
+        .map(|name| (distance(&typed, &name.to_lowercase()), name))
+        .min_by_key(|(changes, _)| *changes)
+        .filter(|(changes, name)| *changes <= name.chars().count() / 3)
+        .map(|(_, name)| name)
+}
+
+/// How many letters to add, drop, replace or swap with their neighbour to get
+/// from `a` to `b`.
+fn distance(a: &str, b: &str) -> usize {
+    let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
+    let mut rows = vec![(0..=b.len()).collect::<Vec<usize>>()];
+    for i in 1..=a.len() {
+        let mut row = vec![i];
+        for j in 1..=b.len() {
+            let replaced = rows[i - 1][j - 1] + usize::from(a[i - 1] != b[j - 1]);
+            let mut least = replaced.min(rows[i - 1][j] + 1).min(row[j - 1] + 1);
+            if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
+                least = least.min(rows[i - 2][j - 2] + 1);
+            }
+            row.push(least);
+        }
+        rows.push(row);
+    }
+    rows[a.len()][b.len()]
+}
+
 /// `text` with whole letters. macOS stores `한글` or `é` of a file name in
 /// pieces, and a reader types it whole.
 pub(crate) fn composed(text: &str) -> Cow<'_, str> {

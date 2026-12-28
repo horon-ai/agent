@@ -1,6 +1,7 @@
 //! `/model`: the list of models, and switching to one by name.
 
 use super::{Incoming, runtime};
+use crate::fuzzy::closest;
 use horon_agent_sdk::{Error, HoronAgentClient};
 
 /// The daemon's models together with those the endpoint reports now.
@@ -39,7 +40,7 @@ pub(super) fn set(client: &HoronAgentClient, session_id: &str, name: String) -> 
         && models.len() > 1
         && !is_listed(&name, &models)
     {
-        unlisted = Some(closest(&name, &models));
+        unlisted = Some(closest(&name, models.iter().map(String::as_str)).map(str::to_owned));
     }
     client.set_model(session_id, &name)?;
     Ok(Incoming::ModelSet { name, unlisted })
@@ -54,33 +55,6 @@ fn is_listed(name: &str, models: &[String]) -> bool {
         .any(|model| model == name || name.ends_with(&format!(":{model}")) || model.ends_with(&format!(":{name}")))
 }
 
-/// The model whose name needs the fewest changes to become `name`, if that is
-/// few enough for a typo.
-fn closest(name: &str, models: &[String]) -> Option<String> {
-    models
-        .iter()
-        .map(|model| (distance(&name.to_lowercase(), &model.to_lowercase()), model))
-        .min_by_key(|(changes, _)| *changes)
-        .filter(|(changes, model)| *changes <= model.chars().count() / 3)
-        .map(|(_, model)| model.clone())
-}
-
-/// Levenshtein distance.
-fn distance(a: &str, b: &str) -> usize {
-    let b: Vec<char> = b.chars().collect();
-    let mut row: Vec<usize> = (0..=b.len()).collect();
-    for (i, left) in a.chars().enumerate() {
-        let mut diagonal = row[0];
-        row[0] = i + 1;
-        for (j, right) in b.iter().enumerate() {
-            let replaced = diagonal + usize::from(left != *right);
-            diagonal = row[j + 1];
-            row[j + 1] = replaced.min(diagonal + 1).min(row[j] + 1);
-        }
-    }
-    row[b.len()]
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -88,9 +62,10 @@ mod tests {
     #[test]
     fn a_mistyped_model_name_finds_the_one_that_was_meant() {
         let models = ["claude-opus-5-5", "gpt-6-codex", "local:qwen4"].map(String::from);
-        assert_eq!(closest("claude-opus-5.5", &models).as_deref(), Some("claude-opus-5-5"));
-        assert_eq!(closest("gtp-6-codex", &models).as_deref(), Some("gpt-6-codex"));
-        assert_eq!(closest("something-else", &models), None);
+        let names = || models.iter().map(String::as_str);
+        assert_eq!(closest("claude-opus-5.5", names()), Some("claude-opus-5-5"));
+        assert_eq!(closest("gtp-6-codex", names()), Some("gpt-6-codex"));
+        assert_eq!(closest("something-else", names()), None);
 
         assert!(is_listed("Qwen4", &models) && is_listed("local:qwen4", &models));
         assert!(is_listed("openai:gpt-6-codex", &models));

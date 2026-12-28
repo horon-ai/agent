@@ -833,3 +833,36 @@ pub fn lookup_action(lang: Language, id: &str) -> Option<&'static str> {
     };
     Some(value)
 }
+
+/// After `/keys`: how to find the name `keybindings.toml` uses.
+pub fn keys_find(lang: Language, path: &str) -> String {
+    match lang {
+        Language::Ko => format!("/keys <찾을 말>로 단축키를 찾고, {path}에 쓸 동작 이름을 볼 수 있습니다"),
+        Language::Jp => format!("/keys <検索語> でキーを探し、{path} に書く動作名を表示します"),
+        Language::Zh => format!("/keys <文字> 可查找快捷键，并显示写入 {path} 的动作名"),
+        Language::Es => format!("/keys <texto> busca un atajo y muestra el nombre de la acción para {path}"),
+        _ => format!("/keys <text> finds a key and shows the action name to use in {path}"),
+    }
+}
+
+/// `/keys <text>` that finds nothing.
+pub fn keys_none(lang: Language, text: &str) -> String {
+    match lang {
+        Language::Ko => format!("`{text}`에 맞는 단축키가 없습니다. /keys로 모두 볼 수 있습니다"),
+        Language::Jp => format!("`{text}` に一致するキーはありません。/keys ですべて表示します"),
+        Language::Zh => format!("没有与 `{text}` 匹配的快捷键；/keys 可列出全部"),
+        Language::Es => format!("ningún atajo coincide con `{text}`; /keys los muestra todos"),
+        _ => format!("no key matches `{text}`; /keys lists them all"),
+    }
+}
+
+/// Appended to the line about an unknown command.
+pub fn did_you_mean(lang: Language, name: &str) -> String {
+    match lang {
+        Language::Ko => format!(". 혹시 `/{name}`인가요?"),
+        Language::Jp => format!("。`/{name}` のことですか？"),
+        Language::Zh => format!("。您是指 `/{name}` 吗？"),
+        Language::Es => format!(". ¿Quiso decir `/{name}`?"),
+        _ => format!(". Did you mean `/{name}`?"),
+    }
+}

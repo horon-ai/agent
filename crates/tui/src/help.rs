@@ -193,8 +193,12 @@ pub const POPUP_ROWS: usize = 8;
 const GAP: usize = 2;
 
 /// Localized unknown-command message shared by `/help` and the resolver.
-pub(crate) fn unknown_in(lang: horon_agent_tool_types::Language, name: &str) -> String {
-    crate::i18n::ui(lang, crate::i18n::UiKey::HelpUnknownCommand).replace("{name}", name)
+pub(crate) fn unknown_in(lang: horon_agent_tool_types::Language, name: &str, entries: &[Entry]) -> String {
+    let mut text = crate::i18n::ui(lang, crate::i18n::UiKey::HelpUnknownCommand).replace("{name}", name);
+    if let Some(meant) = crate::fuzzy::closest(name, entries.iter().map(|entry| entry.name.as_str())) {
+        text.push_str(&crate::i18n::help_catalog::did_you_mean(lang, meant));
+    }
+    text
 }
 
 /// `/help <command>`: one command's label, description and group, localized.
@@ -293,6 +297,32 @@ pub(crate) fn key_text_in(lang: horon_agent_tool_types::Language, bindings: &Bin
     ));
     lines.extend(rows.iter().map(|row| aligned(row, width)));
     lines.join("\n")
+}
+
+/// What `/keys <text>` shows: the keys whose name, action or description holds
+/// `text`, each with the name that `keybindings.toml` calls its action.
+pub(crate) fn find_keys_in(lang: horon_agent_tool_types::Language, bindings: &Bindings, text: &str) -> Option<String> {
+    let wanted = text.to_lowercase();
+    let rows: Vec<Row> = ACTIONS
+        .iter()
+        .zip(key_rows_in(lang, bindings))
+        .filter(|(spec, row)| {
+            [spec.id, &row.left, &row.right]
+                .iter()
+                .any(|column| column.to_lowercase().contains(&wanted))
+        })
+        .map(|(spec, row)| Row {
+            left: format!("{} = {}", spec.id, row.left),
+            right: row.right,
+        })
+        .collect();
+    if rows.is_empty() {
+        return None;
+    }
+    let width = column(&rows);
+    let header = crate::i18n::ui(lang, crate::i18n::UiKey::HelpKeysHeader);
+    let lines = rows.iter().map(|row| format!("\n{}", aligned(row, width)));
+    Some(format!("{header}:{}", lines.collect::<String>()))
 }
 
 /// Every command as one row, in the order the sections print them.

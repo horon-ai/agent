@@ -304,7 +304,7 @@ Some Unicode marks, among them the rail `▌`, are East Asian ambiguous width: a
 
 ### Key bindings: `keybindings.toml`
 
-The file maps an action id to the keys it answers. An entry replaces every default key of that action, and an empty array turns the action off.
+The file maps an action id to the keys it answers. An entry replaces every default key of that action, and an empty array turns the action off. A single key can stand without the brackets. `/keys <text>` finds an action by its key, name or description and shows its id.
 
 ```toml
 # ~/.horon/keybindings.toml
@@ -313,11 +313,11 @@ The file maps an action id to the keys it answers. An entry replaces every defau
 "app.interrupt" = ["ctrl+x"]
 ```
 
-An action id is a dotted name, so it must be written as a quoted key. `"app.interrupt" = [...]` names the action; the unquoted `app.interrupt = [...]` is a nested table, which the client reports as unknown action `app` and ignores, leaving every default in place.
+An action id is a dotted name. It can stand with or without quotes: `app.interrupt = [...]` and `"app.interrupt" = [...]` mean the same.
 
 A key is written with the modifiers `ctrl`, `alt`, `shift` and `cmd` (also `super`) in any order before the key name (`Control+J` and `ctrl+j` are the same key). Character keys carry their shift in the character, so `A` and `shift+a` are one binding; every other key keeps shift, which makes `shift+enter` distinct from `enter`. A key the terminal reports with extra modifiers still answers a binding with the same key: `alt+left` moves the cursor like `left`.
 
-Mistakes are warnings, not refusals. An unknown action id, a value that is not an array, a key name that cannot be read, and two actions in one scope claiming one key each produce a line in the transcript. The first action in declaration order keeps a contested key.
+Mistakes are warnings, not refusals. An unknown action id (the closest known one is named), a value that is neither a key nor an array, a key name that cannot be read, and two actions in one scope claiming one key each produce a line in the transcript. The first action in declaration order keeps a contested key.
 
 ### Command files
 
@@ -652,7 +652,7 @@ A package command answers as `/id:command`, where `id` is the package id and `co
 | `/fork` | Start a separate saved session from a recorded history boundary |
 | `/help [command]` | List the commands, where each one comes from, and the keys in force, or describe one command |
 | `/jobs` | Inspect the current session's background work and cancel a selected terminal job |
-| `/keys` | List the keys in force and what each does |
+| `/keys [text]` | List the keys in force and what each does; with a text, only the keys it matches, each with its action id |
 | `/links` | List links from recent assistant answers and open the selected URL |
 | `/live` | Drive an opt-in external real-time voice session adapter with text fallback |
 | `/mcp [probe <server>]` | List trusted MCP configuration or explicitly test a named connection |

@@ -108,3 +108,28 @@ fn builtin_artifact_refuses_another_sessions_remote_paths_and_stale_ids() {
         last_line(&app)
     );
 }
+
+#[test]
+fn keys_with_a_text_shows_the_action_names_of_the_file() {
+    let (_user, _project, mut app) = app_fixture();
+    type_line(&mut app, "/keys");
+    assert!(last_line(&app).contains("keybindings.toml"), "{}", last_line(&app));
+    type_line(&mut app, "/keys Send the");
+    let found = last_line(&app);
+    assert!(found.contains("app.submit = enter, alt+s"), "{found}");
+    assert!(!found.contains("app.cancel"), "{found}");
+    type_line(&mut app, "/keys nothing-like-it");
+    assert!(last_line(&app).contains("no key matches `nothing-like-it`"));
+}
+
+#[test]
+fn a_mistyped_command_names_the_one_that_was_meant() {
+    let (_user, _project, mut app) = app_fixture();
+    for (typed, meant) in [("/hepl", "/help"), ("/help reusme", "/resume")] {
+        type_line(&mut app, typed);
+        let line = last_line(&app);
+        assert!(line.contains(&format!("Did you mean `{meant}`?")), "{typed}: {line}");
+    }
+    type_line(&mut app, "/something-else");
+    assert!(!last_line(&app).contains("Did you mean"), "{}", last_line(&app));
+}

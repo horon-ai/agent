@@ -87,6 +87,29 @@ fn a_paste_does_not_answer_a_prompt() {
 }
 
 #[test]
+fn one_key_needs_no_array_and_a_mistyped_action_names_the_one_that_was_meant() {
+    let table = "app.submit = \"ctrl+y\"\n\"app.cancle\" = []\n\"app.quit\" = 3"
+        .parse()
+        .unwrap();
+    let (bindings, warnings) = crate::keys::Bindings::from_table(&table);
+    let keys = bindings
+        .keys_for("app.submit")
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>();
+    assert_eq!(keys, ["ctrl+y"]);
+    let warnings = warnings.join("\n");
+    assert!(
+        warnings.contains("unknown action `app.cancle`; ignored. Did you mean `app.cancel`?"),
+        "{warnings}"
+    );
+    assert!(
+        warnings.contains("`app.quit` must be a key name or an array of them, not integer"),
+        "{warnings}"
+    );
+}
+
+#[test]
 fn malformed_keybindings_warning_keeps_parse_error_joined_without_dangling_semicolon() {
     let dir = tempfile::tempdir().expect("tempdir");
     let path = dir.path().join("keybindings.toml");

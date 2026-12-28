@@ -58,6 +58,11 @@ impl Stamp {
     }
 }
 
+/// `$HORON_HOME/keybindings.toml`.
+pub(crate) fn file() -> PathBuf {
+    horon_agent_sdk::user_horon_agent_home().join("keybindings.toml")
+}
+
 /// Owns the key map and tracks the file it came from.
 pub struct Loader {
     path: PathBuf,
@@ -71,7 +76,7 @@ pub struct Loader {
 impl Loader {
     /// A loader that reads `$HORON_HOME/keybindings.toml`.
     pub fn new() -> Self {
-        Self::at(horon_agent_sdk::user_horon_agent_home().join("keybindings.toml"))
+        Self::at(file())
     }
 
     /// A loader that reads an explicit file, for tests.

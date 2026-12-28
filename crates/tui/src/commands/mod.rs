@@ -766,7 +766,7 @@ impl Registry {
                 display: trimmed.to_string(),
             };
         }
-        Invocation::Error(crate::help::unknown_in(self.lang, word))
+        Invocation::Error(crate::help::unknown_in(self.lang, word, &self.entries()))
     }
 
     /// The names matching the line being typed, and what Tab should insert.

@@ -187,7 +187,9 @@ pub fn transport_error_message(endpoint: &str, error: &str) -> String {
 
 /// [`transport_error_message`], naming the wire the failure came from.
 pub(crate) fn transport_error_message_labeled(label: &str, endpoint: &str, error: &str) -> String {
-    let mut message = format!("{label} provider transport error at {endpoint}: {error}");
+    // The HTTP client names the address once more.
+    let shown = error.replacen(&format!(" for url ({endpoint})"), "", 1);
+    let mut message = format!("{label} provider transport error at {endpoint}: {shown}");
     if error.contains("(Connect)")
         && let Some(variable) = http_tls::proxy_variable(endpoint, |name| {
             std::env::var_os(name).map(|value| value.to_string_lossy().into_owned())
