@@ -8,8 +8,9 @@
 //! of all of it and the others carry none, which also keeps a cut from falling
 //! inside one.
 
+use ratatui::buffer::CellWidth;
 use unicode_segmentation::UnicodeSegmentation;
-use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+use unicode_width::UnicodeWidthChar;
 
 /// Each character of `text` with the columns it adds.
 pub(crate) fn columns(text: &str) -> impl Iterator<Item = (char, usize)> + '_ {
@@ -19,7 +20,12 @@ pub(crate) fn columns(text: &str) -> impl Iterator<Item = (char, usize)> + '_ {
         .chars()
         .map(|character| (character, character.width().unwrap_or(0)))
         .chain(clusters.graphemes(true).flat_map(|cluster| {
-            let width = cluster.width();
+            // The width Ratatui gives the cell it draws the cluster in.
+            let width = if cluster.len() > 1 {
+                usize::from(cluster.cell_width())
+            } else {
+                1
+            };
             cluster
                 .chars()
                 .enumerate()
@@ -51,10 +57,10 @@ mod tests {
             ("🇰🇷", vec![2, 0]),
             ("👩\u{200d}💻.", vec![2, 0, 0, 1]),
             ("👍🏽", vec![2, 0]),
+            ("ｶ\u{ff9e}a", vec![2, 0, 1]),
         ] {
             let found: Vec<usize> = columns(text).map(|(_, width)| width).collect();
             assert_eq!(found, widths, "{text:?}");
-            assert_eq!(found.iter().sum::<usize>(), text.width(), "{text:?}");
         }
     }
 }

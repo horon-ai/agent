@@ -67,9 +67,11 @@ async fn read_prior_status(path: &std::path::Path) -> Option<TaskStatusFile> {
 ///
 /// A detached command writes its bytes straight to the file, so the text may
 /// not be valid UTF-8; undecodable bytes become U+FFFD instead of losing it all.
+/// It comes back as a terminal would show it, so a progress bar is one line.
 pub(super) async fn read_output_text(path: &std::path::Path) -> std::io::Result<String> {
     let bytes = tokio::fs::read(path).await?;
-    Ok(String::from_utf8(bytes).unwrap_or_else(|error| String::from_utf8_lossy(error.as_bytes()).into_owned()))
+    let text = String::from_utf8(bytes).unwrap_or_else(|error| String::from_utf8_lossy(error.as_bytes()).into_owned());
+    Ok(crate::message::printed_text(text))
 }
 
 /// The shortened output preview published on completion.

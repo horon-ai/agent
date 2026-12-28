@@ -89,7 +89,7 @@ pub fn format_input_shell_result_markdown(shell: &InputShellResult) -> String {
         indent_block(&shell.command)
     );
 
-    let output = strip_ansi_escape_sequences(&shell.output);
+    let output = printed_text(shell.output.clone());
     if output.trim().is_empty() {
         message.push_str("\n\nNo output.");
     } else {

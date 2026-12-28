@@ -14,6 +14,7 @@ pub use horon_agent_message_types::{
 };
 
 mod notifications;
+mod printed;
 
 fn compile_static_regex(pattern: &str) -> Option<Regex> {
     match Regex::new(pattern) {
@@ -35,6 +36,7 @@ pub use notifications::{
     parse_background_task_progress_notification_markdown, parse_background_task_started_notification_markdown,
     strip_ansi_escape_sequences,
 };
+pub use printed::printed_text;
 
 /// Redact likely secrets from persisted tool output.
 ///

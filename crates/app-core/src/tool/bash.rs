@@ -1027,6 +1027,7 @@ fn format_command_output(
     exit_code: Option<i32>,
     signal: Option<String>,
 ) -> String {
+    let output = crate::message::printed_text(output);
     let mut output = if bash_minimizer_enabled() {
         match super::minimizer::minimize(command, &output, exit_code) {
             Some(minimized) => {
@@ -1299,7 +1300,7 @@ async fn await_service_ready(
             };
         }
         if !running {
-            let tail = last_lines(&output_tail(output_file).await, 40);
+            let tail = last_lines(&crate::message::printed_text(output_tail(output_file).await), 40);
             return ServiceState {
                 label: label.unwrap_or("running"),
                 pid,
@@ -1334,7 +1335,7 @@ async fn snapshot_service_state(
     loop {
         let (label, pid, running) = task_state(manager, task_id).await;
         if pid.is_some() || !running || tokio::time::Instant::now() >= deadline {
-            let tail = last_lines(&output_tail(output_file).await, 40);
+            let tail = last_lines(&crate::message::printed_text(output_tail(output_file).await), 40);
             return ServiceState {
                 label: label.unwrap_or("running"),
                 pid,

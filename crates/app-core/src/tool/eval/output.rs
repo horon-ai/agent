@@ -26,6 +26,7 @@ impl Capture {
     pub(super) fn finish(self, session_id: &str, notice: &str, status: &str, verdict: ToolVerdict) -> ToolOutput {
         let mut text = String::from_utf8(self.bytes)
             .unwrap_or_else(|error| String::from_utf8_lossy(error.as_bytes()).into_owned());
+        text = crate::message::printed_text(text);
         let mode = crate::config::config().tools.secrets_mode;
         if mode != crate::config::SecretsMode::Off {
             text = crate::secrets::mask_for_history(&text, session_id, mode);

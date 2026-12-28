@@ -741,11 +741,29 @@ pub fn draw<B>(terminal: &mut Terminal<B>, app: &mut App) -> Result<(), B::Error
 where
     B: Backend,
 {
+    draw_with(terminal, app, |_| ())
+}
+
+/// [`draw`], with `finish` given the cells before they are compared with the
+/// ones on screen.
+fn draw_with<B>(
+    terminal: &mut Terminal<B>,
+    app: &mut App,
+    finish: impl FnOnce(&mut ratatui::buffer::Buffer),
+) -> Result<(), B::Error>
+where
+    B: Backend,
+{
     if app.take_repaint_request() {
         let area = terminal.get_frame().area();
         terminal.resize(area)?;
     }
-    terminal.draw(|frame| layout::render(frame, app)).map(|_| ())
+    terminal
+        .draw(|frame| {
+            layout::render(frame, app);
+            finish(frame.buffer_mut());
+        })
+        .map(|_| ())
 }
 
 /// [`draw`] on a terminal, as one synchronized update.
@@ -760,7 +778,8 @@ where
     W: std::io::Write,
 {
     crossterm::queue!(terminal.backend_mut(), BeginSynchronizedUpdate)?;
-    let drawn = draw(terminal, app).and_then(|()| vim::caret::show(terminal.backend_mut(), app.vim.block_caret()));
+    let drawn = draw_with(terminal, app, row_paint::settle_emoji)
+        .and_then(|()| vim::caret::show(terminal.backend_mut(), app.vim.block_caret()));
     let ended = crossterm::execute!(terminal.backend_mut(), EndSynchronizedUpdate);
     drawn.and(ended)
 }

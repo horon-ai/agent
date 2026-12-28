@@ -7,7 +7,9 @@
 //! of what a frame costs. [`draw`] writes the same cells: an ASCII span goes a
 //! byte to a cell, and any other span is split exactly as `Paragraph` splits it.
 
-use ratatui::buffer::{Buffer, CellWidth};
+use std::num::NonZeroU16;
+
+use ratatui::buffer::{Buffer, CellDiffOption, CellWidth};
 use ratatui::layout::{Alignment, Rect};
 use ratatui::style::Style;
 use ratatui::text::{Line, StyledGrapheme};
@@ -70,6 +72,29 @@ fn row(buf: &mut Buffer, left: u16, y: u16, width: u16, line: &Line<'_>) {
     }
 }
 
+/// Make every emoji that a variation selector widens clear the cells it stands
+/// on before it is written.
+///
+/// Terminals disagree on `⚠️`: some advance one column for it and some two. The
+/// blank Ratatui writes after it, to wipe what an older frame left there, lands
+/// one column late where it takes two, and pushes the rest of the row over the
+/// text it has just written. Erasing first and leaving the second cell alone is
+/// right in both, because the next cell is then addressed by its position.
+pub(crate) fn settle_emoji(buf: &mut Buffer) {
+    for cell in &mut buf.content {
+        let symbol = cell.symbol();
+        if symbol.len() < 4 || !symbol.contains('\u{fe0f}') {
+            continue;
+        }
+        let Some(width) = NonZeroU16::new(symbol.cell_width()).filter(|width| width.get() > 1) else {
+            continue;
+        };
+        let settled = format!("\x1b[{width}X{symbol}");
+        cell.set_symbol(&settled)
+            .set_diff_option(CellDiffOption::ForcedWidth(width));
+    }
+}
+
 /// The cells `line` takes once truncated to `width`, which places a centred or
 /// right-aligned row.
 fn drawn_width(line: &Line<'_>, base: Style, width: u16) -> u16 {
@@ -123,6 +148,29 @@ mod tests {
         let mut actual = start;
         draw(&mut actual, area, lines.iter());
         (expected, actual)
+    }
+
+    #[test]
+    fn a_widened_emoji_erases_its_cells_and_the_text_after_it_keeps_its_place() {
+        let area = Rect::new(0, 0, 12, 1);
+        let frame = |text: &'static str| {
+            let mut buf = Buffer::empty(area);
+            draw(&mut buf, area, [Line::from(text)].iter());
+            settle_emoji(&mut buf);
+            buf
+        };
+        let (old, new) = (frame("a─────────"), frame("⚠️ 경고 x"));
+        let cells: Vec<(u16, String)> = old
+            .diff(&new)
+            .into_iter()
+            .map(|(x, _, cell)| (x, cell.symbol().to_string()))
+            .collect();
+        // Nothing is written to the emoji's second cell, so the terminal is
+        // told where the blank after it goes.
+        assert_eq!(cells[0], (0, "\x1b[2X⚠️".to_string()));
+        assert_eq!(cells[1], (2, " ".to_string()));
+        assert_eq!(cells[2], (3, "경".to_string()));
+        assert!(new.diff(&frame("⚠️ 경고 x")).is_empty());
     }
 
     #[test]
