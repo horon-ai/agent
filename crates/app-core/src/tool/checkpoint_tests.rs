@@ -138,4 +138,24 @@ async fn rewind_refuses_an_empty_report_and_a_missing_checkpoint() {
         }),
         "the report is stored trimmed"
     );
+
+    // Calling rewind a second time in the same turn must refuse instead of
+    // silently overwriting the queued report, while dry_run remains allowed.
+    let duplicate = tool
+        .execute(json!({"report": "second report"}), ctx.clone())
+        .await
+        .expect_err("duplicate rewind in the same turn must fail");
+    assert!(duplicate.to_string().contains("already queued a rewind"), "{duplicate}");
+    assert_eq!(
+        pending_request(&ctx.session_id),
+        Some(Pending::Rewind {
+            report: "the rewrite broke the lexer".to_string()
+        })
+    );
+    let preview_after = tool
+        .execute(json!({"dry_run": true}), ctx)
+        .await
+        .expect("dry_run stays readable while rewind is queued");
+    assert!(preview_after.output.starts_with("Dry run:"), "{}", preview_after.output);
+    clear_pending(fixture.agent.session_id());
 }

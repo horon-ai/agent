@@ -440,5 +440,105 @@ async fn hashline_edit_refuses_fifo_and_dangling_symlink_move_destination() {
             "refused move_to must not create the dangling symlink target"
         );
         assert_eq!(std::fs::read_to_string(&source).expect("source intact"), "hello\n");
+
+        // Dangling symlink as file_path reports a dangling symbolic link error
+        // instead of misreporting it as absent.
+        let src_err = EditTool::new()
+            .execute(
+                json!({"file_path": "dangling_dest.txt", "ops": [{"start_anchor": "1#0000", "new_text": "x"}]}),
+                context(dir.path(), "hashline-dangling-src", "c3"),
+            )
+            .await
+            .expect_err("dangling symlink file_path must be refused");
+        assert!(format!("{src_err:#}").contains("dangling symbolic link"), "{src_err:#}");
     }
+}
+
+#[tokio::test]
+async fn hashline_edit_attaches_file_diffs_for_edit_move_delete_and_roundtrips_undo_redo() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let original = "\u{feff}첫째줄\r\n둘째줄\r\n";
+    let body = original.strip_prefix('\u{feff}').expect("bom");
+    let file = seed(dir.path(), "kr.txt", original);
+    let session = "hashline-file-diffs-undo";
+
+    // Plain edit populates `file_diffs` metadata for ACP/editor diff views.
+    let edited = EditTool::new()
+        .execute(
+            edit_input("kr.txt", vec![op(&anchor(body, 1), None, "고친첫줄")]),
+            context(dir.path(), session, "c1"),
+        )
+        .await
+        .expect("edit succeeds");
+    let diffs = edited
+        .metadata
+        .as_ref()
+        .and_then(|meta| meta.get("file_diffs"))
+        .and_then(|v| v.as_array())
+        .expect("hashline edit must attach file_diffs metadata");
+    assert_eq!(diffs.len(), 1);
+    assert_eq!(diffs[0]["old_text"], original);
+    assert_eq!(diffs[0]["new_text"], "\u{feff}고친첫줄\r\n둘째줄\r\n");
+
+    // `undo` and `redo` preserve BOM + CRLF + Korean bytes verbatim.
+    crate::tool::undo::UndoTool::new()
+        .execute(json!({}), context(dir.path(), session, "c2"))
+        .await
+        .expect("undo edit");
+    assert_eq!(std::fs::read_to_string(&file).expect("after undo"), original);
+    crate::tool::undo::RedoTool::new()
+        .execute(json!({}), context(dir.path(), session, "c3"))
+        .await
+        .expect("redo edit");
+    assert_eq!(
+        std::fs::read_to_string(&file).expect("after redo"),
+        "\u{feff}고친첫줄\r\n둘째줄\r\n"
+    );
+
+    // Move attaches `old_path` + new `path`, and undo/redo moves it back and forth.
+    let moved_path = dir.path().join("이동됨.txt");
+    let moved = EditTool::new()
+        .execute(
+            json!({"file_path": "kr.txt", "move_to": "이동됨.txt"}),
+            context(dir.path(), session, "c4"),
+        )
+        .await
+        .expect("move succeeds");
+    let move_diffs = moved
+        .metadata
+        .as_ref()
+        .and_then(|meta| meta.get("file_diffs"))
+        .and_then(|v| v.as_array())
+        .expect("move attaches file_diffs");
+    assert!(move_diffs[0]["old_path"].as_str().unwrap().ends_with("kr.txt"));
+    assert!(move_diffs[0]["path"].as_str().unwrap().ends_with("이동됨.txt"));
+    assert!(!file.exists() && moved_path.exists());
+
+    crate::tool::undo::UndoTool::new()
+        .execute(json!({}), context(dir.path(), session, "c5"))
+        .await
+        .expect("undo move");
+    assert!(file.exists() && !moved_path.exists());
+    assert_eq!(
+        std::fs::read_to_string(&file).expect("restored after undo move"),
+        "\u{feff}고친첫줄\r\n둘째줄\r\n"
+    );
+
+    // Delete attaches `deleted: true` and `new_text: ""`.
+    let deleted = EditTool::new()
+        .execute(
+            json!({"file_path": "kr.txt", "delete": true}),
+            context(dir.path(), session, "c6"),
+        )
+        .await
+        .expect("delete succeeds");
+    let del_diffs = deleted
+        .metadata
+        .as_ref()
+        .and_then(|meta| meta.get("file_diffs"))
+        .and_then(|v| v.as_array())
+        .expect("delete attaches file_diffs");
+    assert_eq!(del_diffs[0]["deleted"], true);
+    assert_eq!(del_diffs[0]["new_text"], "");
+    assert!(!file.exists());
 }

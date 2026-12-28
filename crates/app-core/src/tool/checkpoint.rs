@@ -288,11 +288,19 @@ impl Tool for RewindTool {
                  stays in context."
             );
         }
-        if let Some(Pending::Checkpoint) = pending_request(&ctx.session_id) {
-            anyhow::bail!(
-                "This turn queued a checkpoint that is not recorded yet. Nothing after it exists to \
-                 rewind away, so call `rewind` in a later turn."
-            );
+        if !params.dry_run
+            && let Some(pending) = pending_request(&ctx.session_id)
+        {
+            match pending {
+                Pending::Checkpoint => anyhow::bail!(
+                    "This turn queued a checkpoint that is not recorded yet. Nothing after it exists to \
+                     rewind away, so call `rewind` in a later turn."
+                ),
+                Pending::Rewind { .. } => anyhow::bail!(
+                    "This turn already queued a rewind. Only one checkpoint or rewind applies per turn, \
+                     and the current one is applied when the turn ends."
+                ),
+            }
         }
         let session = Session::load(&ctx.session_id).map_err(|error| {
             anyhow::anyhow!("No readable stored history for this session yet, so no checkpoint is active: {error}")

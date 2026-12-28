@@ -589,6 +589,9 @@ pub(super) async fn execute(input: Value, ctx: ToolContext) -> Result<ToolOutput
         anyhow::bail!("`ops` must contain at least one anchored edit, or name `move_to` or `delete`.");
     }
     let path = ctx.resolve_path(Path::new(&params.file_path));
+    if path.symlink_metadata().is_ok_and(|meta| meta.file_type().is_symlink()) && !path.exists() {
+        anyhow::bail!("{} is a dangling symbolic link", params.file_path);
+    }
     if !path.exists() {
         anyhow::bail!("File not found: {}", params.file_path);
     }
@@ -636,6 +639,13 @@ pub(super) async fn execute(input: Value, ctx: ToolContext) -> Result<ToolOutput
 
     let _locks =
         super::file_lock::lock_all(std::iter::once(path.clone()).chain(move_destination.iter().cloned())).await;
+    if let (FileLevelOp::Move(destination), Some(dest)) = (&file_op, &move_destination)
+        && dest.symlink_metadata().is_ok()
+    {
+        anyhow::bail!(
+            "`move_to` destination already exists: {destination}. Choose a new path; `hashline_edit` never overwrites a destination."
+        );
+    }
     let content = super::file_write::read_regular_text(&path)
         .await
         .map_err(|error| super::file_write::unreadable_text(&params.file_path, &error))?;
@@ -822,9 +832,35 @@ pub(super) async fn execute(input: Value, ctx: ToolContext) -> Result<ToolOutput
         }
     }
 
-    Ok(super::file_diff::attach(
-        ToolOutput::new(body).with_title(params.file_path.clone()),
-        diff,
+    let file_change = match &file_op {
+        FileLevelOp::None => super::file_diff::FileChange {
+            path: path.clone(),
+            old_path: None,
+            old_text: Some(content.clone()),
+            new_text: new_text.to_string(),
+            deleted: false,
+            created: false,
+        },
+        FileLevelOp::Delete => super::file_diff::FileChange {
+            path: path.clone(),
+            old_path: None,
+            old_text: Some(content.clone()),
+            new_text: String::new(),
+            deleted: true,
+            created: false,
+        },
+        FileLevelOp::Move(_) => super::file_diff::FileChange {
+            path: move_destination.clone().unwrap_or_else(|| path.clone()),
+            old_path: Some(path.clone()),
+            old_text: Some(content.clone()),
+            new_text: new_text.to_string(),
+            deleted: false,
+            created: false,
+        },
+    };
+    Ok(super::file_diff::attach_file_changes(
+        super::file_diff::attach(ToolOutput::new(body).with_title(params.file_path.clone()), diff),
+        vec![file_change],
     ))
 }
 
