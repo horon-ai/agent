@@ -81,7 +81,7 @@ The release binary needs only glibc, libm and libgcc_s. TLS uses rustls with the
 
 ## Uninstall
 
-`uninstall.sh` honors `HORON_HOME`, stops only daemons of that installation, and removes only launcher links that point at it.
+`uninstall.sh` honors `HORON_HOME`, stops only daemons of that installation, and removes only launcher links that point at it. It also removes the archives that `install.sh` keeps in the cache folder. The `PATH` line in the shell's startup files stays, because other programs may use the same folder, and the script names those files.
 
 ## Data location
 

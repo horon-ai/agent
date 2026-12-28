@@ -139,9 +139,13 @@ fi
 # redirect rather than the rate-limited unauthenticated API. No other host is
 # consulted: an upstream mirror must never supply assets for this repository.
 VERSION="${HORON_AGENT_VERSION:-}"
+unreachable="Could not reach github.com. Check the internet connection and the HTTPS_PROXY setting, then try again"
 if [ -z "$VERSION" ]; then
   LATEST_RELEASE_URL=$(curl -fsSIL --retry 2 --connect-timeout 10 \
-    -o /dev/null -w '%{url_effective}' "https://github.com/$REPO/releases/latest" 2>/dev/null || true)
+    -o /dev/null -w '%{url_effective}' "https://github.com/$REPO/releases/latest" 2>/dev/null) || {
+    # 22 is an answer with an error status, anything else is no answer.
+    [ $? -eq 22 ] || err "$unreachable"
+  }
   case "$LATEST_RELEASE_URL" in
     */releases/tag/*) GITHUB_VERSION="${LATEST_RELEASE_URL##*/}" ;;
     *) GITHUB_VERSION="" ;;
@@ -169,7 +173,7 @@ if [ -n "$EXISTING" ]; then
   if echo "$EXISTING" | grep -qF "$version"; then
     info "horon-agent $VERSION is already installed — reinstalling"
   else
-    info "Updating horon-agent $EXISTING → $VERSION"
+    info "Updating horon-agent ${EXISTING#horon-agent } → $VERSION"
   fi
 else
   info "Installing horon-agent $VERSION"
@@ -562,8 +566,10 @@ patch_termux_bootstrap() {
 # Every install path needs the same release's checksum list. An install that
 # cannot prove the bytes it executes is not a successful install, so the list is
 # required before anything is downloaded or run.
-fetch_release_asset "SHA256SUMS" "$assets_dir/SHA256SUMS" \
-  || err "Release $VERSION does not publish SHA256SUMS"
+fetch_release_asset "SHA256SUMS" "$assets_dir/SHA256SUMS" || {
+  [ $? -eq 22 ] || err "$unreachable"
+  err "There is no release $VERSION, or it does not publish SHA256SUMS. See https://github.com/$REPO/releases"
+}
 
 # >>> horon-tui
 # The interactive client ships as its own archive beside the agent. It is

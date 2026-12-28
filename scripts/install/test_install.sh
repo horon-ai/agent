@@ -45,6 +45,7 @@ done
 [ -z "${DOWNLOAD_URL_LOG:-}" ] || printf '%s\n' "$url" >> "$DOWNLOAD_URL_LOG"
 case "$url" in
   https://github.com/horon-ai/agent/releases/latest)
+    [ "${OFFLINE:-0}" != "1" ] || exit 7
     [ "${FAIL_RELEASE:-0}" != "1" ] || exit 22
     printf 'https://github.com/horon-ai/agent/releases/tag/v1.2.3'
     ;;
@@ -915,7 +916,7 @@ if grep -q 'asset:horon-tui' "$tmp/cli-args-old-installer.log"; then
 fi
 # Uninstall still works on that layout, including the version directory the
 # interactive client would live in.
-mkdir -p "$tmp/home-old-installer/.horon/builds/versions/1.2.3"
+mkdir -p "$tmp/home-old-installer/.horon/builds/versions/1.2.3" "$tmp/home-old-installer/.cache/horon-agent/release"
 printf '#!/bin/sh\n' > "$tmp/home-old-installer/.horon/builds/versions/1.2.3/horon-tui"
 printf '#!/bin/sh\n' > "$tmp/install-old-installer/horon-tui"
 PATH="$tmp/bin:$PATH" \
@@ -926,6 +927,15 @@ PATH="$tmp/bin:$PATH" \
 test ! -e "$tmp/home-old-installer/.horon/builds"
 test ! -e "$tmp/install-old-installer/horon-agent"
 test ! -e "$tmp/install-old-installer/horon-tui"
+test ! -e "$tmp/home-old-installer/.cache/horon-agent"
+
+# Without a connection the installer says so, and not that a release is broken.
+if PATH="$tmp/bin:$PATH" HOME="$tmp/home-offline" OFFLINE=1 \
+  bash "$repo_dir/scripts/install/install.sh" >/dev/null 2>"$tmp/offline.err"; then
+  echo "installer succeeded without a connection" >&2
+  exit 1
+fi
+grep -q 'Could not reach github.com' "$tmp/offline.err"
 
 # Custom HORON_HOME without HORON_AGENT_INSTALL_DIR uses HORON_HOME/bin and
 # HORON_HOME/builds without touching HOME/.horon or HOME/.local/bin, and

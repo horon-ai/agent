@@ -97,6 +97,15 @@ is_cli_bundle() {
   grep -Eq '<string>com\.horon-agent\.(app|launcher|notifications)</string>' "$1/Contents/Info.plist"
 }
 
+# The installer keeps the archives it downloaded here, for a reinstall.
+if [ -n "${XDG_CACHE_HOME:-}" ]; then
+  DOWNLOAD_CACHE="$XDG_CACHE_HOME/horon-agent/release"
+elif [ "$OS" = "Darwin" ]; then
+  DOWNLOAD_CACHE="$HOME/Library/Caches/horon-agent/release"
+else
+  DOWNLOAD_CACHE="$HOME/.cache/horon-agent/release"
+fi
+
 # Collect removal targets.
 TARGETS=()
 [ -e "$LAUNCHER" ] || [ -L "$LAUNCHER" ] && TARGETS+=("$LAUNCHER (launcher)")
@@ -116,6 +125,7 @@ if [ "$OS" = "Darwin" ]; then
   done
   [ -d "$USER_DATA_DIR/notifications/macos/HoronAgent Notifications.app" ] && TARGETS+=("$USER_DATA_DIR/notifications/macos/HoronAgent Notifications.app (notification helper)")
 fi
+[ -d "$DOWNLOAD_CACHE" ] && [ ! -L "$DOWNLOAD_CACHE" ] && TARGETS+=("$DOWNLOAD_CACHE (downloaded archives)")
 if [ "$PURGE" = true ] && [ -d "$USER_DATA_DIR" ]; then
   TARGETS+=("$USER_DATA_DIR (ALL user data: config, auth, sessions, logs, memory)")
 fi
@@ -218,6 +228,10 @@ if [ "$PURGE" = true ]; then
 else
   remove "$BUILDS_DIR"
 fi
+if [ -d "$DOWNLOAD_CACHE" ] && [ ! -L "$DOWNLOAD_CACHE" ]; then
+  remove "$DOWNLOAD_CACHE"
+  rmdir "${DOWNLOAD_CACHE%/*}" 2>/dev/null || true
+fi
 if [ -f "$SELFDEV_WRAPPER" ] && grep -q "horon-agent" "$SELFDEV_WRAPPER" 2>/dev/null; then
   remove "$SELFDEV_WRAPPER"
 fi
@@ -252,6 +266,16 @@ case "$OS" in
     fi
     ;;
 esac
+
+# Other programs in the same folder may need its PATH line, so it stays.
+path_files=""
+for rc in "$HOME/.zshenv" "$HOME/.bashrc" "$HOME/.profile" "$HOME/.zshrc" "$HOME/.zprofile" "$HOME/.bash_profile" \
+  "${XDG_CONFIG_HOME:-$HOME/.config}/fish/config.fish"; do
+  if grep -qF "# Added by horon-agent installer" "$rc" 2>/dev/null; then path_files="$path_files $rc"; fi
+done
+if [ -n "$path_files" ]; then
+  info "The line that puts $LAUNCHER_DIR on PATH is still in:$path_files"
+fi
 
 info "horon-agent uninstalled."
 if [ "$PURGE" = false ]; then
