@@ -152,6 +152,18 @@ async fn test_foreground_timeout_promotes_and_command_keeps_running() {
     );
 }
 
+/// A server that a terminal client started shares that terminal, so a command
+/// that got the server's input would take the keys the user types.
+#[tokio::test]
+async fn a_command_does_not_get_the_input_of_this_process() {
+    if !std::path::Path::new("/proc/self/fd").exists() {
+        return;
+    }
+    let input = json!({"command": "readlink /proc/self/fd/0", "timeout": 10000});
+    let result = BashTool::new().execute(input, make_ctx(None)).await.expect("ran");
+    assert_eq!(result.output.trim(), "/dev/null");
+}
+
 #[tokio::test]
 async fn test_reload_persistable_bash_continues_in_background() {
     let tool = BashTool::new();
