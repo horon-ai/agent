@@ -321,7 +321,9 @@ pub(super) fn identity(client: &HoronAgentClient, session_id: &str) -> (Option<S
 /// can fill would print a warning on every session change instead of drawing
 /// nothing. A daemon that does answer but names no figure leaves the matching
 /// field unknown, so the segment hides rather than printing a zero.
-pub(super) fn usage(client: &HoronAgentClient, session_id: &str) -> Option<UsageSnapshot> {
+///
+/// `busy` is set when a turn held the session, so its window stayed unknown.
+pub(super) fn usage(client: &HoronAgentClient, session_id: &str, busy: &mut bool) -> Option<UsageSnapshot> {
     if !client.supports("usage_report") {
         return None;
     }
@@ -335,10 +337,13 @@ pub(super) fn usage(client: &HoronAgentClient, session_id: &str) -> Option<Usage
     // A freshly created session never saw a model change, which is what
     // carries the window into the report, so the share would stay hidden. The
     // session's own runtime info names the window the serving route has.
-    if snapshot.context_window.is_none()
-        && let Ok(info) = client.runtime_command(session_id, RuntimeCommand::Info, Vec::new())
-    {
-        snapshot.context_window = info.data["context_window"].as_u64().filter(|window| *window > 0);
+    if snapshot.context_window.is_none() {
+        match client.runtime_command(session_id, RuntimeCommand::Info, Vec::new()) {
+            Ok(info) => {
+                snapshot.context_window = info.data["context_window"].as_u64().filter(|window| *window > 0);
+            }
+            Err(error) => *busy = super::upkeep::is_busy(&error),
+        }
     }
     Some(snapshot)
 }

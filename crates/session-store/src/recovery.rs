@@ -150,6 +150,11 @@ pub fn recover_to(source: &SessionPaths, id: &SessionId, destination: &SessionPa
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(error) => return Err(error.into()),
     }
+    if report.events.is_empty() {
+        return Err(report
+            .damage
+            .unwrap_or_else(|| corrupt("the log holds no complete record")));
+    }
     let mut writer = BlockingWriter::open(destination.clone(), id.clone())?;
     for event in &report.events {
         let sealed = match &event.payload_ref {

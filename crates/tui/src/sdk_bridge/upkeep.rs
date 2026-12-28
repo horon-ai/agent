@@ -7,13 +7,15 @@ use std::time::Duration;
 use horon_agent_sdk::api::ApiEvent;
 use horon_agent_sdk::{Error, HoronAgentClient};
 
-use super::{Incoming, package_commands, sessions, skills};
+use super::{Incoming, package_commands, runtime, sessions, skills};
 use crate::wake::Waking;
 
 #[derive(Default)]
 pub(super) struct Upkeep {
     /// A turn held the session when its lists were asked for.
     lists_due: bool,
+    /// A turn held the session when its context window was asked for.
+    usage_due: bool,
     /// The connection came back after a loss, so a turn the harness reports as
     /// cut off is one this client was watching. A session a person opens says
     /// nothing until they do.
@@ -40,6 +42,27 @@ impl Upkeep {
                 "the package commands",
                 package_commands::read(client, session_id),
             )
+    }
+
+    /// Send the spending the runtime reported, reporting whether the UI is still
+    /// listening.
+    ///
+    /// A harness that does not serve the report is silent rather than warning:
+    /// the read happens on the client's own behalf, not because the user asked,
+    /// and a status segment that cannot be filled is no reason to put a line in
+    /// the transcript. A daemon that answers with a value nobody recorded sends
+    /// an empty snapshot, which the segment hides.
+    pub(super) fn read_usage(
+        &mut self,
+        events: &Waking<Incoming>,
+        client: &HoronAgentClient,
+        session_id: &str,
+    ) -> bool {
+        self.usage_due = false;
+        match runtime::usage(client, session_id, &mut self.usage_due) {
+            Some(snapshot) => events.send(Incoming::Usage(snapshot)).is_ok(),
+            None => true,
+        }
     }
 
     fn report(&mut self, events: &Waking<Incoming>, what: &str, list: Result<Option<Incoming>, Error>) -> bool {
@@ -79,13 +102,20 @@ impl Upkeep {
                         })
                         .is_ok();
                 }
-                ApiEvent::TurnDone { session_id: owner, .. } if owner == session_id && self.lists_due => {
+                ApiEvent::TurnDone { session_id: owner, .. }
+                    if owner == session_id && (self.lists_due || self.usage_due) =>
+                {
                     // The turn lets go of the session a moment after it reports
                     // its end.
                     for _ in 0..5 {
                         std::thread::sleep(Duration::from_millis(50));
-                        listening &= self.read_lists(events, client, session_id);
-                        if !self.lists_due {
+                        if self.lists_due {
+                            listening &= self.read_lists(events, client, session_id);
+                        }
+                        if self.usage_due {
+                            listening &= self.read_usage(events, client, session_id);
+                        }
+                        if !(self.lists_due || self.usage_due) {
                             break;
                         }
                     }
@@ -104,6 +134,6 @@ impl Upkeep {
 }
 
 /// Whether the harness answered that a turn holds the session.
-fn is_busy(error: &Error) -> bool {
+pub(super) fn is_busy(error: &Error) -> bool {
     error.to_string().contains("Session is busy")
 }

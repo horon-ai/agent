@@ -191,7 +191,7 @@ pub(super) fn restore(
     events.send(reconnected).is_ok()
         && upkeep.read_lists(events, client, session_id)
         && super::report_todos(events, client, session_id)
-        && super::report_usage(events, client, session_id)
+        && upkeep.read_usage(events, client, session_id)
 }
 
 #[cfg(test)]

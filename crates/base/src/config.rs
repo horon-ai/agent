@@ -38,6 +38,7 @@ mod artifact_output;
 pub use artifact_output::ArtifactOutputConfig;
 pub use config_file::managed::{Managed, worker_model_key};
 mod edit_mode;
+mod mode_values;
 pub use edit_mode::{EditMode, FORMER_HASHLINE_EDIT_TOOL};
 mod tool_surface;
 use tool_surface::is_core_discoverable;

@@ -61,15 +61,23 @@ impl Config {
             Self::validate_default_provider(&config)?;
             return Ok(config);
         };
+        let mut problems = Vec::new();
         let unknown = collect_unknown_config_keys(&document)?;
         if !unknown.is_empty() {
-            anyhow::bail!("Unknown configuration key(s) in {path_display}: {}", unknown.join(", "));
+            problems.push(format!(
+                "Unknown configuration key(s) in {path_display}: {}",
+                unknown.join(", ")
+            ));
+        }
+        let mut invalid = tool_surface::unknown_access_values(&document);
+        invalid.extend(super::mode_values::unknown(&document));
+        if !invalid.is_empty() {
+            problems.push(format!("Unknown value(s) in {path_display}: {}", invalid.join("; ")));
+        }
+        if !problems.is_empty() {
+            anyhow::bail!(problems.join("\n"));
         }
         timezone::validate_document_timezone(&document, &path_display, true)?;
-        let invalid = tool_surface::unknown_access_values(&document);
-        if !invalid.is_empty() {
-            anyhow::bail!("Unknown value(s) in {path_display}: {}", invalid.join("; "));
-        }
         config.apply_env_overrides();
         Self::validate_default_provider(&config)?;
         Ok(config)

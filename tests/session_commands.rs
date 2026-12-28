@@ -423,3 +423,46 @@ fn migrate_dry_run_into_fresh_home_succeeds_without_creating_sessions_dir() {
         "dry-run must not create the destination sessions directory"
     );
 }
+
+/// A damaged session tells how to save it, and saving it says how to go on.
+/// A log with nothing readable leaves no empty folder behind.
+#[test]
+fn a_damaged_session_says_how_to_save_the_readable_part() {
+    let sandbox = Sandbox::new("salvage");
+    let home = sandbox.home("a");
+    write_legacy(&home, "old");
+    assert_ok(&sandbox.migrate(&home, "old"));
+    let log = event_log(&home, "old");
+    let mut bytes = fs::read(&log).expect("log");
+    bytes.extend_from_slice(b"not a record\n");
+    fs::write(&log, &bytes).expect("damage");
+    let output = sandbox.home("out");
+    let recover = |name: &str| {
+        let output = output.join(name);
+        let result = sandbox.run(
+            &home,
+            &[
+                "session",
+                "recover-to",
+                "old",
+                "--output",
+                output.to_str().expect("utf-8 path"),
+            ],
+        );
+        (output, result)
+    };
+
+    assert_refused(&sandbox.run(&home, &["--resume", "old"]), "recover-to old");
+    let (saved, result) = recover("saved");
+    assert_ok(&result);
+    let said = String::from_utf8_lossy(&result.stdout).into_owned();
+    assert!(said.contains("to go on with the recovered copy"), "{said}");
+    fs::remove_dir_all(home.join("sessions").join("old")).expect("set aside");
+    fs::rename(saved.join("old"), home.join("sessions").join("old")).expect("put back");
+    assert_ok(&sandbox.run(&home, &["session", "doctor"]));
+
+    fs::write(&log, b"not a record\n").expect("damage");
+    let (nothing, result) = recover("nothing");
+    assert_refused(&result, "nothing of session old was recovered");
+    assert!(!nothing.exists());
+}

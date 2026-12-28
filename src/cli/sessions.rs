@@ -1042,7 +1042,9 @@ fn recover_to(home: &Path, session: &str, output: &str, json_output: bool) -> Re
             source_root.display()
         );
     }
-    let report = store::recover_to(&paths, &id, &store::SessionPaths::new(&destination))?;
+    let original = paths.session_dir(&id)?;
+    let report = store::recover_to(&paths, &id, &store::SessionPaths::new(&destination))
+        .with_context(|| format!("nothing of session {} was recovered", id.as_str()))?;
     let output = json!({
         "session_id": id.as_str(),
         "output": destination.display().to_string(),
@@ -1063,6 +1065,14 @@ fn recover_to(home: &Path, session: &str, output: &str, json_output: bool) -> Re
             id.as_str(),
             destination.display()
         );
+        if let Some(damage) = &report.damage {
+            println!("left out: everything from the damage on ({})", damage.message);
+            println!(
+                "to go on with the recovered copy: run `horon server stop`, move {} somewhere else, and move {} to its place",
+                original.display(),
+                destination.join(id.as_str()).display()
+            );
+        }
     }
     Ok(())
 }

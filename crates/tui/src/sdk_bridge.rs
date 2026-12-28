@@ -358,7 +358,7 @@ fn run_worker(opened: Opened, commands: Receiver<Command>, events: Waking<Incomi
     // once here rather than per frame. A harness that does not serve the report
     // is skipped before the request, so a segment it cannot fill stays empty
     // instead of warning on every start.
-    if !report_usage(&events, &client, &session_id) {
+    if !upkeep.read_usage(&events, &client, &session_id) {
         return;
     }
     let mut held = steer::Held::default();
@@ -410,7 +410,7 @@ fn run_worker(opened: Opened, commands: Receiver<Command>, events: Waking<Incomi
             if refresh_todos && !report_todos(&events, &client, &session_id) {
                 return;
             }
-            if refresh_usage && !report_usage(&events, &client, &session_id) {
+            if refresh_usage && !upkeep.read_usage(&events, &client, &session_id) {
                 return;
             }
         }
@@ -602,7 +602,7 @@ fn run_worker(opened: Opened, commands: Receiver<Command>, events: Waking<Incomi
                             }
                             if resets_session
                                 && (!report_todos(&events, &client, &session_id)
-                                    || !report_usage(&events, &client, &session_id))
+                                    || !upkeep.read_usage(&events, &client, &session_id))
                             {
                                 return;
                             }
@@ -721,21 +721,6 @@ fn report_todos(events: &Waking<Incoming>, client: &HoronAgentClient, session_id
         Err(error) => Incoming::Notice(format!("could not read the todo list: {error}")),
     };
     events.send(incoming).is_ok()
-}
-
-/// Send the spending the runtime reported, reporting whether the UI is still
-/// listening.
-///
-/// A harness that does not serve the report is silent rather than warning: the
-/// read happens on the client's own behalf, not because the user asked, and a
-/// status segment that cannot be filled is no reason to put a line in the
-/// transcript. A daemon that answers with a value nobody recorded sends an
-/// empty snapshot, which the segment hides.
-fn report_usage(events: &Waking<Incoming>, client: &HoronAgentClient, session_id: &str) -> bool {
-    match runtime::usage(client, session_id) {
-        Some(snapshot) => events.send(Incoming::Usage(snapshot)).is_ok(),
-        None => true,
-    }
 }
 
 /// What waiting on the command queue produced.

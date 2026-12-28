@@ -493,6 +493,22 @@ fn resolve_imported_snapshot_id(provider_id: &str) -> Option<String> {
     .find(|candidate| session_exists(candidate))
 }
 
+/// Whether the log itself is damaged, so that the records before the damage can
+/// be saved. A log of a newer version or a full disk is not.
+fn salvageable(error: &anyhow::Error) -> bool {
+    use horon_agent_session_store::{StoreError, StoreErrorCode as Code};
+    error.downcast_ref::<StoreError>().is_some_and(|error| {
+        matches!(
+            error.code,
+            Code::InvalidRecord
+                | Code::CorruptLog
+                | Code::HashConflict
+                | Code::MissingDependency
+                | Code::PayloadDigestMismatch
+        )
+    })
+}
+
 /// Find a session by ID, memorable name, generated title, or custom rename.
 /// If the input doesn't load as a full session ID, scan recent session snapshots
 /// and return the newest matching short name/title.
@@ -518,7 +534,14 @@ pub fn find_session_by_name_or_id(name_or_id: &str) -> Result<String> {
                     .downcast_ref::<horon_agent_session_store::StoreError>()
                     .is_some_and(|error| error.code == horon_agent_session_store::StoreErrorCode::Io);
                 let guess = if of_the_disk { "" } else { " (possibly corrupt)" };
-                anyhow::bail!("Session '{name_or_id}' exists but failed to load{guess}:\n  {e}");
+                let salvage = if salvageable(&e) {
+                    format!(
+                        "\n\n`horon session recover-to {name_or_id} --output <new folder>` saves the part before the damage and leaves the original as it is."
+                    )
+                } else {
+                    String::new()
+                };
+                anyhow::bail!("Session '{name_or_id}' exists but failed to load{guess}:\n  {e}{salvage}");
             }
         }
     }
