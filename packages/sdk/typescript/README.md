@@ -659,12 +659,12 @@ rebuild its complete session index without keeping a separate id registry.
 
 ## Configuration
 
-| Env var                   | Effect                                                        |
-| ------------------------- | ------------------------------------------------------------- |
-| `HORON_AGENT_API_SOCKET`  | Override the API socket path                                  |
-| `HORON_AGENT_WAKE_MODE`   | Autonomous wake ownership: `internal` (default) or `external` |
-| `HORON_AGENT_RUNTIME_DIR` | Override the runtime directory                                |
-| `XDG_RUNTIME_DIR`         | Default runtime directory on Linux                            |
+| Env var                   | Effect                                                                                          |
+| ------------------------- | ----------------------------------------------------------------------------------------------- |
+| `HORON_AGENT_API_SOCKET`  | Override the API socket path                                                                    |
+| `HORON_AGENT_WAKE_MODE`   | Autonomous wake ownership: `internal` (default) or `external`                                   |
+| `HORON_AGENT_RUNTIME_DIR` | Override the runtime directory                                                                  |
+| `XDG_RUNTIME_DIR`         | Default runtime directory on Linux; unset, it is `horon-agent-<uid>` in the temporary directory |
 
 Or pass `socketPath` to `connect()`.
 

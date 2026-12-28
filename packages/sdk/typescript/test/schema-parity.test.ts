@@ -74,14 +74,18 @@ test("protocol minor version matches the Rust constant", () => {
 
 test("the fallback directory is named by the effective user, like the daemon's", () => {
   if (process.platform !== "linux") return;
-  const saved = { ...process.env };
+  const keys = ["HORON_AGENT_RUNTIME_DIR", "XDG_RUNTIME_DIR", "TMPDIR", "USER", "TEMP"];
+  const saved = keys.map((key) => [key, process.env[key]] as const);
   try {
-    for (const key of ["HORON_AGENT_RUNTIME_DIR", "XDG_RUNTIME_DIR", "TMPDIR"]) delete process.env[key];
+    for (const key of keys) delete process.env[key];
     process.env.USER = "someone";
     process.env.TEMP = "/elsewhere";
     assert.equal(runtimeDir(), `/tmp/horon-agent-${process.geteuid?.()}`);
   } finally {
-    process.env = saved;
+    for (const [key, value] of saved) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
   }
 });
 
