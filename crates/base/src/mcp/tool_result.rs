@@ -37,7 +37,7 @@ pub fn tool_output(result: ToolCallResult, title: String, accept_large_output: b
         parts.push(structured.to_string());
     }
 
-    let text = parts.join("\n");
+    let text = crate::message::strip_ansi_escape_sequences(&parts.join("\n"));
     let text = if accept_large_output {
         text
     } else {

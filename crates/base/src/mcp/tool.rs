@@ -19,7 +19,10 @@ pub struct McpTool {
 }
 
 impl McpTool {
-    pub fn new(server_name: String, tool_def: McpToolDef, manager: Arc<RwLock<McpManager>>) -> Self {
+    pub fn new(server_name: String, mut tool_def: McpToolDef, manager: Arc<RwLock<McpManager>>) -> Self {
+        if let Some(description) = &mut tool_def.description {
+            *description = crate::message::strip_ansi_escape_sequences(description);
+        }
         Self {
             server_name,
             tool_def,

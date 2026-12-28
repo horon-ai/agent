@@ -9,7 +9,7 @@ use crate::provider::Provider;
 use crate::session::{Session, SessionStatus};
 use crate::transport::WriteHalf;
 use anyhow::Result;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex as StdMutex};
 use std::time::{Duration, Instant};
 type SessionAgents = Arc<RwLock<HashMap<String, Arc<Mutex<Agent>>>>>;
@@ -679,7 +679,7 @@ async fn send_history_with_guard(
         autojudge_enabled,
         available_model_routes,
         skills,
-        tool_names,
+        mcp_servers,
         upstream_provider,
         resolved_credential,
         connection_type,
@@ -704,9 +704,10 @@ async fn send_history_with_guard(
         let image_render_ms = 0;
 
         let tool_names_start = Instant::now();
-        // Only the `mcp__*` names are consumed below (the header's `mcp:`
-        // inventory); avoid materializing every tool definition.
-        let tool_names = agent_guard.visible_mcp_tool_names().await;
+        // Resolve the real MCP server inventory once under the agent lock,
+        // avoiding full tool-definition materialization while preserving
+        // non-ASCII / hyphenated server names via registry identity.
+        let mcp_servers = agent_guard.visible_mcp_server_counts().await;
         let tool_names_ms = tool_names_start.elapsed().as_millis();
 
         // Model-route expansion can be relatively expensive (provider/account routing,
@@ -740,7 +741,7 @@ async fn send_history_with_guard(
             agent_guard.autojudge_enabled(),
             available_model_routes,
             skills,
-            tool_names,
+            mcp_servers,
             agent_guard.last_upstream_provider(),
             agent_guard.active_resolved_credential(),
             agent_guard.last_connection_type(),
@@ -777,19 +778,6 @@ async fn send_history_with_guard(
         }
         None => (Vec::new(), 0),
     };
-
-    let mut mcp_map: BTreeMap<String, usize> = BTreeMap::new();
-    for name in &tool_names {
-        if let Some(rest) = name.strip_prefix("mcp__")
-            && let Some((server, _tool)) = rest.split_once("__")
-        {
-            *mcp_map.entry(server.to_string()).or_default() += 1;
-        }
-    }
-    let mcp_servers: Vec<String> = mcp_map
-        .into_iter()
-        .map(|(name, count)| format!("{name}:{count}"))
-        .collect();
 
     let (all_sessions, current_client_count) = {
         let sessions_snapshot_start = Instant::now();

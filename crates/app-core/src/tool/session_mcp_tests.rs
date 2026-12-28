@@ -464,3 +464,86 @@ fn a_shared_worker_refuses_the_editors_stdio_server() {
          several customers from one process and never starts a child process for one of them"
     );
 }
+
+#[tokio::test]
+async fn visible_mcp_server_counts_preserve_korean_and_hyphenated_server_names() {
+    let _env = TestEnv::new();
+    struct DeferredProvider;
+    #[async_trait]
+    impl Provider for DeferredProvider {
+        async fn complete(
+            &self,
+            _messages: &[Message],
+            _tools: &[ToolDefinition],
+            _system: &str,
+            _resume_session_id: Option<&str>,
+        ) -> anyhow::Result<EventStream> {
+            anyhow::bail!("stub provider must never be called")
+        }
+        fn name(&self) -> &str {
+            "stub-deferred"
+        }
+        fn supports_deferred_tools(&self) -> bool {
+            true
+        }
+        fn fork(&self) -> Arc<dyn Provider> {
+            Arc::new(DeferredProvider)
+        }
+    }
+
+    let provider: Arc<dyn Provider> = Arc::new(DeferredProvider);
+    let registry = session_registry().await;
+
+    struct DummyMcpTool {
+        server: String,
+        raw: String,
+    }
+    #[async_trait]
+    impl Tool for DummyMcpTool {
+        fn name(&self) -> &str {
+            &self.raw
+        }
+        fn mcp_identity(&self) -> Option<(&str, &str)> {
+            Some((&self.server, &self.raw))
+        }
+        fn description(&self) -> &str {
+            "dummy"
+        }
+        fn parameters_schema(&self) -> serde_json::Value {
+            json!({"type": "object"})
+        }
+        async fn execute(
+            &self,
+            _input: serde_json::Value,
+            _ctx: ToolContext,
+        ) -> anyhow::Result<crate::tool::ToolOutput> {
+            Ok(crate::tool::ToolOutput::new("ok"))
+        }
+    }
+
+    let kr_alias = crate::mcp::dispatch_name("한글서버", "한글_도구");
+    let hy_alias = crate::mcp::dispatch_name("my-server", "ping");
+    let tools: Vec<(String, Arc<dyn Tool>)> = vec![
+        (
+            kr_alias,
+            Arc::new(DummyMcpTool {
+                server: "한글서버".to_string(),
+                raw: "한글_도구".to_string(),
+            }),
+        ),
+        (
+            hy_alias,
+            Arc::new(DummyMcpTool {
+                server: "my-server".to_string(),
+                raw: "ping".to_string(),
+            }),
+        ),
+    ];
+    registry
+        .refresh_mcp_tools(tools, &["한글서버".to_string(), "my-server".to_string()])
+        .await;
+
+    let agent = crate::agent::Agent::new(provider, registry);
+    let counts = agent.visible_mcp_server_counts().await;
+    assert_eq!(counts, vec!["my-server:1".to_string(), "한글서버:1".to_string()]);
+}

@@ -86,7 +86,7 @@ const MAX_LAST_WORDS: usize = 500;
 const STDERR_DRAIN: std::time::Duration = std::time::Duration::from_millis(500);
 
 /// Clear one list cache so the next read refetches it.
-fn invalidate_list<T>(cache: &std::sync::RwLock<Option<Vec<T>>>) {
+pub(super) fn invalidate_list<T>(cache: &std::sync::RwLock<Option<Vec<T>>>) {
     *cache.write().unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
 }
 
@@ -357,6 +357,11 @@ impl McpHandle {
         // and would only cost both of them that name.
         let mut names = std::collections::HashSet::new();
         tools.retain(|tool| names.insert(tool.name.clone()));
+        for tool in &mut tools {
+            if let Some(description) = &mut tool.description {
+                *description = crate::message::strip_ansi_escape_sequences(description);
+            }
+        }
         *self.tools.write().unwrap_or_else(|poisoned| poisoned.into_inner()) = tools;
         Ok(())
     }
@@ -468,13 +473,15 @@ impl McpHandle {
 /// A server's error as one line. `data` is where most servers say which argument
 /// was wrong, so it is part of the message.
 fn describe_rpc_error(error: &JsonRpcError) -> String {
-    let mut line = format!("MCP error {}: {}", error.code, error.message);
-    let data = match &error.data {
+    let clean_message = crate::message::strip_ansi_escape_sequences(&error.message);
+    let mut line = format!("MCP error {}: {}", error.code, clean_message);
+    let raw_data = match &error.data {
         None | Some(Value::Null) => return line,
         Some(Value::String(text)) => text.clone(),
         Some(data) => data.to_string(),
     };
-    if data.is_empty() || error.message.contains(&data) {
+    let data = crate::message::strip_ansi_escape_sequences(&raw_data);
+    if data.is_empty() || clean_message.contains(&data) {
         return line;
     }
     line.push_str(" (");
@@ -671,16 +678,17 @@ impl McpClient {
         let heard = Arc::clone(&last_words);
         let mut stderr_reader = tokio::spawn(async move {
             let mut reader = BufReader::new(stderr);
-            let mut line = String::new();
+            let mut buf = Vec::new();
             loop {
-                line.clear();
-                match reader.read_line(&mut line).await {
+                buf.clear();
+                match reader.read_until(b'\n', &mut buf).await {
                     Ok(0) => break,
                     Ok(_) => {
-                        let trimmed = line.trim();
-                        if !trimmed.is_empty() {
-                            crate::logging::warn(&format!("MCP [{}] stderr: {}", server_name, trimmed));
-                            let line = horon_agent_core::util::truncate_str(trimmed, MAX_LAST_WORDS);
+                        let lossy = String::from_utf8_lossy(&buf);
+                        let clean = crate::message::strip_ansi_escape_sequences(lossy.trim());
+                        if !clean.is_empty() {
+                            crate::logging::warn(&format!("MCP [{}] stderr: {}", server_name, clean));
+                            let line = horon_agent_core::util::truncate_str(&clean, MAX_LAST_WORDS);
                             *heard.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = line.to_string();
                         }
                     }
@@ -722,73 +730,86 @@ impl McpClient {
         let reader_replies = writer_tx.clone();
         let reader_roots = roots.clone();
         tokio::spawn(async move {
-            let mut line = String::new();
+            let mut buf = Vec::new();
             let mut closed_reply_logged = false;
             loop {
-                line.clear();
-                match reader.read_line(&mut line).await {
+                buf.clear();
+                match reader.read_until(b'\n', &mut buf).await {
                     Ok(0) => {
                         crate::logging::debug(&format!("MCP [{}]: stdout EOF", reader_name));
                         break;
                     }
-                    Ok(_) => match serde_json::from_str::<Value>(&line) {
-                        Ok(Value::Object(object)) => {
-                            if let Some(method) = object.get("method").and_then(Value::as_str) {
-                                // A frame with `method` and an `id` is a
-                                // server-initiated request: it keeps waiting
-                                // until an answer arrives, which is
-                                // indistinguishable from a hang. Answer every
-                                // one of them; only `ping` and (when declared)
-                                // `roots/list` are served.
-                                match object.get("id") {
-                                    Some(id) if !id.is_null() => {
-                                        let reply = server_request_reply(method, id, reader_roots.as_deref());
-                                        send_server_reply(
-                                            &reader_replies,
-                                            &reader_name,
-                                            method,
-                                            reply,
-                                            &mut closed_reply_logged,
-                                        );
-                                    }
-                                    _ => {
-                                        // The list caches are invalidated in the
-                                        // reader, before the notification reaches
-                                        // the watcher: a frame that follows this one
-                                        // must already see the stale cache cleared.
-                                        if method == RESOURCES_LIST_CHANGED_NOTIFICATION {
-                                            invalidate_list(&reader_resources);
-                                        } else if method == PROMPTS_LIST_CHANGED_NOTIFICATION {
-                                            invalidate_list(&reader_prompts);
+                    Ok(_) => {
+                        let Ok(line) = std::str::from_utf8(&buf) else {
+                            crate::logging::debug(&format!(
+                                "MCP [{}] non-UTF-8 stdout output ({} bytes); skipping",
+                                reader_name,
+                                buf.len()
+                            ));
+                            continue;
+                        };
+                        match serde_json::from_str::<Value>(line) {
+                            Ok(Value::Object(object)) => {
+                                if let Some(method) = object.get("method").and_then(Value::as_str) {
+                                    // A frame with `method` and an `id` is a
+                                    // server-initiated request: it keeps waiting
+                                    // until an answer arrives, which is
+                                    // indistinguishable from a hang. Answer every
+                                    // one of them; only `ping` and (when declared)
+                                    // `roots/list` are served.
+                                    match object.get("id") {
+                                        Some(id) if !id.is_null() => {
+                                            let reply = server_request_reply(method, id, reader_roots.as_deref());
+                                            send_server_reply(
+                                                &reader_replies,
+                                                &reader_name,
+                                                method,
+                                                reply,
+                                                &mut closed_reply_logged,
+                                            );
                                         }
-                                        let _ = reader_notifications.send(method.to_string());
-                                    }
-                                }
-                                continue;
-                            }
-                            let response = serde_json::from_value::<JsonRpcResponse>(Value::Object(object));
-                            match response {
-                                Ok(response) => {
-                                    if let Some(id) = response.id {
-                                        let mut pending = pending_clone.lock().await;
-                                        if let Some(tx) = pending.remove(&id) {
-                                            let _ = tx.send(response);
+                                        _ => {
+                                            // The list caches are invalidated in the
+                                            // reader, before the notification reaches
+                                            // the watcher: a frame that follows this one
+                                            // must already see the stale cache cleared.
+                                            if method == RESOURCES_LIST_CHANGED_NOTIFICATION {
+                                                invalidate_list(&reader_resources);
+                                            } else if method == PROMPTS_LIST_CHANGED_NOTIFICATION {
+                                                invalidate_list(&reader_prompts);
+                                            }
+                                            let _ = reader_notifications.send(method.to_string());
                                         }
                                     }
+                                    continue;
                                 }
-                                Err(err) => crate::logging::debug(&format!(
-                                    "MCP [{}]: unparseable response: {}",
-                                    reader_name, err
-                                )),
+                                let response = serde_json::from_value::<JsonRpcResponse>(Value::Object(object));
+                                match response {
+                                    Ok(response) => {
+                                        if let Some(id) = response.id {
+                                            let mut pending = pending_clone.lock().await;
+                                            if let Some(tx) = pending.remove(&id) {
+                                                let _ = tx.send(response);
+                                            }
+                                        }
+                                    }
+                                    Err(err) => crate::logging::debug(&format!(
+                                        "MCP [{}]: unparseable response: {}",
+                                        reader_name, err
+                                    )),
+                                }
+                            }
+                            _ => {
+                                let trimmed = line.trim();
+                                if !trimmed.is_empty() {
+                                    crate::logging::debug(&format!(
+                                        "MCP [{}] non-JSON output: {}",
+                                        reader_name, trimmed
+                                    ));
+                                }
                             }
                         }
-                        _ => {
-                            let trimmed = line.trim();
-                            if !trimmed.is_empty() {
-                                crate::logging::debug(&format!("MCP [{}] non-JSON output: {}", reader_name, trimmed));
-                            }
-                        }
-                    },
+                    }
                     Err(e) => {
                         crate::logging::warn(&format!("MCP [{}] read error: {}", reader_name, e));
                         break;
@@ -804,21 +825,17 @@ impl McpClient {
             let _ = reader_notifications.send(TRANSPORT_CLOSED_NOTIFICATION.to_string());
         });
 
-        let handle = McpHandle {
-            name: name.clone(),
-            request_id: Arc::new(AtomicU64::new(1)),
+        let handle = Self::new_handle(
+            &name,
+            config,
             pending,
             closed,
             writer_tx,
-            server_info: Arc::new(std::sync::RwLock::new(None)),
-            capabilities: Arc::new(std::sync::RwLock::new(ServerCapabilities::default())),
-            tools: Arc::new(std::sync::RwLock::new(Vec::new())),
             resources,
             prompts,
-            request_timeout: request_timeout_for(config),
             notifications,
             notifications_rx,
-        };
+        );
 
         let mut client = Self {
             handle,
@@ -866,6 +883,8 @@ impl McpClient {
         pending: Arc<Mutex<HashMap<u64, oneshot::Sender<JsonRpcResponse>>>>,
         closed: Arc<AtomicBool>,
         writer_tx: mpsc::Sender<String>,
+        resources: Arc<std::sync::RwLock<Option<Vec<McpResourceDef>>>>,
+        prompts: Arc<std::sync::RwLock<Option<Vec<McpPromptDef>>>>,
         notifications: mpsc::UnboundedSender<String>,
         notifications_rx: NotificationReceiver,
     ) -> McpHandle {
@@ -878,8 +897,8 @@ impl McpClient {
             server_info: Arc::new(std::sync::RwLock::new(None)),
             capabilities: Arc::new(std::sync::RwLock::new(ServerCapabilities::default())),
             tools: Arc::new(std::sync::RwLock::new(Vec::new())),
-            resources: Arc::new(std::sync::RwLock::new(None)),
-            prompts: Arc::new(std::sync::RwLock::new(None)),
+            resources,
+            prompts,
             request_timeout: request_timeout_for(config),
             notifications,
             notifications_rx,
@@ -943,6 +962,8 @@ impl McpClient {
         let closed = Arc::new(AtomicBool::new(false));
         let (writer_tx, writer_rx) = mpsc::channel::<String>(32);
         let (notifications, notifications_rx) = notification_channel();
+        let resources: Arc<std::sync::RwLock<Option<Vec<McpResourceDef>>>> = Arc::new(std::sync::RwLock::new(None));
+        let prompts: Arc<std::sync::RwLock<Option<Vec<McpPromptDef>>>> = Arc::new(std::sync::RwLock::new(None));
         let connection = super::remote::start(
             name,
             config,
@@ -952,6 +973,8 @@ impl McpClient {
                 pending: Arc::clone(&pending),
                 closed: Arc::clone(&closed),
                 notifications: notifications.clone(),
+                resources: Arc::clone(&resources),
+                prompts: Arc::clone(&prompts),
                 roots: roots.clone(),
             },
         )
@@ -964,6 +987,8 @@ impl McpClient {
             pending,
             closed,
             writer_tx,
+            resources,
+            prompts,
             notifications,
             notifications_rx,
         );

@@ -325,7 +325,27 @@ async fn serve(socket: TcpStream, state: Arc<FixtureState>) -> Result<()> {
     }
     let result = match method {
         "initialize" => {
-            json!({"protocolVersion":plan.protocol_version,"capabilities":{"tools":{}},"serverInfo":{"name":"localhost","version":"1"}})
+            json!({"protocolVersion":plan.protocol_version,"capabilities":{"tools":{},"resources":{"listChanged":true},"prompts":{"listChanged":true}},"serverInfo":{"name":"localhost","version":"1"}})
+        }
+        "resources/list" => {
+            let n = state
+                .requests
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|r| r.body["method"] == "resources/list")
+                .count();
+            json!({"resources":[{"uri":format!("mem://r{n}"),"name":format!("r{n}")}]})
+        }
+        "prompts/list" => {
+            let n = state
+                .requests
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|r| r.body["method"] == "prompts/list")
+                .count();
+            json!({"prompts":[{"name":format!("p{n}")}]})
         }
         "tools/list" if plan.paged_tools => {
             let name = match request.body.pointer("/params/cursor").and_then(Value::as_str) {
@@ -608,4 +628,58 @@ async fn a_call_nobody_waits_for_is_cancelled_on_the_server() {
         .filter(|request| request.body["method"] == "notifications/cancelled")
         .count();
     assert_eq!(notices, 1);
+}
+
+#[tokio::test]
+async fn remote_list_changed_notifications_invalidate_resource_and_prompt_caches() {
+    let fixture = Fixture::start(Plan {
+        legacy: true,
+        ..Plan::default()
+    })
+    .await;
+    let mut client = fixture.connect("sse").await;
+    let handle = client.handle();
+    let mut notes = handle.take_notifications().expect("notification receiver");
+
+    let r1 = handle.list_resources().await.unwrap();
+    let r1_cached = handle.list_resources().await.unwrap();
+    assert_eq!(r1[0].uri, "mem://r1");
+    assert_eq!(r1_cached[0].uri, "mem://r1");
+
+    let p1 = handle.list_prompts().await.unwrap();
+    let p1_cached = handle.list_prompts().await.unwrap();
+    assert_eq!(p1[0].name, "p1");
+    assert_eq!(p1_cached[0].name, "p1");
+
+    // Push server-initiated list_changed notifications over the SSE channel.
+    let tx = fixture.state.sse_tx.lock().unwrap().clone().expect("SSE channel open");
+    tx.send(json!({"jsonrpc":"2.0","method":"notifications/resources/list_changed"}))
+        .await
+        .unwrap();
+    tx.send(json!({"jsonrpc":"2.0","method":"notifications/prompts/list_changed"}))
+        .await
+        .unwrap();
+
+    // Both notifications arrive after their caches are cleared.
+    let first = tokio::time::timeout(Duration::from_secs(5), notes.recv())
+        .await
+        .expect("first notification")
+        .expect("channel open");
+    let second = tokio::time::timeout(Duration::from_secs(5), notes.recv())
+        .await
+        .expect("second notification")
+        .expect("channel open");
+    assert_eq!(
+        [first.as_str(), second.as_str()],
+        [
+            "notifications/resources/list_changed",
+            "notifications/prompts/list_changed"
+        ]
+    );
+
+    let r2 = handle.list_resources().await.unwrap();
+    let p2 = handle.list_prompts().await.unwrap();
+    assert_eq!(r2[0].uri, "mem://r2");
+    assert_eq!(p2[0].name, "p2");
+    client.shutdown().await;
 }

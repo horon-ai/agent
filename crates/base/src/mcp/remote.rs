@@ -68,6 +68,10 @@ pub(super) struct RemoteState {
     /// Server-initiated notifications, by method, forwarded to the connection
     /// watcher. Also carries the transport-closed sentinel.
     notifications: mpsc::UnboundedSender<String>,
+    /// Cached resource/prompt lists shared with [`super::client::McpHandle`] so
+    /// `list_changed` notifications invalidate them before waking the watcher.
+    resources: Arc<std::sync::RwLock<Option<Vec<super::protocol::McpResourceDef>>>>,
+    prompts: Arc<std::sync::RwLock<Option<Vec<super::protocol::McpPromptDef>>>>,
     /// Set when the server rejected the Streamable HTTP `initialize` POST in a
     /// way that indicates a legacy SSE-only server (400/404/405).
     fallback_to_sse: AtomicBool,
@@ -148,9 +152,14 @@ impl RemoteState {
                     let method = map.get("method").and_then(Value::as_str);
                     match (method, map.get("id")) {
                         // A notification (no `id`) is how a server announces a
-                        // tool-list change; the connection watcher decides what
-                        // to do with it.
+                        // tool/resource/prompt-list change; invalidate caches
+                        // before forwarding to the watcher, matching stdio.
                         (Some(method), None) => {
+                            if method == super::client::RESOURCES_LIST_CHANGED_NOTIFICATION {
+                                super::client::invalidate_list(&state.resources);
+                            } else if method == super::client::PROMPTS_LIST_CHANGED_NOTIFICATION {
+                                super::client::invalidate_list(&state.prompts);
+                            }
                             let _ = state.notifications.send(method.to_string());
                         }
                         // A server-initiated request keeps waiting until an
@@ -351,7 +360,8 @@ async fn read_body(response: reqwest::Response, limit: usize) -> std::result::Re
 }
 
 fn snippet(text: &str) -> String {
-    let trimmed = text.trim();
+    let clean = crate::message::strip_ansi_escape_sequences(text);
+    let trimmed = clean.trim();
     let mut out: String = trimmed.chars().take(300).collect();
     if trimmed.chars().count() > 300 {
         out.push('…');
@@ -464,6 +474,8 @@ pub(super) struct RemoteChannels {
     pub pending: Pending,
     pub closed: Arc<AtomicBool>,
     pub notifications: mpsc::UnboundedSender<String>,
+    pub resources: Arc<std::sync::RwLock<Option<Vec<super::protocol::McpResourceDef>>>>,
+    pub prompts: Arc<std::sync::RwLock<Option<Vec<super::protocol::McpPromptDef>>>>,
     pub roots: Option<Vec<super::protocol::McpRoot>>,
 }
 
@@ -480,6 +492,8 @@ pub(super) async fn start(
         pending,
         closed,
         notifications,
+        resources,
+        prompts,
         roots,
     } = channels;
     let raw_url = config
@@ -521,6 +535,8 @@ pub(super) async fn start(
         roots,
         reply_failures: std::sync::Mutex::new(std::collections::HashSet::new()),
         notifications,
+        resources,
+        prompts,
         fallback_to_sse: AtomicBool::new(false),
         // Even custom headers (not just Authorization) can contain credentials.
         // Never follow a redirect with them to a server-selected destination.

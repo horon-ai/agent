@@ -1195,6 +1195,33 @@ impl Agent {
         names
     }
 
+    /// Per-server MCP tool counts (`"<server>:<count>"`) for the client header's
+    /// `mcp:` inventory, resolving each alias's real configured server name from
+    /// the registry instead of splitting the provider-sanitized `mcp__*` alias.
+    pub async fn visible_mcp_server_counts(&self) -> Vec<String> {
+        let mut mcp_map: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+        for alias in self.visible_mcp_tool_names().await {
+            let server = self
+                .registry
+                .mcp_identity_for_alias(&alias)
+                .map(|(server, _)| server)
+                .or_else(|| {
+                    alias
+                        .strip_prefix("mcp__")
+                        .and_then(|rest| rest.split_once("__"))
+                        .map(|(server, _)| server.to_string())
+                        .filter(|server| !server.is_empty())
+                });
+            if let Some(server) = server {
+                *mcp_map.entry(server).or_default() += 1;
+            }
+        }
+        mcp_map
+            .into_iter()
+            .map(|(name, count)| format!("{name}:{count}"))
+            .collect()
+    }
+
     /// Get full tool definitions for debug introspection (bypasses lock)
     pub async fn tool_definitions_for_debug(&self) -> Vec<crate::message::ToolDefinition> {
         self.build_filtered_tool_definitions().await
