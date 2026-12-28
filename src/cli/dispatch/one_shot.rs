@@ -241,6 +241,7 @@ fn select_launch_model(agent: &mut Agent, args: &Args) -> Result<()> {
         &args.provider,
         args.model.as_deref(),
         args.provider_profile.as_deref(),
+        || Ok(agent.session_provider_key()),
     )?;
     if let Some(spec) = spec {
         agent

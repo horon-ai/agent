@@ -104,7 +104,7 @@ fn a_failed_request_moves_only_to_configured_profiles_that_may_take_it() {
                 profile("main", 1, "api_key = \"one\"\ndefault_model = \"m\""),
                 profile("alias", 1, "api_key = \"one\"\ndefault_model = \"other\""),
                 profile("keyless", 2, "requires_api_key = true\ndefault_model = \"m\""),
-                profile("openai", 3, "auth = \"none\"\ndefault_model = \"m\""),
+                profile("\"a:b\"", 3, "auth = \"none\"\ndefault_model = \"m\""),
                 profile("rest", 4, "auth = \"none\"\ndefault_model = \"r\""),
                 profile("same-model", 5, "auth = \"none\"\nmodels = [{ id = \"m\" }]"),
                 profile("second-key", 1, "api_key = \"two\"\ndefault_model = \"k\""),

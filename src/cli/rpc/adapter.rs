@@ -128,7 +128,7 @@ pub(super) async fn run(start: Start<'_>) -> Result<()> {
         message_seq: 0,
         commands,
     };
-    adapter.select_launch_model().await?;
+    adapter.select_launch_model(start.resume).await?;
     adapter.announce().await?;
     adapter.serve().await
 }
@@ -257,11 +257,12 @@ impl Adapter {
 
     /// Give the session the model and profile this process was started with. A
     /// daemon that was already running knows neither.
-    async fn select_launch_model(&mut self) -> Result<()> {
+    async fn select_launch_model(&mut self, resumed: Option<&str>) -> Result<()> {
         let spec = crate::cli::launch_overrides::session_model_spec(
             &self.launch.provider,
             self.launch.model.as_deref(),
             self.launch.provider_profile.as_deref(),
+            || crate::cli::launch_overrides::stored_session_profile(resumed),
         )?;
         if let Some(spec) = spec {
             self.set_model(&spec)
@@ -302,7 +303,7 @@ impl Adapter {
         self.foreground = foreground;
         self.expecting_stale_interrupt_before_ack = false;
         if is_new {
-            self.select_launch_model().await?;
+            self.select_launch_model(None).await?;
         }
         Ok(())
     }

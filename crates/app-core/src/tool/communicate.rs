@@ -1856,12 +1856,14 @@ struct CommunicateInput {
 }
 
 impl CommunicateInput {
+    /// `message` is what the other actions call it; a worker spawned without
+    /// its task would sit idle.
     fn spawn_initial_message(&self) -> Option<String> {
-        self.initial_message
-            .as_ref()
-            .filter(|message| !message.trim().is_empty())
+        [&self.initial_message, &self.prompt, &self.message]
+            .into_iter()
+            .flatten()
+            .find(|text| !text.trim().is_empty())
             .cloned()
-            .or_else(|| self.prompt.as_ref().filter(|prompt| !prompt.trim().is_empty()).cloned())
     }
 
     fn required_spawn_label(&self) -> anyhow::Result<String> {

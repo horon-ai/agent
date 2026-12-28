@@ -77,14 +77,10 @@ fn failover_target(
         )
         .map_err(|_| anyhow!("it names no default_model"))?
     };
-    // The spec is what a later resume selects the profile by, so a name a
-    // built-in provider prefix shadows would not come back to this profile.
+    // The spec is what a later resume selects the profile by.
     let spec = format!("{name}:{model}");
-    if name.contains(':')
-        || explicit_model_provider_prefix(&spec).is_some()
-        || MultiProvider::openai_compatible_model_prefix(&spec).is_some()
-    {
-        anyhow::bail!("its name is also a built-in provider's, so `{spec}` does not select it");
+    if name.contains(':') {
+        anyhow::bail!("its name has a colon, so `{spec}` does not select it");
     }
     managed.model(&spec, None)?;
     // Building reads the type, the endpoint and the credential, and sends nothing.

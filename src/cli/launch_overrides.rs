@@ -420,11 +420,13 @@ fn active_profile_name(args: &Args, config: &Config) -> Option<String> {
 ///
 /// `--model` and `--provider-profile` configure a daemon only when this launch
 /// starts it, so an adapter that attaches to a running one has to select them
-/// for its session.
+/// for its session. `session_profile` reads the profile a resumed session runs
+/// on: naming that one again keeps the model the session was using.
 pub(crate) fn session_model_spec(
     provider: &ProviderChoice,
     model: Option<&str>,
     provider_profile: Option<&str>,
+    session_profile: impl FnOnce() -> Result<Option<String>>,
 ) -> Result<Option<String>> {
     let model = nonempty(model);
     let profile = nonempty(provider_profile).or_else(|| match provider {
@@ -434,16 +436,32 @@ pub(crate) fn session_model_spec(
     let Some(profile) = profile else {
         return Ok(model);
     };
+    // The key of a session whose model was picked from a list has the prefix.
+    let runs_on_profile = |key: String| key.strip_prefix("openai-compatible:").unwrap_or(&key) == profile;
+    if model.is_none() && session_profile()?.is_some_and(runs_on_profile) {
+        return Ok(None);
+    }
     let model = model
         .or_else(|| profile_default_model(&profile))
         .with_context(|| format!("Provider profile '{profile}' names no default_model; pass --model"))?;
-    if model
-        .split_once(':')
-        .is_some_and(|(prefix, _)| prefix.trim() == profile)
-    {
-        return Ok(Some(model));
+    Ok(Some(profile_model_spec(&profile, &model)))
+}
+
+/// `<profile>:<model>`, which selects `model` on that profile even when the id
+/// has a colon of its own, as in `mistral:7b`.
+pub(crate) fn profile_model_spec(profile: &str, model: &str) -> String {
+    match model.split_once(':') {
+        Some((prefix, _)) if prefix.trim() == profile => model.to_string(),
+        _ => format!("{profile}:{model}"),
     }
-    Ok(Some(format!("{profile}:{model}")))
+}
+
+/// The profile a stored session runs on.
+pub(crate) fn stored_session_profile(session_id: Option<&str>) -> Result<Option<String>> {
+    match session_id {
+        Some(id) => Ok(crate::session::Session::load_startup_stub(id)?.provider_key),
+        None => Ok(None),
+    }
 }
 
 /// The model a profile starts with when a launch names none.

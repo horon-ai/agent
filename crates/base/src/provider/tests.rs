@@ -87,33 +87,55 @@ fn write_provider_config(contents: &str) {
     crate::config::Config::invalidate_cache();
 }
 
-/// A resume and `/model` switch by `<profile>:<model>`. With a profile of the
-/// user's own that shares a built-in provider's name, that spec used to go to
-/// the built-in endpoint and ask for its key.
+/// A resume and `/model` switch by `<profile>:<model>`. A profile of the
+/// user's own may share a built-in provider's name, and a model id may hold a
+/// colon; both used to be sent to the built-in endpoint of that name.
 #[test]
-fn a_configured_profile_wins_over_the_built_in_provider_of_its_name() {
-    with_clean_provider_test_env(|| {
-        write_provider_config(
-            r#"
-[providers.deepseek]
+fn a_model_spec_selects_the_configured_profile_whatever_its_name() {
+    for name in ["deepseek", "openai", "openai-api"] {
+        with_clean_provider_test_env(|| {
+            write_provider_config(&format!(
+                r#"
+[providers.{name}]
 type = "openai-compatible"
 base_url = "http://127.0.0.1:18080/v1"
 auth = "none"
 default_model = "one"
 
-[[providers.deepseek.models]]
+[[providers.{name}.models]]
 id = "one"
 
-[[providers.deepseek.models]]
-id = "two"
-"#,
-        );
-        let provider = MultiProvider::from_named_provider_profile("deepseek").expect("build the profile runtime");
-        provider
-            .set_model("deepseek:two")
-            .expect("select the profile's own model");
-        assert_eq!(provider.model(), "two");
-    });
+[[providers.{name}.models]]
+id = "mistral:7b"
+"#
+            ));
+            let provider = MultiProvider::from_named_provider_profile(name).expect("build the profile runtime");
+            for spec in ["mistral:7b".to_string(), format!("{name}:mistral:7b")] {
+                provider.set_model(&format!("{name}:one")).expect("select by profile");
+                assert_eq!(provider.model(), "one");
+                provider.set_model(&spec).expect("select a model id with a colon");
+                assert_eq!(provider.model(), "mistral:7b", "{spec}");
+                assert_eq!(provider.display_name(), name);
+                // What the session stores, and what a resume makes of it.
+                let key = MultiProvider::session_provider_key_after_model_switch(
+                    &spec,
+                    provider.name(),
+                    None,
+                    provider.session_provider_key().as_deref(),
+                );
+                assert_eq!(key.as_deref(), Some(name));
+                assert_eq!(
+                    MultiProvider::model_switch_request_for_session_route("mistral:7b", key.as_deref(), None),
+                    format!("{name}:mistral:7b")
+                );
+            }
+            // A worker that was given another provider's model does not stay here.
+            assert_eq!(
+                MultiProvider::model_switch_request_for_session_route("openai-oauth:gpt", Some(name), None),
+                "openai-oauth:gpt"
+            );
+        });
+    }
 }
 
 /// An explicit `openai:` prefix names the built-in [OI] runtime, so it must

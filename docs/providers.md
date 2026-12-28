@@ -9,7 +9,7 @@ horon provider add my-gw --type openai-compatible --base-url https://llm.example
 horon provider current --json     # "ready": true when local setup resolves
 ```
 
-The first profile also becomes `[provider] default_provider`; pass `--set-default` to make a later one the default. Choose a profile name that is not a built-in provider ID or alias; the profile name and the `--type` value are separate. A `[providers.<name>]` written by hand under a built-in ID replaces that built-in for launches, resumes and `/model`. `provider current` checks whether the local configuration can initialize a provider. A successful report is not a connectivity, credential, or model-access test.
+The first profile also becomes `[provider] default_provider`; pass `--set-default` to make a later one the default. Choose a profile name that is not a built-in provider ID or alias; the profile name and the `--type` value are separate. A `[providers.<name>]` written by hand under a built-in ID replaces that built-in for launches, resumes and `/model`. A model id may contain a colon or an `@`, as in `mistral:7b`; with `--provider-profile`, or when the profile lists it, it is that profile's own model. `provider current` checks whether the local configuration can initialize a provider. A successful report is not a connectivity, credential, or model-access test.
 
 Or write it in `<home>/config.toml`:
 

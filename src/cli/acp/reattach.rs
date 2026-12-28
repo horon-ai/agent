@@ -20,6 +20,7 @@ impl AcpRuntime {
             &self.provider_choice,
             self.model.as_deref(),
             self.provider_profile.as_deref(),
+            || Ok(None),
         )?;
         let Some(spec) = spec else {
             return Ok(None);

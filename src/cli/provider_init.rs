@@ -55,6 +55,10 @@ pub fn parse_provider_choice(value: &str) -> std::result::Result<ProviderChoice,
     match normalized.as_str() {
         "" => Err("provider name cannot be empty".to_string()),
         "auto" => Ok(ProviderChoice::Auto),
+        // The profile's own spelling, and one that shares a built-in's name.
+        _ if crate::config::config().providers.contains_key(value.trim()) => {
+            Ok(ProviderChoice::Profile(value.trim().to_string()))
+        }
         "openai-compatible" | "compat" | "custom" => Ok(ProviderChoice::OpenaiCompatible),
         _ if crate::provider_catalog::openai_compatible_profile_by_id(&normalized).is_some() => {
             Ok(ProviderChoice::Profile(normalized))
@@ -280,7 +284,7 @@ fn provider_for_named_profile(
     }
     let runtime: Arc<dyn provider::Provider> = Arc::new(runtime);
     if let Some(model) = model
-        && let Err(error) = runtime.set_model(model)
+        && let Err(error) = runtime.set_model(&launch_spec(name, model, explicit_selection))
     {
         if strict_model {
             anyhow::bail!("Failed to select model '{model}': {error}");
@@ -308,7 +312,7 @@ fn provider_for_builtin_profile(
         .or_else(|| user_openrouter_model_env().map(str::to_owned))
         .or_else(|| resolved_profile_default_model(profile));
     if let Some(model) = model.as_deref()
-        && let Err(error) = runtime.set_model(model)
+        && let Err(error) = runtime.set_model(&launch_spec(profile.id, model, explicit_selection))
     {
         if strict_model {
             anyhow::bail!("Failed to select model '{model}': {error}");
@@ -316,6 +320,16 @@ fn provider_for_builtin_profile(
         output::stderr_info(format!("Warning: failed to set model '{model}': {error}"));
     }
     Ok(runtime)
+}
+
+/// A model named beside an explicit profile is that profile's own; beside a
+/// configured default it may name another profile.
+fn launch_spec(profile: &str, model: &str, explicit_selection: bool) -> String {
+    if explicit_selection {
+        super::launch_overrides::profile_model_spec(profile, model)
+    } else {
+        model.to_string()
+    }
 }
 
 fn provider_for_configured_name(
@@ -389,7 +403,8 @@ async fn init_provider_with_options(
         }
         ProviderChoice::OpenaiCompatible | ProviderChoice::Profile(_) => {
             let name = choice.profile_id().ok_or_else(|| builtin_provider_refusal(choice))?;
-            if let Some(profile) = builtin_profile_by_id(name) {
+            let configured = crate::config::config().providers.contains_key(name);
+            if let Some(profile) = builtin_profile_by_id(name).filter(|_| !configured) {
                 if std::env::var_os("HORON_AGENT_NAMED_PROVIDER_PROFILE").is_none() {
                     force_apply_openai_compatible_profile_env(Some(profile));
                 }

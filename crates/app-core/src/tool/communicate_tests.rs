@@ -38,7 +38,7 @@ fn schema_branches_only_require_properties_they_declare() {
 }
 
 #[test]
-fn spawn_label_validation_rejects_missing_or_blank_labels() {
+fn spawn_label_validation_and_the_names_a_task_goes_by() {
     let missing: CommunicateInput = serde_json::from_value(json!({"action": "spawn"})).expect("spawn input");
     assert_eq!(
         missing
@@ -60,6 +60,12 @@ fn spawn_label_validation_rejects_missing_or_blank_labels() {
             .to_string(),
         "'label' must not be blank for spawn action"
     );
+
+    for name in ["initial_message", "prompt", "message"] {
+        let input: CommunicateInput =
+            serde_json::from_value(json!({"action": "spawn", "label": "w", name: "check it"})).expect("spawn input");
+        assert_eq!(input.spawn_initial_message().as_deref(), Some("check it"), "{name}");
+    }
 }
 
 #[tokio::test]

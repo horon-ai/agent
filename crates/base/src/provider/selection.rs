@@ -234,19 +234,20 @@ impl MultiProvider {
     /// a gateway route `group/deepseek-v4.1-flash` runs on that profile, so the
     /// key names it: falling back to the runtime's family name (`openai`) would
     /// rebuild the model later as `openai:<id>`, which the built-in catalog
-    /// refuses, and a swarm worker inheriting the key could not start.
+    /// refuses, and a swarm worker inheriting the key could not start. The
+    /// request comes second, since `mistral:7b` can be a model of that profile.
     pub fn session_provider_key_after_model_switch(
         model_request: &str,
         provider_name: &str,
         previous_provider_key: Option<&str>,
         active_profile: Option<&str>,
     ) -> Option<String> {
-        if let Some(provider_key) = Self::explicit_session_provider_key_for_model_request(model_request) {
-            return Some(provider_key);
-        }
-
         if let Some(profile) = active_profile.map(str::trim).filter(|profile| !profile.is_empty()) {
             return Some(profile.to_string());
+        }
+
+        if let Some(provider_key) = Self::explicit_session_provider_key_for_model_request(model_request) {
+            return Some(provider_key);
         }
 
         if let Some(previous_provider_key) = previous_provider_key
@@ -298,10 +299,39 @@ impl MultiProvider {
         }
     }
 
+    /// `<profile>:<model>` for a session stored on a `[providers.<name>]`
+    /// profile, or `None` when the model names a provider of its own.
+    ///
+    /// A model id can look like a route: `mistral:7b`, `openai:gpt` on a
+    /// gateway, `claude-sonnet@20250929`. It is the profile's own when the
+    /// profile lists it, or when the provider it seems to name has no key here.
+    fn configured_profile_request(model: &str, provider_key: Option<&str>) -> Option<String> {
+        let key = provider_key?.trim();
+        let key = key.strip_prefix("openai-compatible:").unwrap_or(key);
+        let providers = &crate::config::config().providers;
+        let profile = providers.get(key)?;
+        let listed = profile.default_model.as_deref().map(str::trim) == Some(model)
+            || profile.models.iter().any(|entry| entry.id.trim() == model);
+        if !listed && let Some((prefix, _)) = model.split_once(':') {
+            let prefix = prefix.trim();
+            let other = providers.contains_key(prefix)
+                || crate::provider::explicit_model_provider_prefix(model).is_some()
+                || crate::provider_catalog::resolve_openai_compatible_profile_selection(prefix)
+                    .is_some_and(crate::provider_catalog::openai_compatible_profile_is_configured);
+            if other {
+                return None;
+            }
+        }
+        Some(format!("{key}:{model}"))
+    }
+
     pub fn model_switch_request_for_session_model(model: &str, provider_key: Option<&str>) -> String {
         let model = model.trim();
         if model.is_empty() {
             return String::new();
+        }
+        if let Some(request) = Self::configured_profile_request(model, provider_key) {
+            return request;
         }
 
         if crate::provider::explicit_model_provider_prefix(model).is_some() {
@@ -389,6 +419,10 @@ impl MultiProvider {
         if model.is_empty() {
             return String::new();
         }
+        let route_profile = route_api_method.filter(|method| method.trim().starts_with("openai-compatible:"));
+        if let Some(request) = Self::configured_profile_request(model, route_profile.or(provider_key)) {
+            return request;
+        }
         // A worker model override can carry its own transport while the child
         // still has its parent's saved route. Honor the explicit model first.
         if crate::provider::explicit_model_provider_prefix(model).is_some()
@@ -444,15 +478,15 @@ impl MultiProvider {
             return None;
         }
 
-        if let Some(profile) = crate::provider_catalog::resolve_openai_compatible_profile_selection(trimmed) {
-            return Some(ConfigProviderSelection::OpenAiCompatibleProfile(profile.id));
-        }
-
         if cfg.providers.contains_key(trimmed) {
             return Some(ConfigProviderSelection::NamedProfile(
                 trimmed.to_string(),
                 ActiveProvider::OpenAI,
             ));
+        }
+
+        if let Some(profile) = crate::provider_catalog::resolve_openai_compatible_profile_selection(trimmed) {
+            return Some(ConfigProviderSelection::OpenAiCompatibleProfile(profile.id));
         }
 
         // Accept the dual-auth `--provider` vocabulary (`anthropic-api`,

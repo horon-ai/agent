@@ -336,10 +336,7 @@ impl MultiProvider {
         let (prefix, rest) = model.split_once(':')?;
         let rest = rest.trim();
         // A launch starts the `[providers.<id>]` of that name, so a resume or a switch does too.
-        if rest.is_empty()
-            || explicit_model_provider_prefix(model).is_some()
-            || crate::config::config().providers.contains_key(prefix.trim())
-        {
+        if rest.is_empty() || crate::config::config().providers.contains_key(prefix.trim()) {
             return None;
         }
         let profile = crate::provider_catalog::openai_compatible_profile_by_id(prefix)?;
@@ -390,18 +387,10 @@ impl MultiProvider {
     }
 
     /// Parse a `<name>:<model>` spec whose prefix is a user-defined named
-    /// provider profile from config (`[providers.<name>]`). Built-in provider
-    /// prefixes take precedence and never reach here.
+    /// provider profile from config (`[providers.<name>]`), also one that
+    /// shares a built-in provider's name, such as `openai`.
     fn named_provider_profile_model_prefix(model: &str) -> Option<(String, String)> {
         let (prefix, rest) = model.split_once(':')?;
-        if explicit_model_provider_prefix(model).is_some()
-            || model
-                .split_once(':')
-                .is_some_and(|(method, _)| horon_agent_provider_core::oauth_account_label(method).is_some())
-            || Self::openai_compatible_model_prefix(model).is_some()
-        {
-            return None;
-        }
         let prefix = prefix.trim();
         let rest = rest.trim();
         if prefix.is_empty() || rest.is_empty() {
@@ -883,16 +872,26 @@ impl Provider for MultiProvider {
             anyhow::bail!("Model cannot be empty");
         }
 
-        if let Some((profile, target_model)) = Self::openai_compatible_model_prefix(requested_model) {
-            return self.set_model_on_openai_compatible_profile(profile, target_model);
-        }
-
         // User-defined named provider profiles from config (`[providers.<name>]`).
         // The model picker emits `<name>:<model>` specs for their routes
         // (issue #444), so the switch must bind that profile's runtime instead
         // of falling through to global model-name heuristics.
         if let Some((profile_name, target_model)) = Self::named_provider_profile_model_prefix(requested_model) {
             return self.set_model_on_named_provider_profile(&profile_name, &target_model);
+        }
+
+        // A model id can hold a colon itself, as Ollama's `mistral:7b` does.
+        if let Some(active) = self.active_openrouter_execution_provider()
+            && active
+                .available_models_for_switching()
+                .iter()
+                .any(|id| id == requested_model)
+        {
+            return self.set_model_on_provider(ActiveProvider::OpenAI, requested_model);
+        }
+
+        if let Some((profile, target_model)) = Self::openai_compatible_model_prefix(requested_model) {
+            return self.set_model_on_openai_compatible_profile(profile, target_model);
         }
 
         // Provider-prefixed model names are explicit routing directives. They

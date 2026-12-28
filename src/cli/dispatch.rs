@@ -672,6 +672,7 @@ async fn run_default_command(args: Args) -> Result<()> {
             &args.provider,
             args.model.as_deref(),
             args.provider_profile.as_deref(),
+            || super::launch_overrides::stored_session_profile(args.resume.as_deref()),
         )?
     } else {
         None
