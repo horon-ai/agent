@@ -314,8 +314,19 @@ where
     // that gave up while starting, not a protocol mistake: end the connection
     // silently. Reporting it would litter the log of a server that every launch
     // probes, and the peer is already gone, so no error frame can reach it.
-    if read_frame(&mut reader, &mut line).await? == 0 {
-        return Ok(());
+    match read_frame(&mut reader, &mut line).await {
+        Ok(0) => return Ok(()),
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::InvalidData => {
+            let frame = ServerFrame::event(ApiEvent::Error {
+                code: ErrorCode::InvalidRequest,
+                message: format!("first frame must be a valid UTF-8 JSON `hello`: {error}"),
+                details: None,
+            });
+            write_json_line(&mut write_half, &frame).await?;
+            return Ok(());
+        }
+        Err(error) => return Err(error.into()),
     }
     // A malformed first frame used to abort the task, closing the connection
     // with no reply at all: the client saw only an EOF and could not tell a

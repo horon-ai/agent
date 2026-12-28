@@ -215,3 +215,158 @@ async fn a_revoked_token_is_refused_on_the_next_connection_without_a_restart() {
     );
     bridge.abort();
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn tcp_bridge_handles_rotation_oversized_malformed_frames_and_concurrent_clients() {
+    let root = scratch("edge-cases");
+    let (daemon, accepts) = fake_daemon(&root).await;
+    let store = store_in(&root);
+    let initial = store.issue(Some("worker")).expect("issue initial credential");
+    let api_socket = root.join("api.sock");
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind exposed tcp");
+    let address = listener.local_addr().expect("local addr");
+    let bridge = tokio::spawn(crate::run_bridge_exposed_on(
+        api_socket,
+        daemon,
+        listener,
+        store.clone(),
+        Duration::from_millis(250),
+    ));
+
+    // Rotate credential without restarting the bridge: old token fails silently,
+    // new token succeeds immediately.
+    let rotated = store.rotate("worker").expect("rotate credential");
+    let accepts_before_bad = accepts.load(Ordering::SeqCst);
+
+    // Pre-auth rejections: old rotated token, oversized (>1024B) line, invalid UTF-8,
+    // malformed scheme, and short token.
+    let oversized_auth = format!("Authorization: Bearer {}\n", "a".repeat(MAX_AUTH_FRAME_BYTES + 32));
+    let pre_auth_cases: Vec<Vec<u8>> = vec![
+        format!("Authorization: Bearer {}\n{}", initial.token, hello_line()).into_bytes(),
+        oversized_auth.into_bytes(),
+        b"Authorization: Bearer \xff\xfe\n".to_vec(),
+        b"Basic dXNlcjpwYXNz\n".to_vec(),
+        b"Authorization: Bearer short\n".to_vec(),
+    ];
+    for payload in pre_auth_cases {
+        let mut peer = tokio::net::TcpStream::connect(address).await.expect("connect bad peer");
+        AsyncWriteExt::write_all(&mut peer, &payload)
+            .await
+            .expect("write bad pre-auth");
+        let mut answer = Vec::new();
+        let read = tokio::time::timeout(
+            Duration::from_secs(5),
+            AsyncReadExt::read_to_end(&mut peer, &mut answer),
+        )
+        .await
+        .expect("bad peer closed");
+        match read {
+            Ok(_) => {}
+            Err(err) if err.kind() == std::io::ErrorKind::ConnectionReset => {}
+            Err(err) => panic!("unexpected error reading rejected peer: {err}"),
+        }
+        assert!(
+            answer.is_empty(),
+            "rejected peer must receive no frame: {:?}",
+            String::from_utf8_lossy(&answer)
+        );
+    }
+    // Stalled peer (sends partial header, never newline) hits auth deadline silently.
+    {
+        let mut stalled = tokio::net::TcpStream::connect(address).await.expect("connect stalled");
+        AsyncWriteExt::write_all(&mut stalled, b"Authorization: Bearer ")
+            .await
+            .expect("write partial");
+        let mut answer = Vec::new();
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            AsyncReadExt::read_to_end(&mut stalled, &mut answer),
+        )
+        .await
+        .expect("stalled peer closed at deadline")
+        .expect("eof");
+        assert!(answer.is_empty(), "stalled peer must receive no frame");
+    }
+    tokio::time::sleep(Duration::from_millis(80)).await;
+    assert_eq!(
+        accepts.load(Ordering::SeqCst),
+        accepts_before_bad,
+        "none of the rejected/stalled pre-auth peers may dial the daemon"
+    );
+
+    // Post-auth invalid UTF-8 hello frame returns a structured JSON error frame
+    // rather than closing with a bare EOF.
+    {
+        let mut bad_hello = tokio::net::TcpStream::connect(address)
+            .await
+            .expect("connect invalid utf8 hello");
+        let mut bytes = format!("Authorization: Bearer {}\n", rotated.token).into_bytes();
+        bytes.extend_from_slice(b"\xff\xfe\n");
+        AsyncWriteExt::write_all(&mut bad_hello, &bytes)
+            .await
+            .expect("write auth + invalid utf8 hello");
+        let mut reader = BufReader::new(bad_hello);
+        let mut line = String::new();
+        let n = crate::read_frame(&mut reader, &mut line)
+            .await
+            .expect("read error frame");
+        assert!(n > 0, "invalid UTF-8 hello must return an error frame, not bare EOF");
+        let err: Value = serde_json::from_str(&line).expect("error frame is JSON");
+        assert_eq!(err["ev"], "error");
+        assert_eq!(err["code"], "invalid_request");
+    }
+
+    // Concurrent valid clients plus a post-hello malformed JSON frame recover cleanly.
+    let mut tasks = Vec::new();
+    for idx in 1..=6u64 {
+        let token = rotated.token.clone();
+        tasks.push(tokio::spawn(async move {
+            let stream = tokio::net::TcpStream::connect(address)
+                .await
+                .expect("connect concurrent client");
+            let mut reader = BufReader::new(stream);
+            let req = format!(
+                "Authorization: Bearer {token}\n{{\"id\":{idx},\"req\":\"hello\",\"min_version\":1,\"max_version\":1,\"client\":\"concurrent-{idx}\"}}\n"
+            );
+            AsyncWriteExt::write_all(reader.get_mut(), req.as_bytes())
+                .await
+                .expect("write hello");
+            let mut line = String::new();
+            crate::read_frame(&mut reader, &mut line).await.expect("read hello_ok");
+            let reply: Value = serde_json::from_str(&line).expect("hello_ok json");
+            assert_eq!(reply["ev"], "hello_ok");
+            assert_eq!(reply["reply_to"], idx);
+
+            if idx == 1 {
+                // Send malformed JSON after hello_ok: bridge replies with invalid_request
+                // and keeps the connection usable for subsequent valid requests.
+                AsyncWriteExt::write_all(reader.get_mut(), b"{not valid json}\n")
+                    .await
+                    .expect("write bad json");
+                crate::read_frame(&mut reader, &mut line)
+                    .await
+                    .expect("read invalid_request");
+                let bad: Value = serde_json::from_str(&line).expect("bad json error");
+                assert_eq!(bad["ev"], "error");
+                assert_eq!(bad["code"], "invalid_request");
+
+                AsyncWriteExt::write_all(
+                    reader.get_mut(),
+                    b"{\"id\":99,\"req\":\"hello\",\"min_version\":1,\"max_version\":1}\n",
+                )
+                .await
+                .expect("write followup");
+                crate::read_frame(&mut reader, &mut line).await.expect("read followup");
+                let after: Value = serde_json::from_str(&line).expect("followup json");
+                assert_eq!(after["reply_to"], 99);
+            }
+        }));
+    }
+    for task in tasks {
+        task.await.expect("concurrent TCP client succeeded");
+    }
+
+    bridge.abort();
+}
