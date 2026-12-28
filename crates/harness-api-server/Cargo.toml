@@ -13,6 +13,7 @@ anyhow = "1"
 # and never touches a provider or the daemon.
 horon-agent-app-core = { path = "../app-core" }
 horon-agent-base = { path = "../base", default-features = false }
+horon-agent-core = { path = "../core" }
 horon-agent-harness-api = { path = "../harness-api" }
 horon-agent-platform = { path = "../platform" }
 horon-agent-todo-policy = { path = "../todo-policy" }

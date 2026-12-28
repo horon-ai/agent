@@ -186,10 +186,10 @@ pub(crate) fn list_artifacts(api_id: u64, request: &Value) -> Vec<Outbound> {
         let Some(kind) = artifact_kind(&relative) else {
             continue;
         };
-        // `safe_session_path` re-checks the escape rules per candidate: a
+        // `safe_path` re-checks the escape rules per candidate: a
         // transcript may name `../../.ssh/id_rsa` or a symlink that leaves the
         // project, and neither may appear in the list.
-        let Ok(path) = BridgeState::safe_session_path(session_id, &relative) else {
+        let Ok(path) = BridgeState::safe_path(&root, &relative) else {
             continue;
         };
         let Ok(meta) = path.metadata() else {
