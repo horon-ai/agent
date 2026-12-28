@@ -1003,6 +1003,26 @@ mod blocked_approval_tests {
                     .expect("FIFO ambient.lock must be refused");
                 assert!(err.to_string().contains("not a regular file"), "{err}");
             }
+
+            // FIFO state.json and queue.json must also refuse immediately instead of hanging.
+            let state = state_path().expect("state path");
+            if std::process::Command::new("mkfifo")
+                .arg(&state)
+                .status()
+                .is_ok_and(|s| s.success() && state.exists())
+            {
+                let err = AmbientState::load().expect_err("FIFO state.json must be refused without blocking");
+                assert!(err.to_string().contains("non-regular"), "{err}");
+            }
+            let queue = super::super::paths::queue_path().expect("queue path");
+            if std::process::Command::new("mkfifo")
+                .arg(&queue)
+                .status()
+                .is_ok_and(|s| s.success() && queue.exists())
+            {
+                let loaded = ScheduledQueue::load(queue);
+                assert!(loaded.items().is_empty());
+            }
         });
     }
 

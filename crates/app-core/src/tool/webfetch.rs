@@ -440,10 +440,20 @@ fn page_text(body: &[u8], content_type: &str, format: &str) -> String {
 fn decode_body(body: &[u8], content_type: &str) -> String {
     let named = |text: &str| {
         let lower = text.to_ascii_lowercase();
+        let bytes = lower.as_bytes();
         let mut cursor = 0usize;
         while let Some(offset) = lower[cursor..].find("charset") {
-            let after = cursor + offset + "charset".len();
+            let start = cursor + offset;
+            let after = start + "charset".len();
             cursor = after;
+            // Ignore attribute suffixes like `accept-charset=` or `data-charset=`
+            // that name a form submission encoding rather than this page's charset.
+            if start > 0 {
+                let prev = bytes[start - 1];
+                if prev.is_ascii_alphanumeric() || matches!(prev, b'-' | b'_') {
+                    continue;
+                }
+            }
             let Some(label) = text[after..].trim_start().strip_prefix('=') else {
                 continue;
             };
@@ -455,7 +465,7 @@ fn decode_body(body: &[u8], content_type: &str) -> String {
         }
         None
     };
-    let head = String::from_utf8_lossy(&body[..body.len().min(4096)]);
+    let head = String::from_utf8_lossy(&body[..body.len().min(8192)]);
     let encoding = named(content_type)
         .or_else(|| is_html(content_type, &head).then(|| named(&head)).flatten())
         .unwrap_or(encoding_rs::UTF_8);
@@ -658,10 +668,11 @@ mod tests {
             page("200 OK\r\nContent-Type: text/html", &meta, "text").await.unwrap(),
             "가나"
         );
-        // Earlier prose mentioning "charset" without `=` must not prevent finding `<meta charset="euc-kr">`.
+        // Earlier prose mentioning "charset", `accept-charset="utf-8"`, or >4 KiB
+        // of head markup within 8 KiB must not prevent finding `<meta charset="euc-kr">`.
         let late_meta = [
-            b"<!-- charset note -->".as_slice(),
-            &vec![b' '; 1200],
+            b"<!-- charset note --><form accept-charset=\"utf-8\"></form>".as_slice(),
+            &vec![b' '; 5000],
             b"<meta charset=\"euc-kr\"><p>".as_slice(),
             korean,
         ]

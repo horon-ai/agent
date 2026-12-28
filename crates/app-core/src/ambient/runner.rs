@@ -316,7 +316,9 @@ impl AmbientRunnerHandle {
             files.truncate(20);
 
             for entry in files {
-                if let Ok(content) = std::fs::read_to_string(entry.path())
+                let path = entry.path();
+                if std::fs::metadata(&path).is_ok_and(|meta| meta.is_file())
+                    && let Ok(content) = std::fs::read_to_string(&path)
                     && let Ok(transcript) = serde_json::from_str::<crate::safety::AmbientTranscript>(&content)
                 {
                     entries.push(serde_json::json!({

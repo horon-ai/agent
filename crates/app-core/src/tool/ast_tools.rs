@@ -149,26 +149,42 @@ impl Tool for AstGrepTool {
                 .map(|path| ctx.resolve_path(Path::new(path)))
                 .collect()
         };
-        if let Some(missing) = roots.iter().find(|root| !root.exists()) {
-            anyhow::bail!("Path not found: {}", missing.display());
-        }
         let explicit = explicit_lang
             .map(|name| resolve_lang(Some(name), Path::new("")))
             .transpose()?;
 
         let mut files = Vec::new();
+        let mut seen_files: std::collections::HashSet<PathBuf> = std::collections::HashSet::new();
         for root in &roots {
             super::path_policy::enforce_path("read", root, &ctx)?;
-            if root.is_file() {
-                files.push(root.clone());
-            } else {
+            let meta = match tokio::fs::metadata(root).await {
+                Ok(meta) => meta,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    anyhow::bail!("Path not found: {}", root.display());
+                }
+                Err(error) => return Err(error.into()),
+            };
+            if meta.is_file() {
+                if explicit.is_some() || Lang::from_path(root).is_some() {
+                    let identity = super::path_policy::resolve_target_realpath(root).unwrap_or_else(|_| root.clone());
+                    if seen_files.insert(identity) {
+                        files.push(root.clone());
+                    }
+                }
+            } else if meta.is_dir() {
                 for walked in files_under(root) {
                     if super::path_policy::enforce_path("read", &walked, &ctx).is_ok()
                         && crate::approval_grants::restricted_path_match(&walked, ctx.working_dir.as_deref()).is_none()
                     {
-                        files.push(walked);
+                        let identity =
+                            super::path_policy::resolve_target_realpath(&walked).unwrap_or_else(|_| walked.clone());
+                        if seen_files.insert(identity) {
+                            files.push(walked);
+                        }
                     }
                 }
+            } else {
+                anyhow::bail!("Not a regular file or directory: {}", root.display());
             }
         }
         let scanned = files.len();

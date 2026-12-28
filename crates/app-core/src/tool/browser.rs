@@ -459,7 +459,11 @@ fn address(wanted: &str, ctx: &ToolContext) -> Result<String> {
     if wanted == "about:blank" {
         return Ok(wanted.to_string());
     }
-    if wanted.starts_with("http://") || wanted.starts_with("https://") {
+    if wanted.get(..7).is_some_and(|head| head.eq_ignore_ascii_case("http://"))
+        || wanted
+            .get(..8)
+            .is_some_and(|head| head.eq_ignore_ascii_case("https://"))
+    {
         let parsed = url::Url::parse(wanted).context("that is not a valid http(s) address")?;
         if parsed.host().is_none() {
             bail!("{wanted:?} is missing a host");
@@ -477,7 +481,12 @@ fn address(wanted: &str, ctx: &ToolContext) -> Result<String> {
     }
     let numbers = name.starts_with('[') || name.parse::<std::net::Ipv4Addr>().is_ok();
     let own = numbers || name == "localhost" || name.ends_with(".localhost") || !name.contains('.');
-    Ok(format!("{}://{wanted}", if own { "http" } else { "https" }))
+    let built = format!("{}://{wanted}", if own { "http" } else { "https" });
+    let parsed = url::Url::parse(&built).context("that is not a valid http(s) address")?;
+    if parsed.host().is_none() {
+        bail!("{wanted:?} is missing a host");
+    }
+    Ok(built)
 }
 
 /// `390x844`.

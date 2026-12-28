@@ -21,6 +21,7 @@ pub(in crate::server) fn command(session_id: &str, args: &[String]) -> Result<(V
         [verb] if matches!(verb.as_str(), "list" | "status") => list(session_id),
         [verb] if is_stop(verb) => stop(session_id, None),
         [verb, id] if is_stop(verb) => stop(session_id, Some(id)),
+        [verb, ..] if is_stop(verb) => bail!("{USAGE}"),
         _ => start(session_id, &Loop::parse(args)?),
     }
 }

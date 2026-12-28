@@ -216,8 +216,40 @@ impl Tool for PatchTool {
 
 /// A path identity that also works for a file that does not exist yet
 /// (including through dangling symlinks).
-fn identity_path(path: &Path) -> std::path::PathBuf {
+pub(super) fn identity_path(path: &Path) -> std::path::PathBuf {
     super::path_policy::resolve_target_realpath(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+/// Preflight whether writing to a local destination `resolved` would hit a
+/// non-directory ancestor, a directory, or a non-regular file (FIFO/socket/device).
+pub(super) fn non_regular_local_destination(
+    resolved: &Path,
+    skip_deleted: impl Fn(&Path) -> bool,
+) -> Option<&'static str> {
+    if skip_deleted(resolved) {
+        return None;
+    }
+    for ancestor in resolved.ancestors().skip(1) {
+        if skip_deleted(ancestor) {
+            break;
+        }
+        if let Ok(meta) = std::fs::metadata(ancestor) {
+            if !meta.is_dir() {
+                return Some("a parent path component is not a directory");
+            }
+            break;
+        }
+    }
+    let Ok(meta) = std::fs::metadata(resolved) else {
+        return None;
+    };
+    if meta.is_dir() {
+        Some("target is a directory")
+    } else if !meta.is_file() {
+        Some("target is not a regular file")
+    } else {
+        None
+    }
 }
 
 /// A git-style file header, not a body line whose content begins with `--`.
@@ -508,8 +540,16 @@ async fn preflight_patch(patch: &FilePatch<'_>, path: &Path, ctx: &ToolContext) 
             let detail = refusal.strip_prefix(&format!("✗ {}: ", patch.path)).unwrap_or(&refusal);
             anyhow::bail!("{detail}");
         }
-        if !path.exists() {
-            anyhow::bail!("file does not exist");
+        if let Some(refusal) = super::generated_guard::refusal(path, patch.path) {
+            anyhow::bail!("{refusal}");
+        }
+        let meta = match std::fs::symlink_metadata(path) {
+            Ok(meta) => meta,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => anyhow::bail!("file does not exist"),
+            Err(error) => return Err(error.into()),
+        };
+        if meta.is_dir() {
+            anyhow::bail!("cannot delete directory");
         }
         let old = super::file_write::read_regular_text(path).await.ok();
         if !patch.hunks.is_empty() {
@@ -534,7 +574,14 @@ async fn preflight_patch(patch: &FilePatch<'_>, path: &Path, ctx: &ToolContext) 
         if exists {
             anyhow::bail!("file already exists");
         }
+        if let Some(reason) = non_regular_local_destination(path, |_| false) {
+            anyhow::bail!("{reason}");
+        }
         return Ok(PreparedAction::Create(new_file_content(&patch.hunks, patch.path)?));
+    }
+
+    if let Some(refusal) = super::generated_guard::refusal(path, patch.path) {
+        anyhow::bail!("{refusal}");
     }
 
     // The editor buffer is the source of truth when a client serves reads; a

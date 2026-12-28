@@ -291,6 +291,38 @@ assert(opened.command == 'tern plain horon' and opened.cwd == '/folder with spac
                         want = ['tern', 'acp', 'horon'] if expect_acp else ['horon']
                         self.assertEqual(result.read_bytes().split(b'\0'), [s.encode() for s in want] + [b''])
                         result.unlink()
+
+                # Exercise the POSIX fallback path (when python3 is absent) directly.
+                launch_text = (ROOT / 'launch.sh').read_text(encoding='utf-8')
+                no_py_script = launch_text.replace(
+                    'py=$(command -v python3 2>/dev/null || true)\n    if [ -z "$py" ] && [ -x /usr/bin/python3 ]; then\n        py=/usr/bin/python3\n    fi',
+                    'py=',
+                )
+                self.assertNotEqual(no_py_script, launch_text)
+                no_py_path = Path(tmp) / 'launch_no_py.sh'
+                no_py_path.write_text(no_py_script, encoding='utf-8')
+                os.chmod(no_py_path, 0o755)
+                for label, payload, expect_acp in [
+                    ('nopy_native_surfaces_false', b'{"native_surfaces": false}', False),
+                    ('nopy_auto_acp_false', b'{\n  "agents": {\n    "auto_acp": false\n  }\n}', False),
+                    ('nopy_keep_tui_horon', b'{"agents": {"keep_tui": ["claude", "horon"]}}', False),
+                    ('nopy_keep_tui_other', b'{"agents": {"keep_tui": ["claude"]}}', True),
+                ]:
+                    with self.subTest(opt_out=label):
+                        cfg_dir = Path(tmp) / f'cfg_{label}'
+                        cfg_dir.mkdir()
+                        (cfg_dir / 'settings.json').write_bytes(payload)
+                        proc = subprocess.run(
+                            ['/bin/sh', str(no_py_path), str(ROOT / 'bin' / 'horon')],
+                            stdin=slave,
+                            stdout=slave,
+                            timeout=3,
+                            env=dict(PATH=path, RESULT=str(result), TERM_PROGRAM='tern', TERN_CONFIG_DIR=str(cfg_dir)),
+                        )
+                        self.assertEqual(proc.returncode, 17)
+                        want = ['tern', 'acp', 'horon'] if expect_acp else ['horon']
+                        self.assertEqual(result.read_bytes().split(b'\0'), [s.encode() for s in want] + [b''])
+                        result.unlink()
             finally:
                 os.close(master)
                 os.close(slave)

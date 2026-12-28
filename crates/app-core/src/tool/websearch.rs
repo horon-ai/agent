@@ -791,7 +791,8 @@ fn parse_ddg_results(html: &str, max_results: usize) -> Vec<SearchResult> {
             break;
         }
 
-        let url = decode_ddg_url(&link_cap[1]);
+        let href = html_decode(&link_cap[1]);
+        let url = decode_ddg_url(&href);
         let title = html_decode(&tag.replace_all(&link_cap[2], ""));
 
         if !url.starts_with("http") || is_on(&url, "duckduckgo.com") {

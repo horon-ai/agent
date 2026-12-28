@@ -180,5 +180,49 @@ async fn ast_edit_handles_korean_paths_and_rejects_duplicate_paths_and_fifos() {
             err.to_string().to_ascii_lowercase().contains("not a regular file"),
             "{err}"
         );
+
+        // ast_grep must also refuse FIFOs instead of silently reporting 0 files scanned.
+        let grep_err = super::super::ast_tools::AstGrepTool::new()
+            .execute(
+                json!({
+                    "pattern": "new_call($A)",
+                    "path": "trap.rs"
+                }),
+                test_ctx(temp.path()),
+            )
+            .await
+            .expect_err("ast_grep FIFO must be refused");
+        assert!(
+            grep_err.to_string().to_ascii_lowercase().contains("not a regular file")
+                || grep_err.to_string().to_ascii_lowercase().contains("named pipe"),
+            "{grep_err}"
+        );
     }
+
+    // ast_grep deduplicates aliased Korean paths and reports 0 scanned for unsupported single files.
+    let dedup = super::super::ast_tools::AstGrepTool::new()
+        .execute(
+            json!({
+                "pattern": "new_call($A)",
+                "paths": ["한글모듈.rs", "./한글모듈.rs"]
+            }),
+            test_ctx(temp.path()),
+        )
+        .await
+        .expect("ast_grep dedup");
+    assert_eq!(dedup.output.lines().count(), 1, "{}", dedup.output);
+
+    let txt = temp.path().join("메모.txt");
+    fs::write(&txt, "new_call(\"안녕\")\n").unwrap();
+    let unsupported = super::super::ast_tools::AstGrepTool::new()
+        .execute(
+            json!({
+                "pattern": "new_call($A)",
+                "path": "메모.txt"
+            }),
+            test_ctx(temp.path()),
+        )
+        .await
+        .expect("ast_grep unsupported");
+    assert!(unsupported.output.contains("(0 file(s)"), "{}", unsupported.output);
 }

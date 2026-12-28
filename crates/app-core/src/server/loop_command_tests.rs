@@ -127,6 +127,8 @@ fn stop_with_unknown_non_sched_id_errors_instead_of_starting_a_new_loop() {
     let _home = home();
     let err = command("ses_typo", &words("stop typo_id")).expect_err("unknown id must error");
     assert!(err.to_string().contains("No loop typo_id"), "{err}");
+    let extra = command("ses_typo", &words("stop id_1 id_2")).expect_err("extra stop args must error");
+    assert!(extra.to_string().contains("Usage: /loop"), "{extra}");
     let (listed, _) = run("ses_typo", "list");
     assert_eq!(listed["loops"], json!([]));
 }

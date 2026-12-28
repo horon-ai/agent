@@ -430,12 +430,21 @@ where
     T: DeserializeOwned,
     F: FnMut(StorageRecoveryEvent<'_>),
 {
+    // Refuse FIFOs, sockets, device nodes, and directories before opening so a
+    // stray named pipe under HORON_HOME can never hang the daemon or CLI.
+    let meta = std::fs::metadata(path)?;
+    if !meta.is_file() {
+        return Err(anyhow::anyhow!(
+            "Refusing to read non-regular JSON file at {}",
+            path.display()
+        ));
+    }
     let data = std::fs::read_to_string(path)?;
     match serde_json::from_str(&data) {
         Ok(val) => Ok(val),
         Err(e) => {
             let bak_path = path.with_extension("bak");
-            if bak_path.exists() {
+            if std::fs::metadata(&bak_path).is_ok_and(|meta| meta.is_file()) {
                 on_recovery(StorageRecoveryEvent::CorruptPrimary { path, error: &e });
                 let bak_data = std::fs::read_to_string(&bak_path)?;
                 match serde_json::from_str(&bak_data) {

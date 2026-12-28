@@ -45,8 +45,8 @@ tern_settings_opted_out() {
     if [ -z "$py" ] && [ -x /usr/bin/python3 ]; then
         py=/usr/bin/python3
     fi
-    [ -n "$py" ] || return 1
-    "$py" -I -B - "$settings" <<'PY' 2>/dev/null
+    if [ -n "$py" ]; then
+        "$py" -I -B - "$settings" <<'PY' 2>/dev/null
 import json, os, stat, sys
 path = sys.argv[1]
 try:
@@ -75,6 +75,30 @@ if isinstance(agents, dict):
         sys.exit(0)
 sys.exit(1)
 PY
+        return $?
+    fi
+    (
+        set -f
+        ws=$(printf ' \t\r')
+        compact=
+        while IFS= read -r line || [ -n "$line" ]; do
+            IFS=$ws
+            for token in $line; do
+                compact=$compact$token
+            done
+            [ "${#compact}" -le 1048576 ] || exit 1
+        done < "$settings"
+        case $compact in
+            *'"native_surfaces":false'*|*'"auto_acp":false'*) exit 0 ;;
+            *'"keep_tui":['*)
+                rest=${compact#*'"keep_tui":['}
+                rest=${rest%%']'*}
+                case $rest in
+                    *'"horon"'*) exit 0 ;;
+                esac ;;
+        esac
+        exit 1
+    )
 }
 
 # Keep the original argv intact until the entire launch can be represented.

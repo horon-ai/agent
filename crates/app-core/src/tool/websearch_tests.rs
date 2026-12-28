@@ -141,12 +141,11 @@ fn results_keep_their_own_site_and_snippet() {
         .collect::<Vec<_>>();
     assert_eq!(urls, ["https://www.climbing.com/gear"]);
 
-    let ddg = r#"<a class="result__a" href="https://a.example/">A</a>
+    let ddg = r#"<a class="result__a" href="https://a.example/?q=1&amp;lang=ko">A</a>
         <a class="result__a" href="https://b.example/">B</a><a class="result__snippet" href="x">About B</a>"#;
-    let snippets = parse_ddg_results(ddg, 8)
-        .into_iter()
-        .map(|found| found.snippet)
-        .collect::<Vec<_>>();
+    let parsed_ddg = parse_ddg_results(ddg, 8);
+    assert_eq!(parsed_ddg[0].url, "https://a.example/?q=1&lang=ko");
+    let snippets = parsed_ddg.into_iter().map(|found| found.snippet).collect::<Vec<_>>();
     assert_eq!(snippets, ["", "About B"]);
 
     let json = r#"{"results":[{"title":null,"url":"https://a.example","content":null},{"title":"no address"}]}"#;
