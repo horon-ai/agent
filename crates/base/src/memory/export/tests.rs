@@ -624,6 +624,18 @@ fn resume_refuses_during_deletion_or_revoked_key_and_delete_retry_rewipes_tamper
     let err_after = fence::resume(&layout).expect_err("resume must also refuse after deletion completes");
     assert!(err_after.to_string().contains("deleted"), "{err_after}");
 
+    // Even after the job is already `deleted`, re-running delete_user after an
+    // external fence tamper must re-fence and wipe any rogue files written in the gap.
+    std::fs::remove_file(layout.fence_path()).expect("simulate post-delete fence removal");
+    seed(&layout, "페이지_사후누출", "사후 누출", "남으면 안됨", 1_700_000_020);
+    let third = delete::delete_user(&layout, &plane, "user-del").expect("idempotent delete after tamper");
+    assert!(third.is_deleted(), "{third:?}");
+    assert!(fence::is_fenced(&layout.store_root()).expect("fence re-established"));
+    assert!(
+        !layout.store_root().join("wiki").exists(),
+        "rogue wiki directory written after delete must be wiped on re-run"
+    );
+
     // Independently, a volume whose key was revoked without a deletion job must
     // also refuse resume.
     let revoked_dir = TempVolume::new("resume-revoked-key");

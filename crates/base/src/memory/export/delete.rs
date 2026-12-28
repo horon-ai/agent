@@ -312,18 +312,18 @@ pub fn delete_user(layout: &VolumeLayout, control: &dyn ControlPlane, user_id: &
         }
     };
 
+    // Defense in depth: if the write fence was removed externally after
+    // `write_stop` finished (whether still deleting or already deleted),
+    // re-fence and re-wipe so nothing written in the gap can survive.
+    if job.is_done("write_stop") && !super::fence::is_fenced(&layout.store_root())? {
+        write_stop(layout)?;
+    }
+
     // A job already reporting `deleted` is not run again: every step's record is
     // the proof, and repeating a provider call could fail on an already-deleted
     // resource and turn a successful deletion into a reported failure.
     if job.state() == JobState::Deleted {
         return Ok(report_for(&job, None, None));
-    }
-
-    // Defense in depth: if the write fence was removed externally after
-    // `write_stop` finished, re-fence and re-wipe before advancing so nothing
-    // written in the gap can survive a completed deletion.
-    if job.is_done("write_stop") && !super::fence::is_fenced(&layout.store_root())? {
-        write_stop(layout)?;
     }
 
     for step in STEPS {
