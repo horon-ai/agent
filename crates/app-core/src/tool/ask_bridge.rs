@@ -58,6 +58,7 @@ pub(crate) struct AskPrompt {
 
 struct Installed {
     token: u64,
+    connection_id: Option<String>,
     tx: tokio::sync::mpsc::UnboundedSender<AskPrompt>,
 }
 
@@ -70,20 +71,47 @@ fn lock() -> std::sync::MutexGuard<'static, HashMap<String, Vec<Installed>>> {
     registry().lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Offer this connection as an answerer for `session_id`.
+/// Offer this connection as an answerer for `session_id`, tagged with
+/// `connection_id` so [`sender_for`] can route prompts to the client that
+/// started the active turn before falling back to the newest live connection.
 ///
-/// The newest live connection takes priority (the client the user is looking
-/// at), while earlier live connections stay registered so disconnecting the
-/// newest client falls back to any still-attached client instead of dropping
-/// interactive `ask` delivery. Returns the token a later [`clear`] must
-/// present.
+/// Earlier live connections stay registered so disconnecting one client falls
+/// back to any still-attached client instead of dropping interactive `ask`
+/// delivery. Returns the token a later [`clear`] must present.
+pub(crate) fn install_for_connection(
+    session_id: &str,
+    connection_id: &str,
+    tx: tokio::sync::mpsc::UnboundedSender<AskPrompt>,
+) -> u64 {
+    install_inner(session_id, Some(connection_id), tx)
+}
+
+#[cfg(test)]
 pub(crate) fn install(session_id: &str, tx: tokio::sync::mpsc::UnboundedSender<AskPrompt>) -> u64 {
+    install_inner(session_id, None, tx)
+}
+
+fn install_inner(
+    session_id: &str,
+    connection_id: Option<&str>,
+    tx: tokio::sync::mpsc::UnboundedSender<AskPrompt>,
+) -> u64 {
     static NEXT_TOKEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     let token = NEXT_TOKEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let mut installed = lock();
     let entries = installed.entry(session_id.to_string()).or_default();
-    entries.retain(|entry| !entry.tx.is_closed());
-    entries.push(Installed { token, tx });
+    entries.retain(|entry| {
+        !entry.tx.is_closed()
+            && match (connection_id, entry.connection_id.as_deref()) {
+                (Some(new_id), Some(old_id)) => old_id != new_id,
+                _ => true,
+            }
+    });
+    entries.push(Installed {
+        token,
+        connection_id: connection_id.map(str::to_string),
+        tx,
+    });
     token
 }
 
@@ -101,13 +129,24 @@ pub(crate) fn clear(session_id: &str, token: u64) {
 }
 
 pub(crate) fn sender_for(session_id: &str) -> Option<tokio::sync::mpsc::UnboundedSender<AskPrompt>> {
-    lock().get(session_id).and_then(|entries| {
-        entries
+    // Read turn ownership before taking the ask-bridge lock so the two
+    // registries never nest locks.
+    let turn_owner = super::acp_session::turn_owner(session_id);
+    let installed = lock();
+    let entries = installed.get(session_id)?;
+    if let Some(owner) = turn_owner.as_deref()
+        && let Some(entry) = entries
             .iter()
             .rev()
-            .find(|entry| !entry.tx.is_closed())
-            .map(|entry| entry.tx.clone())
-    })
+            .find(|entry| !entry.tx.is_closed() && entry.connection_id.as_deref() == Some(owner))
+    {
+        return Some(entry.tx.clone());
+    }
+    entries
+        .iter()
+        .rev()
+        .find(|entry| !entry.tx.is_closed())
+        .map(|entry| entry.tx.clone())
 }
 
 /// Questions per session that are waiting for a client answer right now.

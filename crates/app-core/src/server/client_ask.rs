@@ -52,6 +52,7 @@ fn reply(client_event_tx: &mpsc::UnboundedSender<ServerEvent>, event: ServerEven
 /// are dropped on each new prompt, so a long-lived connection does not keep
 /// questions nobody will answer.
 pub(super) fn spawn_ask_forwarder(
+    connection_id: String,
     client_event_tx: mpsc::UnboundedSender<ServerEvent>,
 ) -> (
     PendingAsks,
@@ -77,11 +78,12 @@ pub(super) fn spawn_ask_forwarder(
             }
             // A v2 editor pairs this question with the tool call that asked, so
             // the call id goes out immediately before the question itself and on
-            // the same connection. A v1 connection receives no such event, which
-            // is what keeps its byte stream unchanged.
+            // the same connection. A v1 connection or a sibling v2 editor that
+            // did not receive this ask receives no such event.
             if !prompt.tool_call_id.is_empty() {
-                crate::tool::acp_session::send_v2(
+                crate::tool::acp_session::send_v2_for_connection(
                     &prompt.session_id,
+                    &connection_id,
                     ServerEvent::AskToolCall {
                         request_id: ask_id.clone(),
                         tool_call_id: prompt.tool_call_id,

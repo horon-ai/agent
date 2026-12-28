@@ -146,3 +146,74 @@ async fn disconnecting_second_ask_client_falls_back_to_first_client() {
     ask_bridge::clear(session, token1);
     ask_bridge::clear_all();
 }
+
+#[tokio::test]
+async fn dual_client_ask_prefers_turn_owner_and_falls_back_when_owner_absent() {
+    let _bridge = bridge_guard();
+    let session = "ask-turn-owner-routing";
+    ask_bridge::clear_all();
+
+    let (tx_a, mut rx_a) = tokio::sync::mpsc::unbounded_channel::<AskPrompt>();
+    let token_a = ask_bridge::install_for_connection(session, "conn-a", tx_a);
+    let (tx_b, mut rx_b) = tokio::sync::mpsc::unbounded_channel::<AskPrompt>();
+    let token_b = ask_bridge::install_for_connection(session, "conn-b", tx_b);
+
+    // Client A owns the active turn while Client B is a newer idle attachment:
+    // the ask prompt must reach Client A rather than Client B.
+    let turn_a = crate::tool::acp_session::claim_turn(session, Some("conn-a"));
+    // Even if a sibling ACP connection subscribes and disconnects during Client A's
+    // turn, Client A keeps turn ownership.
+    let (acp_tx, _acp_rx) = tokio::sync::mpsc::unbounded_channel();
+    let acp_token = crate::tool::acp_session::install_with_version(session, "conn-acp", acp_tx, Some(2), false);
+    crate::tool::acp_session::clear(session, acp_token);
+
+    let owner_responder = tokio::spawn(async move {
+        let prompt = rx_a.recv().await.expect("turn owner receives ask");
+        prompt
+            .response_tx
+            .send(vec![answer("scope", &["daemon only"]), answer("style", &["lenient"])])
+            .expect("tool waits for owner");
+        rx_a
+    });
+
+    let output = AskTool::with_policy(AskPolicy::Recommended)
+        .execute(two_questions(), context(session))
+        .await
+        .expect("turn owner resolves ask");
+    let _rx_a = owner_responder.await.expect("owner task");
+    assert!(
+        rx_b.try_recv().is_err(),
+        "idle newer client must not steal ask from the turn owner"
+    );
+    let answers = output.metadata.expect("metadata")["answers"]
+        .as_array()
+        .expect("answers")
+        .clone();
+    assert_eq!(answers[0]["selected"], json!(["daemon only"]));
+
+    // When the turn owner withdraws its ask installation, fallback routes to the
+    // newest remaining live client (Client B).
+    ask_bridge::clear(session, token_a);
+    let fallback_responder = tokio::spawn(async move {
+        let prompt = rx_b.recv().await.expect("remaining client receives fallback ask");
+        prompt
+            .response_tx
+            .send(vec![answer("scope", &["every client"]), answer("style", &["strict"])])
+            .expect("tool waits for fallback");
+    });
+
+    let fallback = AskTool::with_policy(AskPolicy::Recommended)
+        .execute(two_questions(), context(session))
+        .await
+        .expect("fallback client resolves ask");
+    fallback_responder.await.expect("fallback task");
+    let fallback_answers = fallback.metadata.expect("metadata")["answers"]
+        .as_array()
+        .expect("answers")
+        .clone();
+    assert_eq!(fallback_answers[0]["selected"], json!(["every client"]));
+
+    drop(turn_a);
+    ask_bridge::clear(session, token_b);
+    ask_bridge::clear_all();
+}

@@ -88,18 +88,30 @@ pub(crate) fn install_with_version(
     let token = NEXT_TOKEN.fetch_add(1, Ordering::Relaxed);
     let mut installed = lock();
     let mut turns = lock_turns();
-    installed.insert(
-        session_id.to_string(),
-        Installed {
-            token,
-            connection_id: connection_id.to_string(),
-            tx,
-            turn: None,
-            protocol_version,
-            task_transcript,
-        },
-    );
-    turns.remove(session_id);
+    let previous_connection = installed
+        .insert(
+            session_id.to_string(),
+            Installed {
+                token,
+                connection_id: connection_id.to_string(),
+                tx,
+                turn: None,
+                protocol_version,
+                task_transcript,
+            },
+        )
+        .map(|entry| entry.connection_id);
+    // Re-subscribing an ACP connection drops any turn owned by that ACP
+    // connection, but never wipes a running turn owned by a sibling client
+    // (such as a `horon-tui` window sharing the session).
+    if turns.get(session_id).is_some_and(|turn| {
+        turn.connection_id.as_deref() == Some(connection_id)
+            || previous_connection
+                .as_deref()
+                .is_some_and(|prev| turn.connection_id.as_deref() == Some(prev))
+    }) {
+        turns.remove(session_id);
+    }
     token
 }
 
@@ -107,8 +119,12 @@ pub(crate) fn install_with_version(
 pub(crate) fn clear(session_id: &str, token: u64) {
     let mut installed = lock();
     let mut turns = lock_turns();
-    if installed.get(session_id).is_some_and(|entry| entry.token == token) {
-        installed.remove(session_id);
+    if installed.get(session_id).is_some_and(|entry| entry.token == token)
+        && let Some(removed) = installed.remove(session_id)
+        && turns
+            .get(session_id)
+            .is_some_and(|turn| turn.connection_id.as_deref() == Some(removed.connection_id.as_str()))
+    {
         turns.remove(session_id);
     }
 }
@@ -181,6 +197,17 @@ pub(crate) fn send_v2(session_id: &str, event: ServerEvent) -> bool {
     sender.is_some_and(|sender| sender.send(event).is_ok())
 }
 
+/// [`send_v2`], restricted to the connection forwarding the paired event so a
+/// sibling v2 editor does not receive an orphaned `AskToolCall` for an ask
+/// routed to another client.
+pub(crate) fn send_v2_for_connection(session_id: &str, connection_id: &str, event: ServerEvent) -> bool {
+    let sender = lock()
+        .get(session_id)
+        .filter(|entry| entry.protocol_version == Some(2) && entry.connection_id == connection_id)
+        .map(|entry| entry.tx.clone());
+    sender.is_some_and(|sender| sender.send(event).is_ok())
+}
+
 /// Claim the turn that is starting for `connection_id`, if it may have it.
 ///
 /// Call this only after the daemon accepted the turn, and hold the returned
@@ -212,6 +239,13 @@ pub(crate) fn claim_turn(session_id: &str, connection_id: Option<&str>) -> TurnO
         session_id: session_id.to_string(),
         turn_id: Some(id),
     }
+}
+
+/// The connection id that owns the turn currently running in `session_id`, if any.
+pub(crate) fn turn_owner(session_id: &str) -> Option<String> {
+    lock_turns()
+        .get(session_id)
+        .and_then(|turn| turn.connection_id.clone())
 }
 
 /// Whether the turn running in `session_id` was started by `connection_id`,

@@ -827,7 +827,8 @@ pub(super) async fn handle_client(
     // (e.g. when Copilot finishes async init after the initial History was sent)
     let mut bus_rx = Bus::global().subscribe();
 
-    let (pending_asks, ask_req_tx, ask_forwarder) = spawn_ask_forwarder(client_event_tx.clone());
+    let (pending_asks, ask_req_tx, ask_forwarder) =
+        spawn_ask_forwarder(client_connection_id.clone(), client_event_tx.clone());
 
     // Do not drain global bus traffic until the client has completed its first
     // subscribe. Under heavy swarm file-activity load, ignored bus frames can
@@ -2056,7 +2057,11 @@ pub(super) async fn handle_client(
                     crate::tool::ask_bridge::clear(&session, token);
                 }
                 if supports_ask_requests {
-                    let token = crate::tool::ask_bridge::install(&client_session_id, ask_req_tx.clone());
+                    let token = crate::tool::ask_bridge::install_for_connection(
+                        &client_session_id,
+                        &client_connection_id,
+                        ask_req_tx.clone(),
+                    );
                     ask_installation = Some((client_session_id.clone(), token));
                 }
                 // ACP connections own their bridges by token, so a re-subscribe
