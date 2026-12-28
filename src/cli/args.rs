@@ -58,9 +58,12 @@ impl Command {
     }
 }
 
+const JSON_HELP: &str = "Print JSON instead of text";
+const SESSION_HELP: &str = "Session ID, memorable short name (e.g. fox) or whole title";
+
 #[derive(Parser, Debug)]
 #[command(name = "horon-agent", bin_name = "horon-agent")]
-#[command(version = horon_agent_build_meta::version())]
+#[command(version = horon_agent_build_meta::version(), next_help_heading = "Options for every command")]
 #[command(about = "horon-agent: A headless coding agent for OpenAI-compatible model endpoints")]
 pub(crate) struct Args {
     /// Provider profile to use: `auto` (follow [provider] default_provider or --provider-profile), `openai-compatible`, or a [providers.<name>] profile id from config.toml.
@@ -821,14 +824,14 @@ pub(crate) enum CloudCommand {
         /// After a successful move, attach this terminal to the cloud session.
         #[arg(long)]
         attach: bool,
-        #[arg(long)]
+        #[arg(long, help = JSON_HELP)]
         json: bool,
     },
 
     /// Bring a moved session back: pull the cloud transcript and merge its git
     /// work into your local checkout with a normal 3-way merge.
     Return {
-        #[arg(long)]
+        #[arg(long, help = SESSION_HELP)]
         session: Option<String>,
         #[command(flatten)]
         target: CloudMoveTarget,
@@ -838,35 +841,35 @@ pub(crate) enum CloudCommand {
         /// After returning, resume the session in this terminal.
         #[arg(long)]
         attach: bool,
-        #[arg(long)]
+        #[arg(long, help = JSON_HELP)]
         json: bool,
     },
 
     /// Show where moved sessions live and how their repos have diverged.
     Where {
-        #[arg(long)]
+        #[arg(long, help = SESSION_HELP)]
         session: Option<String>,
-        #[arg(long)]
+        #[arg(long, help = JSON_HELP)]
         json: bool,
     },
 
     /// Attach this terminal to a session that lives on a cloud host.
     Attach {
-        #[arg(long)]
+        #[arg(long, help = SESSION_HELP)]
         session: Option<String>,
     },
 
     /// Internal: remote side of `cloud move` (reads a bundle tarball on stdin).
     #[command(hide = true)]
     Receive {
-        #[arg(long)]
+        #[arg(long, help = JSON_HELP)]
         json: bool,
     },
 
     /// Internal: remote side of `cloud move` commit phase.
     #[command(hide = true)]
     Activate {
-        #[arg(long)]
+        #[arg(long, help = SESSION_HELP)]
         session: String,
         #[arg(long)]
         epoch: u64,
@@ -875,7 +878,7 @@ pub(crate) enum CloudCommand {
     /// Internal: remote side of `cloud return` (writes a bundle tarball to stdout).
     #[command(hide = true)]
     Export {
-        #[arg(long)]
+        #[arg(long, help = SESSION_HELP)]
         session: String,
         #[arg(long)]
         epoch: u64,
@@ -950,20 +953,20 @@ pub(crate) enum SessionCommand {
 
     /// Show one session's layout, heads, archive state and damage, read-only
     Inspect {
-        /// Session ID
+        #[arg(help = SESSION_HELP)]
         session: String,
 
-        #[arg(long)]
+        #[arg(long, help = JSON_HELP)]
         json: bool,
     },
 
     /// Preview what restoring one session and its owned children would touch,
     /// read-only. Resuming stays with `--resume`.
     Recovery {
-        /// Session ID
+        #[arg(help = SESSION_HELP)]
         session: String,
 
-        #[arg(long)]
+        #[arg(long, help = JSON_HELP)]
         json: bool,
     },
 
@@ -972,7 +975,7 @@ pub(crate) enum SessionCommand {
         /// Check this session only. Defaults to every stored session.
         session: Option<String>,
 
-        #[arg(long)]
+        #[arg(long, help = JSON_HELP)]
         json: bool,
     },
 
@@ -1001,7 +1004,7 @@ pub(crate) enum SessionCommand {
         #[arg(long, hide = !super::index_import::AVAILABLE)]
         legacy_index: bool,
 
-        #[arg(long)]
+        #[arg(long, help = JSON_HELP)]
         json: bool,
     },
 
@@ -1019,13 +1022,14 @@ pub(crate) enum SessionCommand {
 
     /// Export one session's original events and blobs to a directory
     Export {
+        #[arg(help = SESSION_HELP)]
         session: String,
 
         /// New directory to write the bundle into. Must not exist.
         #[arg(long)]
         output: String,
 
-        #[arg(long)]
+        #[arg(long, help = JSON_HELP)]
         json: bool,
     },
 
@@ -1034,15 +1038,16 @@ pub(crate) enum SessionCommand {
 
     /// Import an exported bundle into this store
     Import {
-        /// Bundle directory written by `sessions export`
+        /// Bundle directory written by `session export`
         input: String,
 
-        #[arg(long)]
+        #[arg(long, help = JSON_HELP)]
         json: bool,
     },
 
     /// Write the current projection back to the legacy layout in another HOME
     ExportLegacy {
+        #[arg(help = SESSION_HELP)]
         session: String,
 
         /// HOME to write `sessions/<id>.json` into. Must differ from this HOME.
@@ -1053,47 +1058,50 @@ pub(crate) enum SessionCommand {
         #[arg(long)]
         head: Option<String>,
 
-        #[arg(long)]
+        #[arg(long, help = JSON_HELP)]
         json: bool,
     },
 
     /// Salvage the verified prefix of a session into a new store root
     RecoverTo {
+        #[arg(help = SESSION_HELP)]
         session: String,
 
         /// New store root. Must not exist and must not overlap the source.
         #[arg(long)]
         output: String,
 
-        #[arg(long)]
+        #[arg(long, help = JSON_HELP)]
         json: bool,
     },
 
     /// Choose which branch of a session goes on here, after an import of a copy
     /// that another machine had continued
     Select {
-        /// Session ID
+        #[arg(help = SESSION_HELP)]
         session: String,
         /// Head to continue, or its first characters. `session inspect` lists them
         head: String,
 
-        #[arg(long)]
+        #[arg(long, help = JSON_HELP)]
         json: bool,
     },
 
-    /// Hide a session by recording an ArchiveChanged event
+    /// Hide a session from the lists. It stays on disk, and `session restore` shows it again
     Archive {
+        #[arg(help = SESSION_HELP)]
         session: String,
 
-        #[arg(long)]
+        #[arg(long, help = JSON_HELP)]
         json: bool,
     },
 
-    /// Un-hide a session by recording an ArchiveChanged event
+    /// Show an archived session in the lists again
     Restore {
+        #[arg(help = SESSION_HELP)]
         session: String,
 
-        #[arg(long)]
+        #[arg(long, help = JSON_HELP)]
         json: bool,
     },
 
@@ -1103,14 +1111,14 @@ pub(crate) enum SessionCommand {
     /// todos, the goal attachment, artifacts and the runtime journal all go.
     /// A session that is open in a running daemon is refused.
     Delete {
-        /// Session ID
+        #[arg(help = SESSION_HELP)]
         session: String,
 
         /// Delete without asking for confirmation
         #[arg(long)]
         yes: bool,
 
-        #[arg(long)]
+        #[arg(long, help = JSON_HELP)]
         json: bool,
     },
 }

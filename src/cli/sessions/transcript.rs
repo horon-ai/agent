@@ -1,4 +1,4 @@
-//! `sessions import-transcript`: preview a Claude Code or Codex transcript file,
+//! `horon session import-transcript`: preview a Claude Code or Codex transcript file,
 //! and import it only with `--apply`. The source file is only ever read.
 use anyhow::{Result, bail};
 use serde_json::{Value, json};

@@ -13,6 +13,6 @@ pub(crate) struct ImportTranscriptArgs {
     #[arg(long)]
     pub(crate) apply: bool,
 
-    #[arg(long)]
+    #[arg(long, help = super::JSON_HELP)]
     pub(crate) json: bool,
 }

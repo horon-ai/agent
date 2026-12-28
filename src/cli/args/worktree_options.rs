@@ -2,12 +2,13 @@
 
 #[derive(clap::Args, Debug)]
 pub(crate) struct WorktreesArgs {
-    #[arg(long)]
+    #[arg(long, help = super::JSON_HELP)]
     pub(crate) json: bool,
 }
 
 #[derive(clap::Args, Debug)]
 pub(crate) struct MoveToWorktreeArgs {
+    #[arg(help = super::SESSION_HELP)]
     pub(crate) session: String,
 
     /// New branch for the worktree
@@ -22,7 +23,7 @@ pub(crate) struct MoveToWorktreeArgs {
     #[arg(long)]
     pub(crate) apply: bool,
 
-    #[arg(long)]
+    #[arg(long, help = super::JSON_HELP)]
     pub(crate) json: bool,
 }
 
@@ -34,6 +35,6 @@ pub(crate) struct RemoveWorktreeArgs {
     #[arg(long)]
     pub(crate) apply: bool,
 
-    #[arg(long)]
+    #[arg(long, help = super::JSON_HELP)]
     pub(crate) json: bool,
 }
