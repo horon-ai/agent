@@ -106,9 +106,7 @@ pub fn normalize_image_bytes(data: Vec<u8>) -> Result<ProviderImage, String> {
         if let Some(format) = format
             && let Err(error) = decode_with_limits(&data, format)
         {
-            return Err(format!(
-                "the image data is corrupt ({error}), so it cannot be sent to the model"
-            ));
+            return Err(undecodable(&error, "the image data is corrupt"));
         }
         return Ok(ProviderImage {
             media_type,
@@ -128,14 +126,12 @@ pub fn normalize_image_bytes(data: Vec<u8>) -> Result<ProviderImage, String> {
         None => return Err("unrecognised or corrupt image data, so it cannot be sent to the model".into()),
     };
     match reencode_png(&data, format) {
-        Some(png) => Ok(ProviderImage {
+        Ok(png) => Ok(ProviderImage {
             media_type: "image/png",
             data: png,
             converted_from: Some(name),
         }),
-        None => Err(format!(
-            "{name} data could not be decoded, so it cannot be sent to the model"
-        )),
+        Err(error) => Err(undecodable(&error, &format!("{name} data could not be decoded"))),
     }
 }
 
@@ -145,7 +141,8 @@ fn decode_limits() -> image::Limits {
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(16_384);
     limits.max_image_height = Some(16_384);
-    limits.max_alloc = Some(128 * 1024 * 1024);
+    // A 50-megapixel photo from a phone takes 150 MB.
+    limits.max_alloc = Some(256 * 1024 * 1024);
     limits
 }
 
@@ -155,13 +152,51 @@ fn decode_with_limits(data: &[u8], format: image::ImageFormat) -> image::ImageRe
     reader.decode()
 }
 
-fn reencode_png(data: &[u8], format: image::ImageFormat) -> Option<Vec<u8>> {
-    let Ok(img) = decode_with_limits(data, format) else {
-        return None;
+/// Why an image isn't sent. One past the limits is whole, only too big.
+fn undecodable(error: &image::ImageError, broken: &str) -> String {
+    if matches!(error, image::ImageError::Limits(_)) {
+        "it has too many pixels. Make a smaller copy, about 2000 pixels wide, and read that".to_string()
+    } else {
+        format!("{broken} ({error}), so it cannot be sent to the model")
+    }
+}
+
+/// Width and height as the image's header gives them.
+pub fn dimensions(data: &[u8]) -> Option<(u32, u32)> {
+    let u24 = |at: usize| {
+        Some(u32::from_le_bytes([
+            *data.get(at)?,
+            *data.get(at + 1)?,
+            *data.get(at + 2)?,
+            0,
+        ]))
     };
+    match sniff_provider_media_type(data) {
+        Some("image/gif") => Some((u24(6)? & 0xffff, u24(8)? & 0xffff)),
+        // The three kinds of WebP: extended, lossless and lossy.
+        Some("image/webp") => match data.get(12..16)? {
+            b"VP8X" => Some((u24(24)? + 1, u24(27)? + 1)),
+            b"VP8L" => {
+                let bits = u32::from_le_bytes(*data.get(21..)?.first_chunk()?);
+                Some(((bits & 0x3fff) + 1, ((bits >> 14) & 0x3fff) + 1))
+            }
+            _ => Some((u24(26)? & 0x3fff, u24(28)? & 0x3fff)),
+        },
+        _ => {
+            let reader = image::ImageReader::new(std::io::Cursor::new(data));
+            let Ok(reader) = reader.with_guessed_format() else {
+                return None;
+            };
+            let Ok(size) = reader.into_dimensions() else {
+                return None;
+            };
+            Some(size)
+        }
+    }
+}
+
+fn reencode_png(data: &[u8], format: image::ImageFormat) -> image::ImageResult<Vec<u8>> {
     let mut out = std::io::Cursor::new(Vec::new());
-    let Ok(()) = img.write_to(&mut out, image::ImageFormat::Png) else {
-        return None;
-    };
-    Some(out.into_inner())
+    decode_with_limits(data, format)?.write_to(&mut out, image::ImageFormat::Png)?;
+    Ok(out.into_inner())
 }

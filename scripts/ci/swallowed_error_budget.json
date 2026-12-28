@@ -579,6 +579,11 @@
     "crates/app-core/src/tool/read.rs": {
       "dot_ok": 4,
       "let_underscore": 0,
+      "unwrap_or_default": 0
+    },
+    "crates/app-core/src/tool/read/read_media.rs": {
+      "dot_ok": 0,
+      "let_underscore": 0,
       "unwrap_or_default": 1
     },
     "crates/app-core/src/tool/read_selector.rs": {

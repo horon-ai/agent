@@ -19,6 +19,9 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 
+#[path = "read/read_media.rs"]
+mod read_media;
+
 pub struct ReadTool;
 
 impl ReadTool {
@@ -309,13 +312,14 @@ impl Tool for ReadTool {
                     if !path.exists() {
                         return Err(file_not_found(&params.file_path, &path, candidates));
                     }
-                    return handle_image_file(&path, &params.file_path);
+                    return show_image(&path, &params.file_path).await;
                 }
                 FileKind::Pdf => {
                     if !path.exists() {
                         return Err(file_not_found(&params.file_path, &path, candidates));
                     }
-                    return handle_pdf_file(&path, &params.file_path, &ctx.session_id);
+                    let pages = pages_named(&selector, range.filter(|_| explicit_range));
+                    return read_media::handle_pdf_file(&path, &params.file_path, pages, &ctx.session_id).await;
                 }
                 FileKind::Binary => {
                     if !path.exists() {
@@ -327,11 +331,13 @@ impl Tool for ReadTool {
                     )));
                 }
                 FileKind::Text => match read_local_text_or_binary(&path, &params.file_path, candidates).await? {
-                    LocalTextOutcome::Binary => {
-                        return Ok(ToolOutput::new(format!(
-                            "Binary file detected: {}\nUse appropriate tools to handle binary files.",
-                            params.file_path
-                        )));
+                    LocalTextOutcome::Image => return show_image(&path, &params.file_path).await,
+                    LocalTextOutcome::Pdf => {
+                        let pages = pages_named(&selector, range.filter(|_| explicit_range));
+                        return read_media::handle_pdf_file(&path, &params.file_path, pages, &ctx.session_id).await;
+                    }
+                    LocalTextOutcome::Other(bytes) => {
+                        return Err(anyhow::anyhow!(read_media::not_text(&params.file_path, &bytes)));
                     }
                     LocalTextOutcome::Text(text) => text,
                 },
@@ -822,8 +828,27 @@ fn classify_file(path: &Path) -> FileKind {
     }
 }
 
+/// The pages of a PDF that a call names, by a selector or as lines.
+fn pages_named(selector: &Selector, range: Option<NormalizedReadRange>) -> Selector {
+    match range {
+        Some(range) => Selector::Lines {
+            ranges: vec![(range.offset + 1, Some(range.offset.saturating_add(range.limit)))],
+            raw: false,
+        },
+        None => selector.clone(),
+    }
+}
+
+async fn show_image(path: &Path, requested: &str) -> Result<ToolOutput> {
+    let (path, requested) = (path.to_path_buf(), requested.to_string());
+    tokio::task::spawn_blocking(move || read_media::handle_image_file(&path, &requested)).await?
+}
+
 enum LocalTextOutcome {
-    Binary,
+    Image,
+    Pdf,
+    /// The bytes of anything else that is no UTF-8 text.
+    Other(Vec<u8>),
     Text(String),
 }
 
@@ -851,8 +876,16 @@ fn read_local_text_or_binary_sync(path: &Path) -> std::io::Result<LocalTextOutco
     if bytes.is_empty() {
         return Ok(LocalTextOutcome::Text(String::new()));
     }
-    if bytes.iter().filter(|&&b| b == 0).count() > bytes.len() / 10 {
-        return Ok(LocalTextOutcome::Binary);
+    if read_media::is_image(&bytes) {
+        return Ok(LocalTextOutcome::Image);
+    }
+    if bytes.starts_with(b"%PDF-") {
+        return Ok(LocalTextOutcome::Pdf);
+    }
+    // What a ZIP file holds is listed at its end.
+    let zip = bytes.starts_with(b"PK\x03\x04") && hint <= MAX_ZIP_LOOK;
+    if !zip && bytes.iter().filter(|&&b| b == 0).count() > bytes.len() / 10 {
+        return Ok(LocalTextOutcome::Other(bytes));
     }
     if bytes.len() == 8192 {
         if hint > 8192 {
@@ -860,10 +893,17 @@ fn read_local_text_or_binary_sync(path: &Path) -> std::io::Result<LocalTextOutco
         }
         file.read_to_end(&mut bytes)?;
     }
-    let text = String::from_utf8(bytes)
-        .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidData, "stream did not contain valid UTF-8"))?;
-    Ok(LocalTextOutcome::Text(text))
+    if zip {
+        return Ok(LocalTextOutcome::Other(bytes));
+    }
+    Ok(match String::from_utf8(bytes) {
+        Ok(text) => LocalTextOutcome::Text(text),
+        Err(error) => LocalTextOutcome::Other(error.into_bytes()),
+    })
 }
+
+/// The largest ZIP file read whole to tell a document from an archive.
+const MAX_ZIP_LOOK: usize = 32 * 1024 * 1024;
 
 /// `candidates` are files elsewhere in the workspace that end with the path.
 fn file_not_found(requested: &str, path: &Path, candidates: Vec<String>) -> anyhow::Error {
@@ -910,164 +950,4 @@ fn find_similar_files(path: &Path) -> Vec<String> {
     }
 
     suggestions
-}
-
-fn format_file_size(bytes: u64) -> String {
-    if bytes < 1024 {
-        format!("{bytes} bytes")
-    } else if bytes < 1024 * 1024 {
-        format!("{:.1} KB", bytes as f64 / 1024.0)
-    } else {
-        format!("{:.1} MB", bytes as f64 / 1024.0 / 1024.0)
-    }
-}
-
-/// Handle reading an image file: return it base64-encoded for model vision.
-/// Clients render the attached image themselves. The server never writes
-/// terminal escape sequences, since it may have no terminal (daemon, remote).
-fn handle_image_file(path: &Path, file_path: &str) -> Result<ToolOutput> {
-    let data = std::fs::read(path)?;
-    let file_size = data.len() as u64;
-    let dim_str = get_image_dimensions_from_data(&data)
-        .map(|(w, h)| format!("{w}x{h}"))
-        .unwrap_or_else(|| "unknown".to_string());
-    let size_str = format_file_size(file_size);
-
-    const MAX_IMAGE_SIZE: u64 = 20 * 1024 * 1024;
-    let mut output = if file_size <= MAX_IMAGE_SIZE {
-        // Detect the format from the bytes and only ever attach a format every
-        // provider accepts. A stored BMP/ICO block used to 400 every later
-        // request in the session (#1712).
-        match crate::image_normalize::normalize_image_bytes(data) {
-            Ok(image) => {
-                let converted_note = image
-                    .converted_from
-                    .map(|format| format!("Converted from {format} to PNG. "))
-                    .unwrap_or_default();
-                let b64 = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &image.data);
-                ToolOutput::new(format!(
-                    "Image: {} ({})\nDimensions: {}\n{}Image sent to model for vision analysis.",
-                    file_path, size_str, dim_str, converted_note
-                ))
-                .with_labeled_image(image.media_type, b64, file_path.to_string())
-            }
-            Err(reason) => ToolOutput::new(format!(
-                "Image: {} ({})\nDimensions: {}\nNot sent to the model: {}.",
-                file_path, size_str, dim_str, reason
-            )),
-        }
-    } else {
-        ToolOutput::new(format!(
-            "Image: {} ({})\nDimensions: {}\nImage too large for vision (max 20MB).",
-            file_path, size_str, dim_str
-        ))
-    };
-
-    output = output.with_title(format!("📷 {}", file_path));
-    Ok(output)
-}
-
-/// Get image dimensions from raw data (duplicated from tui::image for convenience)
-fn get_image_dimensions_from_data(data: &[u8]) -> Option<(u32, u32)> {
-    // PNG: check signature and parse IHDR chunk
-    if data.len() > 24 && &data[0..8] == b"\x89PNG\r\n\x1a\n" {
-        let width = u32::from_be_bytes([data[16], data[17], data[18], data[19]]);
-        let height = u32::from_be_bytes([data[20], data[21], data[22], data[23]]);
-        return Some((width, height));
-    }
-
-    // JPEG: look for SOF0/SOF2 markers
-    if data.len() > 2 && data[0] == 0xFF && data[1] == 0xD8 {
-        let mut i = 2;
-        while i + 9 < data.len() {
-            if data[i] != 0xFF {
-                i += 1;
-                continue;
-            }
-            let marker = data[i + 1];
-            // SOF0 (baseline) or SOF2 (progressive)
-            if marker == 0xC0 || marker == 0xC2 {
-                let height = u16::from_be_bytes([data[i + 5], data[i + 6]]) as u32;
-                let width = u16::from_be_bytes([data[i + 7], data[i + 8]]) as u32;
-                return Some((width, height));
-            }
-            // Skip to next marker
-            if i + 3 < data.len() {
-                let len = u16::from_be_bytes([data[i + 2], data[i + 3]]) as usize;
-                i += 2 + len;
-            } else {
-                break;
-            }
-        }
-    }
-
-    // GIF: parse header
-    if data.len() > 10 && (&data[0..6] == b"GIF87a" || &data[0..6] == b"GIF89a") {
-        let width = u16::from_le_bytes([data[6], data[7]]) as u32;
-        let height = u16::from_le_bytes([data[8], data[9]]) as u32;
-        return Some((width, height));
-    }
-
-    None
-}
-
-/// Context budget for extracted PDF text, which is not on disk to re-read.
-#[cfg(feature = "pdf")]
-const PDF_OUTPUT_BUDGET_BYTES: usize = 64 * 1024;
-
-/// Handle reading a PDF file - extract text content
-#[cfg(feature = "pdf")]
-fn handle_pdf_file(path: &Path, file_path: &str, session_id: &str) -> Result<ToolOutput> {
-    let size_str = format_file_size(std::fs::metadata(path)?.len());
-
-    // Extract text from PDF
-    match horon_agent_pdf::extract_text(path) {
-        Ok(text) => {
-            let mut output = String::new();
-            output.push_str(&format!("PDF: {} ({})\n", file_path, size_str));
-            output.push_str(&format!("{}\n", "=".repeat(60)));
-
-            // Split into pages (pdf_extract uses form feed \x0c as page separator)
-            let pages: Vec<&str> = text.split('\x0c').collect();
-            let page_count = pages.len();
-
-            output.push_str(&format!("Pages: {}\n\n", page_count));
-
-            for (i, page) in pages.iter().enumerate() {
-                let page_text = page.trim();
-                if !page_text.is_empty() {
-                    output.push_str(&format!("--- Page {} ---\n", i + 1));
-                    output.push_str(page_text);
-                    output.push_str("\n\n");
-                }
-            }
-
-            // Extracted text is not on disk; a long PDF is condensed with the
-            // full text kept as an artifact rather than cut per page.
-            Ok(ToolOutput::new(artifacts::condense_for_context(
-                session_id,
-                "read",
-                output,
-                PDF_OUTPUT_BUDGET_BYTES,
-            )))
-        }
-        Err(e) => {
-            // Fall back to metadata only if text extraction fails
-            Ok(ToolOutput::new(format!(
-                "PDF: {} ({})\nCould not extract text: {}\nThis may be a scanned/image-based PDF.",
-                file_path, size_str, e
-            )))
-        }
-    }
-}
-
-/// Handle reading a PDF file when PDF support is not compiled in.
-#[cfg(not(feature = "pdf"))]
-fn handle_pdf_file(path: &Path, file_path: &str, _session_id: &str) -> Result<ToolOutput> {
-    let size_str = format_file_size(std::fs::metadata(path)?.len());
-
-    Ok(ToolOutput::new(format!(
-        "PDF: {} ({})\nPDF text extraction is not available in this build. Rebuild with the `pdf` feature enabled to extract text.",
-        file_path, size_str
-    )))
 }
