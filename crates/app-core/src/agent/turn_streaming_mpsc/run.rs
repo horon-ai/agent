@@ -93,4 +93,59 @@ impl Agent {
             logging::warn(&format!("Turn outcome not recorded: {error}"));
         }
     }
+
+    /// Close announced tool calls skipped due to turn cancellation or server reload.
+    ///
+    /// Emits `ServerEvent::ToolDone` alongside the transcript `ToolResult` so live
+    /// clients (`horon-tui`, ACP/Tern) never leave skipped sibling tool cards spinning.
+    pub(super) fn write_shutdown_skipped_calls(
+        &mut self,
+        skipped_calls: &[ToolCall],
+        event_tx: &mpsc::UnboundedSender<ServerEvent>,
+    ) {
+        let skipped = cut_off::skipped_call().to_string();
+        let error = cut_off::error().to_string();
+        for tc in skipped_calls {
+            let _ = event_tx.send(ServerEvent::ToolDone {
+                id: tc.id.clone(),
+                name: tc.name.clone(),
+                output: skipped.clone(),
+                error: Some(error.clone()),
+                verdict: Some(crate::tool::ToolVerdict::Interrupted),
+            });
+            self.add_message(
+                Role::User,
+                vec![ContentBlock::ToolResult {
+                    tool_use_id: tc.id.clone(),
+                    content: skipped.clone(),
+                    is_error: Some(true),
+                    verdict: Some(crate::tool::ToolVerdict::Interrupted),
+                }],
+            );
+        }
+    }
+
+    /// Close tool calls that emitted `ToolStart` before the stream was cut off,
+    /// without persisting a `ToolResult` (no `ToolUse` was committed for them).
+    pub(super) fn close_unfinished_streaming_tools(
+        streaming_tools: &mut HashMap<String, (ToolCall, String)>,
+        event_tx: &mpsc::UnboundedSender<ServerEvent>,
+    ) {
+        if streaming_tools.is_empty() {
+            return;
+        }
+        let mut unfinished: Vec<ToolCall> = streaming_tools.drain().map(|(_, (tc, _))| tc).collect();
+        unfinished.sort_by(|a, b| a.id.cmp(&b.id));
+        let skipped = cut_off::skipped_call().to_string();
+        let error = cut_off::error().to_string();
+        for tc in unfinished {
+            let _ = event_tx.send(ServerEvent::ToolDone {
+                id: tc.id,
+                name: tc.name,
+                output: skipped.clone(),
+                error: Some(error.clone()),
+                verdict: Some(crate::tool::ToolVerdict::Interrupted),
+            });
+        }
+    }
 }

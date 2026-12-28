@@ -712,3 +712,228 @@ async fn a_call_skipped_between_groups_reports_its_end() {
             if id == "call-b" && error == USER_INTERRUPT_SKIP
     )));
 }
+
+#[tokio::test]
+async fn graceful_shutdown_during_ordered_tool_emits_tool_done_for_skipped_siblings() {
+    let _sandbox = crate::auth::test_sandbox::AuthTestSandbox::new().unwrap();
+    let (gate, mut started, _finished) = Gate::new();
+    let registry = registry_with(vec![RoundTool {
+        name: "edit",
+        class: ConcurrencyClass::Ordered,
+        gate: Arc::clone(&gate),
+    }])
+    .await;
+    let (provider, tx) = provider_pair();
+    let mut agent = Agent::new(provider, registry);
+    let shutdown = agent.graceful_shutdown_signal();
+    agent.add_message(
+        Role::User,
+        vec![ContentBlock::Text {
+            text: "edit two files".into(),
+            cache_control: None,
+        }],
+    );
+    for event in tool_use_events("call-a", "edit", "{\"key\":\"a\"}")
+        .into_iter()
+        .chain(tool_use_events("call-b", "edit", "{\"key\":\"b\"}"))
+        .chain([round_end()])
+    {
+        tx.send(Ok(event)).await.unwrap();
+    }
+    drop(tx);
+
+    let (out, mut rx) = mpsc::unbounded_channel();
+    let task = tokio::spawn(async move { agent.run_turn_streaming_mpsc(out).await.map(|_| agent) });
+    assert_eq!(recv_or_panic(&mut started, "first edit start").await, "a");
+    shutdown.fire();
+
+    let agent = tokio::time::timeout(Duration::from_secs(10), task)
+        .await
+        .expect("shutdown must end the round")
+        .unwrap()
+        .unwrap();
+
+    let events = drain_events(&mut rx);
+    assert_eq!(tool_done_ids(&events), vec!["call-a", "call-b"]);
+    assert!(events.iter().any(|event| matches!(
+        event,
+        ServerEvent::ToolDone {
+            id,
+            output,
+            error: Some(error),
+            verdict: Some(crate::tool::ToolVerdict::Interrupted),
+            ..
+        } if id == "call-b"
+            && output == "[Skipped - the turn was cancelled]"
+            && error == "cancelled"
+    )));
+    let results = tool_results(&agent);
+    assert_eq!(results.len(), 2);
+    assert_eq!(results[1].0, "call-b");
+    assert_eq!(results[1].1, "[Skipped - the turn was cancelled]");
+}
+
+#[tokio::test]
+async fn graceful_shutdown_after_parallel_group_emits_tool_done_for_following_ordered_call() {
+    let sandbox = crate::auth::test_sandbox::AuthTestSandbox::new().unwrap();
+    let _flag = ParallelToolsFlag::set(sandbox.root(), true);
+    let (gate, mut started, _finished) = Gate::new();
+    let registry = registry_with(vec![
+        RoundTool {
+            name: "read",
+            class: ConcurrencyClass::Concurrent,
+            gate: Arc::clone(&gate),
+        },
+        RoundTool {
+            name: "edit",
+            class: ConcurrencyClass::Ordered,
+            gate: Arc::clone(&gate),
+        },
+    ])
+    .await;
+    let (provider, tx) = provider_pair();
+    let mut agent = Agent::new(provider, registry);
+    let shutdown = agent.graceful_shutdown_signal();
+    agent.add_message(
+        Role::User,
+        vec![ContentBlock::Text {
+            text: "read two then edit".into(),
+            cache_control: None,
+        }],
+    );
+    for event in tool_use_events("call-a", "read", "{\"key\":\"a\"}")
+        .into_iter()
+        .chain(tool_use_events("call-b", "read", "{\"key\":\"b\"}"))
+        .chain(tool_use_events("call-c", "edit", "{\"key\":\"c\"}"))
+        .chain([round_end()])
+    {
+        tx.send(Ok(event)).await.unwrap();
+    }
+    drop(tx);
+
+    let (out, mut rx) = mpsc::unbounded_channel();
+    let task = tokio::spawn(async move { agent.run_turn_streaming_mpsc(out).await.map(|_| agent) });
+    let mut starts = vec![
+        recv_or_panic(&mut started, "first read start").await,
+        recv_or_panic(&mut started, "second read start").await,
+    ];
+    starts.sort();
+    assert_eq!(starts, vec!["a", "b"]);
+    shutdown.fire();
+
+    let agent = tokio::time::timeout(Duration::from_secs(10), task)
+        .await
+        .expect("shutdown must stop the parallel group and skip the trailing ordered call")
+        .unwrap()
+        .unwrap();
+
+    let events = drain_events(&mut rx);
+    assert_eq!(tool_done_ids(&events), vec!["call-a", "call-b", "call-c"]);
+    assert!(events.iter().any(|event| matches!(
+        event,
+        ServerEvent::ToolDone {
+            id,
+            output,
+            error: Some(error),
+            verdict: Some(crate::tool::ToolVerdict::Interrupted),
+            ..
+        } if id == "call-c"
+            && output == "[Skipped - the turn was cancelled]"
+            && error == "cancelled"
+    )));
+    assert_eq!(tool_use_ids(&agent), vec!["call-a", "call-b", "call-c"]);
+    let result_ids: Vec<String> = tool_results(&agent).into_iter().map(|(id, ..)| id).collect();
+    assert_eq!(result_ids, vec!["call-a", "call-b", "call-c"]);
+}
+
+#[tokio::test]
+async fn graceful_shutdown_mid_stream_emits_tool_done_for_announced_and_partial_calls() {
+    let _sandbox = crate::auth::test_sandbox::AuthTestSandbox::new().unwrap();
+    let (gate, _started, _finished) = Gate::new();
+    let registry = registry_with(vec![RoundTool {
+        name: "edit",
+        class: ConcurrencyClass::Ordered,
+        gate,
+    }])
+    .await;
+    let (provider, tx) = provider_pair();
+    let mut agent = Agent::new(provider, registry);
+    let shutdown = agent.graceful_shutdown_signal();
+    agent.add_message(
+        Role::User,
+        vec![ContentBlock::Text {
+            text: "stream two tool calls".into(),
+            cache_control: None,
+        }],
+    );
+
+    let (out, mut rx) = mpsc::unbounded_channel();
+    let task = tokio::spawn(async move { agent.run_turn_streaming_mpsc(out).await.map(|_| agent) });
+
+    // First call finishes streaming; second starts streaming but never reaches ToolUseEnd.
+    for event in tool_use_events("call-a", "edit", "{\"key\":\"a\"}") {
+        tx.send(Ok(event)).await.unwrap();
+    }
+    tx.send(Ok(StreamEvent::ToolUseStart {
+        id: "call-b".into(),
+        name: "edit".into(),
+    }))
+    .await
+    .unwrap();
+    tx.send(Ok(StreamEvent::ToolInputDeltaFor {
+        id: "call-b".into(),
+        delta: "{\"key\":".into(),
+    }))
+    .await
+    .unwrap();
+
+    // Wait until both ToolStart events have been published, then cancel mid-stream.
+    let mut seen_start_b = false;
+    let mut prior_events = Vec::new();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while !seen_start_b {
+            if let Some(event) = rx.recv().await {
+                if matches!(&event, ServerEvent::ToolStart { id, .. } if id == "call-b") {
+                    seen_start_b = true;
+                }
+                prior_events.push(event);
+            }
+        }
+    })
+    .await
+    .expect("call-b ToolStart must arrive before shutdown");
+
+    shutdown.fire();
+    drop(tx);
+
+    let agent = tokio::time::timeout(Duration::from_secs(10), task)
+        .await
+        .expect("mid-stream shutdown must finish promptly")
+        .unwrap()
+        .unwrap();
+
+    prior_events.extend(drain_events(&mut rx));
+    let mut done_ids = tool_done_ids(&prior_events);
+    done_ids.sort();
+    assert_eq!(done_ids, vec!["call-a", "call-b"]);
+    for expected_id in ["call-a", "call-b"] {
+        assert!(prior_events.iter().any(|event| matches!(
+            event,
+            ServerEvent::ToolDone {
+                id,
+                output,
+                error: Some(error),
+                verdict: Some(crate::tool::ToolVerdict::Interrupted),
+                ..
+            } if id == expected_id
+                && output == "[Skipped - the turn was cancelled]"
+                && error == "cancelled"
+        )));
+    }
+    // Only the completed ToolUse (`call-a`) is persisted, and it owns one ToolResult.
+    assert_eq!(tool_use_ids(&agent), vec!["call-a"]);
+    let results = tool_results(&agent);
+    assert_eq!(results.len(), 1);
+    assert_eq!(results[0].0, "call-a");
+    assert_eq!(results[0].1, "[Skipped - the turn was cancelled]");
+}

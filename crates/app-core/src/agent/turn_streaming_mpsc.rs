@@ -1166,6 +1166,10 @@ impl Agent {
                 continue;
             }
 
+            if self.is_graceful_shutdown() {
+                Self::close_unfinished_streaming_tools(&mut streaming_tools, &event_tx);
+            }
+
             let api_elapsed = api_start.elapsed();
             logging::info(&format!(
                 "API call complete in {:.2}s (input={} output={} cache_read={} cache_write={})",
@@ -1454,17 +1458,7 @@ impl Agent {
                     "Graceful shutdown - skipping {} tool call(s)",
                     tool_calls.len()
                 ));
-                for tc in &tool_calls {
-                    self.add_message(
-                        Role::User,
-                        vec![ContentBlock::ToolResult {
-                            tool_use_id: tc.id.clone(),
-                            content: cut_off::skipped_call().to_string(),
-                            is_error: Some(true),
-                            verdict: Some(crate::tool::ToolVerdict::Interrupted),
-                        }],
-                    );
-                }
+                self.write_shutdown_skipped_calls(&tool_calls, &event_tx);
                 self.save_session()?;
                 break;
             }
@@ -1522,6 +1516,11 @@ impl Agent {
             let mut round_budget =
                 super::round_budget::RoundTokenBudget::seed(&self.registry.compaction(), round_messages).await;
             for group in groups {
+                if self.is_graceful_shutdown() {
+                    self.write_shutdown_skipped_calls(&tool_calls[group.start..], &event_tx);
+                    self.save_session()?;
+                    return Ok(());
+                }
                 // === INJECTION POINT C (before): Check for urgent abort before each group (except first) ===
                 if group.start > 0 && self.has_urgent_interrupt() {
                     let skipped = tool_calls.len() - group.start;
@@ -1581,20 +1580,9 @@ impl Agent {
                         StreamedGroupOutcome::Continue => {}
                     }
                     if self.is_graceful_shutdown() {
-                        // The group was interrupted by a server reload: every
-                        // later call owes a result too, so the next request is
-                        // formed from a valid transcript.
-                        for remaining_tc in &tool_calls[group.end..] {
-                            self.add_message(
-                                Role::User,
-                                vec![ContentBlock::ToolResult {
-                                    tool_use_id: remaining_tc.id.clone(),
-                                    content: cut_off::skipped_call().to_string(),
-                                    is_error: Some(true),
-                                    verdict: Some(crate::tool::ToolVerdict::Interrupted),
-                                }],
-                            );
-                        }
+                        // The group was interrupted by a server reload or cancel:
+                        // every later call owes a terminal event and a result too.
+                        self.write_shutdown_skipped_calls(&tool_calls[group.end..], &event_tx);
                         self.save_session()?;
                         return Ok(());
                     }
@@ -1962,18 +1950,8 @@ impl Agent {
                         );
                         self.save_session()?;
 
-                        // Add results for any remaining tools too
-                        for remaining_tc in &tool_calls[(tool_index + 1)..] {
-                            self.add_message(
-                                Role::User,
-                                vec![ContentBlock::ToolResult {
-                                    tool_use_id: remaining_tc.id.clone(),
-                                    content: cut_off::skipped_call().to_string(),
-                                    is_error: Some(true),
-                                    verdict: Some(crate::tool::ToolVerdict::Interrupted),
-                                }],
-                            );
-                        }
+                        // Close and record results for any remaining tools too
+                        self.write_shutdown_skipped_calls(&tool_calls[(tool_index + 1)..], &event_tx);
                         self.save_session()?;
                         return Ok(());
                     }
