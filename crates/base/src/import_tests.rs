@@ -254,6 +254,12 @@ fn a_codex_transcript_keeps_what_its_tools_did() {
             serde_json::json!({"type": "custom_tool_call", "name": "apply_patch", "input": "*** Begin Patch", "call_id": "c2"}),
         ),
         item(serde_json::json!({"type": "custom_tool_call_output", "call_id": "c2", "output": "Success. M a.rs"})),
+        item(
+            serde_json::json!({"type": "local_shell_call", "action": {"command": ["cargo", "check"]}, "call_id": "c3"}),
+        ),
+        item(
+            serde_json::json!({"type": "local_shell_call_output", "call_id": "c3", "output": {"output": "compiled", "metadata": {"exit_code": 0}}}),
+        ),
         item(serde_json::json!({"type": "reasoning", "summary": [], "encrypted_content": "x_call\""})),
         item(
             serde_json::json!({"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "Fixed"}]}),
@@ -275,6 +281,8 @@ fn a_codex_transcript_keeps_what_its_tools_did() {
             "[Imported tool error: c1]\nno such file",
             "[Imported tool call: apply_patch]\n\"*** Begin Patch\"",
             "[Imported tool result: c2]\nSuccess. M a.rs",
+            "[Imported tool call: shell]\n{\"command\":[\"cargo\",\"check\"]}",
+            "[Imported tool result: c3]\ncompiled",
             "Fixed",
         ]
     );

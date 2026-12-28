@@ -184,6 +184,30 @@ async fn background_output_requires_opt_in_on_the_attached_session() {
         )
         .await
         .unwrap();
+        write_json_line(
+            &mut daemon_write,
+            &json!({"type":"compaction","trigger":"auto_recovery"}),
+        )
+        .await
+        .unwrap();
+        write_json_line(
+            &mut daemon_write,
+            &json!({"type":"compaction","trigger":"background","pre_tokens":169_500,"post_tokens":40_000}),
+        )
+        .await
+        .unwrap();
+        write_json_line(
+            &mut daemon_write,
+            &json!({"type":"compaction","trigger":"openai_native"}),
+        )
+        .await
+        .unwrap();
+        write_json_line(
+            &mut daemon_write,
+            &json!({"type":"compaction","trigger":"hard_compact","pre_tokens":199_000,"post_tokens":30_000}),
+        )
+        .await
+        .unwrap();
         write_json_line(&mut daemon_write, &json!({"type":"text_delta","text":"normal stream"}))
             .await
             .unwrap();
@@ -207,6 +231,18 @@ async fn background_output_requires_opt_in_on_the_attached_session() {
                 (json!("owner"), json!("matched line")),
                 (json!("owner"), json!("All 2 members are done")),
                 (json!("owner"), json!("Loop sched_1, every 1m: check")),
+                (
+                    json!("owner"),
+                    json!("Summarized the earlier conversation to make room (about 170k → 40k tokens)"),
+                ),
+                (
+                    json!("owner"),
+                    json!("Summarized the earlier conversation to make room"),
+                ),
+                (
+                    json!("owner"),
+                    json!("Left out the oldest messages to make room, without a summary (about 199k → 30k tokens)"),
+                ),
             ]
         } else {
             Vec::new()
