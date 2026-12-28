@@ -937,3 +937,66 @@ async fn graceful_shutdown_mid_stream_emits_tool_done_for_announced_and_partial_
     assert_eq!(results[0].0, "call-a");
     assert_eq!(results[0].1, "[Skipped - the turn was cancelled]");
 }
+
+/// Cancelling a turn while a `bash` call is running must not stall in the
+/// 750ms server-reload handoff drain (which exceeds the server's 500ms
+/// cooperative cancel window and would hard-abort the turn before `ToolDone`
+/// and `ToolResult` are emitted for the running call and its skipped siblings).
+#[tokio::test]
+async fn user_cancel_during_bash_does_not_stall_in_reload_drain_and_closes_siblings() {
+    let _sandbox = crate::auth::test_sandbox::AuthTestSandbox::new().unwrap();
+    let (gate, mut started, _finished) = Gate::new();
+    let registry = registry_with(vec![RoundTool {
+        name: "bash",
+        class: ConcurrencyClass::Ordered,
+        gate: Arc::clone(&gate),
+    }])
+    .await;
+    let (provider, tx) = provider_pair();
+    let mut agent = Agent::new(provider, registry);
+    let shutdown = agent.graceful_shutdown_signal();
+    agent.add_message(
+        Role::User,
+        vec![ContentBlock::Text {
+            text: "run two bash commands".into(),
+            cache_control: None,
+        }],
+    );
+    for event in tool_use_events("call-bash-1", "bash", "{\"key\":\"one\"}")
+        .into_iter()
+        .chain(tool_use_events("call-bash-2", "bash", "{\"key\":\"two\"}"))
+        .chain([round_end()])
+    {
+        tx.send(Ok(event)).await.unwrap();
+    }
+    drop(tx);
+
+    let (out, mut rx) = mpsc::unbounded_channel();
+    let task = tokio::spawn(async move { agent.run_turn_streaming_mpsc(out).await.map(|_| agent) });
+    assert_eq!(recv_or_panic(&mut started, "first bash start").await, "one");
+
+    shutdown.fire();
+    // Must complete well inside the server's 500ms cooperative cancel window
+    // (the reload handoff drain is 750ms).
+    let agent = tokio::time::timeout(Duration::from_millis(400), task)
+        .await
+        .expect("user cancel during bash must not wait out the 750ms reload handoff drain")
+        .unwrap()
+        .unwrap();
+
+    let events = drain_events(&mut rx);
+    assert_eq!(tool_done_ids(&events), vec!["call-bash-1", "call-bash-2"]);
+    for expected_id in ["call-bash-1", "call-bash-2"] {
+        assert!(events.iter().any(|event| matches!(
+            event,
+            ServerEvent::ToolDone {
+                id,
+                error: Some(error),
+                verdict: Some(crate::tool::ToolVerdict::Interrupted),
+                ..
+            } if id == expected_id && error == "cancelled"
+        )));
+    }
+    let result_ids: Vec<String> = tool_results(&agent).into_iter().map(|(id, ..)| id).collect();
+    assert_eq!(result_ids, vec!["call-bash-1", "call-bash-2"]);
+}

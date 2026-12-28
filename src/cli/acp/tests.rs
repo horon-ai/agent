@@ -607,6 +607,67 @@ pub(super) mod connection_core {
         client.close_stdin().await;
     }
 
+    #[tokio::test]
+    async fn cancelled_v1_prompt_closes_all_open_tools_before_answering() {
+        let mut client = start_client();
+        client.initialize().await;
+        let (_session, mut daemon) = attach_fake_session(&client, "s1").await;
+        client.send(prompt(json!(102), "s1")).await;
+        let _first = daemon.recv_type("message").await;
+
+        for event in [
+            json!({"type":"tool_start","id":"c0","name":"read"}),
+            json!({"type":"tool_exec","id":"c0","name":"read"}),
+            json!({"type":"tool_done","id":"c0","name":"read","output":"ok"}),
+            json!({"type":"tool_start","id":"c1","name":"bash"}),
+            json!({"type":"tool_exec","id":"c1","name":"bash"}),
+            json!({"type":"tool_start","id":"c2","name":"bash"}),
+            json!({"type":"tool_exec","id":"c2","name":"bash"}),
+        ] {
+            daemon.emit(event).await;
+        }
+        client
+            .send(json!({"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":"s1"}}))
+            .await;
+        daemon.recv_type("cancel").await;
+        daemon
+            .emit(json!({"type":"turn_stopped","reason":"interrupted",
+                "message":"The turn was interrupted by a cancellation request."}))
+            .await;
+
+        let (before, response) = client.recv_response(json!(102)).await;
+        assert_eq!(response["result"]["stopReason"], "cancelled", "{response}");
+
+        let final_updates: Vec<(&str, &str, Option<&str>)> = before
+            .iter()
+            .filter_map(|line| {
+                let update = &line["params"]["update"];
+                if update["sessionUpdate"] != "tool_call_update" {
+                    return None;
+                }
+                let status = update["status"].as_str()?;
+                if !matches!(status, "completed" | "failed") {
+                    return None;
+                }
+                Some((
+                    update["toolCallId"].as_str()?,
+                    status,
+                    update["_meta"]["horon-agent"]["verdict"].as_str(),
+                ))
+            })
+            .collect();
+        assert_eq!(
+            final_updates,
+            vec![
+                ("c0", "completed", None),
+                ("c1", "failed", Some("interrupted")),
+                ("c2", "failed", Some("interrupted")),
+            ],
+            "expected every open tool to close before stopReason=cancelled without duplicating c0: {before:?}"
+        );
+        client.close_stdin().await;
+    }
+
     fn request(id: Value, method: &str, params: Value) -> Value {
         json!({"jsonrpc":"2.0","id":id,"method":method,"params":params})
     }

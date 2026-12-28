@@ -195,10 +195,7 @@ pub(crate) fn clear(session_id: &str, token: u64) {
                     closing.push(entries.remove(pos).bridge);
                 } else {
                     let has_live_interactive_sibling = entries.iter().enumerate().any(|(idx, entry)| {
-                        idx != pos
-                            && !entry.detached
-                            && !entry.bridge.emit_acp_request
-                            && !entry.bridge.tx.is_closed()
+                        idx != pos && !entry.detached && !entry.bridge.emit_acp_request && !entry.bridge.tx.is_closed()
                     });
                     if has_live_interactive_sibling {
                         let keep_detached = !entries[pos].bridge.state().pending.is_empty()
@@ -293,6 +290,7 @@ pub(crate) fn awaiting_answer(session_id: &str) -> bool {
 ///
 /// Answer routing uses this: an answer belongs to a request this connection
 /// was sent, whether or not the turn that asked is still the running one.
+#[cfg(test)]
 pub(crate) fn bridge_for_connection(session_id: &str, connection_id: &str) -> Option<Arc<PermissionBridge>> {
     lock().get(session_id).and_then(|entries| {
         entries

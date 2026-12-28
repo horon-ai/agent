@@ -102,7 +102,12 @@ pub(super) async fn wait_for_tool(
             }
         } => {
             if shutdown.is_set() {
-                if allow_reload_handoff {
+                // Only a server reload hands a bash call a drain window to finish
+                // on its own. A user cancel (`reload_requested() == false`) must
+                // stop immediately so the 500ms cooperative cancel window never
+                // times out and hard-aborts the turn before ToolDone & ToolResult
+                // are emitted for the cancelled call and its skipped siblings.
+                if allow_reload_handoff && crate::server::reload_requested() {
                     match tokio::time::timeout(RELOAD_HANDOFF_DRAIN, &mut *handle).await {
                         Ok(res) => ToolWait::Finished(unwrap_tool_join(res)),
                         Err(_) => ToolWait::Reloaded,

@@ -643,6 +643,32 @@ impl AcpRuntime {
             }
         };
 
+        if matches!(end, TurnEnd::Abandoned | TurnEnd::Error(_)) || cancel.is_recorded() {
+            let interrupted = cancel.is_recorded() || matches!(end, TurnEnd::Abandoned);
+            for mut update in mapper.finish_open_tools(interrupted) {
+                let followups = if native_tern {
+                    session.tern_state.lock().await.adapt_session_update(
+                        &mut update,
+                        session_cwd.as_deref(),
+                        true,
+                        true,
+                        false,
+                    )
+                } else {
+                    Vec::new()
+                };
+                self.write_notification(
+                    "session/update",
+                    json!({
+                        "sessionId": session.session_id,
+                        "update": update,
+                    }),
+                )
+                .await?;
+                self.write_tern_updates(followups).await?;
+            }
+        }
+
         // From here on no daemon `Cancel` is sent for this turn.
         let daemon_cancel_sent = cancel.retire_daemon_cancel();
         if matches!(end, TurnEnd::Abandoned) {

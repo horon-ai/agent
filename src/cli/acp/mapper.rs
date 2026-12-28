@@ -52,6 +52,10 @@ pub(super) struct EventMapper {
     compactions: u64,
     current_tool_id: Option<String>,
     suppressed_tools: HashSet<String>,
+    /// Announced tool calls (`ToolStart`/`ToolExec`) that have not yet emitted
+    /// a terminal update, preserved in announcement order so an interrupted or
+    /// failed turn never leaves client tool cards running indefinitely.
+    open_tools: Vec<(String, String)>,
     tool_inputs: HashMap<String, String>,
     tool_diffs: HashMap<String, Vec<Value>>,
     tool_terminals: HashMap<String, Vec<Value>>,
@@ -69,6 +73,7 @@ impl EventMapper {
             compactions: 0,
             current_tool_id: None,
             suppressed_tools: HashSet::new(),
+            open_tools: Vec::new(),
             tool_inputs: HashMap::new(),
             tool_diffs: HashMap::new(),
             tool_terminals: HashMap::new(),
@@ -99,6 +104,64 @@ impl EventMapper {
         content
     }
 
+    /// Emit final `tool_call_update` payloads for every announced tool call
+    /// that did not receive a terminal event before the turn ended early
+    /// (for example when `session/cancel` exits on `TurnStopped` before the
+    /// worker's `ToolDone` frames arrive).
+    pub(super) fn finish_open_tools(&mut self, interrupted: bool) -> Vec<Value> {
+        let (message, error, verdict) = if interrupted {
+            (
+                "[Cancelled with the turn]",
+                "turn cancelled",
+                crate::tool::ToolVerdict::Interrupted,
+            )
+        } else {
+            (
+                "[Turn ended before tool completed]",
+                "turn failed",
+                crate::tool::ToolVerdict::Failed,
+            )
+        };
+        let open = std::mem::take(&mut self.open_tools);
+        let mut updates = Vec::with_capacity(open.len());
+        for (id, name) in open {
+            self.tool_results.entry(id.clone()).or_insert_with(|| {
+                json!({
+                    "type": "content",
+                    "content": { "type": "text", "text": message },
+                })
+            });
+            let content = self.content(&id);
+            let mut update = json!({
+                "sessionUpdate": "tool_call_update",
+                "toolCallId": id,
+                "title": tool_title(&name),
+                "kind": tool_kind(&name),
+                "status": "failed",
+                "content": content,
+                "rawOutput": {
+                    "output": message,
+                    "error": error,
+                },
+            });
+            if let Some(meta) = verdict_meta(Some(verdict)) {
+                update["_meta"] = meta;
+            }
+            updates.push(update);
+        }
+        updates
+    }
+
+    fn track_open_tool(&mut self, id: &str, name: &str) {
+        if !self.open_tools.iter().any(|(open_id, _)| open_id == id) {
+            self.open_tools.push((id.to_string(), name.to_string()));
+        }
+    }
+
+    fn close_open_tool(&mut self, id: &str) {
+        self.open_tools.retain(|(open_id, _)| open_id != id);
+    }
+
     pub(super) fn map_event(&mut self, event: ServerEvent) -> Vec<Value> {
         match event {
             ServerEvent::TextDelta { text } | ServerEvent::TextReplace { text } => {
@@ -118,6 +181,7 @@ impl EventMapper {
                 }
                 self.round_pending = true;
                 self.current_tool_id = Some(id.clone());
+                self.track_open_tool(&id, &name);
                 self.tool_inputs.entry(id.clone()).or_default();
                 vec![json!({
                     "sessionUpdate": "tool_call",
@@ -152,6 +216,7 @@ impl EventMapper {
                 }
                 self.round_pending = true;
                 self.current_tool_id = Some(id.clone());
+                self.track_open_tool(&id, &name);
                 let mut update = json!({
                     "sessionUpdate": "tool_call_update",
                     "toolCallId": id,
@@ -172,6 +237,7 @@ impl EventMapper {
                 if self.suppressed_tools.remove(&id) || (self.options.a2ui && a2ui::is_a2ui_tool_name(&name)) {
                     return Vec::new();
                 }
+                self.close_open_tool(&id);
                 self.round_pending = true;
                 let text = json!({
                     "type": "content",
@@ -216,18 +282,21 @@ impl EventMapper {
                 output_format,
                 revised_prompt,
                 ..
-            } => vec![json!({
-                "sessionUpdate": "tool_call_update",
-                "toolCallId": id,
-                "status": "completed",
-                "content": [{
-                    "type": "content",
-                    "content": {
-                        "type": "text",
-                        "text": format!("Generated image: {path} ({output_format}){}", revised_prompt.map(|prompt| format!("\nRevised prompt: {prompt}")).unwrap_or_default()),
-                    }
-                }]
-            })],
+            } => {
+                self.close_open_tool(&id);
+                vec![json!({
+                    "sessionUpdate": "tool_call_update",
+                    "toolCallId": id,
+                    "status": "completed",
+                    "content": [{
+                        "type": "content",
+                        "content": {
+                            "type": "text",
+                            "text": format!("Generated image: {path} ({output_format}){}", revised_prompt.map(|prompt| format!("\nRevised prompt: {prompt}")).unwrap_or_default()),
+                        }
+                    }]
+                })]
+            }
             ServerEvent::Compaction { trigger, .. } => {
                 if self.options.compaction {
                     self.compactions += 1;
