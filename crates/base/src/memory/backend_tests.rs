@@ -371,6 +371,48 @@ fn a_failed_page_write_leaves_the_source_and_the_store_recoverable() {
     });
 }
 
+#[test]
+fn migrate_excludes_duplicate_test_global_and_fails_cleanly_when_fenced() {
+    let temp = TempHome::enter();
+    let home = temp.path();
+    let mem_root = home.join("memory");
+    std::fs::create_dir_all(mem_root.join("test")).expect("create test dir");
+
+    let mut global = MemoryGraph::new();
+    global.add_memory(MemoryEntry::new(
+        MemoryCategory::Fact,
+        "배포 전 스테이징 점검".to_string(),
+    ));
+    crate::storage::write_json(&mem_root.join("global.json"), &global).expect("write global.json");
+
+    let mut test_global = MemoryGraph::new();
+    test_global.add_memory(MemoryEntry::new(MemoryCategory::Fact, "테스트 글로벌 항목".to_string()));
+    crate::storage::write_json(&mem_root.join("test/test_global.json"), &test_global).expect("write test_global.json");
+
+    let store = Store::open(false, None).expect("open store");
+    let dry = migrate::migrate_all(&store, true).expect("dry run");
+    assert_eq!(dry.files, 2, "test_global.json must be counted once, not twice");
+    assert_eq!(dry.imported, 2);
+
+    // Fence the volume before migrating: migrate must fail without writing
+    // migration.json so lifting the fence later imports every entry.
+    let layout = crate::memory::export::VolumeLayout::for_home(home.to_path_buf());
+    crate::memory::export::fence::fence_without_store(&layout).expect("fence volume");
+    let fenced_err = migrate::migrate_all(&store, false).expect_err("fenced migrate must fail");
+    assert!(fenced_err.to_string().contains("quiesced"), "{fenced_err}");
+    assert!(
+        !mem_root.join("migration.json").exists(),
+        "fenced migrate must not poison migration.json"
+    );
+
+    crate::memory::export::fence::resume(&layout).expect("resume fence");
+    let report = migrate::migrate_all(&store, false).expect("migrate after resume");
+    assert_eq!(report.files, 2);
+    assert_eq!(report.imported, 2);
+    assert_eq!(report.unchanged, 0);
+    assert!(report.refused.is_empty(), "{:?}", report.refused);
+}
+
 /// Create a symlink to `target` at `link`.
 ///
 /// The memory frontmatter is only exercised on the Unix targets the CI matrix

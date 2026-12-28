@@ -319,6 +319,13 @@ pub fn delete_user(layout: &VolumeLayout, control: &dyn ControlPlane, user_id: &
         return Ok(report_for(&job, None, None));
     }
 
+    // Defense in depth: if the write fence was removed externally after
+    // `write_stop` finished, re-fence and re-wipe before advancing so nothing
+    // written in the gap can survive a completed deletion.
+    if job.is_done("write_stop") && !super::fence::is_fenced(&layout.store_root())? {
+        write_stop(layout)?;
+    }
+
     for step in STEPS {
         if job.is_done(step) {
             continue;

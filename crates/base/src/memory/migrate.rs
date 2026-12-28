@@ -215,6 +215,7 @@ pub(crate) fn import_file_with(
     }
 
     let graph = parse_graph(path, &bytes)?;
+    super::export::fence::ensure_writable(root)?;
     let mut report = ImportReport::default();
     let mut ids: Vec<String> = graph.memories.keys().cloned().collect();
     ids.sort();
@@ -318,7 +319,7 @@ fn is_project_source(path: &Path) -> bool {
     // A test-mode memory file and the hash-named project files are the two
     // shapes the old store wrote. `test_notes.json`, a consolidation state and
     // the migration record are not memory graphs.
-    if name.starts_with('.') || name == RECORD_FILE {
+    if name.starts_with('.') || name == RECORD_FILE || name == "test_global.json" {
         return false;
     }
     !name.contains("consolidation") && !name.contains("notes")

@@ -165,8 +165,26 @@ pub fn quiesce(layout: &VolumeLayout) -> Result<QuiesceReport> {
 /// Lift the fence so the store accepts writes again.
 ///
 /// Returns whether a fence was in force. Idempotent: lifting a volume that is
-/// not fenced succeeds and reports `false`.
+/// not fenced succeeds and reports `false`. Refuses to lift a fence once a
+/// deletion job or key revocation has closed the volume, because deletion is
+/// irreversible and lifting the fence mid-deletion would let new writes outlive
+/// `write_stop`.
 pub fn resume(layout: &VolumeLayout) -> Result<bool> {
+    if let Some(job) = super::delete::read_job(layout)? {
+        return Err(anyhow!(
+            "cannot lift the write fence while deletion job `{}` is `{}` — volume deletion is irreversible",
+            job.job_id,
+            job.state().as_str()
+        ));
+    }
+    if let Some(record) = super::key::read_key(layout)?
+        && record.is_revoked()
+    {
+        return Err(anyhow!(
+            "cannot lift the write fence: user data key `{}` has been revoked",
+            record.key_id
+        ));
+    }
     let path = layout.fence_path();
     match std::fs::remove_file(&path) {
         Ok(()) => {

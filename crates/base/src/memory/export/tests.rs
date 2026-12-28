@@ -578,3 +578,60 @@ fn volume_export_refuses_fifo_without_overwriting_and_sync_handles_relative_file
         );
     }
 }
+
+#[test]
+fn resume_refuses_during_deletion_or_revoked_key_and_delete_retry_rewipes_tampered_fence() {
+    let dir = TempVolume::new("resume-during-delete");
+    let layout = dir.layout();
+    seed(&layout, "페이지_삭제", "삭제 대상", "본문", 1_700_000_000);
+
+    let plane = RecordingControlPlane::default();
+    plane.snapshots.borrow_mut().push(SnapshotRecord {
+        provider_snapshot_id: "snap-r7".into(),
+        volume_id: layout
+            .home()
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("")
+            .to_string(),
+        created_at: "2026-12-28T00:00:00Z".into(),
+        expires_at: "2027-01-01T00:00:00Z".into(),
+    });
+    *plane.fail_on.borrow_mut() = Some("delete_snapshot".to_string());
+
+    let first = delete::delete_user(&layout, &plane, "user-del").expect("first delete attempt");
+    assert_eq!(first.state, JobState::Deleting);
+    assert_eq!(first.failed_step.as_deref(), Some("snapshot_delete"));
+
+    let err = fence::resume(&layout).expect_err("resume must refuse during an active deletion job");
+    assert!(err.to_string().contains("deleting"), "{err}");
+    assert!(fence::is_fenced(&layout.store_root()).expect("fence check"));
+
+    // Even if an operator manually removed the fence file and wrote a page
+    // during the outage, retrying delete_user must re-fence and wipe it.
+    std::fs::remove_file(layout.fence_path()).expect("simulate manual fence removal");
+    seed(&layout, "페이지_누출", "누출 테스트", "남으면 안됨", 1_700_000_010);
+
+    *plane.fail_on.borrow_mut() = None;
+    let second = delete::delete_user(&layout, &plane, "user-del").expect("retry delete");
+    assert!(second.is_deleted(), "{second:?}");
+    assert!(fence::is_fenced(&layout.store_root()).expect("fence restored"));
+    assert!(
+        !layout.store_root().join("wiki").exists(),
+        "wiki directory must not survive a completed deletion"
+    );
+
+    let err_after = fence::resume(&layout).expect_err("resume must also refuse after deletion completes");
+    assert!(err_after.to_string().contains("deleted"), "{err_after}");
+
+    // Independently, a volume whose key was revoked without a deletion job must
+    // also refuse resume.
+    let revoked_dir = TempVolume::new("resume-revoked-key");
+    let revoked_layout = revoked_dir.layout();
+    seed(&revoked_layout, "mem_k", "키 취소", "본문", 1_700_000_000);
+    key::create_key(&revoked_layout, "key-r7", "aes-256-gcm").expect("create key");
+    fence::quiesce(&revoked_layout).expect("quiesce");
+    key::revoke_key(&revoked_layout).expect("revoke key");
+    let err_key = fence::resume(&revoked_layout).expect_err("resume must refuse on revoked key");
+    assert!(err_key.to_string().contains("revoked"), "{err_key}");
+}
