@@ -116,7 +116,6 @@ const WITHOUT_EFFECT: &[(&str, &str, &str)] = &[
         "allow_api_keys",
         "ambient mode uses the configured provider, API keys included",
     ),
-    ("ambient", "api_daily_budget", "ambient mode has no token budget"),
     ("ambient", "proactive_work", "the agent decides what a cycle works on"),
     ("ambient", "work_branch_prefix", "the agent names its branches itself"),
     (

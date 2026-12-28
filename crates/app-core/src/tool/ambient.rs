@@ -88,8 +88,10 @@ fn ambient_session_ids() -> &'static Mutex<HashSet<String>> {
 
 /// Mark a session ID as ambient-enabled for ambient-only tooling.
 pub fn register_ambient_session(session_id: impl Into<String>) {
+    let session_id = session_id.into();
+    crate::ambient::budget::charge(&session_id);
     if let Ok(mut ids) = ambient_session_ids().lock() {
-        ids.insert(session_id.into());
+        ids.insert(session_id);
     }
 }
 

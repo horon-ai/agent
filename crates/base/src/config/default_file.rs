@@ -808,6 +808,11 @@ enabled = false
 # model = "a-cheaper-model"
 # Provider profile the model belongs to (default: the current one)
 # provider = "my-profile"
+# What the cycles and the agents they start may use in 24 hours: tokens, cached
+# ones included, and USD at list price (default: no limit). No model request is
+# sent once one is used up. A model without a known price needs the first.
+# api_daily_budget = 500000
+# daily_budget_usd = 2.0
 # Minimum interval between cycles in minutes
 min_interval_minutes = 5
 # Maximum interval between cycles in minutes

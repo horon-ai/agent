@@ -21,6 +21,10 @@ pub(super) fn queue_path() -> Result<PathBuf> {
     Ok(ambient_dir()?.join("queue.json"))
 }
 
+pub(super) fn spend_path() -> Result<PathBuf> {
+    Ok(ambient_dir()?.join("spend.json"))
+}
+
 pub(super) fn lock_path() -> Result<PathBuf> {
     Ok(ambient_dir()?.join("ambient.lock"))
 }

@@ -1151,8 +1151,10 @@ pub struct AmbientConfig {
     pub model: Option<String>,
     /// Read by nothing; kept so that older files still load
     pub allow_api_keys: bool,
-    /// Read by nothing; kept so that older files still load
+    /// Tokens the cycles may use in 24 hours (default: no limit)
     pub api_daily_budget: Option<u64>,
+    /// What the cycles may cost in 24 hours, in USD at list price (default: no limit)
+    pub daily_budget_usd: Option<f64>,
     /// Minimum interval between cycles in minutes (default: 5)
     pub min_interval_minutes: u32,
     /// Maximum interval between cycles in minutes (default: 120)
@@ -1197,6 +1199,7 @@ impl Default for AmbientConfig {
             model: None,
             allow_api_keys: false,
             api_daily_budget: None,
+            daily_budget_usd: None,
             min_interval_minutes: 5,
             max_interval_minutes: 120,
             pause_on_active_session: true,
