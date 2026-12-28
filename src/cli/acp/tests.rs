@@ -668,6 +668,58 @@ pub(super) mod connection_core {
         client.close_stdin().await;
     }
 
+    #[tokio::test]
+    async fn peer_cancelled_and_retry_rollback_v1_prompt_closes_open_tools() {
+        let mut client = start_client();
+        client.initialize().await;
+        let (_session, mut daemon) = attach_fake_session(&client, "s1").await;
+        client.send(prompt(json!(103), "s1")).await;
+        let first = daemon.recv_type("message").await;
+        let prompt_id = first["id"].as_u64().expect("prompt id");
+
+        for event in [
+            json!({"type":"tool_start","id":"c_rollback","name":"bash"}),
+            json!({"type":"retry_rollback","attempt":1,"max":3}),
+            json!({"type":"tool_start","id":"c_peer","name":"bash"}),
+            json!({"type":"tool_exec","id":"c_peer","name":"bash"}),
+            json!({"type":"turn_stopped","reason":"interrupted","message":"peer cancelled"}),
+            json!({"type":"done","id":prompt_id}),
+        ] {
+            daemon.emit(event).await;
+        }
+
+        let (before, response) = client.recv_response(json!(103)).await;
+        assert_eq!(response["result"]["stopReason"], "cancelled", "{response}");
+
+        let final_updates: Vec<(&str, &str, Option<&str>)> = before
+            .iter()
+            .filter_map(|line| {
+                let update = &line["params"]["update"];
+                if update["sessionUpdate"] != "tool_call_update" {
+                    return None;
+                }
+                let status = update["status"].as_str()?;
+                if !matches!(status, "completed" | "failed") {
+                    return None;
+                }
+                Some((
+                    update["toolCallId"].as_str()?,
+                    status,
+                    update["_meta"]["horon-agent"]["verdict"].as_str(),
+                ))
+            })
+            .collect();
+        assert_eq!(
+            final_updates,
+            vec![
+                ("c_rollback", "failed", Some("interrupted")),
+                ("c_peer", "failed", Some("interrupted")),
+            ],
+            "expected RetryRollback and peer-cancelled turn end to close open tools: {before:?}"
+        );
+        client.close_stdin().await;
+    }
+
     fn request(id: Value, method: &str, params: Value) -> Value {
         json!({"jsonrpc":"2.0","id":id,"method":method,"params":params})
     }

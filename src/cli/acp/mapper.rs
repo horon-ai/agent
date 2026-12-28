@@ -359,6 +359,12 @@ impl EventMapper {
                 let resource = a2ui::a2ui_embedded_resource(&envelope, &tool_call_id, sequence);
                 vec![self.content_chunk("agent_message_chunk", "msg", resource)]
             }
+            ServerEvent::RetryRollback { .. } => {
+                self.current_tool_id = None;
+                self.suppressed_tools.clear();
+                self.tool_inputs.clear();
+                self.finish_open_tools(true)
+            }
             _ => Vec::new(),
         }
     }

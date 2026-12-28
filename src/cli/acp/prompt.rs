@@ -527,6 +527,35 @@ impl AcpRuntime {
                 }
                 Err(_) if cancel.is_recorded() => break TurnEnd::Abandoned,
                 Err(err) => {
+                    for mut update in mapper.finish_open_tools(false) {
+                        let followups = if native_tern {
+                            session.tern_state.lock().await.adapt_session_update(
+                                &mut update,
+                                session_cwd.as_deref(),
+                                true,
+                                true,
+                                false,
+                            )
+                        } else {
+                            Vec::new()
+                        };
+                        if self
+                            .write_notification(
+                                "session/update",
+                                json!({
+                                    "sessionId": session.session_id,
+                                    "update": update,
+                                }),
+                            )
+                            .await
+                            .is_ok()
+                            && let Err(write_err) = self.write_tern_updates(followups).await
+                        {
+                            crate::logging::debug(&format!(
+                                "ACP: could not flush Tern cleanup after disconnect: {write_err:#}"
+                            ));
+                        }
+                    }
                     guard.release();
                     return Err(err);
                 }
@@ -643,30 +672,28 @@ impl AcpRuntime {
             }
         };
 
-        if matches!(end, TurnEnd::Abandoned | TurnEnd::Error(_)) || cancel.is_recorded() {
-            let interrupted = cancel.is_recorded() || matches!(end, TurnEnd::Abandoned);
-            for mut update in mapper.finish_open_tools(interrupted) {
-                let followups = if native_tern {
-                    session.tern_state.lock().await.adapt_session_update(
-                        &mut update,
-                        session_cwd.as_deref(),
-                        true,
-                        true,
-                        false,
-                    )
-                } else {
-                    Vec::new()
-                };
-                self.write_notification(
-                    "session/update",
-                    json!({
-                        "sessionId": session.session_id,
-                        "update": update,
-                    }),
+        let interrupted = cancel.is_recorded() || interrupted_by_daemon || matches!(end, TurnEnd::Abandoned);
+        for mut update in mapper.finish_open_tools(interrupted) {
+            let followups = if native_tern {
+                session.tern_state.lock().await.adapt_session_update(
+                    &mut update,
+                    session_cwd.as_deref(),
+                    true,
+                    true,
+                    false,
                 )
-                .await?;
-                self.write_tern_updates(followups).await?;
-            }
+            } else {
+                Vec::new()
+            };
+            self.write_notification(
+                "session/update",
+                json!({
+                    "sessionId": session.session_id,
+                    "update": update,
+                }),
+            )
+            .await?;
+            self.write_tern_updates(followups).await?;
         }
 
         // From here on no daemon `Cancel` is sent for this turn.

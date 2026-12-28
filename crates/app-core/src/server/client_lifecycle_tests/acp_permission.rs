@@ -592,6 +592,52 @@ async fn non_acp_owner_disconnect_fails_over_live_approval_to_surviving_sibling_
         .await;
         until_without_prompt(&mut reader_b, |event| matches!(event, ServerEvent::Done { id: 2 })).await;
 
+        // Turn 1: owner A stays connected while live sibling B approves immediately
+        // and a duplicate decision from B is rejected as already decided.
+        let live_marker = work.join("dual-live.marker");
+        provider.push_tool_call(
+            "call-dual-live",
+            "bash",
+            json!({"command": format!("touch '{}'", live_marker.display()), "intent": "qa"}),
+        );
+        send_line(
+            &mut writer_a,
+            json!({"type": "message", "id": 8, "content": "run live bash"}),
+        )
+        .await;
+        let pending_live = until_without_prompt(&mut reader_b, |event| {
+            matches!(event, ServerEvent::ApprovalPending { .. })
+        })
+        .await;
+        let ServerEvent::ApprovalPending {
+            request_id: live_req_id,
+            ..
+        } = pending_live
+        else {
+            unreachable!()
+        };
+        send_line(
+            &mut writer_b,
+            json!({"type": "permission_decision", "id": 9, "request_id": live_req_id, "decision": "allow"}),
+        )
+        .await;
+        until_without_prompt(&mut reader_a, |event| matches!(event, ServerEvent::Done { id: 8 })).await;
+        assert!(live_marker.exists(), "live sibling B's approval must execute the tool");
+        send_line(
+            &mut writer_b,
+            json!({"type": "permission_decision", "id": 19, "request_id": live_req_id, "decision": "deny"}),
+        )
+        .await;
+        let dup_reply = until_without_prompt(&mut reader_b, |event| {
+            matches!(event, ServerEvent::Error { id: 19, .. })
+        })
+        .await;
+        let ServerEvent::Error { message, .. } = dup_reply else {
+            unreachable!()
+        };
+        assert!(message.contains("already decided"), "{message}");
+
+        // Turn 2: turn owner A disconnects mid-approval; surviving sibling B approves.
         let marker = work.join("dual-failover.marker");
         provider.push_tool_call(
             "call-dual-failover",

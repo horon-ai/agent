@@ -303,10 +303,10 @@ pub(crate) fn bridge_for_connection(session_id: &str, connection_id: &str) -> Op
 
 /// The bridge to notify for a `Request::PermissionDecision` from `connection_id`.
 ///
-/// Uses the connection's own bridge first; when an interactive non-ACP turn
-/// owner disconnected while a sibling interactive client stayed attached, routes
-/// decisions for that detached bridge's pending or recently decided requests to
-/// it so approval wakes immediately and duplicate answers stay rejected.
+/// Uses the connection's own bridge first; for non-ACP interactive clients
+/// (`horon-tui` / SDK), routes decisions for any sibling non-ACP bridge's
+/// pending or recently decided requests (whether that sibling is still live or
+/// detached) so approval wakes immediately and duplicate answers stay rejected.
 pub(crate) fn bridge_for_decision(
     session_id: &str,
     connection_id: &str,
@@ -329,13 +329,13 @@ pub(crate) fn bridge_for_decision(
         return Some(Arc::clone(bridge));
     }
     if own.as_ref().is_some_and(|bridge| !bridge.emit_acp_request)
-        && let Some(detached) = entries
+        && let Some(sibling) = entries
             .iter()
             .rev()
-            .find(|(detached, bridge)| *detached && !bridge.emit_acp_request && bridge.knows_request(request_id))
+            .find(|(_, bridge)| !bridge.emit_acp_request && bridge.knows_request(request_id))
             .map(|(_, bridge)| Arc::clone(bridge))
     {
-        return Some(detached);
+        return Some(sibling);
     }
     own
 }
