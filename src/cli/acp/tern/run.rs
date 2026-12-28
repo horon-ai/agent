@@ -386,21 +386,28 @@ impl AcpRuntime {
         else {
             return Ok(Some(arguments));
         };
+        let mut prompted = false;
         for argument in takes.split(' ').skip(typed.count()) {
-            if !argument.starts_with('<') {
+            let required = argument.starts_with('<');
+            if !required && !(prompted && argument == "[value]") {
                 break;
             }
             let line = format!("{name} {arguments}");
             let choices = self.argument_choices(session, name, word, &arguments, argument).await;
-            let value = if choices.is_empty() {
+            let value = if !choices.is_empty() {
+                self.choose(session, &line, choices, None).await?
+            } else if required {
                 self.enter(session, &line, argument, None).await?
             } else {
-                self.choose(session, &line, choices, None).await?
+                self.enter_optional(session, &line, argument).await?
             };
             let Some(value) = value else {
                 return Ok(None);
             };
-            arguments = format!("{arguments} {value}");
+            prompted = true;
+            if !value.is_empty() {
+                arguments = format!("{arguments} {value}");
+            }
         }
         Ok(Some(arguments))
     }
@@ -488,6 +495,16 @@ impl AcpRuntime {
             .with(lang, "cmd", &menu::shown(command))
             .replace("{hint}", hint.trim_matches(['<', '>', '[', ']']));
         self.ask_text(session, command, message, default).await
+    }
+
+    async fn enter_optional(&self, session: &DaemonSession, command: &str, hint: &str) -> Result<Option<String>> {
+        let lang = language();
+        let message = Text::Enter
+            .with(lang, "cmd", &menu::shown(command))
+            .replace("{hint}", hint.trim_matches(['<', '>', '[', ']']));
+        let field = json!({ "type": "string" });
+        let answer = self.ask(session, command, message, field).await?;
+        Ok(answer.map(|text| text.trim().to_owned()))
     }
 
     async fn ask_text(

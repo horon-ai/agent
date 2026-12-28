@@ -61,6 +61,8 @@ class Provider(BaseHTTPRequestHandler):
                     'intent': 'Verify shell output'}
             delta = {'role': 'assistant', 'tool_calls': [{'index': 0, 'id': 'call_' + name,
                      'type': 'function', 'function': {'name': 'bash', 'arguments': json.dumps(args)}}]}
+        elif 'skill-test' in prompt and 'skill://demo-review' in prompt:
+            delta = {'role': 'assistant', 'content': 'skill-reply ' + request['model']}
         else:
             label = next((key for key in ('allow', 'deny', 'after', 'terminal', 'ask', 'cards', 'edit', 'plan', 'child', 'image')
                           if key + '-test' in prompt), 'verified')
@@ -255,8 +257,8 @@ def smoke(root, env, server):
         send('/skills')
         until(lambda: '"demo-review"' in ctl('tree'), 'skill picker')
         run('tern', 'send', pane, 'keys', 'Escape')
-        send('/skill:demo-review after-test')
-        expect('after-reply test-b')
+        send('/skill:demo-review skill-test')
+        expect('skill-reply test-b')
         print('slash menu: commands, values, skills and pickers', flush=True)
         send('allow-test')
         expect('allowed.txt')

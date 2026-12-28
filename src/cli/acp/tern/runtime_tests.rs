@@ -656,7 +656,8 @@ async fn tern_commands_execute_runtime_and_skill_while_non_tern_forwards_slash_a
 
 #[tokio::test]
 async fn tern_elicitation_accepts_declines_and_handles_empty_model_catalog() {
-    let mut client = start_client_with(None);
+    let (connector, _daemons) = scripted_daemon();
+    let mut client = start_client_with(Some(connector));
     initialize_tern_with_forms(&mut client, 1).await;
     let (session, mut daemon) = daemon_pair("s-elicit");
     *session.ui_state.lock().await = SessionUiState {
@@ -742,7 +743,8 @@ async fn cancelling_tern_elicitation_on_v1_and_v2_sends_cancel_request_without_l
     //    elicitation form is open must send `$/cancel_request` for that exact
     //    elicitation id, return -32800, and leave no stale open call behind.
     {
-        let mut client = start_client_with(None);
+        let (connector, _daemons) = scripted_daemon();
+        let mut client = start_client_with(Some(connector));
         initialize_tern_with_forms(&mut client, 2).await;
         let (session, _daemon) = daemon_pair("s-v2-cancel");
         let events = session.open_v2_stream();
@@ -828,7 +830,8 @@ async fn cancelling_tern_elicitation_on_v1_and_v2_sends_cancel_request_without_l
 
     // 2. ACP v1: `session/cancel` sends `$/cancel_request` once and ends prompt cancelled.
     {
-        let mut client = start_client_with(None);
+        let (connector, _daemons) = scripted_daemon();
+        let mut client = start_client_with(Some(connector));
         initialize_tern_with_forms(&mut client, 1).await;
         let (session, _daemon) = daemon_pair("s-v1-cancel");
         offer_models(&session, 1).await;
@@ -920,4 +923,202 @@ fn saved_sessions_filters_by_cwd_archive_and_current_newest_first() {
     let archived = super::super::session_list::saved_sessions(rows, Some(Path::new("/repo")), true, "cur");
     let archived_ids: Vec<&str> = archived.iter().map(|(id, _, _)| id.as_str()).collect();
     assert_eq!(archived_ids, vec!["arch"]);
+}
+
+async fn answer_session_command_refresh(
+    daemon: &mut crate::cli::acp::tests::connection_core::FakeDaemon,
+    skills: serde_json::Value,
+    personas: serde_json::Value,
+) {
+    for (expected, data) in [
+        ("skills", skills),
+        ("package_commands", json!({"generation": 1, "commands": []})),
+        ("persona", personas),
+        ("subagents", json!({"subagents": []})),
+        ("modelpreset", json!({"presets": []})),
+        ("mcp", json!({"servers": []})),
+        ("dirs", json!({"additional_dirs": []})),
+    ] {
+        let req = daemon.recv_type("runtime_command").await;
+        assert_eq!(req["command"], expected, "unexpected refresh command: {req}");
+        daemon
+            .emit(json!({
+                "type": "runtime_command_result",
+                "id": req["id"],
+                "command": expected,
+                "data": data,
+                "message": "",
+            }))
+            .await;
+    }
+}
+
+#[tokio::test]
+async fn bare_skills_picker_and_unknown_skill_refresh_work() {
+    let (connector, _daemons) = scripted_daemon();
+    let mut client = start_client_with(Some(connector));
+    initialize_tern_with_forms(&mut client, 1).await;
+    let (session, mut daemon) = daemon_pair("s-skills");
+    offer_models(&session, 1).await;
+    let session = Arc::new(session);
+    client
+        .runtime
+        .sessions
+        .lock()
+        .await
+        .insert("s-skills".to_owned(), Arc::clone(&session));
+
+    // 1. Bare `/skills` refreshes session commands, shows skill picker, asks
+    //    for optional request text, and sends a skill turn when accepted.
+    client.send(prompt_text(json!(1), "s-skills", "/skills")).await;
+    answer_session_command_refresh(
+        &mut daemon,
+        json!({"skills": [{"name": "demo-review", "description": "Review changes"}]}),
+        json!({"personas": []}),
+    )
+    .await;
+    // Consume the updated available_commands_update emitted by refresh_commands.
+    let mut elicit_pick = client.recv().await;
+    if elicit_pick["method"] == "session/update" {
+        elicit_pick = client.recv().await;
+    }
+    assert_eq!(elicit_pick["method"], "elicitation/create", "{elicit_pick}");
+    client
+        .send(json!({
+            "jsonrpc": "2.0",
+            "id": elicit_pick["id"],
+            "result": {"action": "accept", "content": {"value": "demo-review"}}
+        }))
+        .await;
+    let elicit_req = client.recv().await;
+    assert_eq!(elicit_req["method"], "elicitation/create", "{elicit_req}");
+    client
+        .send(json!({
+            "jsonrpc": "2.0",
+            "id": elicit_req["id"],
+            "result": {"action": "accept", "content": {"value": "check auth"}}
+        }))
+        .await;
+    let msg = daemon.recv_type("message").await;
+    let content = msg["content"].as_str().unwrap_or("");
+    assert!(
+        content.contains("skill://demo-review") && content.contains("check auth"),
+        "expected expanded skill message: {msg}"
+    );
+    daemon.emit(json!({"type": "done", "id": msg["id"]})).await;
+    let (_, resp) = client.recv_response(json!(1)).await;
+    assert_eq!(resp["result"]["stopReason"], "end_turn");
+
+    // 2. `/skill:missing` refreshes skills and replies with NoSkill without
+    //    sending a daemon prompt message when still absent.
+    client.send(prompt_text(json!(2), "s-skills", "/skill:missing")).await;
+    answer_session_command_refresh(
+        &mut daemon,
+        json!({"skills": [{"name": "demo-review", "description": "Review changes"}]}),
+        json!({"personas": []}),
+    )
+    .await;
+    let (updates, resp) = client.recv_response(json!(2)).await;
+    assert_eq!(resp["result"]["stopReason"], "end_turn");
+    assert!(
+        updates.iter().any(|u| {
+            u["params"]["update"]["content"]["text"]
+                .as_str()
+                .is_some_and(|text| text.contains("missing"))
+        }),
+        "expected unknown-skill reply naming missing: {updates:?}"
+    );
+    client.close_stdin().await;
+}
+
+#[tokio::test]
+async fn guided_persona_set_prompts_optional_value_and_decline_does_not_wipe() {
+    let (connector, _daemons) = scripted_daemon();
+    let mut client = start_client_with(Some(connector));
+    initialize_tern_with_forms(&mut client, 1).await;
+    let (session, mut daemon) = daemon_pair("s-persona");
+    offer_models(&session, 1).await;
+    let session = Arc::new(session);
+    client
+        .runtime
+        .sessions
+        .lock()
+        .await
+        .insert("s-persona".to_owned(), Arc::clone(&session));
+
+    // 1. Guided `/persona set editor` prompts `<key>` then optional `[value]`
+    //    and forwards the typed value instead of wiping the field.
+    client
+        .send(prompt_text(json!(1), "s-persona", "/persona set editor"))
+        .await;
+    let key_form = client.recv().await;
+    assert_eq!(key_form["method"], "elicitation/create", "{key_form}");
+    client
+        .send(json!({
+            "jsonrpc": "2.0",
+            "id": key_form["id"],
+            "result": {"action": "accept", "content": {"value": "voice.tone"}}
+        }))
+        .await;
+    let value_form = client.recv().await;
+    assert_eq!(value_form["method"], "elicitation/create", "{value_form}");
+    assert_eq!(
+        value_form["params"]["requestedSchema"]["required"],
+        json!([]),
+        "optional [value] form must allow empty submit to clear: {value_form}"
+    );
+    client
+        .send(json!({
+            "jsonrpc": "2.0",
+            "id": value_form["id"],
+            "result": {"action": "accept", "content": {"value": "concise"}}
+        }))
+        .await;
+    let cmd = daemon.recv_type("runtime_command").await;
+    assert_eq!(cmd["command"], "persona");
+    assert_eq!(cmd["args"], json!(["set", "editor", "voice.tone", "concise"]));
+    daemon
+        .emit(json!({
+            "type": "runtime_command_result",
+            "id": cmd["id"],
+            "command": "persona",
+            "data": {},
+            "message": "Updated voice.tone",
+        }))
+        .await;
+    // Mutation triggers refresh_commands; answer it so the prompt finishes.
+    answer_session_command_refresh(
+        &mut daemon,
+        json!({"skills": []}),
+        json!({"personas": [{"selector": "editor"}]}),
+    )
+    .await;
+    let (_, resp) = client.recv_response(json!(1)).await;
+    assert_eq!(resp["result"]["stopReason"], "end_turn");
+
+    // 2. Declining the `[value]` form cancels cleanly with no daemon call.
+    client
+        .send(prompt_text(json!(2), "s-persona", "/persona set editor"))
+        .await;
+    let key_form2 = client.recv().await;
+    assert_eq!(key_form2["method"], "elicitation/create");
+    client
+        .send(json!({
+            "jsonrpc": "2.0",
+            "id": key_form2["id"],
+            "result": {"action": "accept", "content": {"value": "voice.tone"}}
+        }))
+        .await;
+    let value_form2 = client.recv().await;
+    assert_eq!(value_form2["method"], "elicitation/create");
+    client
+        .send(json!({
+            "jsonrpc": "2.0",
+            "id": value_form2["id"],
+            "result": {"action": "decline"}
+        }))
+        .await;
+    let (_, resp2) = client.recv_response(json!(2)).await;
+    assert_eq!(resp2["result"]["stopReason"], "end_turn");
+    client.close_stdin().await;
 }
