@@ -376,11 +376,14 @@ fn narrow_korean_commands_and_statusline_ascii_render_cleanly_at_24x12_and_32x14
         .push_notice(crate::i18n::format_stats(Language::Ko, &stats_report));
     let mcp_text = crate::i18n::format_mcp_report(
         Language::Ko,
-        &crate::sdk_bridge::McpReport::List(vec![crate::sdk_bridge::McpServerRow {
-            name: "docs".into(),
-            transport: "stdio".into(),
-            enabled: true,
-        }]),
+        &crate::sdk_bridge::McpReport::List {
+            servers: vec![crate::sdk_bridge::McpServerRow {
+                name: "docs".into(),
+                transport: "stdio".into(),
+                enabled: true,
+            }],
+            unusable: Vec::new(),
+        },
     );
     app.transcript
         .push_notice(crate::look::adapt_chrome(&mcp_text, &app.symbols).into_owned());

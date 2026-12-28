@@ -608,6 +608,11 @@ impl Transcript {
         self.push_item(Item::Notice(text), None);
     }
 
+    /// Display a child's report the same way as a live notice.
+    pub(crate) fn push_live_report(&mut self, report: crate::report::Report) {
+        self.push_item(Item::Report(Box::new(report)), None);
+    }
+
     /// Record the `/context` breakdown.
     ///
     /// One item rather than a notice per row: the rows are one block, they are

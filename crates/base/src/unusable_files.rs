@@ -31,6 +31,21 @@ pub fn list(kind: Kind) -> Vec<(PathBuf, String)> {
         .collect()
 }
 
+/// The files a session in `working_dir` could have used, as `path` and `reason`.
+/// The daemon also serves other folders, whose files are not this session's.
+pub fn for_session(kind: Kind, working_dir: Option<&Path>) -> Vec<serde_json::Value> {
+    let mut roots: Vec<PathBuf> = working_dir.map(Path::to_path_buf).into_iter().collect();
+    roots.extend(crate::storage::horon_agent_dir());
+    for home in [".claude", ".claude.json", ".agents", ".codex"] {
+        roots.extend(crate::storage::user_home_path(home));
+    }
+    list(kind)
+        .into_iter()
+        .filter(|(path, _)| roots.iter().any(|root| path.starts_with(root)))
+        .map(|(path, reason)| serde_json::json!({"path": path, "reason": reason}))
+        .collect()
+}
+
 /// Print a warning for each file of this kind on standard error.
 pub fn warn_on_stderr(kind: Kind) {
     for (path, why) in list(kind) {

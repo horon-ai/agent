@@ -96,6 +96,8 @@ pub enum SessionKey {
     // --- /mcp report & transcript note prefix ---
     McpServersHeader,
     McpNoServers,
+    /// A configuration file that exists and could not be read.
+    McpFileNotUsed,
     McpStatusEnabled,
     McpStatusDisabled,
     McpProbeConnected,
@@ -712,6 +714,12 @@ pub fn lookup(lang: Language, key: SessionKey) -> Option<&'static str> {
         (L::Jp, K::McpNoServers) => "信頼済み設定にサーバーがありません。",
         (L::Zh, K::McpNoServers) => "受信任配置中没有服务器。",
         (L::Es, K::McpNoServers) => "No hay servidores en la configuración confiable.",
+
+        (L::En, K::McpFileNotUsed) => "not used: {path}: {reason}",
+        (L::Ko, K::McpFileNotUsed) => "쓰지 않음: {path}: {reason}",
+        (L::Jp, K::McpFileNotUsed) => "未使用: {path}: {reason}",
+        (L::Zh, K::McpFileNotUsed) => "未使用: {path}: {reason}",
+        (L::Es, K::McpFileNotUsed) => "no se usa: {path}: {reason}",
 
         (L::En, K::McpStatusEnabled) => "enabled",
         (L::Ko, K::McpStatusEnabled) => "활성",

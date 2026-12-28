@@ -61,7 +61,7 @@ impl Loop {
             bail!("{USAGE}");
         }
         if !(Repeat::SHORTEST..=Repeat::LIFETIME).contains(&every) {
-            bail!("A loop runs every minute at most, and every 7 days at least");
+            bail!("A loop repeats every 1 minute to 7 days");
         }
         Ok(Self {
             every,

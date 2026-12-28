@@ -71,14 +71,36 @@ pub struct Report {
     rows: Vec<Row>,
     /// `/subagents`, which has a layout of its own instead of rows.
     roles: Option<crate::report_subagents::Roles>,
+    /// An answer written in Markdown, drawn like a message instead of as rows.
+    prose: Option<String>,
 }
 
 impl Report {
-    /// Read an answer, or `None` when the command wrote prose instead of a dump.
+    /// Read what a `/review` or `/judge` child brought back: an outcome line,
+    /// then its report. Output of a process comes the same way and is not one.
+    pub(crate) fn from_child(text: &str) -> Option<Self> {
+        let (outcome, report) = text.split_once("\n\n")?;
+        let title = ["Review", "Judgement"]
+            .into_iter()
+            .find(|title| outcome.strip_prefix(title).is_some_and(|rest| rest.starts_with(" by ")))?;
+        is_markdown(report).then(|| Self::prose(title, text))
+    }
+
+    fn prose(title: &str, text: &str) -> Self {
+        Self {
+            title: title.to_string(),
+            rows: Vec::new(),
+            roles: None,
+            prose: Some(text.trim_end().to_string()),
+        }
+    }
+
+    /// Read an answer, or `None` when the command wrote a plain sentence.
     ///
     /// `data` is what the daemon meant as structure and is preferred; the
     /// message is only its rendering. A message with no JSON in it belongs to a
-    /// command that reported in words, and the caller shows it unchanged.
+    /// command that reported in words: Markdown is drawn as such, and anything
+    /// else is left to the caller, who shows it unchanged.
     pub fn from_answer(command: RuntimeCommand, data: &Value, message: &str) -> Option<Self> {
         // `/subagents` reports in prose for a plain terminal; its `data` holds
         // every field that prose repeats, so the pane draws from that.
@@ -89,9 +111,12 @@ impl Report {
                 title: title(command).to_string(),
                 rows: Vec::new(),
                 roles: Some(roles),
+                prose: None,
             });
         }
-        let dumped = json_in(message)?;
+        let Some(dumped) = json_in(message) else {
+            return is_markdown(message).then(|| Self::prose(title(command), message));
+        };
         let payload = match data {
             Value::Object(fields) if !fields.is_empty() => data,
             Value::Array(items) if !items.is_empty() => data,
@@ -101,6 +126,7 @@ impl Report {
             title: title(command).to_string(),
             rows: Vec::new(),
             roles: None,
+            prose: None,
         };
         match payload {
             Value::Object(fields) => report.push_object(fields, 0, None),
@@ -234,10 +260,26 @@ impl Report {
     }
 }
 
+/// Whether an answer has blocks that would show their markers as typed.
+fn is_markdown(message: &str) -> bool {
+    message.lines().any(|line| {
+        let line = line.trim_start();
+        let heading = line.trim_start_matches('#');
+        (heading.len() < line.len() && heading.starts_with(' '))
+            || ["- ", "* ", "> ", "```", "| "]
+                .iter()
+                .any(|marker| line.starts_with(marker))
+            || line.matches("**").count() >= 2
+    })
+}
+
 /// The lines the report is drawn with.
 pub(crate) fn lines(report: &Report, look: &Look<'_>) -> Vec<Indented> {
     if let Some(roles) = &report.roles {
         return crate::report_subagents::lines(roles, look);
+    }
+    if let Some(prose) = &report.prose {
+        return crate::item_lines::answer(prose, look);
     }
     let accent = Style::default().fg(look.theme.core.accent).add_modifier(Modifier::BOLD);
     let strong = Style::default().fg(look.theme.core.text).add_modifier(Modifier::BOLD);

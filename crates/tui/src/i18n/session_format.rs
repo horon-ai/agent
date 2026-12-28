@@ -14,7 +14,7 @@ use crate::sdk_bridge::{
 pub fn format_mcp_report(lang: Language, report: &McpReport) -> String {
     let s = |key| crate::i18n::session(lang, key);
     match report {
-        McpReport::List(servers) => {
+        McpReport::List { servers, unusable } => {
             let mut out = String::from(s(SessionKey::McpServersHeader));
             if servers.is_empty() {
                 out.push('\n');
@@ -32,6 +32,14 @@ pub fn format_mcp_report(lang: Language, report: &McpReport) -> String {
                 out.push_str(&server.transport);
                 out.push_str(" · ");
                 out.push_str(status);
+            }
+            for (path, reason) in unusable {
+                out.push('\n');
+                out.push_str(
+                    &s(SessionKey::McpFileNotUsed)
+                        .replace("{path}", path)
+                        .replace("{reason}", reason),
+                );
             }
             out
         }

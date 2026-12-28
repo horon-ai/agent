@@ -32,7 +32,11 @@ pub struct McpProbeReport {
 /// Structured `/mcp` command reply so the TUI can localize it cleanly.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum McpReport {
-    List(Vec<McpServerRow>),
+    List {
+        servers: Vec<McpServerRow>,
+        /// Configuration files that exist and could not be read: path, reason.
+        unusable: Vec<(String, String)>,
+    },
     Probe(Box<McpProbeReport>),
 }
 
@@ -50,7 +54,23 @@ fn mcp_report(command: RuntimeCommand, data: &serde_json::Value) -> Option<McpRe
                 enabled: entry.get("enabled")?.as_bool()?,
             });
         }
-        return Some(McpReport::List(rows));
+        // A daemon from before this field was added names no files.
+        let unusable = data
+            .get("unusable")
+            .and_then(serde_json::Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|file| {
+                Some((
+                    file.get("path")?.as_str()?.to_string(),
+                    file.get("reason")?.as_str()?.to_string(),
+                ))
+            })
+            .collect();
+        return Some(McpReport::List {
+            servers: rows,
+            unusable,
+        });
     }
     let caps = data.get("capabilities")?;
     Some(McpReport::Probe(Box::new(McpProbeReport {

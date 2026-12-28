@@ -49,3 +49,36 @@ fn a_secret_value_is_hidden_while_the_variable_that_holds_it_stays_named() {
         "the env name is not the secret:\n{text}"
     );
 }
+
+/// An answer written in Markdown was shown as typed: `###`, `|---|` and `**`.
+/// A sentence stays with the caller, which shows it as one line.
+#[test]
+fn an_answer_in_markdown_is_drawn_and_a_sentence_is_left_alone() {
+    let answer = "### Productivity\n\n| Session | Turns |\n|---|---|\n| alpha | 3 |\n\n**Total** 3";
+    let report = Report::from_answer(RuntimeCommand::Productivity, &json!({}), answer).unwrap();
+    let text = drawn(&report, 60).join("\n");
+    assert!(text.contains("Productivity") && text.contains("alpha"), "{text}");
+    for marker in ["###", "|---|", "**"] {
+        assert!(!text.contains(marker), "{marker} is still shown:\n{text}");
+    }
+    let sentence = "Usage: /dirs [add|remove] <path>";
+    assert!(Report::from_answer(RuntimeCommand::Dirs, &json!({}), sentence).is_none());
+}
+
+/// A review's report is Markdown too, and it arrives like the output of a
+/// background process, which has to stay as the process wrote it.
+#[test]
+fn a_childs_report_is_drawn_and_process_output_is_left_alone() {
+    let report = Report::from_child("Review by fox (s1) finished\n\n## Findings\n\n- **one** thing").unwrap();
+    let text = drawn(&report, 60).join("\n");
+    assert!(
+        text.contains("Review by fox") && text.contains("one thing") && !text.contains("##"),
+        "{text}"
+    );
+    for output in [
+        "build\n\n- **one** thing",
+        "Review by fox (s1) finished\n\nNothing to fix.",
+    ] {
+        assert!(Report::from_child(output).is_none(), "{output}");
+    }
+}

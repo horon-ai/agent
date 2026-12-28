@@ -905,7 +905,10 @@ impl App {
                 if self.session_id.as_deref() == Some(session_id.as_str()) {
                     // Keep process notices distinct from the answer and let
                     // the current model message continue streaming below.
-                    self.transcript.push_live_notice(text.clone());
+                    match crate::report::Report::from_child(text) {
+                        Some(report) => self.transcript.push_live_report(report),
+                        None => self.transcript.push_live_notice(text.clone()),
+                    }
                 }
             }
             ApiEvent::ApprovalPending {

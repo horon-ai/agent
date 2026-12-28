@@ -434,7 +434,10 @@ fn mcp_report_and_note_prefix_localize_without_changing_english() {
     use crate::i18n::{Language, format_mcp_report};
     use crate::sdk_bridge::{McpProbeReport, McpReport, McpServerRow};
 
-    let empty = McpReport::List(Vec::new());
+    let empty = McpReport::List {
+        servers: Vec::new(),
+        unusable: Vec::new(),
+    };
     assert_eq!(
         format_mcp_report(Language::En, &empty),
         "Trusted MCP servers\nNo servers in the trusted configuration."
@@ -444,18 +447,21 @@ fn mcp_report_and_note_prefix_localize_without_changing_english() {
         "신뢰된 MCP 서버\n신뢰된 설정에 등록된 서버가 없습니다."
     );
 
-    let populated = McpReport::List(vec![McpServerRow {
-        name: "docs".to_string(),
-        transport: "stdio".to_string(),
-        enabled: true,
-    }]);
+    let populated = McpReport::List {
+        servers: vec![McpServerRow {
+            name: "docs".to_string(),
+            transport: "stdio".to_string(),
+            enabled: true,
+        }],
+        unusable: vec![("/w/mcp.json".to_string(), "trailing comma".to_string())],
+    };
     assert_eq!(
         format_mcp_report(Language::En, &populated),
-        "Trusted MCP servers\ndocs · stdio · enabled"
+        "Trusted MCP servers\ndocs · stdio · enabled\nnot used: /w/mcp.json: trailing comma"
     );
     assert_eq!(
         format_mcp_report(Language::Ko, &populated),
-        "신뢰된 MCP 서버\ndocs · stdio · 활성"
+        "신뢰된 MCP 서버\ndocs · stdio · 활성\n쓰지 않음: /w/mcp.json: trailing comma"
     );
 
     let probe = McpReport::Probe(Box::new(McpProbeReport {

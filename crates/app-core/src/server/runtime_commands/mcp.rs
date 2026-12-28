@@ -10,7 +10,10 @@ pub(in crate::server) async fn inspect(working_dir: Option<&Path>, arguments: &[
     // removed or denied since the list was shown must not be started by a probe.
     let config = McpConfig::load_for_dir(working_dir);
     match arguments {
-        [] => Ok(list(config)),
+        [] => Ok(list(
+            config,
+            crate::unusable_files::for_session(crate::unusable_files::Kind::Mcp, working_dir),
+        )),
         [verb, name] if verb == "probe" => {
             let Some(server) = config.servers.get(name) else {
                 bail!(
@@ -26,7 +29,7 @@ pub(in crate::server) async fn inspect(working_dir: Option<&Path>, arguments: &[
     }
 }
 
-fn list(config: McpConfig) -> (Value, String) {
+fn list(config: McpConfig, unusable: Vec<Value>) -> (Value, String) {
     let mut servers: Vec<_> = config.servers.into_iter().collect();
     servers.sort_unstable_by(|(left, _), (right, _)| left.cmp(right));
     let mut message = String::from("Trusted MCP servers");
@@ -49,7 +52,14 @@ fn list(config: McpConfig) -> (Value, String) {
             json!({"name": name, "transport": transport, "enabled": enabled})
         })
         .collect();
-    (json!({"servers": rows}), message)
+    for file in &unusable {
+        message.push_str(&format!(
+            "\nNot used: {}: {}",
+            file["path"].as_str().unwrap_or(""),
+            file["reason"].as_str().unwrap_or("")
+        ));
+    }
+    (json!({"servers": rows, "unusable": unusable}), message)
 }
 
 async fn probe(name: &str, server: &McpServerConfig, working_dir: Option<&Path>) -> Result<(Value, String)> {
