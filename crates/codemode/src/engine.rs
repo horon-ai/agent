@@ -23,7 +23,9 @@ const PRELUDE: &str = r#"
   globalThis.console = { log: log("log"), info: log("info"), warn: log("warn"), error: log("error"), debug: log("debug") };
 
   const call = async (name, args) => {
-    const raw = await __callTool(String(name), JSON.stringify(args === undefined ? {} : args));
+    const encoded = args === undefined ? "{}" : JSON.stringify(args);
+    if (encoded === undefined) throw new Error(`${name}: tool arguments must be a JSON object`);
+    const raw = await __callTool(String(name), encoded);
     const r = JSON.parse(raw);
     if (!r.ok) throw new Error(`${name}: ${r.error}`);
     return r.value;
@@ -50,7 +52,12 @@ const PRELUDE: &str = r#"
     const raw = __describeTool(String(name));
     return raw === "" ? undefined : JSON.parse(raw);
   };
-  globalThis.store = (key, value) => { __storeSet(String(key), JSON.stringify(value === undefined ? null : value)); return value; };
+  globalThis.store = (key, value) => {
+    const encoded = value === undefined ? "null" : JSON.stringify(value);
+    if (encoded === undefined) throw new Error(`store(${String(key)}): value is not JSON-serializable`);
+    __storeSet(String(key), encoded);
+    return value;
+  };
   globalThis.load = (key) => { const raw = __storeGet(String(key)); return raw === "" ? undefined : JSON.parse(raw); };
   globalThis.storedKeys = () => JSON.parse(__storeKeys());
 })();

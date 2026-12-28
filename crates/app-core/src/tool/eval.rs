@@ -223,8 +223,14 @@ impl Tool for EvalTool {
         };
         let verdict = tokio::select! {
             biased;
-            _ = session.retired.cancelled() => ToolVerdict::Interrupted,
-            _ = cancelled => ToolVerdict::Interrupted,
+            _ = session.retired.cancelled() => {
+                status = "\nPython eval cancelled.\n".to_string();
+                ToolVerdict::Interrupted
+            }
+            _ = cancelled => {
+                status = "\nPython eval cancelled.\n".to_string();
+                ToolVerdict::Interrupted
+            }
             _ = tokio::time::sleep(Duration::from_secs(timeout)) => {
                 status = format!("\nPython eval timed out after {timeout}s.\n");
                 ToolVerdict::Interrupted

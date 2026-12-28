@@ -2,6 +2,7 @@
 
 import ast
 import asyncio
+import codecs
 import contextvars
 import inspect
 import io
@@ -162,6 +163,7 @@ class ToolProxy:
 class _CellBuffer(io.RawIOBase):
     def __init__(self, stream):
         self._stream = stream
+        self._decoder = codecs.getincrementaldecoder("utf-8")("replace")
 
     def writable(self):
         return True
@@ -169,8 +171,16 @@ class _CellBuffer(io.RawIOBase):
     def write(self, data):
         raw = bytes(data)
         if raw:
-            self._stream.write(raw.decode("utf-8", "replace"))
+            text = self._decoder.decode(raw, final=False)
+            if text:
+                self._stream.write(text)
         return len(raw)
+
+    def finish_cell(self):
+        tail = self._decoder.decode(b"", final=True)
+        self._decoder.reset()
+        if tail:
+            self._stream.write(tail)
 
 
 class CellStream(io.TextIOBase):
@@ -250,6 +260,8 @@ def execute(channel, request, namespace, loop, stdout, stderr):
         stream = CellStream(channel, "error")
         traceback.print_exception(type(error), error, error.__traceback__, limit=-12, file=stream)
     finally:
+        stdout.buffer.finish_cell()
+        stderr.buffer.finish_cell()
         channel.cell_context.reset(token)
         sys.stdout, sys.stderr = original_stdout, original_stderr
     channel.finish(ok)

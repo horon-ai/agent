@@ -328,7 +328,26 @@ impl Tool for CodemodeTool {
             timeout,
             ..Limits::default()
         };
-        let out = horon_agent_codemode::run(params.code, host, tools, store, limits).await;
+        let cancelled = async {
+            match ctx.graceful_shutdown_signal.as_ref() {
+                Some(signal) => signal.notified().await,
+                None => std::future::pending().await,
+            }
+        };
+        let run_future = horon_agent_codemode::run(params.code, host, tools, store, limits);
+        let out = tokio::select! {
+            biased;
+            _ = cancelled => {
+                crate::logging::info(&format!(
+                    "[tool:codemode] session={} cancelled via shutdown signal",
+                    ctx.session_id
+                ));
+                return Ok(ToolOutput::new("codemode cancelled.\n")
+                    .with_title("codemode: cancelled")
+                    .with_verdict(ToolVerdict::Interrupted));
+            }
+            out = run_future => out,
+        };
         if out.store_dirty {
             save_store(&ctx.session_id, &out.store);
         }

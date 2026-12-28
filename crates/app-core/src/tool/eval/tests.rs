@@ -707,3 +707,87 @@ async fn invalid_arguments_surface_serde_detail_in_display_error() {
         "Display error must keep serde detail for the model: {display}"
     );
 }
+
+#[test]
+fn eval_handles_korean_utf8_chunks_errors_and_graceful_cancellation_notice() {
+    isolated(async |home| {
+        home.config("profile = 'full'\neval = true");
+        let registry = Arc::new(Registry::new(Arc::new(OfflineProvider)).await);
+        let session = TestSession::new("eval-korean-cancel", &home.cwd);
+
+        // Chunked UTF-8 Korean writes across sys.stdout.buffer must decode without
+        // splitting multi-byte Hangul characters into replacement characters.
+        let korean = session
+            .approved(
+                &registry,
+                json!({
+                    "code": r#"
+import sys
+from pathlib import Path
+raw = "한글청크테스트\n".encode("utf-8")
+for b in raw:
+    sys.stdout.buffer.write(bytes([b]))
+sys.stdout.buffer.flush()
+Path("한글파일.txt").write_text("내용: 완료", encoding="utf-8")
+print(Path("한글파일.txt").read_text(encoding="utf-8"))
+"#
+                }),
+            )
+            .await;
+        assert_eq!(korean.verdict, Some(ToolVerdict::Ok), "{}", korean.output);
+        assert!(korean.output.contains("한글청크테스트\n내용: 완료\n"), "{}", korean.output);
+        assert!(!korean.output.contains('\u{fffd}'), "{}", korean.output);
+
+        // Korean syntax and runtime errors preserve readable tracebacks and fail verdict.
+        let runtime_err = session
+            .approved(&registry, json!({"code": "raise ValueError('한글 런타임 오류')"}))
+            .await;
+        assert_eq!(runtime_err.verdict, Some(ToolVerdict::Failed));
+        assert!(
+            runtime_err.output.contains("ValueError: 한글 런타임 오류"),
+            "{}",
+            runtime_err.output
+        );
+
+        let syntax_err = session
+            .approved(&registry, json!({"code": "변수 = ("}))
+            .await;
+        assert_eq!(syntax_err.verdict, Some(ToolVerdict::Failed));
+        assert!(syntax_err.output.contains("SyntaxError"), "{}", syntax_err.output);
+
+        // Mid-execution cancellation via graceful_shutdown_signal surfaces an explicit
+        // cancellation status instead of `(no output)` and leaves the next cell healthy.
+        let signal = crate::agent::InterruptSignal::new();
+        let mut cancel_ctx = session.context("graceful-cancel");
+        cancel_ctx.graceful_shutdown_signal = Some(signal.clone());
+        let trigger = signal.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(150)).await;
+            trigger.fire();
+        });
+        let cancelled = tokio::time::timeout(
+            Duration::from_secs(5),
+            registry.execute(
+                NAME,
+                json!({"code": "import time; time.sleep(30)", "timeout": 30}),
+                cancel_ctx,
+            ),
+        )
+        .await
+        .expect("graceful cancel stops eval promptly")
+        .expect("cancelled eval returns interrupted output");
+        assert_eq!(cancelled.verdict, Some(ToolVerdict::Interrupted));
+        assert!(
+            cancelled.output.contains("Python eval cancelled"),
+            "cancelled cell must report cancellation explicitly: {}",
+            cancelled.output
+        );
+        assert_ne!(cancelled.output.trim(), "(no output)");
+
+        let recovered = session
+            .approved(&registry, json!({"code": "print('재개성공')"}))
+            .await;
+        assert_eq!(recovered.verdict, Some(ToolVerdict::Ok));
+        assert!(recovered.output.contains("재개성공"), "{}", recovered.output);
+    });
+}

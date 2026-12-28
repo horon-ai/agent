@@ -367,7 +367,7 @@ impl Kernel {
     pub(super) async fn spawn(cwd: &Path, session_id: &str) -> Result<Self> {
         let python = find_python(cwd).await?;
         let mut python = std::process::Command::new(python);
-        python.args(["-I", "-u", "-c", RUNNER]);
+        python.args(["-I", "-u", "-X", "utf8", "-c", RUNNER]);
         let limits = crate::sandbox::limits(session_id, Some(cwd))?;
         let mut command = Command::from(crate::sandbox::apply(python, limits.as_ref())?);
         command
