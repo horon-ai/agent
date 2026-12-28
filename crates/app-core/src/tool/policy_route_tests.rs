@@ -174,6 +174,18 @@ async fn unknown_tool_guidance_respects_hidden_tools_empty_profiles_and_mcp_boun
         !without.contains("use wait"),
         "names no tool this session lacks: {without}"
     );
+    let with_plan: Vec<String> = ["ask", "submit_plan"].map(String::from).to_vec();
+    let exit_plan = registry.unknown_tool_error("ExitPlanMode", &with_plan).to_string();
+    assert!(
+        exit_plan.contains("submit_plan") && !exit_plan.contains("no plan mode"),
+        "{exit_plan}"
+    );
+    let without_plan: Vec<String> = ["ask"].map(String::from).to_vec();
+    let exit_no_plan = registry.unknown_tool_error("ExitPlanMode", &without_plan).to_string();
+    assert!(
+        exit_no_plan.contains("no plan mode") && exit_no_plan.contains("use ask"),
+        "{exit_no_plan}"
+    );
 
     let replace_err = registry
         .execute("str_replace_editor", json!({}), context(session))

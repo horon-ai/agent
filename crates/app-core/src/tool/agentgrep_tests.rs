@@ -271,15 +271,52 @@ fn the_grep_options_of_another_agent_are_understood() {
         settled(json!({"pattern": "a", "-n": true, "multiline": true}))["multiline"],
         json!(true)
     );
+    // Empty query with `-i: true` must stay empty so validation rejects it.
+    assert_eq!(settled(json!({"pattern": "", "-i": true}))["pattern"], json!(""));
+    // Non-boolean `-i`/`-n`/`regex` and non-grep modes must not be silently swallowed or mutated.
+    assert_eq!(settled(json!({"pattern": "foo", "-i": "true"}))["-i"], json!("true"));
+    assert_eq!(settled(json!({"pattern": "foo", "-n": "yes"}))["-n"], json!("yes"));
+    assert_eq!(
+        settled(json!({"pattern": "a|b", "regex": "bogus", "-i": true}))["regex"],
+        json!("bogus")
+    );
+    assert_eq!(
+        settled(json!({"mode": "find", "query": "foo", "-i": true}))["query"],
+        json!("foo")
+    );
+    // Explicit native `before`/`after` take precedence over `-B`/`-A`/`-C`, and
+    // no-op `multiline: false` / `offset: 0` drop even when sent alone.
+    assert_eq!(
+        settled(json!({"pattern": "a", "before": 5, "-B": 2, "-C": 1}))["before"],
+        json!(5)
+    );
+    assert_eq!(
+        settled(json!({"pattern": "a", "multiline": false, "offset": 0})),
+        json!({"pattern": "a"})
+    );
+    // Non-compiling `(?i)` regex strips synthetic `(?i)` on literal fallback.
+    let (degraded, is_regex, _) = super::args::regex_fallback("(?i)(?<=foo)");
+    assert!(!is_regex);
+    assert_eq!(degraded, "(?<=foo)");
 }
 
 #[test]
 fn only_what_reads_as_a_pattern_is_searched_as_one() {
-    for pattern in ["foo|bar", "fn .*main", r"\bword\b", "^use ", r"call\(", "[a-z]+_id"] {
+    for pattern in [
+        "foo|bar",
+        "fn .*main",
+        "fn .+main",
+        r"\bword\b",
+        "^use ",
+        r"call\(",
+        "[a-z]+_id",
+    ] {
         assert!(super::args::reads_as_regex(pattern), "{pattern}");
     }
-    // Text, a pattern that matches everywhere, and one that does not compile.
-    for text in ["foo.rs", "call(x)", "vec[0]", "a || b", ".*", "|", "(a|b"] {
+    // Text, patterns that match every line or empty string, and uncompilable regexes.
+    for text in [
+        "foo.rs", "call(x)", "vec[0]", "a || b", ".*", ".+", "^.", ".$", "a|.", "(?i).+", "|", "(a|b",
+    ] {
         assert!(!super::args::reads_as_regex(text), "{text}");
     }
 }
@@ -301,6 +338,16 @@ async fn text_that_is_nowhere_and_reads_as_a_pattern_is_searched_as_one() {
     assert!(
         output.contains("matches: 2 in 1 files") && output.contains("`regex: true`"),
         "{output}"
+    );
+    // Explicit `regex: false` must stay literal even when it matches nothing.
+    let explicit_literal = AgentGrepTool::new()
+        .execute(json!({"query": "Foo|bar", "regex": false}), test_ctx(temp.path()))
+        .await
+        .unwrap()
+        .output;
+    assert!(
+        explicit_literal.contains("matches: 0 in 0 files") && !explicit_literal.contains("`regex: true`"),
+        "{explicit_literal}"
     );
     let output = search("x|y", false).await;
     assert!(

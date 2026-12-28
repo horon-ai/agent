@@ -13,31 +13,61 @@ pub(super) fn settle_grep_options(mut input: Value) -> Value {
     let Some(sent) = input.as_object_mut() else {
         return input;
     };
+    if !sent
+        .get("mode")
+        .and_then(Value::as_str)
+        .is_none_or(|mode| mode == "grep")
+    {
+        return input;
+    }
+    for (option, without) in [("offset", json!(0)), ("multiline", json!(false))] {
+        if sent.get(option) == Some(&without) {
+            sent.remove(option);
+        }
+    }
     if !OPTIONS.iter().any(|option| sent.contains_key(*option)) {
         return input;
     }
-    sent.remove("-n");
-    let regex = sent.entry("regex").or_insert(json!(true)) == &json!(true);
-    if sent.remove("-i") == Some(json!(true)) {
-        for name in ["query", "pattern"] {
-            if let Some(Value::String(query)) = sent.get_mut(name) {
-                *query = if regex {
-                    format!("(?i){query}")
-                } else {
-                    format!("(?i){}", regex::escape(query))
-                };
+    if sent.get("-n").is_some_and(Value::is_boolean) {
+        sent.remove("-n");
+    }
+    let regex_setting = match sent.get("regex") {
+        None => {
+            sent.insert("regex".to_string(), json!(true));
+            Some(true)
+        }
+        Some(Value::Bool(flag)) => Some(*flag),
+        Some(_) => None,
+    };
+    if let Some(ignore_case) = sent.get("-i").and_then(Value::as_bool) {
+        sent.remove("-i");
+        if ignore_case && let Some(regex) = regex_setting {
+            let mut applied = false;
+            for name in ["query", "pattern"] {
+                if let Some(Value::String(query)) = sent.get_mut(name)
+                    && !query.is_empty()
+                {
+                    *query = if regex {
+                        format!("(?i){query}")
+                    } else {
+                        format!("(?i){}", regex::escape(query))
+                    };
+                    applied = true;
+                }
+            }
+            if applied {
+                sent.insert("regex".to_string(), json!(true));
             }
         }
-        sent.insert("regex".to_string(), json!(true));
+    }
+    for (option, name) in [("-B", "before"), ("-A", "after")] {
+        if let Some(lines) = sent.remove(option) {
+            sent.entry(name.to_string()).or_insert(lines);
+        }
     }
     if let Some(around) = sent.remove("-C") {
         sent.entry("before").or_insert_with(|| around.clone());
         sent.entry("after").or_insert(around);
-    }
-    for (option, name) in [("-B", "before"), ("-A", "after")] {
-        if let Some(lines) = sent.remove(option) {
-            sent.insert(name.to_string(), lines);
-        }
     }
     match sent.get("output_mode").and_then(Value::as_str) {
         Some("files_with_matches") => {
@@ -55,11 +85,6 @@ pub(super) fn settle_grep_options(mut input: Value) -> Value {
         && limit != json!(0)
     {
         sent.entry("max_regions").or_insert(limit);
-    }
-    for (option, without) in [("offset", json!(0)), ("multiline", json!(false))] {
-        if sent.get(option) == Some(&without) {
-            sent.remove(option);
-        }
     }
     input
 }
@@ -159,7 +184,11 @@ pub(super) fn regex_fallback(query: &str) -> (String, bool, Option<String>) {
         }
     }
 
-    (query.to_string(), false, Some(note(query, &reason, "literally")))
+    let literal = query
+        .strip_prefix("(?i)")
+        .filter(|rest| !rest.is_empty())
+        .unwrap_or(query);
+    (literal.to_string(), false, Some(note(query, &reason, "literally")))
 }
 
 /// Whether text that is nowhere to be found was probably meant as a regex.
@@ -170,7 +199,7 @@ pub(super) fn reads_as_regex(query: &str) -> bool {
         "|", ".*", ".+", "\\b", "\\s", "\\w", "\\d", "\\.", "\\(", "\\[", "\\{", "[^", "[a-", "[A-", "[0-", "(?",
     ];
     (query.starts_with('^') || query.ends_with('$') || marks.iter().any(|mark| query.contains(mark)))
-        && regex::Regex::new(query).is_ok_and(|pattern| !pattern.is_match(""))
+        && regex::Regex::new(query).is_ok_and(|pattern| !pattern.is_match("") && !pattern.is_match("\x00"))
 }
 
 pub(super) fn literal_note(query: &str) -> String {

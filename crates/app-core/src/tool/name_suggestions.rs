@@ -6,36 +6,46 @@ use std::sync::Arc;
 /// it. For names whose arguments do not carry over; the others are aliases in
 /// `resolve_tool_name`. A hint names that one tool only: the session may hide
 /// the rest.
-fn counterpart(requested: &str) -> Option<(&'static str, &'static str)> {
+fn counterpart(requested: &str, available: &[&str]) -> Option<&'static str> {
     let plain: String = requested
         .chars()
         .filter(char::is_ascii_alphanumeric)
         .map(|letter| letter.to_ascii_lowercase())
         .collect();
-    Some(match plain.as_str() {
-        "glob" | "filesearch" | "findfiles" | "globfilesearch" => (
-            "agentgrep",
-            "To find files by name, use agentgrep with mode \"find\" and `glob`.",
-        ),
-        "codebasesearch" | "semanticsearch" => (
-            "agentgrep",
-            "To find code by what it does, use agentgrep with mode \"locate\" and `query`.",
-        ),
-        "bashoutput" | "taskoutput" | "agentoutput" | "getterminaloutput" => (
-            "wait",
-            "To read what a background task printed, use wait with action \"output\" and `task_id`.",
-        ),
-        "killshell" | "killbash" | "taskstop" => (
-            "wait",
-            "To stop a background task, use wait with action \"cancel\" and `task_id`.",
-        ),
-        "updateplan" => ("todo", "Use todo with `todos`, each with `content` and `status`."),
-        "exitplanmode" | "enterplanmode" => (
-            "ask",
-            "There is no plan mode; say the plan, or use ask to settle a choice.",
-        ),
-        _ => return None,
-    })
+    match plain.as_str() {
+        "exitplanmode" if available.contains(&"submit_plan") => {
+            Some("To leave plan mode, use submit_plan with `plan`.")
+        }
+        "enterplanmode" if available.contains(&"submit_plan") => {
+            Some("Plan mode is available in this session; write your plan and finish with submit_plan.")
+        }
+        "exitplanmode" | "enterplanmode" if available.contains(&"ask") => {
+            Some("There is no plan mode in this session; say the plan, or use ask to settle a choice.")
+        }
+        _ => {
+            let (tool, how) = match plain.as_str() {
+                "glob" | "filesearch" | "findfiles" | "globfilesearch" => (
+                    "agentgrep",
+                    "To find files by name, use agentgrep with mode \"find\" and `glob`.",
+                ),
+                "codebasesearch" | "semanticsearch" => (
+                    "agentgrep",
+                    "To find code by what it does, use agentgrep with mode \"locate\" and `query`.",
+                ),
+                "bashoutput" | "taskoutput" | "agentoutput" | "getterminaloutput" => (
+                    "wait",
+                    "To read what a background task printed, use wait with action \"output\" and `task_id`.",
+                ),
+                "killshell" | "killbash" | "taskstop" => (
+                    "wait",
+                    "To stop a background task, use wait with action \"cancel\" and `task_id`.",
+                ),
+                "updateplan" => ("todo", "Use todo with `todos`, each with `content` and `status`."),
+                _ => return None,
+            };
+            available.contains(&tool).then_some(how)
+        }
+    }
 }
 
 impl Registry {
@@ -104,7 +114,7 @@ impl Registry {
         let names: Vec<&str> = available.iter().map(String::as_str).collect();
         let suggestions = Self::closest_tool_names(requested, &names);
         let mut msg = format!("Unknown tool: {requested}.");
-        if let Some((_, how)) = counterpart(requested).filter(|(tool, _)| names.contains(tool)) {
+        if let Some(how) = counterpart(requested, &names) {
             msg.push_str(&format!(" {how}"));
         } else if !suggestions.is_empty() {
             msg.push_str(&format!(" Did you mean: {}?", suggestions.join(", ")));

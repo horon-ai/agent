@@ -495,8 +495,8 @@ impl Browser {
                 .to_string(),
             Value::String(said) => said.clone(),
             value if without_content(value) => format!(
-                "{value}\nIt is empty, or holds what has no JSON form: an element, a Map, a Set. \
-                 For those return text: `element.outerHTML`, `element.innerText` or `[...map]`."
+                "It is empty, or holds what has no JSON form: an element, a Map, a Set. \
+                 For those return text: `element.outerHTML`, `element.innerText` or `[...map]`.\n{value}"
             ),
             value => serde_json::to_string_pretty(value)?,
         })
