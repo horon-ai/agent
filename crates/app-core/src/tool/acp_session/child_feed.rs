@@ -10,7 +10,7 @@
 //! names the child: scope [`TEXT_SCOPE`] carries text, scope [`EVENT_SCOPE`] one
 //! JSON object. Everything is redacted and bounded before it leaves the daemon.
 
-use super::acp_session::{self, Detail};
+use super::{self as acp_session, Detail};
 use crate::message::redact_secrets;
 use crate::protocol::{NotificationType, ServerEvent};
 use serde_json::{Value, json};

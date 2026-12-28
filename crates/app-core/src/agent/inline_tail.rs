@@ -20,7 +20,7 @@
 
 use super::Agent;
 use crate::protocol::ServerEvent;
-use crate::tool::child_feed::ChildFeed;
+use crate::tool::acp_session::child_feed::ChildFeed;
 use anyhow::Result;
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, PoisonError};

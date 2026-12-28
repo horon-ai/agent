@@ -6,7 +6,7 @@
 //! ([`super::presents_natively`]).
 //!
 //! A `task` child and a swarm worker report through `task_event` notices
-//! (`crates/app-core/src/tool/child_feed.rs`). Progress notices and the swarm
+//! (`crates/app-core/src/tool/acp_session/child_feed.rs`). Progress notices and the swarm
 //! status text tail stand in for them when the daemon is older.
 
 use super::super::mapper::tool_location;

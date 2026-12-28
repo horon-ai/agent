@@ -9,7 +9,7 @@ use crate::config::ApprovalMode;
 use crate::message::redact_secrets;
 use crate::protocol::ServerEvent;
 use crate::server::irc::local_peers::{self, LocalPeerGuard};
-use crate::tool::child_feed::{ChildFeed, Watcher};
+use crate::tool::acp_session::child_feed::{ChildFeed, Watcher};
 use crate::tool::run_approval;
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use horon_agent_agent_runtime::{SoftInterruptQueue, SoftInterruptSource};

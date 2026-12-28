@@ -22,7 +22,6 @@ mod batch;
 mod bg;
 pub(crate) mod browser;
 pub(crate) mod checkpoint;
-pub(crate) mod child_feed;
 pub(crate) mod client_bridge;
 pub(crate) mod client_fs;
 mod codemode;

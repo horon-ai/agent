@@ -1027,7 +1027,7 @@ jobs:
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
             --timeout 300 --min-passed 3 \
-            -- tool::child_feed::tests:: --nocapture
+            -- tool::acp_session::child_feed::tests:: --nocapture
 
       - name: Run CLI persona cohort
         shell: bash

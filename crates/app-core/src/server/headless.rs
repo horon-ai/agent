@@ -339,7 +339,7 @@ pub(super) async fn create_headless_session(
         .map(|s| s.to_string())
         .unwrap_or_else(|| client_session_id[..8.min(client_session_id.len())].to_string());
     if let Some(parent) = report_back_to_session_id.as_deref() {
-        new_agent.set_child_feed(crate::tool::child_feed::ChildFeed::for_worker(
+        new_agent.set_child_feed(crate::tool::acp_session::child_feed::ChildFeed::for_worker(
             &client_session_id,
             parent,
             &friendly_name,

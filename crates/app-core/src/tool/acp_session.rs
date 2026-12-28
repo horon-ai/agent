@@ -27,6 +27,8 @@
 //! one, and installing again drops the recorded turn — a re-subscribe starts a
 //! new attachment, not a continuation of the previous attachment's turns.
 
+pub(crate) mod child_feed;
+
 use crate::protocol::ServerEvent;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};

@@ -325,7 +325,7 @@ impl Tool for TaskTool {
             slots: self.slots.clone(),
             memory_only: policy.memory_only,
             detached,
-            watcher: super::child_feed::watcher(&ctx.session_id).filter(|_| !policy.memory_only),
+            watcher: super::acp_session::child_feed::watcher(&ctx.session_id).filter(|_| !policy.memory_only),
         });
         let children: Vec<Child> = prepared
             .into_iter()
