@@ -91,7 +91,7 @@ pub fn support(env: impl Fn(&str) -> Option<String>) -> Result<(), Refusal> {
     // whether the sequence arrives.
     if env("TMUX").is_some_and(|value| !value.is_empty()) {
         return Err(Refusal::Unsupported(
-            "tmux forwards no OSC 52 unless its clipboard passthrough is on",
+            "tmux passes a copy on only with `set -g set-clipboard on`; with that, start with HORON_TUI_OSC52=1",
         ));
     }
     if env("STY").is_some_and(|value| !value.is_empty()) {

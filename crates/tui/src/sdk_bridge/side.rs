@@ -133,6 +133,8 @@ enum Kind {
     StreamEnded(Box<Error>),
     /// The child's connection closed before it answered.
     Disconnected,
+    /// The turn ended before the answer was complete; the daemon's own words.
+    Stopped(String),
 }
 
 impl SideFault {
@@ -166,6 +168,14 @@ impl SideFault {
         }
     }
 
+    /// The child's turn failed or was stopped.
+    fn stopped(message: String) -> Self {
+        Self {
+            kind: Kind::Stopped(message),
+            child: None,
+        }
+    }
+
     /// The child's connection closed with its turn still open.
     fn disconnected() -> Self {
         Self {
@@ -187,6 +197,7 @@ impl std::fmt::Display for SideFault {
             )?,
             Kind::StreamEnded(cause) => write!(formatter, "the side session's event stream ended: {cause}")?,
             Kind::Disconnected => formatter.write_str(CLOSED)?,
+            Kind::Stopped(message) => formatter.write_str(message)?,
         }
         match &self.child {
             Some(child) => write!(formatter, "; the side session is {child}"),
@@ -341,6 +352,7 @@ fn drain(
     events: &Waking<Incoming>,
 ) -> Result<(), SideFault> {
     let mut preview = Preview::default();
+    let mut stopped = None;
     let started = Instant::now();
     loop {
         if started.elapsed() > ANSWER_DEADLINE {
@@ -359,6 +371,7 @@ fn drain(
                                 return Ok(());
                             }
                         }
+                        Effect::Stopped(message) => stopped = Some(message),
                         Effect::Deny(request_id) => {
                             if let Err(error) =
                                 client.respond_to_permission(child, &request_id, PermissionDecision::Deny)
@@ -370,6 +383,9 @@ fn drain(
                     }
                 }
                 if progress == Progress::Finished {
+                    if let Some(message) = stopped {
+                        return Err(SideFault::stopped(message));
+                    }
                     // The stream already holds the answer, so a history read
                     // that fails is not worth replacing a finished answer with
                     // an error: the stored row is preferred only because it is
@@ -401,6 +417,8 @@ pub(super) enum Effect {
     /// a permission decision, and granting one silently would bypass the
     /// standing policy that asked for it.
     Deny(String),
+    /// The turn failed or was stopped, so its end is not an answer.
+    Stopped(String),
 }
 
 /// What one event says about the turn.
@@ -472,10 +490,7 @@ pub(super) fn observe(event: &ApiEvent, id: u64, child: &str, preview: &mut Prev
         ApiEvent::TurnStopped {
             session_id, message, ..
         } if session_id.as_str() == child => {
-            effects.push(Effect::Send(Incoming::SideNotice {
-                id,
-                line: message.clone(),
-            }));
+            effects.push(Effect::Stopped(message.clone()));
         }
         ApiEvent::TurnDone { session_id, .. } if session_id.as_str() == child => progress = Progress::Finished,
         _ => {}

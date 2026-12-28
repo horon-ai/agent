@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use super::{
-    RunDeadlineExceeded, RunInterrupted, run_deadline, run_jobs, run_report_provider_name,
+    RunDeadlineExceeded, RunInterrupted, TotalUsage, run_deadline, run_jobs, run_report_provider_name,
     run_single_message_command_capture_with_auto_poke, run_single_message_command_ndjson,
     run_single_message_command_plain_with_auto_poke,
 };
@@ -105,7 +105,9 @@ pub(super) struct RunCommandReport {
     /// The answer `--output-schema` asked for.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) structured_output: Option<serde_json::Value>,
+    /// The last request's usage.
     pub(super) usage: crate::agent::TokenUsage,
+    pub(super) total_usage: TotalUsage,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) background_jobs: Option<Vec<run_jobs::JobReport>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -140,6 +142,7 @@ pub(in crate::cli) async fn run_single_message_with_agent(
     let run = async {
         if emit_json {
             let msg_start = agent.messages().len();
+            let usage_before = agent.token_usage_totals();
             let (text, approval_requests) = crate::tool::run_approval::capture_receipts(
                 agent.session_id().to_string(),
                 run_single_message_command_capture_with_auto_poke(agent, message, &mut wakes),
@@ -160,6 +163,7 @@ pub(in crate::cli) async fn run_single_message_with_agent(
                 text,
                 structured_output: agent.take_structured_output().transpose()?,
                 usage: agent.last_usage().clone(),
+                total_usage: TotalUsage::since(&usage_before, &agent.token_usage_totals()),
                 background_jobs: if let Some(jobs) = jobs.as_mut() {
                     Some(jobs.settle(agent.session_id()).await)
                 } else {

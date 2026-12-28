@@ -72,6 +72,14 @@ impl Agent {
         Ok(true)
     }
 
+    /// End the line of an answer that was printed, before the turn goes on with
+    /// the next one.
+    pub(super) fn end_printed_answer(print_output: bool) {
+        if print_output {
+            println!();
+        }
+    }
+
     /// Whether a turn the model ended has to go on: for an active goal, or for a
     /// structured result it has not handed in.
     pub(super) fn maybe_continue_run(&mut self) -> Result<bool> {

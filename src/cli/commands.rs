@@ -965,7 +965,7 @@ use auto_poke::{
     run_single_message_command_capture_with_auto_poke, run_single_message_command_plain_with_auto_poke, run_todos,
     take_run_gate_digest_if_turn_ended,
 };
-use ndjson_state::NdjsonRunState;
+use ndjson_state::{NdjsonRunState, TotalUsage};
 
 /// Whether headless `horon-agent run` should load MCP servers from `~/.horon/mcp.json`.
 /// Enabled by default; set `HORON_AGENT_RUN_MCP=0` (or `false`/`off`/`no`) to skip MCP
@@ -1080,6 +1080,7 @@ async fn run_single_message_command_ndjson(
     let session_id = agent.session_id().to_string();
     let provider_name = run_report_provider_name(provider.as_ref(), agent.session_provider_key().as_deref());
     let mut stdout = std::io::stdout().lock();
+    let usage_before = agent.token_usage_totals();
     let mut state = NdjsonRunState {
         session_id: Some(session_id.clone()),
         ..NdjsonRunState::default()
@@ -1278,6 +1279,7 @@ async fn run_single_message_command_ndjson(
                 "model": provider.model(),
                 "text": state.text,
                 "usage": state.usage,
+                "total_usage": TotalUsage::since(&usage_before, &agent.token_usage_totals()),
                 "upstream_provider": state.upstream_provider,
                 "connection_type": state.connection_type,
                 "connection_phase": state.connection_phase,
@@ -1317,7 +1319,7 @@ fn emit_ndjson_event(
 
     match event {
         ServerEvent::TextDelta { text } => {
-            state.text.push_str(&text);
+            state.append(&text);
             write_json_line(stdout, &serde_json::json!({ "type": "text_delta", "text": text }))
         }
         ServerEvent::TextReplace { text } => {
@@ -1432,7 +1434,7 @@ fn emit_ndjson_event(
             )
         }
         ServerEvent::MessageEnd { stop_reason } => {
-            state.keep_attempt();
+            state.keep_attempt(stop_reason.as_deref());
             write_json_line(
                 stdout,
                 &serde_json::json!({ "type": "message_end", "stop_reason": stop_reason }),

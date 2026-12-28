@@ -312,11 +312,21 @@ pub fn lookup(lang: Language, key: NoticeKey) -> Option<&'static str> {
         (L::Zh, K::CopyRefusalDisabled) => "通过终端复制已关闭 (HORON_TUI_OSC52)",
         (L::Es, K::CopyRefusalDisabled) => "la copia a través del terminal está desactivada (HORON_TUI_OSC52)",
 
-        (L::En, K::CopyRefusalTmux) => "tmux forwards no OSC 52 unless its clipboard passthrough is on",
-        (L::Ko, K::CopyRefusalTmux) => "tmux는 클립보드 패스스루를 켜지 않으면 OSC 52를 전달하지 않습니다",
-        (L::Jp, K::CopyRefusalTmux) => "tmux はクリップボードパススルーを有効にしないと OSC 52 を転送しません",
-        (L::Zh, K::CopyRefusalTmux) => "未开启剪贴板透传时 tmux 不会转发 OSC 52",
-        (L::Es, K::CopyRefusalTmux) => "tmux no reenvía OSC 52 a menos que su passthrough de portapapeles esté activo",
+        (L::En, K::CopyRefusalTmux) => {
+            "tmux passes a copy on only with `set -g set-clipboard on`; with that, start with HORON_TUI_OSC52=1"
+        }
+        (L::Ko, K::CopyRefusalTmux) => {
+            "tmux는 `set -g set-clipboard on`일 때만 복사를 전달합니다. 켰다면 HORON_TUI_OSC52=1로 시작하세요"
+        }
+        (L::Jp, K::CopyRefusalTmux) => {
+            "tmux は `set -g set-clipboard on` のときだけコピーを転送します。有効なら HORON_TUI_OSC52=1 で起動してください"
+        }
+        (L::Zh, K::CopyRefusalTmux) => {
+            "tmux 只有在 `set -g set-clipboard on` 时才会转发复制;开启后请用 HORON_TUI_OSC52=1 启动"
+        }
+        (L::Es, K::CopyRefusalTmux) => {
+            "tmux solo reenvía la copia con `set -g set-clipboard on`; si lo tienes, inicia con HORON_TUI_OSC52=1"
+        }
 
         (L::En, K::CopyRefusalScreen) => "screen forwards no OSC 52",
         (L::Ko, K::CopyRefusalScreen) => "screen은 OSC 52를 전달하지 않습니다",

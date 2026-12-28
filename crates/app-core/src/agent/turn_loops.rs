@@ -1419,8 +1419,7 @@ impl Agent {
                 }
             }
 
-            // A truncated turn (e.g. max_tokens) can leave tool calls with null/empty
-            // inputs: drop them so the turn asks for a continuation instead.
+            // A truncated turn can leave calls with null or empty inputs: ask for a continuation instead.
             self.filter_truncated_tool_calls(stop_reason.as_deref(), &mut tool_calls, assistant_message_id.as_ref());
 
             if tool_calls.is_empty() && !generated_image_contexts.is_empty() {
@@ -1432,9 +1431,7 @@ impl Agent {
                 continue;
             }
 
-            // If no tool calls, we're done
             if tool_calls.is_empty() {
-                // Ask for a native call before retrying a text-only tool attempt.
                 if saw_message_end
                     && !tools.is_empty()
                     && let Some(notice) =
@@ -1461,7 +1458,10 @@ impl Agent {
                         .await?
                 {
                     match outcome {
-                        AutoContinuation::Continued => continue,
+                        AutoContinuation::Continued => {
+                            Self::end_printed_answer(print_output);
+                            continue;
+                        }
                         AutoContinuation::Exhausted(notice) => {
                             if print_output {
                                 println!("\n{}", notice);
@@ -1482,10 +1482,10 @@ impl Agent {
                     continue;
                 }
                 if self.goes_on_with_edit_errors(&mut in_flight).await || self.maybe_continue_run()? {
+                    Self::end_printed_answer(print_output);
                     continue;
                 }
-                // Surface silent guardrail/refusal stops instead of returning
-                // an empty final answer with no explanation.
+                // Say why the final answer of a silent guardrail or refusal stop is empty.
                 if let Some(notice) = Self::provider_guardrail_notice(
                     stop_reason.as_deref(),
                     visible_text_is_empty && recovered_partial_prefix.trim().is_empty(),

@@ -738,7 +738,7 @@ fn localized_copy_refusal(lang: horon_agent_tool_types::Language, refusal: clipb
     use crate::i18n::{self, NoticeKey};
     match refusal.reason() {
         "copying through the terminal is off (HORON_TUI_OSC52)" => i18n::notice(lang, NoticeKey::CopyRefusalDisabled),
-        "tmux forwards no OSC 52 unless its clipboard passthrough is on" => {
+        "tmux passes a copy on only with `set -g set-clipboard on`; with that, start with HORON_TUI_OSC52=1" => {
             i18n::notice(lang, NoticeKey::CopyRefusalTmux)
         }
         "screen forwards no OSC 52" => i18n::notice(lang, NoticeKey::CopyRefusalScreen),
