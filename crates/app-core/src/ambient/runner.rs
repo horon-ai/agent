@@ -598,6 +598,9 @@ impl AmbientRunnerHandle {
             self.reconcile_blocked_approvals().await;
         }
 
+        // No cycle for a due task before this, however the last one ended.
+        let mut not_before = None;
+
         loop {
             // Resume runs whose approval landed while nobody was watching. This
             // runs on every iteration, including the ones that only sleep.
@@ -652,7 +655,7 @@ impl AmbientRunnerHandle {
 
             let delivery = ACTIVE_WORK.read().await;
             // Load manager to check should_run and update queue info
-            let (should_run, mgr_status, ready_direct_items, next_direct_due) = match AmbientManager::new() {
+            let (should_run, mgr_status, ready_direct_items, next_direct_due, task_wake) = match AmbientManager::new() {
                 Ok(mut mgr) => {
                     let ready_direct_items = mgr.take_ready_direct_items();
                     let next_direct_due = mgr
@@ -671,16 +674,19 @@ impl AmbientRunnerHandle {
                         let mut qp = self.inner.next_queue_preview.write().await;
                         *qp = mgr.queue().peek_next().map(|i| i.context.clone());
                     }
+                    let task_wake = ambient::due::next_wake(mgr.queue().items(), not_before);
+                    let task_due = mgr.waits_for_its_time() && task_wake.is_some_and(|wake| wake <= Timestamp::now());
                     (
-                        ambient_allowed && mgr.should_run(),
+                        ambient_allowed && (mgr.should_run() || task_due),
                         Some(mgr.state().status.clone()),
                         ready_direct_items,
                         next_direct_due,
+                        task_wake,
                     )
                 }
                 Err(e) => {
                     logging::error(&format!("Ambient runner: failed to load manager: {}", e));
-                    (false, None, Vec::new(), None)
+                    (false, None, Vec::new(), None, None)
                 }
             };
 
@@ -724,7 +730,12 @@ impl AmbientRunnerHandle {
                         }
                     }
                     .unwrap_or(interval);
-                    interval.min(next_direct_secs).min(wake).max(1)
+                    // A task that is due already waits for something else.
+                    let task = task_wake
+                        .map(|wake| (wake - Timestamp::now()).whole_seconds())
+                        .filter(|secs| *secs > 0)
+                        .map_or(interval, |secs| secs as u64);
+                    interval.min(next_direct_secs).min(wake).min(task).max(1)
                 } else {
                     next_direct_due
                         .map(|next| (next - Timestamp::now()).whole_seconds().max(0) as u64)
@@ -763,6 +774,7 @@ impl AmbientRunnerHandle {
             logging::info("Ambient runner: starting ambient cycle");
             self.set_running_detail("starting cycle").await;
 
+            let began = Timestamp::now();
             let cycle_result = self.run_cycle(&provider).await;
 
             // Clear the soft interrupt queue — cycle is done
@@ -771,6 +783,7 @@ impl AmbientRunnerHandle {
                 *aq = None;
             }
 
+            let failed = cycle_result.is_err();
             match cycle_result {
                 Ok(result) => {
                     logging::info(&format!(
@@ -780,6 +793,12 @@ impl AmbientRunnerHandle {
 
                     // Update state
                     if let Ok(mut mgr) = AmbientManager::new() {
+                        // An interrupted cycle has not finished what was due.
+                        if !matches!(result.status, CycleStatus::Interrupted)
+                            && let Err(error) = mgr.finish_cycle(began)
+                        {
+                            logging::warn(&format!("Ambient runner: finished tasks stay queued: {error:#}"));
+                        }
                         let _ = mgr.record_cycle_result(result.clone());
                     }
                     let mut s = self.inner.state.write().await;
@@ -839,6 +858,13 @@ impl AmbientRunnerHandle {
             // Calculate next sleep interval
             let interval = scheduler.calculate_interval(None);
             let mut sleep_secs = interval.as_secs().max(30);
+            // A task that comes due may cut that short, but not after a failure.
+            let earliest = if failed {
+                sleep_secs as i64
+            } else {
+                i64::from(amb_config.min_interval_minutes) * 60
+            };
+            not_before = Some(Timestamp::now() + TimeDelta::seconds(earliest));
 
             // Update state with scheduled wake
             {
@@ -855,8 +881,14 @@ impl AmbientRunnerHandle {
                 }
             }
 
+            // Reminders and tasks that were there before the cycle keep their time.
+            let queued = AmbientManager::new().map(|mgr| ambient::due::secs_until_any(mgr.queue().items(), not_before));
+            if let Ok(Some(secs)) = queued {
+                sleep_secs = sleep_secs.min(secs);
+            }
+
             drop(cycle);
-            logging::info(&format!("Ambient runner: next cycle in {}s", sleep_secs));
+            logging::info(&format!("Ambient runner: next look in {}s", sleep_secs));
 
             tokio::select! {
                 _ = self.inner.wake_notify.notified() => {
@@ -881,7 +913,7 @@ impl AmbientRunnerHandle {
         let state = self.inner.state.read().await.clone();
 
         let mgr = AmbientManager::new()?;
-        let queue_items: Vec<_> = mgr.queue().items().to_vec();
+        let queue_items = ambient::due::for_cycle(mgr.queue().items());
 
         let memory_manager = MemoryManager::new();
         let graph_health = ambient::gather_memory_graph_health(&memory_manager);
