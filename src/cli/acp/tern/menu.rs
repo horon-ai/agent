@@ -7,8 +7,9 @@
 //!   codepoint as an icon, and `packages/tern-plugin/commands.css` moves it into
 //!   the row's icon slot.
 //! - A command whose argument has known values also lists one row per value
-//!   (`effort high`), after every command. Tern filters on the whole name, so
-//!   typing `/effort` shows all of them, and Enter sends the row as typed.
+//!   (`effort high`, `persona use editor`), after every command. Tern filters
+//!   on the whole name, so typing `/effort` shows all of them. Enter puts the
+//!   row in the composer, with room for the argument its hint names.
 //! - The menu holds 50 rows, its own commands included, and the catalog is
 //!   longer. The commands used most come first, typing narrows to the others,
 //!   and `/commands` opens the whole catalog as one list.
@@ -18,6 +19,7 @@ use horon_agent_harness_api::{PackageCommandInfo, RuntimeCommand};
 use horon_agent_tool_types::Language;
 use horon_agent_tool_types::slash::{self, describe, file, words};
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 use std::path::Path;
 
 /// Commands Tern answers itself. A row with one of these names is Tern's own,
@@ -99,11 +101,43 @@ const TEXT_ARGUMENTS: &[(&str, &str)] = &[
     ("subagent", "<task>"),
 ];
 
+/// Words of an argument's notation that stand for a value.
+const PLACEHOLDERS: &[&str] = &[
+    "agent",
+    "code",
+    "description",
+    "device",
+    "key",
+    "max_chars",
+    "model",
+    "name",
+    "new",
+    "old",
+    "path",
+    "peer",
+    "persona",
+    "reason",
+    "server",
+    "value",
+    "zone",
+];
+
+/// The agents `/agent_models` sets a model for.
+pub(in crate::cli::acp) const AGENT_KINDS: &[&str] = &["swarm", "review", "judge", "memory", "ambient"];
+
+/// A longer model catalog is offered under `/switch` and in forms only, not
+/// once more for every agent.
+const AGENT_MODEL_ROWS: usize = 100;
+
+/// A name a session knows, and what it is.
+pub(in crate::cli::acp) type Named = (String, String);
+
 /// The commands only this session has.
 #[derive(Clone, Debug, Default)]
 pub(in crate::cli::acp) struct SessionCommands {
-    /// Name and description of each skill.
-    pub(in crate::cli::acp) skills: Vec<(String, String)>,
+    pub(in crate::cli::acp) skills: Vec<Named>,
+    /// The names a command's argument can take, by command.
+    pub(in crate::cli::acp) names: BTreeMap<&'static str, Vec<Named>>,
     pub(in crate::cli::acp) packages: Vec<PackageCommandInfo>,
     pub(in crate::cli::acp) files: Vec<CommandFile>,
 }
@@ -136,6 +170,8 @@ pub(in crate::cli::acp) enum TernCommand {
     },
     /// A skill or command file: the text the model gets.
     Message(String),
+    /// A line that addresses a skill the session has not listed.
+    UnknownSkill(String),
 }
 
 /// Read the user's and the project's command files, project first on a clash.
@@ -215,6 +251,28 @@ pub(in crate::cli::acp) fn offered_words(command: &str) -> impl Iterator<Item = 
         .filter(move |word| word.same_as.is_none() && !terminal_only.contains(&word.name))
 }
 
+/// The literal words of one argument, such as `ask` in `<ask|allow>`, and
+/// whether it also takes a value that is not one of them.
+pub(in crate::cli::acp) fn literals(argument: &str) -> (impl Iterator<Item = &str>, bool) {
+    let options = argument.trim_matches(['<', '>', '[', ']']);
+    // Beside other words these two name a field, as in `<model|effort>`.
+    let field = options.contains('|');
+    let stands_for_value =
+        move |option: &&str| PLACEHOLDERS.contains(option) && !(field && matches!(*option, "model" | "description"));
+    let open = options.split('|').any(|option| stands_for_value(&option));
+    (options.split('|').filter(move |option| !stands_for_value(option)), open)
+}
+
+/// The names `argument` of `command word` can take, out of `names`. A word that
+/// makes something new takes a name nobody knows yet.
+pub(in crate::cli::acp) fn takes_known_name(command: &str, word: &str, argument: &str) -> bool {
+    let named = ["name", "old", "path", "persona", "server", "device", "peer"];
+    let options = argument.trim_matches(['<', '>', '[', ']']);
+    options.split('|').any(|option| named.contains(&option))
+        && !matches!(word, "new" | "save" | "create")
+        && (command, word) != ("dirs", "add")
+}
+
 /// `line` with the name the menu gives its command.
 pub(in crate::cli::acp) fn shown(line: &str) -> String {
     match line.strip_prefix("agents") {
@@ -247,6 +305,30 @@ fn row(name: &str, icon: char, description: &str, hint: Option<&str>) -> Value {
         row["input"] = json!({ "hint": hint });
     }
     row
+}
+
+/// The values the first argument of `command word` can take.
+fn first_values(command: &str, word: &str, argument: &str, session: &SessionCommands, models: &[String]) -> Vec<Named> {
+    let plain = |value: &str| (value.to_owned(), String::new());
+    match argument {
+        "<agent>" => return AGENT_KINDS.iter().map(|agent| plain(agent)).collect(),
+        "<model>" if models.len() > AGENT_MODEL_ROWS => return vec![plain("default")],
+        "<model>" => {
+            return models
+                .iter()
+                .map(|model| plain(model))
+                .chain([plain("default")])
+                .collect();
+        }
+        _ => {}
+    }
+    let known = session
+        .names
+        .get(command)
+        .filter(|_| takes_known_name(command, word, argument));
+    let mut values: Vec<Named> = known.into_iter().flatten().cloned().collect();
+    values.extend(literals(argument).0.map(plain));
+    values
 }
 
 /// Every row of the menu, in the shape of ACP `availableCommands`.
@@ -313,7 +395,7 @@ pub(in crate::cli::acp) fn rows(lang: Language, session: &SessionCommands, value
     );
     rows.extend(session.skills.iter().map(|(name, description)| {
         let name = format!("skill:{name}");
-        row(&name, slash::icon(&name), description, None)
+        row(&name, slash::icon(&name), description, Some("[request]"))
     }));
 
     let switch = slash::icon("switch");
@@ -332,22 +414,56 @@ pub(in crate::cli::acp) fn rows(lang: Language, session: &SessionCommands, value
     );
     for name in names.iter().filter(|name| filed(name).is_none()) {
         let table = if name == AGENT_MODELS { "agents" } else { name };
-        rows.extend(offered_words(table).map(|word| {
-            row(
-                &format!("{name} {}", word.name),
-                slash::icon(name),
-                word.does,
-                word.takes,
-            )
-        }));
+        let icon = slash::icon(name);
+        for word in offered_words(table) {
+            let line = format!("{name} {}", word.name);
+            rows.push(row(&line, icon, word.does, word.takes));
+        }
+        for word in offered_words(table) {
+            let Some(takes) = word.takes else { continue };
+            let (argument, rest) = takes.split_once(' ').unwrap_or((takes, ""));
+            let hint = Some(rest).filter(|rest| !rest.is_empty());
+            let values = first_values(table, word.name, argument, session, values.models);
+            rows.extend(values.iter().map(|(value, about)| {
+                let line = format!("{name} {} {value}", word.name);
+                row(&line, icon, if about.is_empty() { word.does } else { about }, hint)
+            }));
+        }
+        // Commands whose first argument is a name rather than a word.
+        let direct = match name.as_str() {
+            "logout" => session.names.get("logout").cloned().unwrap_or_default(),
+            "subagent_model" if values.models.len() <= AGENT_MODEL_ROWS => values
+                .models
+                .iter()
+                .map(|model| (model.clone(), String::new()))
+                .collect(),
+            _ => Vec::new(),
+        };
+        rows.extend(
+            direct
+                .iter()
+                .map(|(value, about)| row(&format!("{name} {value}"), icon, about, None)),
+        );
     }
     rows
+}
+
+/// The listed skill `address` starts with, and the text after it. A skill name
+/// may hold a space, so the longest listed one wins.
+fn addressed_skill<'a>(address: &'a str, session: &'a SessionCommands) -> Option<(&'a str, &'a str)> {
+    session
+        .skills
+        .iter()
+        .filter_map(|(name, _)| Some((name.as_str(), address.strip_prefix(name.as_str())?)))
+        .filter(|(_, rest)| rest.is_empty() || rest.starts_with(char::is_whitespace))
+        .max_by_key(|(name, _)| name.len())
+        .map(|(name, rest)| (name, rest.trim()))
 }
 
 /// What `text` asks for, or `None` when it is a message for the model.
 ///
 /// The order is the terminal client's: built-ins, skills by address, command
-/// files, daemon commands, then package commands.
+/// files, daemon commands, skills by bare name, then package commands.
 pub(in crate::cli::acp) fn resolve(text: &str, session: &SessionCommands) -> Option<TernCommand> {
     // A leading space is how an ACP client sends a slash literally.
     let line = text.trim_end().strip_prefix('/')?;
@@ -362,26 +478,29 @@ pub(in crate::cli::acp) fn resolve(text: &str, session: &SessionCommands) -> Opt
             None => TernCommand::Builtin { name, arguments },
         });
     }
-    if let Some(address) = line.strip_prefix("skill:") {
-        // A skill name may hold a space, so the longest listed one wins.
-        let (name, request) = session
-            .skills
-            .iter()
-            .filter_map(|(name, _)| Some((name, address.strip_prefix(name.as_str())?)))
-            .filter(|(_, rest)| rest.is_empty() || rest.starts_with(char::is_whitespace))
-            .max_by_key(|(name, _)| name.len())?;
-        let request = request.trim();
-        return Some(TernCommand::Message(if request.is_empty() {
-            format!("Read skill://{name} and follow its instructions.")
-        } else {
-            format!("Read skill://{name} and follow its instructions for this request: {request}")
-        }));
+    if line.starts_with("skill:") {
+        // Several addresses may follow each other before the request.
+        let mut skills: Vec<&str> = Vec::new();
+        let mut request = text.trim_end();
+        while let Some(address) = request.strip_prefix("/skill:") {
+            let Some((name, rest)) = addressed_skill(address, session) else {
+                return Some(TernCommand::UnknownSkill(text.to_owned()));
+            };
+            if !skills.contains(&name) {
+                skills.push(name);
+            }
+            request = rest;
+        }
+        return Some(TernCommand::Message(slash::skill_message(&skills, request)));
     }
     if let Some(file) = session.files.iter().find(|file| file.name == typed) {
         return Some(TernCommand::Message(file::substitute(&file.command.body, &arguments)));
     }
     if let Some(command) = runtime_command(typed) {
         return Some(TernCommand::Runtime { command, arguments });
+    }
+    if slash::plain_skill_name(typed) && session.skills.iter().any(|(name, _)| name == typed) {
+        return Some(TernCommand::Message(slash::skill_message(&[typed], &arguments)));
     }
     let package = session.packages.iter().find(|package| package.name == typed)?;
     Some(TernCommand::Package {
@@ -459,6 +578,59 @@ mod tests {
     }
 
     #[test]
+    fn tern_menu_lists_skills_and_the_names_an_argument_takes() {
+        let named = |name: &str| (name.to_owned(), format!("about {name}"));
+        let session = SessionCommands {
+            skills: vec![named("demo")],
+            names: BTreeMap::from([
+                ("persona", vec![named("editor")]),
+                ("subagents", vec![named("scout")]),
+                ("logout", vec![named("work")]),
+            ]),
+            ..SessionCommands::default()
+        };
+        let rows = listed(&session);
+        let hint = |name: &str| {
+            let row = rows.iter().find(|row| row["name"] == name);
+            row.unwrap_or_else(|| panic!("/{name} is missing"))["input"]["hint"].as_str()
+        };
+        assert_eq!(hint("skill:demo"), Some("[request]"));
+        assert_eq!(hint("persona use editor"), None);
+        assert_eq!(hint("persona session reset"), None);
+        assert_eq!(hint("subagents set scout"), Some("<model|effort> <value>"));
+        assert_eq!(hint("subagents set all"), Some("<model|effort> <value>"));
+        assert_eq!(hint("agent_models review vendor/test-b"), None);
+        assert_eq!(hint("agent_models global judge"), Some("<model>"));
+        assert_eq!(hint("subagent_model test-a"), None);
+        assert_eq!(hint("irc policy deny"), None);
+        assert_eq!(hint("irc allow --all"), None);
+        assert_eq!(hint("memory backend wiki"), None);
+        assert_eq!(hint("logout work"), None);
+        let names = names(&rows);
+        // A name to be made up, and the notation itself, are not values.
+        for absent in [
+            "persona new editor",
+            "subagents create scout",
+            "irc allow peer",
+            "timezone session zone",
+        ] {
+            assert!(!names.contains(&absent), "/{absent}");
+        }
+    }
+
+    #[test]
+    fn an_argument_tells_its_words_from_the_values_it_stands_for() {
+        let read = |argument| {
+            let (words, open) = literals(argument);
+            (words.collect::<Vec<_>>().join(" "), open)
+        };
+        assert_eq!(read("<model|effort>"), ("model effort".to_owned(), false));
+        assert_eq!(read("<model>"), (String::new(), true));
+        assert_eq!(read("<peer|--workspace|--all>"), ("--workspace --all".to_owned(), true));
+        assert_eq!(read("[max_chars]"), (String::new(), true));
+    }
+
+    #[test]
     fn tern_menu_resolves_a_line_as_the_terminal_does() {
         let session = SessionCommands {
             skills: vec![("demo".into(), String::new()), ("demo review".into(), String::new())],
@@ -491,6 +663,21 @@ mod tests {
             Some(TernCommand::Message(
                 "Read skill://demo review and follow its instructions for this request: the diff".into()
             ))
+        );
+        let both = "Read skill://demo and skill://demo review and follow their instructions for this request: go";
+        assert_eq!(
+            resolve("/skill:demo /skill:demo review go", &session),
+            Some(TernCommand::Message(both.into()))
+        );
+        assert_eq!(
+            resolve("/demo now", &session),
+            Some(TernCommand::Message(
+                "Read skill://demo and follow its instructions for this request: now".into()
+            ))
+        );
+        assert_eq!(
+            resolve("/skill:absent now", &session),
+            Some(TernCommand::UnknownSkill("/skill:absent now".into()))
         );
         assert_eq!(resolve("/usr/bin/env is missing", &session), None);
         assert_eq!(resolve(" /plan", &session), None);

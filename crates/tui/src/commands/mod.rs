@@ -59,7 +59,7 @@ mod shell_tests;
 mod tests;
 
 pub use horon_agent_tool_types::slash::file::{ParsedCommand, fallback_description, substitute};
-use horon_agent_tool_types::slash::{BUILTIN_NAMES as LOCAL_NAMES, file as command_file};
+use horon_agent_tool_types::slash::{self, BUILTIN_NAMES as LOCAL_NAMES, file as command_file};
 
 /// Changes to the model context of the current session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -749,7 +749,7 @@ impl Registry {
         // harness command or file already owns that name: those are the
         // addresses the rest of the client was written against, and a skill
         // could otherwise take one over just by being installed.
-        if plain_skill_name(word)
+        if slash::plain_skill_name(word)
             && let Some(skill) = self.skill(word)
         {
             return expand_skills(&[skill], trimmed, arguments);
@@ -985,26 +985,13 @@ fn server_commands() -> &'static [(String, RuntimeCommand)] {
 
 /// What the listed skills expand to, with the request typed after them.
 ///
-/// The first clause is the same with and without a request, so a stored line
-/// reads one way whether or not the user added words to it. `display` is the
-/// line the user typed: the transcript shows the invocation, not the sentence
-/// the harness receives.
+/// `display` is the line the user typed: the transcript shows the invocation,
+/// not the sentence the harness receives.
 fn expand_skills(skills: &[&Skill], display: &str, arguments: &str) -> Invocation {
-    let addresses: Vec<String> = skills.iter().map(|skill| format!("skill://{}", skill.name)).collect();
-    let read = match addresses.split_last() {
-        Some((last, [])) => last.clone(),
-        Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
-        None => String::new(),
-    };
-    let its = if addresses.len() > 1 { "their" } else { "its" };
-    let text = if arguments.is_empty() {
-        format!("Read {read} and follow {its} instructions.")
-    } else {
-        format!("Read {read} and follow {its} instructions for this request: {arguments}")
-    };
+    let names: Vec<&str> = skills.iter().map(|skill| skill.name.as_str()).collect();
     Invocation::Expanded {
         display: display.to_string(),
-        text,
+        text: slash::skill_message(&names, arguments),
     }
 }
 
@@ -1020,18 +1007,6 @@ fn shell_invocation(command: &str, form: Local) -> Invocation {
         command: form,
         arguments: command.to_string(),
     }
-}
-
-/// Whether a name can be a skill's bare address.
-///
-/// The same shape the harness reads as an identifier: a skill called `demo
-/// review` or `dir/notes` is listed and reachable as `/skill:<name>`, but as a
-/// bare word it would need quoting the resolver does not offer.
-fn plain_skill_name(name: &str) -> bool {
-    !name.is_empty()
-        && name
-            .chars()
-            .all(|character| character.is_ascii_alphanumeric() || matches!(character, '-' | '_'))
 }
 
 /// The longest prefix every name shares.

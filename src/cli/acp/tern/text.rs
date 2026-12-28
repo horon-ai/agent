@@ -32,6 +32,8 @@ pub(super) enum Text {
     NoUsage,
     NothingToRetry,
     Exported,
+    SkillRequest,
+    NoSkill,
 }
 
 impl Text {
@@ -226,6 +228,20 @@ impl Text {
                 "会話を `{path}` に保存しました。",
                 "对话已保存到 `{path}`。",
                 "La conversación se guardó en `{path}`.",
+            ],
+            Self::SkillRequest => [
+                "What should {cmd} do? Leave it empty to only load the skill.",
+                "{cmd}에 맡길 일을 입력하세요. 비워 두면 스킬만 불러옵니다.",
+                "{cmd} に頼む内容を入力してください。空のままならスキルだけを読み込みます。",
+                "输入要让 {cmd} 做的事。留空则只加载该技能。",
+                "¿Qué debe hacer {cmd}? Déjalo vacío para solo cargar la skill.",
+            ],
+            Self::NoSkill => [
+                "No skill answers to `{cmd}`. `/skills` lists them.",
+                "`{cmd}`에 해당하는 스킬이 없습니다. `/skills`에서 목록을 볼 수 있습니다.",
+                "`{cmd}` に当たるスキルはありません。`/skills` で一覧を表示します。",
+                "没有与 `{cmd}` 对应的技能。`/skills` 可查看列表。",
+                "Ninguna skill responde a `{cmd}`. `/skills` las muestra.",
             ],
         };
         match lang {

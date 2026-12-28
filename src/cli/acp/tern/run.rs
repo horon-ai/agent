@@ -6,11 +6,12 @@
 //! the bare name instead.
 
 use super::super::*;
-use super::menu::{self, TernCommand};
+use super::menu::{self, Named, TernCommand};
 use super::text::Text;
 use horon_agent_harness_api::{PackageCommandList, PackageCommandOutcome, RuntimeCommand};
 use horon_agent_tool_types::Language;
 use horon_agent_tool_types::slash::describe;
+use std::collections::BTreeMap;
 use std::process::Stdio;
 use tokio::process::Command;
 
@@ -112,12 +113,6 @@ fn links(text: &str) -> impl Iterator<Item = &str> {
         .map(|word| word.trim_end_matches(['.', ',', ';', ':', '!', '?', '*']))
 }
 
-/// The options of `<a|b|c>` when every one is a literal word.
-fn literal_options(takes: &str) -> Option<Vec<&str>> {
-    let options: Vec<&str> = takes.strip_prefix('<')?.strip_suffix('>')?.split('|').collect();
-    (options.len() > 2 && !options.contains(&"peer")).then_some(options)
-}
-
 impl AcpRuntime {
     /// Run `command`. A refusal is an answer the reader sees, not a failed
     /// prompt.
@@ -133,8 +128,29 @@ impl AcpRuntime {
         } else {
             command
         };
+        let command = match command {
+            // It may have been installed after the session listed its skills.
+            TernCommand::UnknownSkill(line) => {
+                if let Err(error) = self.refresh_commands(session).await {
+                    return Ran::Reply(report(&format!("{error:#}")));
+                }
+                match menu::resolve(&line, &session.tern_state.lock().await.commands) {
+                    Some(command) => command,
+                    None => TernCommand::UnknownSkill(line),
+                }
+            }
+            command => command,
+        };
         let ran = match command {
             TernCommand::Message(text) => return Ran::Turn(Turn::message(text)),
+            TernCommand::UnknownSkill(line) => {
+                let name = line.split_whitespace().next().unwrap_or(&line);
+                return Ran::Reply(Text::NoSkill.with(language(), "cmd", name));
+            }
+            TernCommand::Runtime {
+                command: RuntimeCommand::Skills,
+                arguments,
+            } if arguments.is_empty() => self.choose_skill(session).await,
             TernCommand::Builtin { name, arguments } => self.run_builtin(session, name, arguments).await,
             TernCommand::Runtime { command, arguments } => self.run_runtime(session, command, arguments).await,
             TernCommand::Package {
@@ -169,9 +185,58 @@ impl AcpRuntime {
                 .map(|choice| format!("- `/{}` {}\n", choice.value, choice.description));
             anyhow::bail!("{}", list.collect::<String>());
         }
-        let picked = self.choose(session, menu::ALL, choices, None).await?;
-        let commands = session.tern_state.lock().await.commands.clone();
-        Ok(picked.and_then(|name| menu::resolve(&format!("/{name}"), &commands)))
+        let Some(name) = self.choose(session, menu::ALL, choices, None).await? else {
+            return Ok(None);
+        };
+        if name.starts_with("skill:") {
+            return self.address_skill(session, &name).await;
+        }
+        Ok(menu::resolve(
+            &format!("/{name}"),
+            &session.tern_state.lock().await.commands,
+        ))
+    }
+
+    /// Ask what the skill at `address` should do; nothing typed only loads it.
+    async fn address_skill(&self, session: &DaemonSession, address: &str) -> Result<Option<TernCommand>> {
+        let message = Text::SkillRequest.with(language(), "cmd", &menu::shown(address));
+        let field = json!({ "type": "string" });
+        let Some(request) = self.ask(session, address, message, field).await? else {
+            return Ok(None);
+        };
+        Ok(menu::resolve(
+            &format!("/{address} {request}"),
+            &session.tern_state.lock().await.commands,
+        ))
+    }
+
+    /// Bare `/skills`: every skill in one list, which holds more than the 50
+    /// rows Tern's menu shows for `/skill:`.
+    async fn choose_skill(&self, session: &DaemonSession) -> Result<Ran> {
+        self.refresh_commands(session).await?;
+        let skills = session.tern_state.lock().await.commands.skills.clone();
+        if skills.is_empty() || !supports_elicitation_form(&self.client_capabilities()) {
+            let (_, message) = runtime(session, RuntimeCommand::Skills, Vec::new()).await?;
+            return Ok(Ran::Reply(report(&message)));
+        }
+        let choices = skills
+            .into_iter()
+            .map(|(name, about)| Choice::new(name, about))
+            .collect();
+        let command = match self.choose(session, "skills", choices, None).await? {
+            Some(name) => self.address_skill(session, &format!("skill:{name}")).await?,
+            None => None,
+        };
+        Ok(match command {
+            Some(TernCommand::Message(text)) => Ran::Turn(Turn::message(text)),
+            _ => Ran::Reply(Text::Cancelled.say(language()).to_owned()),
+        })
+    }
+
+    /// List the session's own commands again and tell the client.
+    async fn refresh_commands(&self, session: &DaemonSession) -> Result<()> {
+        self.load_session_commands(session).await;
+        self.write_available_commands(session).await
     }
 
     /// Load the commands only this session has.
@@ -184,13 +249,20 @@ impl AcpRuntime {
         let load = async {
             let skills = runtime(session, RuntimeCommand::Skills, Vec::new()).await;
             let packages = runtime(session, RuntimeCommand::PackageCommands, Vec::new()).await;
-            (skills, packages)
+            let mut names = BTreeMap::new();
+            for command in ["persona", "subagents", "modelpreset", "mcp", "dirs", "logout"] {
+                names.insert(command, known_names(session, command).await);
+            }
+            (skills, packages, names)
         };
-        let Ok((skills, packages)) = tokio::time::timeout(LOAD_BOUND, load).await else {
+        let Ok((skills, packages, names)) = tokio::time::timeout(LOAD_BOUND, load).await else {
             crate::logging::warn("ACP: the daemon did not list the session's commands in time");
             return;
         };
-        let mut commands = menu::SessionCommands::default();
+        let mut commands = menu::SessionCommands {
+            names,
+            ..menu::SessionCommands::default()
+        };
         match files.await.map_err(anyhow::Error::from).flatten() {
             Ok(files) => commands.files = files,
             Err(error) => crate::logging::warn(&format!("ACP: command files not listed: {error:#}")),
@@ -223,6 +295,18 @@ impl AcpRuntime {
             return Ok(Ran::Reply(Text::Cancelled.say(language()).to_owned()));
         };
         let (_, message) = runtime(session, command, command.split_arguments(&arguments)).await?;
+        // These add, rename or remove names the menu lists.
+        if !arguments.is_empty()
+            && matches!(
+                command,
+                RuntimeCommand::Persona
+                    | RuntimeCommand::Subagents
+                    | RuntimeCommand::ModelPreset
+                    | RuntimeCommand::Dirs
+            )
+        {
+            self.refresh_commands(session).await?;
+        }
         if matches!(command, RuntimeCommand::ModelPreset | RuntimeCommand::RefreshModelList) {
             self.reload_models(session).await?;
         }
@@ -256,11 +340,10 @@ impl AcpRuntime {
         }
         // The daemon answers a bare profile with the line that confirms it.
         if name == "logout" && arguments.is_empty() {
-            let mut profiles: Vec<_> = crate::config::config().providers.keys().cloned().collect();
-            profiles.sort_unstable();
+            let profiles = known_names(session, name).await;
             if !profiles.is_empty() {
-                let choices = profiles.into_iter().map(|profile| Choice::new(profile, "")).collect();
-                return self.choose(session, name, choices, None).await;
+                let choices = profiles.into_iter().map(|(name, about)| Choice::new(name, about));
+                return self.choose(session, name, choices.collect(), None).await;
             }
         }
         let words: Vec<_> = menu::offered_words(name).collect();
@@ -290,50 +373,73 @@ impl AcpRuntime {
             }
             arguments = picked;
         }
-        let Some(takes) = words
-            .iter()
-            .find(|word| word.name == arguments)
-            .and_then(|word| word.takes)
-            .filter(|takes| takes.starts_with('<'))
+        let mut typed = arguments.split_whitespace();
+        let Some((word, takes)) = typed
+            .next()
+            .and_then(|first| words.iter().find(|word| word.name == first))
+            .and_then(|word| Some((word.name, word.takes?)))
         else {
             return Ok(Some(arguments));
         };
-        let line = format!("{name} {arguments}");
-        let mut choices: Vec<Choice> = match takes {
-            "<model>" => {
-                let state = session.ui_state.lock().await;
-                state
-                    .available_models
-                    .iter()
-                    .map(|model| Choice::new(model, ""))
-                    .collect()
+        for argument in takes.split(' ').skip(typed.count()) {
+            if !argument.starts_with('<') {
+                break;
             }
-            "<name>" | "<name|off>" | "<persona>" | "<persona|reset>"
-                if !matches!(arguments.as_str(), "new" | "save") =>
-            {
-                known_names(session, name).await
+            let line = format!("{name} {arguments}");
+            let choices = self.argument_choices(session, name, word, &arguments, argument).await;
+            let value = if choices.is_empty() {
+                self.enter(session, &line, argument, None).await?
+            } else {
+                self.choose(session, &line, choices, None).await?
+            };
+            let Some(value) = value else {
+                return Ok(None);
+            };
+            arguments = format!("{arguments} {value}");
+        }
+        Ok(Some(arguments))
+    }
+
+    /// What to pick `argument` from after `name typed`; empty when it is typed.
+    async fn argument_choices(
+        &self,
+        session: &DaemonSession,
+        name: &str,
+        word: &str,
+        typed: &str,
+        argument: &str,
+    ) -> Vec<Choice> {
+        let plain = |value: &str| Choice::new(value, "");
+        let field = typed.rsplit(' ').next().unwrap_or("");
+        let state = session.ui_state.lock().await.clone();
+        let mut choices: Vec<Choice> = match argument {
+            "<model>" => state.available_models.iter().map(|model| plain(model)).collect(),
+            "<value>" if field == "model" => state.available_models.iter().map(|model| plain(model)).collect(),
+            "<value>" if field == "effort" => super::efforts(&state).into_iter().map(plain).collect(),
+            "<agent>" => return menu::AGENT_KINDS.iter().map(|agent| plain(agent)).collect(),
+            "<key>" => return crate::persona::store::settable_keys().map(plain).collect(),
+            _ => {
+                let (literals, open) = menu::literals(argument);
+                let mut choices = Vec::new();
+                if menu::takes_known_name(name, word, argument) {
+                    let known = known_names(session, name).await;
+                    choices.extend(known.into_iter().map(|(name, about)| Choice::new(name, about)));
+                }
+                // With no name to offer, the literals alone would hide that
+                // any other value is accepted.
+                if !open || !choices.is_empty() {
+                    choices.extend(literals.map(plain));
+                }
+                return choices;
             }
-            _ => literal_options(takes)
-                .into_iter()
-                .flatten()
-                .map(|option| Choice::new(option, ""))
-                .collect(),
-        };
-        let extra = match takes {
-            "<name|off>" => Some("off"),
-            "<persona|reset>" => Some("reset"),
-            "<model>" if name == "agents" => Some("default"),
-            _ => None,
         };
         if !choices.is_empty() {
-            choices.extend(extra.map(|word| Choice::new(word, "")));
+            if name == "subagents" {
+                choices.push(plain("inherit"));
+            }
+            choices.push(plain("default"));
         }
-        let value = if choices.is_empty() {
-            self.enter(session, &line, takes, None).await?
-        } else {
-            self.choose(session, &line, choices, None).await?
-        };
-        Ok(value.map(|value| format!("{arguments} {value}")))
+        choices
     }
 
     async fn choose(
@@ -402,6 +508,8 @@ impl AcpRuntime {
         mut field: Value,
     ) -> Result<Option<String>> {
         field["title"] = json!(menu::shown(command));
+        let needed = field.get("oneOf").or_else(|| field.get("minLength")).is_some();
+        let required: &[&str] = if needed { &["value"] } else { &[] };
         let params = json!({
             "sessionId": session.session_id,
             "mode": "form",
@@ -409,7 +517,7 @@ impl AcpRuntime {
             "requestedSchema": {
                 "type": "object",
                 "properties": { "value": field },
-                "required": ["value"],
+                "required": required,
             },
         });
         let waiting = session.v2.get().map(|v2| v2.user_actions().begin());
@@ -418,7 +526,9 @@ impl AcpRuntime {
             .await;
         drop(waiting);
         match answer {
-            Ok(result) if result["action"] == "accept" => Ok(result["content"]["value"].as_str().map(str::to_owned)),
+            Ok(result) if result["action"] == "accept" => {
+                Ok(Some(result["content"]["value"].as_str().unwrap_or("").to_owned()))
+            }
             Ok(_) => Ok(None),
             Err(error) => anyhow::bail!("{}", error.message),
         }
@@ -696,14 +806,23 @@ impl AcpRuntime {
 }
 
 /// The names a command of this session already knows.
-async fn known_names(session: &DaemonSession, name: &str) -> Vec<Choice> {
-    let (command, list, key) = match name {
-        "persona" => (RuntimeCommand::Persona, "personas", "selector"),
-        "subagents" => (RuntimeCommand::Subagents, "subagents", "name"),
-        "modelpreset" => (RuntimeCommand::ModelPreset, "presets", ""),
+async fn known_names(session: &DaemonSession, name: &str) -> Vec<Named> {
+    let (command, arguments, list, key) = match name {
+        "persona" => (RuntimeCommand::Persona, "list", "personas", "selector"),
+        "subagents" => (RuntimeCommand::Subagents, "list", "subagents", "name"),
+        "modelpreset" => (RuntimeCommand::ModelPreset, "list", "presets", ""),
+        "mcp" => (RuntimeCommand::Mcp, "", "servers", "name"),
+        "dirs" => (RuntimeCommand::Dirs, "list", "additional_dirs", ""),
+        "irc" => (RuntimeCommand::Irc, "peers", "external_peers", "session_id"),
+        "remote" => (RuntimeCommand::Remote, "status", "devices", "id"),
+        "logout" => {
+            let mut profiles: Vec<_> = crate::config::config().providers.keys().cloned().collect();
+            profiles.sort_unstable();
+            return profiles.into_iter().map(|profile| (profile, String::new())).collect();
+        }
         _ => return Vec::new(),
     };
-    let data = match runtime(session, command, vec!["list".to_owned()]).await {
+    let data = match runtime(session, command, command.split_arguments(arguments)).await {
         Ok((data, _)) => data,
         Err(error) => {
             crate::logging::warn(&format!("ACP: /{name} list: {error:#}"));
@@ -716,7 +835,11 @@ async fn known_names(session: &DaemonSession, name: &str) -> Vec<Choice> {
         .flatten()
         .filter_map(|entry| {
             let value = entry.as_str().or_else(|| entry[key].as_str())?;
-            Some(Choice::new(value, entry["description"].as_str().unwrap_or("")))
+            let about = ["description", "handle", "name"]
+                .into_iter()
+                .filter(|about| *about != key)
+                .find_map(|about| entry[about].as_str());
+            Some((value.to_owned(), about.unwrap_or("").to_owned()))
         })
         .collect()
 }

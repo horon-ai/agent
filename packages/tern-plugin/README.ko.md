@@ -27,7 +27,9 @@ tern plugin install ./packages/tern-plugin
 
 - `/switch`, `/effort`처럼 값이 정해진 명령은 이름 아래에 모든 값이 나옵니다. 줄을 고른 뒤 Enter를 한 번 더 누르면 실행합니다.
 - 이름만 보내면 선택 창에서 값을 고릅니다.
-- 스킬, 명령 파일, 설치한 패키지의 명령도 함께 나옵니다.
+- 두 번째 값도 이름 아래에 나옵니다. `/irc`에는 `irc policy ask`가, `/persona`에는 페르소나마다 `persona use`가 보입니다. Tern은 띄어쓰기를 입력하면 목록을 닫으므로 그 전에 줄을 고릅니다. `/irc policy`나 `/subagents set`까지만 보내면 빠진 값을 선택 창이 차례로 묻습니다.
+- `/skill:`을 입력하면 스킬 목록이 나옵니다. Tern은 한 번에 50줄까지 보여 주므로 이름 일부를 입력하거나 `/skills`를 보내 전체에서 고릅니다. `/skill:review 마지막 커밋`처럼 이름 뒤에 맡길 일을 씁니다. 같은 이름의 명령이 없으면 `/review-notes`처럼 이름만 써도 됩니다.
+- 명령 파일과 설치한 패키지의 명령도 함께 나옵니다.
 - `/settings`, `/keys`, `/voice`처럼 터미널 화면이 필요한 명령은 이 세션을 터미널에서 여는 명령줄을 알려 줍니다.
 - `/agent_models`는 Horon의 `/agents`입니다. Tern이 `/agents`를 실행 중인 하위 에이전트 목록에 씁니다.
 

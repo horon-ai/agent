@@ -27,7 +27,9 @@ Use `horon --resume ID`, `horon --model MODEL` and `horon --add-dir PATH` in a n
 
 - `/switch`, `/effort` and other commands with fixed values list every value under the name. Pick a row, then press Enter again to send it.
 - Send the bare name to choose the value in a form instead.
-- Your skills, command files and installed packages' commands are listed too.
+- Second values are listed under the name too: `/irc` shows `irc policy ask`, and `/persona` shows `persona use` with each persona. Tern closes the menu at the first space, so pick the row before typing one. If you send `/irc policy` or `/subagents set` as it is, a form asks for each value still missing.
+- `/skill:` lists your skills. Tern shows 50 rows at a time, so type part of a name or send `/skills` to pick from all of them. Write the request after the name, as in `/skill:review the last commit`. A bare `/review-notes` also works when no command has that name.
+- Command files and installed packages' commands are listed too.
 - `/settings`, `/keys`, `/voice` and other terminal screens answer with the command that opens this session in the terminal.
 - `/agent_models` is Horon's own `/agents`. Tern uses that name for running subagents.
 

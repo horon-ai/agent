@@ -61,6 +61,32 @@ pub const BUILTIN_NAMES: &[&str] = &[
 /// The levels `/effort` takes, lowest first.
 pub const EFFORT_LEVELS: [&str; 7] = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
 
+/// What a line naming `skills` asks the model, with the request typed after
+/// them. The first clause is the same with and without a request.
+pub fn skill_message(skills: &[&str], request: &str) -> String {
+    let addresses: Vec<String> = skills.iter().map(|name| format!("skill://{name}")).collect();
+    let read = match addresses.split_last() {
+        Some((last, [])) => last.clone(),
+        Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
+        None => String::new(),
+    };
+    let its = if addresses.len() > 1 { "their" } else { "its" };
+    if request.is_empty() {
+        format!("Read {read} and follow {its} instructions.")
+    } else {
+        format!("Read {read} and follow {its} instructions for this request: {request}")
+    }
+}
+
+/// Whether a skill of this name also answers to the bare name. One called
+/// `demo review` or `dir/notes` is only reachable as `/skill:<name>`.
+pub fn plain_skill_name(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_'))
+}
+
 /// The built-in name another spelling stands for.
 pub fn builtin_name(typed: &str) -> Option<&'static str> {
     let name = match typed {

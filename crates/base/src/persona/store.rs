@@ -350,10 +350,10 @@ enum FieldKind {
     List,
 }
 
-/// The keys `set` may change: `(table, key, kind)`.
-fn settable(key: &str) -> Result<(Option<&'static str>, &'static str, FieldKind)> {
+/// The keys `set` may change: `(typed name, table, key, kind)`.
+const KEYS: &[(&str, Option<&str>, &str, FieldKind)] = {
     use FieldKind::{List, Text};
-    const KEYS: &[(&str, Option<&str>, &str, FieldKind)] = &[
+    &[
         ("name", None, "name", Text),
         ("description", None, "description", Text),
         ("language", None, "language", Text),
@@ -377,14 +377,22 @@ fn settable(key: &str) -> Result<(Option<&'static str>, &'static str, FieldKind)
         ("examples.lines", Some("examples"), "lines", List),
         ("boundaries.always", Some("boundaries"), "always", List),
         ("boundaries.never", Some("boundaries"), "never", List),
-    ];
+    ]
+};
+
+/// The key names `set` takes.
+pub fn settable_keys() -> impl Iterator<Item = &'static str> {
+    KEYS.iter().map(|(name, ..)| *name)
+}
+
+fn settable(key: &str) -> Result<(Option<&'static str>, &'static str, FieldKind)> {
     KEYS.iter()
         .find(|(name, ..)| *name == key)
         .map(|(_, table, field, kind)| (*table, *field, *kind))
         .ok_or_else(|| {
             anyhow!(
                 "unknown persona key `{key}`; use one of: {}",
-                KEYS.iter().map(|(name, ..)| *name).collect::<Vec<_>>().join(", ")
+                settable_keys().collect::<Vec<_>>().join(", ")
             )
         })
 }

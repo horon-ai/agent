@@ -161,10 +161,10 @@ There are three slash commands: `/model`, `/models` and `/effort`. With one lead
 A client that names itself `tern` gets the whole catalog the terminal client lists (`crates/tool-types/src/slash`), built in `src/cli/acp/tern/menu.rs` and run in `src/cli/acp/tern/run.rs`:
 
 - Each description starts with a Nerd Font glyph, which Tern draws as an icon.
-- A command with known values also lists one row per value, such as `switch <model>` and `effort high`, after every command.
+- A command with known values also lists one row per value, such as `switch <model>` and `effort high`, after every command. A word that takes a known name lists it too, such as `persona use <persona>`; the names are read again after a command that changes them.
 - `/commands` opens the whole catalog as one form, because Tern's unfiltered menu holds 50 rows.
 - A command sent without the value it needs asks for it with `elicitation/create`. Without `elicitation.form` it answers as the bare command does.
-- Skills, package commands and command files join in a second `available_commands_update` once the daemon has listed them.
+- Skills, package commands and command files join in a second `available_commands_update` once the daemon has listed them. A skill runs as `/skill:<name> [request]`, several addresses may follow each other, and bare `/skills` offers every skill in one form.
 - A command that is a terminal screen, such as `/settings` or `/keys`, answers with the line that opens the session in the terminal client.
 - Tern answers its own names itself (`/model`, `/agents`, `/copy`, `/new` and others), so Horon's `/agents` is listed as `/agent_models`.
 

@@ -113,6 +113,9 @@ def isolated(root):
         server.waiting = threading.Event()
         server.release = threading.Event()
         threading.Thread(target=server.serve_forever, daemon=True).start()
+        (root / '.horon/skills/demo-review').mkdir(parents=True)
+        (root / '.horon/skills/demo-review/SKILL.md').write_text(
+            '---\nname: demo-review\ndescription: Review a demo\n---\nReview it.\n')
         (root / '.horon/config.toml').write_text(f'''[provider]
 default_provider = "local-test"
 [providers.local-test]
@@ -241,7 +244,20 @@ def smoke(root, env, server):
         run('tern', 'send', pane, 'keys', 'Escape')
         send('/switch test-b')
         until(lambda: capture().count('Switched model to') == 2, 'model restored')
-        print('slash menu: commands, values and picker', flush=True)
+        # Skills complete by address, and /skills offers all of them in a form.
+        menu('/skill:', 'skill:demo-review')
+        for _ in '/skill:':
+            run('tern', 'send', pane, 'keys', 'Backspace')
+        # Tern closes the menu at a space, so second values show under the name.
+        menu('/irc', 'irc policy ask', 'irc policy deny')
+        for _ in '/irc':
+            run('tern', 'send', pane, 'keys', 'Backspace')
+        send('/skills')
+        until(lambda: '"demo-review"' in ctl('tree'), 'skill picker')
+        run('tern', 'send', pane, 'keys', 'Escape')
+        send('/skill:demo-review after-test')
+        expect('after-reply test-b')
+        print('slash menu: commands, values, skills and pickers', flush=True)
         send('allow-test')
         expect('allowed.txt')
         assert not (root / 'allowed.txt').exists()
