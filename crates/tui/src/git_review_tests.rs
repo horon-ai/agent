@@ -265,3 +265,112 @@ fn a_path_that_reads_like_an_option_is_still_only_a_path() {
         "the file is committed under its own name"
     );
 }
+
+#[test]
+fn diff_and_commit_handle_korean_filenames_symlinks_deleted_dirs_submodules_and_sha256() {
+    use horon_agent_tool_types::{Language, LanguageSetting};
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+
+    let mut fixture = fixture();
+    fixture.app.language_setting = LanguageSetting::Explicit(Language::Ko);
+    fixture.app.language = Language::Ko;
+    fixture.app.commands.set_language(Language::Ko);
+
+    // Track a Korean file inside a subdirectory and a symlink, then delete the
+    // whole subdirectory, add a git submodule, dirty the submodule, and add an
+    // untracked Korean file.
+    write(fixture.path(), "한글폴더/메모.txt", "첫줄\n");
+    if Command::new("ln")
+        .args(["-s", "a.txt", fixture.path().join("링크.txt").to_str().unwrap()])
+        .status()
+        .is_ok_and(|s| s.success())
+    {
+        git(fixture.path(), &["add", "--", "한글폴더/메모.txt", "링크.txt"]);
+    } else {
+        git(fixture.path(), &["add", "--", "한글폴더/메모.txt"]);
+    }
+    git(fixture.path(), &["commit", "-q", "-m", "한글 초기 커밋"]);
+
+    let sub_src = tempfile::tempdir().expect("submodule source");
+    git(sub_src.path(), &["init", "-q", "-b", "main"]);
+    git(sub_src.path(), &["config", "user.name", "git review test"]);
+    git(sub_src.path(), &["config", "user.email", "git-review@example.invalid"]);
+    write(sub_src.path(), "sub.txt", "v1\n");
+    git(sub_src.path(), &["add", "sub.txt"]);
+    git(sub_src.path(), &["commit", "-q", "-m", "sub v1"]);
+    let sub_url = sub_src.path().to_str().expect("utf8 path");
+    git(
+        fixture.path(),
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            "-q",
+            sub_url,
+            "서브모듈",
+        ],
+    );
+    git(fixture.path(), &["commit", "-q", "-m", "서브모듈 추가"]);
+
+    std::fs::remove_dir_all(fixture.path().join("한글폴더")).expect("delete tracked dir");
+    git(fixture.path(), &["add", "-A", "한글폴더"]);
+
+    write(&fixture.path().join("서브모듈"), "sub.txt", "v2\n");
+    git(&fixture.path().join("서브모듈"), &["add", "sub.txt"]);
+    git(&fixture.path().join("서브모듈"), &["commit", "-q", "-m", "sub v2"]);
+
+    write(fixture.path(), "추적안됨_한글.txt", "임시\n");
+
+    type_line(&mut fixture.app, "/diff");
+    let diff_out = last_line(&fixture.app);
+    assert!(
+        diff_out.contains("한글폴더/메모.txt"),
+        "staged deleted Korean file missing:\n{diff_out}"
+    );
+    assert!(diff_out.contains("서브모듈"), "modified submodule missing:\n{diff_out}");
+    assert!(
+        diff_out.contains("추적안됨_한글.txt"),
+        "untracked Korean file missing:\n{diff_out}"
+    );
+
+    let mut terminal = Terminal::new(TestBackend::new(24, 12)).expect("narrow terminal");
+    crate::draw(&mut terminal, &mut fixture.app).expect("draw narrow korean diff");
+    let frame_text = format!("{}", terminal.backend());
+    assert!(!frame_text.trim().is_empty());
+
+    type_line(&mut fixture.app, "/commit 한글 폴더 삭제");
+    let preview = last_line(&fixture.app);
+    assert!(preview.contains("한글폴더/메모.txt"), "{preview}");
+    type_line(&mut fixture.app, "/commit --yes");
+    let done = last_line(&fixture.app);
+    assert!(done.contains("한글 폴더 삭제"), "{done}");
+
+    // First commit on an unborn SHA-256 repository must succeed (not fail with 40-zero OID).
+    let sha256_dir = tempfile::tempdir().expect("sha256 dir");
+    let sha256_hooks = tempfile::tempdir().expect("sha256 hooks");
+    if Command::new("git")
+        .current_dir(sha256_dir.path())
+        .args(["init", "-q", "--object-format=sha256", "-b", "main"])
+        .status()
+        .is_ok_and(|s| s.success())
+    {
+        let hooks_path = sha256_hooks.path().to_str().unwrap();
+        for (k, v) in [
+            ("user.name", "git review test"),
+            ("user.email", "git-review@example.invalid"),
+            ("commit.gpgsign", "false"),
+            ("core.hooksPath", hooks_path),
+        ] {
+            git(sha256_dir.path(), &["config", k, v]);
+        }
+        write(sha256_dir.path(), "처음.txt", "첫 커밋\n");
+        git(sha256_dir.path(), &["add", "처음.txt"]);
+        let mut sha_app = app_for(sha256_dir.path());
+        type_line(&mut sha_app, "/commit initial sha256");
+        type_line(&mut sha_app, "/commit --yes");
+        let sha_head = git(sha256_dir.path(), &["rev-parse", "HEAD"]);
+        assert_eq!(sha_head.len(), 64, "SHA-256 commit must land on unborn branch");
+    }
+}

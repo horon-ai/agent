@@ -82,7 +82,7 @@ impl ContextReport {
     }
 
     /// The rows under the header, in the order the pane draws them.
-    fn rows(&self, lang: horon_agent_tool_types::Language) -> Vec<Row> {
+    fn rows(&self, lang: horon_agent_tool_types::Language, separator: &str) -> Vec<Row> {
         let mut rows = vec![
             Row {
                 label: i18n::notice(lang, NoticeKey::ContextSystemPrompt).to_string(),
@@ -92,7 +92,7 @@ impl ContextReport {
             Row {
                 label: match self.tool_count {
                     0 => i18n::notice(lang, NoticeKey::ContextTools).to_string(),
-                    count => format!("{} · {count}", i18n::notice(lang, NoticeKey::ContextTools)),
+                    count => format!("{} {separator} {count}", i18n::notice(lang, NoticeKey::ContextTools)),
                 },
                 tokens: self.tools,
                 free: false,
@@ -100,7 +100,7 @@ impl ContextReport {
             Row {
                 label: match self.message_count {
                     0 => i18n::notice(lang, NoticeKey::ContextMessages).to_string(),
-                    count => format!("{} · {count}", i18n::notice(lang, NoticeKey::ContextMessages)),
+                    count => format!("{} {separator} {count}", i18n::notice(lang, NoticeKey::ContextMessages)),
                 },
                 tokens: self.messages,
                 free: false,
@@ -132,7 +132,7 @@ struct Row {
 /// The lines the report is drawn with.
 pub(crate) fn lines(report: &ContextReport, look: &Look<'_>) -> Vec<Indented> {
     let muted = look.theme.core.muted;
-    let rows = report.rows(look.language);
+    let rows = report.rows(look.language, look.symbols.separator);
     let label_width = rows.iter().map(|row| row.label.width()).max().unwrap_or(0);
     let counts: Vec<String> = rows.iter().map(|row| compact(row.tokens)).collect();
     let count_width = counts.iter().map(|count| count.width()).max().unwrap_or(0);

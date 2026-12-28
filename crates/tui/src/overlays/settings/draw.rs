@@ -232,7 +232,12 @@ pub fn draw(
                 let group_label = i18n::settings_group(lang, row.spec.ui.group);
                 let line = if searching {
                     Line::from(Span::styled(
-                        format!(" {} · {}", i18n::settings_tab(lang, row.spec.ui.tab), group_label),
+                        format!(
+                            " {} {} {}",
+                            i18n::settings_tab(lang, row.spec.ui.tab),
+                            symbols.separator,
+                            group_label
+                        ),
                         group_style,
                     ))
                 } else {

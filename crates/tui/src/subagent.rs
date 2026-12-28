@@ -409,7 +409,12 @@ impl Task {
             ),
         ];
         if let Some(profile) = self.profile.as_deref() {
-            left.push(Span::styled(format!(" ({profile})"), muted));
+            let rendered = if symbols.separator.is_ascii() && profile.contains(" · ") {
+                std::borrow::Cow::Owned(profile.replace(" · ", &format!(" {} ", symbols.separator)))
+            } else {
+                std::borrow::Cow::Borrowed(profile)
+            };
+            left.push(Span::styled(format!(" ({rendered})"), muted));
         }
         left.push(Span::styled(
             format!(" {} {}", symbols.separator, self.detail(lang, symbols.separator)),

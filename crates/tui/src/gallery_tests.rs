@@ -33,6 +33,10 @@ fn content_glyphs(scene: &str) -> &'static [char] {
         // An attached image's thumbnail: its pixels are half blocks, the
         // picture itself rather than the card around it.
         "attachments" => &['▀'],
+        // Scene prose content containing Korean middots or em-dashes.
+        "korean-long" => &['·', '—'],
+        "charts" => &['·'],
+        "picker-models" => &['·'],
         _ => &[],
     }
 }
@@ -140,4 +144,210 @@ fn an_approval_on_a_small_terminal_shows_its_whole_command() {
     ] {
         assert!(screen.contains(piece), "the approval hides {piece:?}:\n{screen}");
     }
+}
+
+#[test]
+fn narrow_accessible_color_depth_light_ascii_korean_sweep_holds_every_invariant() {
+    use horon_agent_tool_types::{Language, LanguageSetting};
+    use ratatui::style::Color;
+
+    const NARROW_SIZES: [(u16, u16); 2] = [(24, 12), (32, 14)];
+    const HIDDEN: &str = " Hidden by multi-width symbols: ";
+    let ko = Some(LanguageSetting::Explicit(Language::Ko));
+
+    let mut color_leaks = Vec::new();
+    let mut wide_splits = Vec::new();
+    let mut ascii_leaks = Vec::new();
+
+    for scene in SCENES {
+        for (width, height) in NARROW_SIZES {
+            for (theme_name, depth, preset, lang) in [
+                ("dark", ColorDepth::None, SymbolPreset::Ascii, ko),
+                ("light", ColorDepth::Ansi16, SymbolPreset::Unicode, ko),
+                ("light", ColorDepth::Ansi256, SymbolPreset::Unicode, None),
+                ("minimal", ColorDepth::TrueColor, SymbolPreset::Ascii, None),
+            ] {
+                let (buffer, screen) = gallery::buffer_for(scene.name, width, height, preset, depth, theme_name, lang)
+                    .unwrap_or_else(|err| panic!("{} {width}x{height} {theme_name} {depth:?}: {err}", scene.name));
+                assert!(
+                    !screen.trim().is_empty(),
+                    "{} {width}x{height} {theme_name} {depth:?} rendered blank",
+                    scene.name
+                );
+
+                // Check cell colors match active color depth.
+                for y in 0..height {
+                    for x in 0..width {
+                        let cell = &buffer[(x, y)];
+                        for color in [cell.fg, cell.bg] {
+                            let bad = match depth {
+                                ColorDepth::None => color != Color::Reset,
+                                ColorDepth::Ansi16 => {
+                                    matches!(color, Color::Rgb(..))
+                                        || matches!(color, Color::Indexed(idx) if idx >= 16)
+                                }
+                                ColorDepth::Ansi256 => matches!(color, Color::Rgb(..)),
+                                ColorDepth::TrueColor => false,
+                            };
+                            if bad {
+                                color_leaks.push(format!(
+                                    "{} {width}x{height} {theme_name} {depth:?} ({x},{y}): {color:?}",
+                                    scene.name
+                                ));
+                                break;
+                            }
+                        }
+                    }
+                }
+
+                // Check no wide character is half-overwritten.
+                for (row, line) in screen.lines().enumerate() {
+                    if let Some((_, hidden)) = line.split_once(HIDDEN) {
+                        let blank = hidden.matches(", \" \")").count() + hidden.matches(", \"\")").count();
+                        if hidden.matches('(').count() != blank {
+                            wide_splits.push(format!(
+                                "{} {width}x{height} {theme_name} {preset:?} row {row}: {line}",
+                                scene.name
+                            ));
+                        }
+                    }
+                }
+
+                // Check ASCII preset draws no structure glyphs.
+                if preset == SymbolPreset::Ascii {
+                    let allowed = content_glyphs(scene.name);
+                    let mut stray: Vec<char> = screen
+                        .chars()
+                        .filter(|ch| {
+                            (is_structure_glyph(*ch) || matches!(*ch, '·' | '—'))
+                                && !allowed.contains(ch)
+                        })
+                        .collect();
+                    stray.sort_unstable();
+                    stray.dedup();
+                    if !stray.is_empty() {
+                        ascii_leaks.push(format!("{} {width}x{height} {theme_name}: {stray:?}", scene.name));
+                    }
+                }
+            }
+        }
+    }
+
+    assert!(color_leaks.is_empty(), "color depth leaks:\n{}", color_leaks.join("\n"));
+    assert!(wide_splits.is_empty(), "wide char splits:\n{}", wide_splits.join("\n"));
+    assert!(ascii_leaks.is_empty(), "ascii glyph leaks:\n{}", ascii_leaks.join("\n"));
+}
+
+#[test]
+fn narrow_korean_commands_and_statusline_ascii_render_cleanly_at_24x12_and_32x14() {
+    use horon_agent_sdk::todo::TodoItem;
+    use horon_agent_tool_types::{Language, LanguageSetting};
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+    use ratatui::style::Color;
+
+    let (_tx, rx) = std::sync::mpsc::channel();
+    let mut app = crate::app::App::new("narrow-commands".to_string(), rx);
+    app.language_setting = LanguageSetting::Explicit(Language::Ko);
+    app.language = Language::Ko;
+    app.commands.set_language(Language::Ko);
+    app.symbols = SymbolPreset::Ascii.symbols();
+    app.theme = crate::theme::depth::adapt(&crate::theme::Theme::default(), ColorDepth::None);
+    app.session_id = Some("01J9NARROWKO".to_string());
+    app.home = Some("/Users/dev".to_string());
+    app.cwd = Some("/Users/dev/매우긴한글폴더이름/하위프로젝트/horon-agent".to_string());
+    app.workspace_known = true;
+    app.workspace_is_local = true;
+    app.notes = crate::notes::NoteStore::memory();
+
+    // Exercise /help, /note, /record status, /replay, /artifact, /todo, /archived,
+    // /session, and /stats report output in Korean at 24x12 and 32x14 under NO_COLOR + ASCII.
+    app.transcript.push_user("좁은 화면에서 한글 명령어 점검");
+    app.transcript.push_assistant("정상 응답입니다");
+    app.run_local(crate::commands::Local::Help, "");
+    app.run_note("add 한글 메모 내용");
+    app.run_note("list");
+    app.run_record("status");
+    app.run_replay("stop");
+    app.run_local(crate::commands::Local::Artifact, "");
+    app.todos = crate::todo_panel::TodoPanel::from_snapshot(
+        &[TodoItem {
+            id: "t1".into(),
+            content: "좁은 폭 할 일 점검".into(),
+            status: "blocked".into(),
+            blocker: Some("승인 대기".into()),
+            ..TodoItem::default()
+        }],
+        Some("rev-1".into()),
+    );
+    app.run_local(crate::commands::Local::Todo, "");
+    if let Some(picker) = app.picker.as_mut() {
+        picker.set_language(Language::Ko);
+    }
+
+    for (width, height) in [(24u16, 12u16), (32u16, 14u16)] {
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).expect("terminal");
+        crate::draw(&mut terminal, &mut app).expect("draw narrow korean todo overlay");
+        let buf = terminal.backend().buffer();
+        for y in 0..height {
+            for x in 0..width {
+                let cell = &buf[(x, y)];
+                assert_eq!(cell.fg, Color::Reset, "NO_COLOR leaked fg at ({x},{y})");
+                assert_eq!(cell.bg, Color::Reset, "NO_COLOR leaked bg at ({x},{y})");
+            }
+        }
+        let text = format!("{}", terminal.backend());
+        assert!(!text.contains('·'), "ASCII picker footer leaked middot:\n{text}");
+        assert!(!text.contains('…'), "ASCII mode leaked unicode ellipsis:\n{text}");
+    }
+
+    // Statusline path truncation in ASCII mode must use `.../`, never `…/`.
+    app.picker = None;
+    let status_line = crate::statusline::render(
+        &crate::statusline::StatusData {
+            cwd: app.cwd.as_deref(),
+            home: app.home.as_deref(),
+            ..crate::statusline::StatusData::default()
+        },
+        &crate::statusline::Layout {
+            preset: crate::statusline::Preset::Custom,
+            left: vec![crate::statusline::SegmentId::Path],
+            right: vec![],
+            path_max: 20,
+            context_window: 0,
+        },
+        &app.theme,
+        app.symbols,
+        32,
+    );
+    let rendered_path: String = status_line.spans.iter().map(|s| s.content.as_ref()).collect();
+    assert!(rendered_path.contains(".../"), "expected ASCII path ellipsis: {rendered_path:?}");
+    assert!(!rendered_path.contains('…'), "leaked unicode ellipsis: {rendered_path:?}");
+
+    // Settings overlay in search mode under ASCII must use `|`, never `·`.
+    let mut settings_overlay = crate::overlays::settings::SettingsOverlay::with_settings(
+        std::path::PathBuf::from("/tmp/themes"),
+        &crate::settings::Settings::defaults(),
+    );
+    settings_overlay.set_language(Language::Ko, Language::Ko);
+    settings_overlay.on_key(crossterm::event::KeyEvent::new(
+        crossterm::event::KeyCode::Char('/'),
+        crossterm::event::KeyModifiers::NONE,
+    ));
+    settings_overlay.on_key(crossterm::event::KeyEvent::new(
+        crossterm::event::KeyCode::Char('s'),
+        crossterm::event::KeyModifiers::NONE,
+    ));
+    app.overlay = Some(settings_overlay);
+    let mut terminal = Terminal::new(TestBackend::new(32, 14)).expect("settings terminal");
+    crate::draw(&mut terminal, &mut app).expect("draw narrow settings search");
+    let settings_text = format!("{}", terminal.backend());
+    assert!(
+        !settings_text.contains('·'),
+        "ASCII settings search leaked middot:\n{settings_text}"
+    );
+    assert!(
+        !settings_text.contains('…'),
+        "ASCII settings search leaked unicode ellipsis:\n{settings_text}"
+    );
 }

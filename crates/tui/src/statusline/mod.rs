@@ -641,7 +641,7 @@ fn segment_entry_text(
             None => unreachable!("handled above"),
         },
         SegmentId::Path => match data.cwd {
-            Some(cwd) => shorten_path(cwd, data.home, layout.path_max),
+            Some(cwd) => shorten_path(cwd, data.home, layout.path_max, symbols.ellipsis),
             None => String::new(),
         },
         SegmentId::Tokens => match data.tokens {
@@ -783,9 +783,6 @@ fn short_id(id: &str) -> String {
     id.chars().take(SHORT).collect()
 }
 
-/// The mark a cut path starts with, before the segments that are kept whole.
-const ELLIPSIS: &str = "…";
-
 /// A path with the home directory replaced by `~` and a width limit applied
 /// from the left, so the leaf stays visible.
 ///
@@ -795,7 +792,7 @@ const ELLIPSIS: &str = "…";
 /// the room left is cut inside itself, on a character boundary, with the
 /// ellipsis kept; `max = 0` keeps the path whole. The width is counted in cells,
 /// so a name of wide characters costs what it draws.
-fn shorten_path(path: &str, home: Option<&str>, max: usize) -> String {
+fn shorten_path(path: &str, home: Option<&str>, max: usize, ellipsis: &str) -> String {
     let text = match home {
         Some(home) if !home.is_empty() => {
             if path == home {
@@ -817,12 +814,20 @@ fn shorten_path(path: &str, home: Option<&str>, max: usize) -> String {
     if max == 0 || text.width() <= max {
         return text;
     }
-    // A separator in the path is what makes `…/` honest: the marker then stands
-    // for the directories left out. A lone name is marked with the ellipsis
-    // alone, because there is no boundary it could have been cut at, and so is
-    // a path with no room for the second cell.
-    let marked = text.contains(['/', '\\']) && max > ELLIPSIS.width();
-    let marker = if marked { "…/" } else { ELLIPSIS };
+    // A separator in the path is what makes `…/` (or `.../`) honest: the marker
+    // then stands for the directories left out. A lone name is marked with the
+    // ellipsis alone, because there is no boundary it could have been cut at,
+    // and so is a path with no room for the extra slash cell.
+    let ellipsis_width = ellipsis.width();
+    if max < ellipsis_width {
+        return tail_cells(&text, max);
+    }
+    let marked = text.contains(['/', '\\']) && max > ellipsis_width + 1;
+    let marker = if marked {
+        format!("{ellipsis}/")
+    } else {
+        ellipsis.to_string()
+    };
     let budget = max.saturating_sub(marker.width());
     let segments: Vec<&str> = text.split(['/', '\\']).filter(|segment| !segment.is_empty()).collect();
     let mut kept: Vec<&str> = Vec::new();

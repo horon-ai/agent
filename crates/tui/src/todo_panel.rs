@@ -61,6 +61,7 @@ struct TodoRow {
     /// `completed` or `cancelled`.
     status: String,
     text: String,
+    blocker: Option<String>,
 }
 
 impl TodoPanel {
@@ -104,15 +105,22 @@ impl TodoPanel {
                 text.push_str(" / ");
             }
             append_text(&mut text, &item.content);
-            if item.status == "blocked"
-                && let Some(reason) = item.blocker.as_deref().filter(|reason| !reason.trim().is_empty())
-            {
-                text.push_str(" · ");
-                append_text(&mut text, reason);
-            }
+            let blocker = if item.status == "blocked" {
+                item.blocker
+                    .as_deref()
+                    .filter(|reason| !reason.trim().is_empty())
+                    .map(|reason| {
+                        let mut clean = String::new();
+                        append_text(&mut clean, reason);
+                        clean
+                    })
+            } else {
+                None
+            };
             rows.push(TodoRow {
                 status: item.status.clone(),
                 text,
+                blocker,
             });
         }
         panel.rows = rows;
@@ -217,10 +225,17 @@ impl TodoPanel {
                 _ => (symbols.todo_pending, muted, text),
             };
             let lead = format!("{ROW_INDENT}{glyph} ");
-            let body: Cow<'a, str> = look::truncate_text(
-                &row.text,
-                width.saturating_sub(look::spans_width(&[Span::raw(lead.as_str())])),
-                symbols.ellipsis,
+            let full_text: Cow<'a, str> = match row.blocker.as_deref() {
+                Some(reason) => Cow::Owned(format!("{} {} {reason}", row.text, symbols.separator)),
+                None => Cow::Borrowed(row.text.as_str()),
+            };
+            let body: Cow<'static, str> = Cow::Owned(
+                look::truncate_text(
+                    full_text.as_ref(),
+                    width.saturating_sub(look::spans_width(&[Span::raw(lead.as_str())])),
+                    symbols.ellipsis,
+                )
+                .into_owned(),
             );
             Line::from(vec![Span::styled(lead, glyph_style), Span::styled(body, text_style)])
         }))

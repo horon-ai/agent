@@ -148,7 +148,7 @@ pub fn draw(frame: &mut Frame<'_>, area: Rect, picker: &mut Picker, theme: &Them
     let layout_rows = empty_content.as_ref().map_or(rows, |lines| lines.len().max(1));
     let (rect, preview) = panel_shape(area, layout_rows, wanted_preview(picker, body_width));
     frame.render_widget(Clear, rect);
-    let hints = footer_hints(picker, lang);
+    let hints = footer_hints(picker, lang, symbols.separator);
     let inner = frame::draw(frame, rect, picker.title(), &hints, theme, &symbols);
     if inner.width == 0 || inner.height < 2 {
         return;
@@ -242,7 +242,7 @@ pub fn draw(frame: &mut Frame<'_>, area: Rect, picker: &mut Picker, theme: &Them
 }
 
 /// The keys written into the bottom border.
-fn footer_hints(picker: &Picker, lang: horon_agent_tool_types::Language) -> String {
+fn footer_hints(picker: &Picker, lang: horon_agent_tool_types::Language, separator: &str) -> String {
     if picker.visible_indices().is_empty() {
         return i18n::ui(lang, UiKey::PickerEscClose).to_string();
     }
@@ -256,7 +256,12 @@ fn footer_hints(picker: &Picker, lang: horon_agent_tool_types::Language) -> Stri
     };
     let index = (picker.selection() + 1).to_string();
     let total = picker.visible_indices().len().to_string();
-    i18n::ui(lang, key).replace("{i}", &index).replace("{n}", &total)
+    let hints = i18n::ui(lang, key).replace("{i}", &index).replace("{n}", &total);
+    if separator.is_ascii() && hints.contains(" · ") {
+        hints.replace(" · ", &format!(" {separator} "))
+    } else {
+        hints
+    }
 }
 
 /// Keep the trailing grapheme clusters of a typed filter visible inside

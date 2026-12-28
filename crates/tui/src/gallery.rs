@@ -258,6 +258,39 @@ pub(crate) fn frame_with_language(
     Ok(format!("{}", terminal.backend()))
 }
 
+#[cfg(test)]
+pub(crate) fn buffer_for(
+    name: &str,
+    width: u16,
+    height: u16,
+    preset: SymbolPreset,
+    depth: ColorDepth,
+    theme_name: &str,
+    language: Option<LanguageSetting>,
+) -> std::io::Result<(ratatui::buffer::Buffer, String)> {
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+
+    let Some(mut app) = build(name, Some(preset), depth, language) else {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!("unknown gallery scene: {name}"),
+        ));
+    };
+    if theme_name != "dark" {
+        let source = crate::theme::builtin_source(theme_name)
+            .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, theme_name))?;
+        let parsed = crate::theme::schema::parse(source, theme_name).map_err(std::io::Error::other)?;
+        app.theme = adapt(&parsed, depth);
+    }
+    let backend = TestBackend::new(width, height);
+    let mut terminal = Terminal::new(backend).map_err(std::io::Error::other)?;
+    crate::draw(&mut terminal, &mut app).map_err(std::io::Error::other)?;
+    let rendered = format!("{}", terminal.backend());
+    let buffer = terminal.backend().buffer().clone();
+    Ok((buffer, rendered))
+}
+
 /// The window title for one scene.
 fn scene_label(name: &str) -> String {
     format!("gallery: {name}")
