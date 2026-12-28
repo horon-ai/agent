@@ -146,7 +146,7 @@ fn wait_tool_cleanup_with_extreme_max_age_and_list_with_utf8_session_id_do_not_p
 /// counted; what still runs there is shown, because it may hold a port or a
 /// file this session needs.
 #[test]
-fn a_plain_list_leaves_out_what_ended_in_other_sessions() {
+fn wait_tool_list_leaves_out_what_ended_in_other_sessions() {
     let _guard = crate::storage::lock_test_env();
     let _env = TestEnv::new("");
 
