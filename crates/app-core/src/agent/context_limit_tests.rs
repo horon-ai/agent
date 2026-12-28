@@ -6,17 +6,21 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 const WINDOW: usize = 200_000;
+const SMALLER_WINDOW: usize = 60_000;
 const MESSAGE_CHARS: usize = 4_000;
 const CONTEXT_LIMIT_ERROR: &str = "prompt is too long: maximum context length exceeded";
 
+/// Refuses the first request as too long, stating a smaller window, then answers.
 struct LimitProvider {
     calls: Arc<AtomicUsize>,
+    window: Arc<AtomicUsize>,
 }
 
 impl LimitProvider {
     fn new() -> Arc<Self> {
         Arc::new(Self {
             calls: Arc::new(AtomicUsize::new(0)),
+            window: Arc::new(AtomicUsize::new(WINDOW)),
         })
     }
 
@@ -34,7 +38,15 @@ impl Provider for LimitProvider {
         _system: &str,
         _resume_session_id: Option<&str>,
     ) -> Result<EventStream> {
-        Ok(Box::pin(futures::stream::empty()))
+        if self.window.swap(SMALLER_WINDOW, Ordering::SeqCst) == WINDOW {
+            anyhow::bail!(CONTEXT_LIMIT_ERROR);
+        }
+        Ok(Box::pin(futures::stream::iter([
+            Ok(crate::message::StreamEvent::TextDelta("went on".to_string())),
+            Ok(crate::message::StreamEvent::MessageEnd {
+                stop_reason: Some("end_turn".to_string()),
+            }),
+        ])))
     }
 
     fn name(&self) -> &str {
@@ -54,12 +66,13 @@ impl Provider for LimitProvider {
     }
 
     fn context_window(&self) -> usize {
-        WINDOW
+        self.window.load(Ordering::SeqCst)
     }
 
     fn fork(&self) -> Arc<dyn Provider> {
         Arc::new(Self {
             calls: Arc::clone(&self.calls),
+            window: Arc::clone(&self.window),
         })
     }
 
@@ -203,4 +216,62 @@ async fn context_limit_auto_recovery_surfaces_lossy_emergency_and_preserves_rest
         meta.restoration.as_ref().map(|manifest| manifest.entries.clone()),
         "the same restoration manifest is restored after a restart"
     );
+}
+
+/// Every client of the server runs this loop. The refusal arrives before a
+/// stream is open, and the turn has to go on in the window it states.
+#[tokio::test]
+async fn a_streamed_turn_goes_on_after_the_server_refused_its_length() {
+    let _lock = crate::storage::lock_test_env();
+    let (_home, _restore) = isolated_home();
+    let provider: Arc<dyn Provider> = LimitProvider::new();
+    let registry = Registry::new(provider.clone()).await;
+    let mut agent = Agent::new(provider, registry);
+    fill_history(&mut agent, 41);
+
+    let (events, mut received) = mpsc::unbounded_channel();
+    agent.run_turn_streaming_mpsc(events).await.expect("the turn goes on");
+
+    let (mut recovered, mut window, mut answer) = (false, None, String::new());
+    while let Ok(event) = received.try_recv() {
+        match event {
+            ServerEvent::Compaction { trigger, .. } => recovered |= trigger == "auto_recovery",
+            ServerEvent::ModelChanged { context_window, .. } => window = context_window,
+            ServerEvent::TextDelta { text, .. } => answer.push_str(&text),
+            _ => {}
+        }
+    }
+    assert!(recovered, "the clients hear that older messages made room");
+    assert_eq!(window, Some(SMALLER_WINDOW as u64), "and which window is left");
+    assert_eq!(answer, "went on");
+}
+
+#[test]
+fn an_overflow_is_told_from_a_rate_limit_and_a_too_long_answer_for_every_server() {
+    use horon_agent_provider_core::failover::context_limit::is_context_limit_error;
+
+    for overflow in [
+        CONTEXT_LIMIT_ERROR,
+        "This model's maximum context length is 8192 tokens. However, your messages resulted in 9000 tokens.",
+        "Input tokens exceed the configured limit of 272000 tokens.",
+        "the request exceeds the available context size, try increasing it (exceed_context_size_error)",
+        "The input token count (1200000) exceeds the maximum number of tokens allowed (1048576).",
+        "The decoder prompt (length 5000) is longer than the maximum model length of 4096.",
+        "Please reduce the length of the messages or completion. (invalid_request_error, context_length_exceeded)",
+        "Current length is 9000 while limit is 8192 (context_length_exceeded)",
+        "This model's maximum prompt length is 131072 but the request contains 537812 tokens.",
+        "input length and `max_tokens` exceed context limit: 188240 + 21333 > 200000",
+        "Range of input length should be [1, 129024]",
+        "Request too large for gpt-x on tokens per min (TPM): Limit 30000, Requested 40000.",
+    ] {
+        assert!(is_context_limit_error(overflow), "{overflow}");
+    }
+    for other in [
+        "Rate limit exceeded: too many tokens per minute.",
+        "You exceeded your current quota. Quota exceeded for metric: free_tier_input_tokens, limit: 250000",
+        "`max_tokens` (100000) exceeds the maximum of 8192 output tokens",
+        "Overloaded",
+    ] {
+        assert!(!is_context_limit_error(other), "{other}");
+    }
 }

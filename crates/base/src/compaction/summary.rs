@@ -581,17 +581,10 @@ pub async fn generate_structured_summary_with_model(
 /// Whether a provider error means the request did not fit its window.
 pub fn is_overflow_error(detail: &str) -> bool {
     let lowered = detail.to_ascii_lowercase();
-    const MARKERS: &[&str] = &[
-        "context length",
-        "context_length_exceeded",
-        "maximum context",
-        "prompt is too long",
-        "too many tokens",
-        "request too large",
-        "payload too large",
-        "reduce the length",
-    ];
-    MARKERS.iter().any(|marker| lowered.contains(marker))
+    horon_agent_provider_core::failover::context_limit::is_context_limit_error(&lowered)
+        || ["payload too large", "reduce the length"]
+            .iter()
+            .any(|marker| lowered.contains(marker))
 }
 
 fn shrink_or_fail(

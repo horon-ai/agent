@@ -133,6 +133,8 @@ On Chat Completions, DeepSeek and Kimi models get the `reasoning_content` of the
 
 A `<think>…</think>` block at the start of a Chat Completions answer, as a local server without a reasoning parser sends it, counts as reasoning and not as part of the answer.
 
+A request that is longer than the model takes is recognized by the words of the common hosted and local servers. The older messages make room and the turn goes on. When the refusal states a smaller window than the one assumed, as a local server with its own context size does, the session keeps to that window from then on. Set `context_window` to have it from the start.
+
 ## Through magpie
 
 [magpie](https://usemagpie.ai) pools subscriptions and keys behind one local gateway. The Horon agent plugin puts Horon on magpie's Agents page. Type `github:horon-ai/magpie-horon-agent` into magpie's Plugins → "Have one in mind?", or:

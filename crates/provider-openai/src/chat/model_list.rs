@@ -22,9 +22,12 @@ impl OpenAiCompatibleProvider {
     }
 }
 
+/// The list, which some servers (Together) send without the `data` around it.
 #[derive(Deserialize)]
-struct ModelList {
-    data: Vec<ModelId>,
+#[serde(untagged)]
+enum ModelList {
+    Named { data: Vec<ModelId> },
+    Bare(Vec<ModelId>),
 }
 
 #[derive(Deserialize)]
@@ -80,8 +83,8 @@ pub(super) async fn fetch(provider: &OpenAiCompatibleProvider) -> Result<Vec<Str
         body.extend_from_slice(&chunk);
     }
     let result: ModelList = serde_json::from_slice(&body).map_err(|_| anyhow!("invalid model list response"))?;
-    let mut models: Vec<_> = result
-        .data
+    let (ModelList::Named { data } | ModelList::Bare(data)) = result;
+    let mut models: Vec<_> = data
         .into_iter()
         .map(|entry| entry.id)
         .filter(|id| !id.trim().is_empty() && !id.chars().any(char::is_control))

@@ -2,6 +2,8 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
+pub mod context_limit;
+
 const PROVIDER_FAILOVER_PROMPT_PREFIX: &str = "[horon-agent-provider-failover]";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -119,22 +121,8 @@ fn contains_independent_status_code(haystack: &str, code: &str) -> bool {
 pub fn classify_failover_error_message(message: &str) -> FailoverDecision {
     let lower = message.to_ascii_lowercase();
 
-    let request_size_or_context = [
-        "context length",
-        "context_length",
-        "context window",
-        "maximum context",
-        "prompt is too long",
-        "input is too long",
-        "too many tokens",
-        "max tokens",
-        "token limit",
-        "token_limit",
-        "413 payload too large",
-        "413 request entity too large",
-    ]
-    .iter()
-    .any(|needle| lower.contains(needle))
+    let request_size_or_context = context_limit::is_context_limit_error(&lower)
+        || lower.contains("max tokens")
         || contains_independent_status_code(&lower, "413");
     if request_size_or_context {
         return FailoverDecision::RetryNextProvider;
@@ -228,15 +216,6 @@ pub fn classify_model_fallback_error_message(message: &str) -> bool {
     let request_or_credential = [
         "invalid_request",
         "invalid request",
-        "context length",
-        "context_length",
-        "context window",
-        "maximum context",
-        "prompt is too long",
-        "input is too long",
-        "too many tokens",
-        "token limit",
-        "token_limit",
         "unauthorized",
         "forbidden",
         "authentication failed",
@@ -247,7 +226,8 @@ pub fn classify_model_fallback_error_message(message: &str) -> bool {
     .any(|needle| lower.contains(needle))
         || ["400", "401", "403", "413"]
             .iter()
-            .any(|code| contains_independent_status_code(&lower, code));
+            .any(|code| contains_independent_status_code(&lower, code))
+        || context_limit::is_context_limit_error(&lower);
     if request_or_credential {
         return false;
     }

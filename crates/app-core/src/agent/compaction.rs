@@ -334,22 +334,6 @@ impl Agent {
         }
     }
 
-    fn is_context_limit_error(error: &str) -> bool {
-        let lower = error.to_lowercase();
-        lower.contains("context length")
-            || lower.contains("context window")
-            || lower.contains("maximum context")
-            || lower.contains("max context")
-            || lower.contains("token limit")
-            || lower.contains("too many tokens")
-            || lower.contains("prompt is too long")
-            || lower.contains("input is too long")
-            || lower.contains("request too large")
-            || lower.contains("length limit")
-            || lower.contains("maximum tokens")
-            || (lower.contains("exceeded") && lower.contains("tokens"))
-    }
-
     /// Best-effort emergency recovery after a context-limit error.
     ///
     /// Performs a synchronous hard compaction and resets provider session state,
@@ -371,7 +355,7 @@ impl Agent {
         if self.try_recover_after_image_rejection(error) {
             return true;
         }
-        if !Self::is_context_limit_error(error) {
+        if !horon_agent_provider_core::failover::context_limit::is_context_limit_error(error) {
             return false;
         }
         if !self.provider.supports_compaction() {
@@ -383,6 +367,8 @@ impl Agent {
 
         let (dropped, usage_pct, lossy) = match compaction.try_write() {
             Ok(mut manager) => {
+                // The refusal can have told the provider a smaller window.
+                manager.set_budget(self.provider.context_window());
                 let usage_pct = {
                     let all_messages = self.session.provider_messages();
                     manager.update_observed_input_tokens(context_limit);

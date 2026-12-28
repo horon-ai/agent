@@ -382,17 +382,15 @@ fn run_worker(opened: Opened, commands: Receiver<Command>, events: Waking<Incomi
                         // window the percentage divides by and the price the
                         // estimate was made at. The event reaches the UI on its
                         // own; this is the one place the reading is refreshed.
-                        // An identity event that names the model already read
-                        // (an effort change, a repeat after an attach) says
-                        // nothing new about the route, so it costs no request.
+                        // The identity event right after an attach names the
+                        // model already read and costs no request. A later one
+                        // can, for the same model: a server that refused a long
+                        // request may have stated a smaller window.
                         Some(ApiEvent::ModelInfo {
                             session_id: owner,
                             model,
                             ..
-                        }) if owner == &session_id && *model != usage_model => {
-                            usage_model = model.clone();
-                            refresh_usage = true
-                        }
+                        }) if owner == &session_id && *model != usage_model.take() => refresh_usage = true,
                         Some(
                             event @ (ApiEvent::FailoverSwitched { .. }
                             | ApiEvent::SessionRecovery { .. }

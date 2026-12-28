@@ -509,6 +509,38 @@ impl Agent {
         }
     }
 
+    /// Tell the clients that older messages made room after a context refusal,
+    /// and the window the refusal taught the provider when it is another one.
+    pub(super) fn announce_context_recovery(
+        &self,
+        window_before: usize,
+        events: &tokio::sync::mpsc::UnboundedSender<ServerEvent>,
+    ) {
+        drop(events.send(ServerEvent::Compaction {
+            trigger: "auto_recovery".to_string(),
+            pre_tokens: None,
+            post_tokens: None,
+            tokens_saved: None,
+            duration_ms: None,
+            messages_dropped: None,
+            messages_compacted: None,
+            summary_chars: None,
+            active_messages: None,
+        }));
+        let window = self.provider.context_window();
+        if window != window_before {
+            drop(events.send(ServerEvent::ModelChanged {
+                id: 0,
+                model: self.provider_model(),
+                provider_name: Some(self.provider.display_name()),
+                context_window: Some(window as u64),
+                error: None,
+                resolved_credential: self.provider.active_resolved_credential(),
+                reasoning_effort: self.provider.reasoning_effort(),
+            }));
+        }
+    }
+
     /// The most recent user text in the active context, excluding the synthetic
     /// recovery nudges this module appends.
     fn last_user_text(&self) -> String {

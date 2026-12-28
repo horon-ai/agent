@@ -7,6 +7,7 @@
 //! narrow transport adds the credential and error classification ([`transport`]).
 
 mod error_body;
+mod learned_window;
 mod model_list;
 mod prompt_cache;
 mod reasoning_replay;
@@ -127,6 +128,7 @@ pub struct OpenAiCompatibleProvider {
     /// replayed by every later turn.
     anthropic_state: Arc<AnthropicState>,
     reasoning_replay: Arc<reasoning_replay::ReasoningReplay>,
+    learned_windows: Arc<learned_window::LearnedWindows>,
 
     profile_id: Option<String>,
     display_name: String,
@@ -197,6 +199,7 @@ impl OpenAiCompatibleProvider {
             anthropic_cache_retention: AnthropicCacheRetention::Short,
             anthropic_state: Arc::default(),
             reasoning_replay: Arc::default(),
+            learned_windows: Arc::default(),
 
             profile_id: None,
             display_name,
@@ -616,6 +619,8 @@ impl OpenAiCompatibleProvider {
             }
 
             let error_body = horon_agent_provider_core::http_error_body(response, self.wire.error_context()).await;
+            self.learned_windows
+                .learn(&error_body, &self.model(), Provider::context_window(self));
             if policy.enabled
                 && status.as_u16() == 400
                 && cache_attempts < 2
@@ -896,9 +901,9 @@ impl Provider for OpenAiCompatibleProvider {
 
     fn context_window(&self) -> usize {
         let model = self.model.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        self.model_context_windows
-            .get(model.as_str())
-            .copied()
+        self.learned_windows
+            .get(&model)
+            .or_else(|| self.model_context_windows.get(model.as_str()).copied())
             .or_else(|| horon_agent_provider_core::context_limit_for_model_with_provider(&model, Some(self.name())))
             .unwrap_or(horon_agent_provider_core::DEFAULT_CONTEXT_LIMIT)
     }
@@ -1067,6 +1072,7 @@ impl OpenAiCompatibleProvider {
             // fork inherits what the parent already learned.
             anthropic_state: Arc::clone(&self.anthropic_state),
             reasoning_replay: Arc::clone(&self.reasoning_replay),
+            learned_windows: Arc::clone(&self.learned_windows),
 
             profile_id: self.profile_id.clone(),
             display_name: self.display_name.clone(),
