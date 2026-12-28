@@ -12,11 +12,9 @@ use crate::report::Report;
 use crate::theme::{Symbols, Theme};
 use crate::wrap;
 
-/// The rows of a report as plain text, wrapped the way the pane wraps them.
-fn drawn(report: &Report, width: u16) -> Vec<String> {
-    let theme = Theme::default();
-    let look = Look {
-        theme: &theme,
+fn look(theme: &Theme, width: u16) -> Look<'_> {
+    Look {
+        theme,
         symbols: Symbols::default(),
         width,
         markdown: true,
@@ -24,11 +22,19 @@ fn drawn(report: &Report, width: u16) -> Vec<String> {
         charts: true,
         language: horon_agent_tool_types::Language::En,
         spin: Symbols::default().tool_running,
-    };
-    wrap::wrap_rows(crate::report::lines(report, &look), width)
+    }
+}
+
+/// The rows of a report as plain text, wrapped the way the pane wraps them.
+fn text_of(report: &Report, look: &Look<'_>) -> Vec<String> {
+    wrap::wrap_rows(crate::report::lines(report, look), look.width)
         .iter()
         .map(|row| row.spans.iter().map(|span| span.content.as_ref()).collect::<String>())
         .collect()
+}
+
+fn drawn(report: &Report, width: u16) -> Vec<String> {
+    text_of(report, &look(&Theme::default(), width))
 }
 
 #[test]
@@ -81,4 +87,23 @@ fn a_childs_report_is_drawn_and_process_output_is_left_alone() {
     ] {
         assert!(Report::from_child(output).is_none(), "{output}");
     }
+}
+
+/// The rest of the client speaks the user's language, and these reports were
+/// the one place that did not. A field nobody translated keeps its own name.
+#[test]
+fn a_report_is_drawn_in_the_language_of_the_client() {
+    let data = json!({"enabled": true, "brand_new": "yes", "overrides": {}});
+    let report = Report::from_answer(RuntimeCommand::Advisor, &data, &data.to_string()).unwrap();
+    let theme = Theme::default();
+    let look = Look {
+        language: horon_agent_tool_types::Language::Ko,
+        ..look(&theme, 60)
+    };
+    let text = text_of(&report, &look).join("\n");
+    assert_eq!(
+        text.split_whitespace().collect::<Vec<_>>(),
+        ["조언자", "brand", "new", "yes", "사용", "예", "직접", "지정", "—"],
+        "{text}"
+    );
 }

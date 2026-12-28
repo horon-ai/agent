@@ -243,6 +243,7 @@ impl Report {
             Value::Bool(true) => self.field(key, "yes".to_string(), depth, Tone::Positive),
             Value::Bool(false) => self.field(key, "no".to_string(), depth, Tone::Muted),
             Value::Null => self.field(key, ABSENT.to_string(), depth, Tone::Muted),
+            Value::Object(fields) if fields.is_empty() => self.field(key, ABSENT.to_string(), depth, Tone::Muted),
             Value::String(text) if text.trim().is_empty() => self.field(key, ABSENT.to_string(), depth, Tone::Muted),
             Value::String(_) if sensitive(key) => self.field(key, HIDDEN.to_string(), depth, Tone::Muted),
             other => self.field(key, scalar_text(other), depth, Tone::Plain),
@@ -287,6 +288,8 @@ pub(crate) fn lines(report: &Report, look: &Look<'_>) -> Vec<Indented> {
     let plain = Style::default().fg(look.theme.core.text);
     let width = usize::from(look.width);
 
+    let word = |english| crate::i18n::report_catalog::word(look.language, english);
+
     // One width per nesting level, so a block's labels share a column without
     // a section's long key pushing an unrelated block's aside. A label that
     // would leave no room for the value is padded with one space instead.
@@ -296,7 +299,7 @@ pub(crate) fn lines(report: &Report, look: &Look<'_>) -> Vec<Indented> {
             if widths.len() <= *depth {
                 widths.resize(*depth + 1, 0);
             }
-            let columns = label.width();
+            let columns = word(label).width();
             widths[*depth] = widths[*depth].max(columns);
         }
     }
@@ -308,12 +311,18 @@ pub(crate) fn lines(report: &Report, look: &Look<'_>) -> Vec<Indented> {
     }
 
     let mut lines: Vec<Indented> = Vec::with_capacity(report.rows.len() + 1);
-    lines.push(Indented::plain(Line::from(Span::styled(report.title.clone(), accent))));
+    lines.push(Indented::plain(Line::from(Span::styled(
+        word(&report.title).to_string(),
+        accent,
+    ))));
     for row in &report.rows {
         match row {
             Row::Heading { depth, label, count } => {
                 let pad = depth * LEVEL_INDENT;
-                let mut spans = vec![Span::raw(" ".repeat(pad)), Span::styled(label.clone(), strong)];
+                let mut spans = vec![
+                    Span::raw(" ".repeat(pad)),
+                    Span::styled(word(label).to_string(), strong),
+                ];
                 if let Some(count) = count {
                     spans.push(Span::styled(format!(" {} {count}", look.symbols.separator), muted));
                 }
@@ -336,6 +345,7 @@ pub(crate) fn lines(report: &Report, look: &Look<'_>) -> Vec<Indented> {
             } => {
                 let pad = depth * LEVEL_INDENT;
                 let label_width = widths.get(*depth).copied().unwrap_or(0);
+                let label = word(label);
                 let columns = label.width();
                 let gap = " ".repeat(label_width.saturating_sub(columns) + GAP);
                 let value_style = match tone {
@@ -343,16 +353,18 @@ pub(crate) fn lines(report: &Report, look: &Look<'_>) -> Vec<Indented> {
                     Tone::Positive => Style::default().fg(look.theme.core.success),
                     Tone::Muted => muted,
                 };
-                let shown_value = if look.symbols.rule.is_ascii() {
-                    if value == HIDDEN {
-                        "-- hidden".to_string()
-                    } else if value == ABSENT {
-                        "--".to_string()
-                    } else {
-                        value.clone()
+                let shown_value = match (value.as_str(), tone) {
+                    (HIDDEN | ABSENT, _) => {
+                        let absent = if look.symbols.rule.is_ascii() { "--" } else { ABSENT };
+                        if value == HIDDEN {
+                            format!("{absent} {}", word("hidden"))
+                        } else {
+                            absent.to_string()
+                        }
                     }
-                } else {
-                    value.clone()
+                    // Plain text is the daemon's own value, whatever it says.
+                    (value, Tone::Plain) => value.to_string(),
+                    (value, _) => word(value).to_string(),
                 };
                 let value_column = pad + label_width + GAP;
                 let line = Line::from(vec![

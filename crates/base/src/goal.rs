@@ -216,8 +216,11 @@ pub fn attach_goal_to_session(session_id: &str, goal: &Goal, working_dir: Option
 
 /// Create and attach a user-specified goal without sending a model request.
 pub fn start_session_goal(session: &str, working_dir: Option<&Path>, title: String, budget: u64) -> Result<Goal> {
-    if load_attached_goal(session, working_dir)?.is_some_and(|goal| goal.status.is_resumable()) {
-        anyhow::bail!("This session already has an active goal");
+    if let Some(goal) = load_attached_goal(session, working_dir)?.filter(|goal| goal.status.is_resumable()) {
+        anyhow::bail!(
+            "This session already has the goal \"{}\". Ask the agent to complete or abandon it first",
+            goal.title
+        );
     }
     let goal = create_goal(
         GoalCreateInput {
@@ -288,7 +291,9 @@ pub fn render_goal_detail(goal: &Goal) -> String {
         goal.title,
         goal.status.as_str(),
         goal.scope.as_str(),
-        crate::util::utc_minutes(goal.updated_at)
+        crate::config::config()
+            .effective_timezone()
+            .format_wall_clock(goal.updated_at)
     );
     if let Some(progress) = goal.progress_percent {
         out.push_str(&format!("**Progress:** {}%  \n", progress));

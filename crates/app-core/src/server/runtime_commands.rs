@@ -52,6 +52,20 @@ fn status_only(args: &[String]) -> Result<()> {
     }
 }
 
+/// `500000`, `500k` or `2m` tokens.
+fn token_budget(word: &str) -> Option<u64> {
+    let word = word.to_ascii_lowercase();
+    let (digits, unit) = match word.strip_suffix(['k', 'm']) {
+        Some(digits) if word.ends_with('k') => (digits, 1_000),
+        Some(digits) => (digits, 1_000_000),
+        None => (word.as_str(), 1),
+    };
+    let Ok(count) = digits.parse::<u64>() else {
+        return None;
+    };
+    count.checked_mul(unit)
+}
+
 /// The commits `word` names and how to read them: a range such as `main..`, or
 /// one commit by its hash. `None` for any other word.
 fn named_commits(word: &str) -> Option<String> {
@@ -337,16 +351,20 @@ pub(super) async fn execute(
         }
         RuntimeCommand::Loop => return super::session_resources::loop_command::command(agent.session_id(), args),
         RuntimeCommand::Goal => {
-            let [budget, title @ ..] = args else {
-                bail!("Usage: /goal <token-budget> <objective>");
+            const USAGE: &str = "Usage: /goal <token-budget> <objective>, such as `/goal 500k make every test pass`; /goal shows the goal";
+            let working_dir = agent.working_dir().map(std::path::Path::new);
+            let goal = match args {
+                [] => match crate::goal::load_attached_goal(agent.session_id(), working_dir)? {
+                    Some(goal) => goal,
+                    None => bail!("This session has no goal. {USAGE}"),
+                },
+                [budget, title @ ..] => match token_budget(budget) {
+                    Some(budget) if !title.is_empty() => {
+                        crate::goal::start_session_goal(agent.session_id(), working_dir, title.join(" "), budget)?
+                    }
+                    _ => bail!("{USAGE}"),
+                },
             };
-            let budget = budget.parse::<u64>()?;
-            let goal = crate::goal::start_session_goal(
-                agent.session_id(),
-                agent.working_dir().map(std::path::Path::new),
-                title.join(" "),
-                budget,
-            )?;
             return Ok((serde_json::to_value(&goal)?, crate::goal::render_goal_detail(&goal)));
         }
         RuntimeCommand::Dirs => {
@@ -677,6 +695,14 @@ mod tests {
         let _restore = isolated_home(&home);
         let mut agent = test_agent(&home).await;
         let goal_args = ["1200".into(), "Ship a fix".into()];
+        // Words with no budget were answered with a number parser's own error.
+        for wrong in [&[][..], &["fix".into(), "it".into()], &["200k".into()]] {
+            let error = execute(&mut agent, RuntimeCommand::Goal, wrong, false, Value::Null)
+                .await
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains("/goal <token-budget> <objective>"), "{wrong:?}: {error}");
+        }
         let (data, message) = execute(&mut agent, RuntimeCommand::Goal, &goal_args, false, Value::Null)
             .await
             .unwrap();
@@ -691,6 +717,14 @@ mod tests {
             execute(&mut agent, RuntimeCommand::Goal, &goal_args, false, Value::Null)
                 .await
                 .is_err()
+        );
+        let (shown, _) = execute(&mut agent, RuntimeCommand::Goal, &[], false, Value::Null)
+            .await
+            .unwrap();
+        assert_eq!(shown["title"], "Ship a fix");
+        assert_eq!(
+            [token_budget("500k"), token_budget("2M"), token_budget("k")],
+            [Some(500_000), Some(2_000_000), None]
         );
         for (action, expected) in [("status", false), ("on", true), ("status", true), ("off", false)] {
             let (data, _) = execute(

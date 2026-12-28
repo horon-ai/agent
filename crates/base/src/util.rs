@@ -82,12 +82,6 @@ pub fn utc_month(now: Timestamp) -> String {
     now.calendar_utc().month_key()
 }
 
-/// UTC date and minute, e.g. `2026-01-02 03:04`.
-pub fn utc_minutes(now: Timestamp) -> String {
-    let calendar = now.calendar_utc();
-    format!("{} {:02}:{:02}", calendar.date(), calendar.hour, calendar.minute)
-}
-
 /// UTC file-name stamp, e.g. `2026-01-02-030405`.
 pub fn utc_stamp_filename(now: Timestamp) -> String {
     let calendar = now.calendar_utc();

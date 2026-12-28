@@ -10,6 +10,7 @@ pub mod daemon_catalog;
 pub mod detail_catalog;
 pub mod help_catalog;
 pub mod notice_catalog;
+pub mod report_catalog;
 pub mod screen_catalog;
 pub mod session_catalog;
 pub mod session_format;
