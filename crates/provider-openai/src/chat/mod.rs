@@ -6,6 +6,7 @@
 //! [`horon_agent_message_types::StreamEvent`] vocabulary ([`stream`]), and one
 //! narrow transport adds the credential and error classification ([`transport`]).
 
+mod error_body;
 mod model_list;
 mod prompt_cache;
 mod reasoning_replay;

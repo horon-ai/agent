@@ -197,6 +197,12 @@ pub(super) async fn run_usage_command(emit_json: bool) -> Result<()> {
         return Ok(());
     }
 
+    if report.providers.is_empty() && !crate::config::config().providers.is_empty() {
+        println!(
+            "None of the configured providers reports a usage limit. `horon-agent stats` shows the tokens used here."
+        );
+        return Ok(());
+    }
     if report.providers.is_empty() {
         println!("No connected providers");
         println!();

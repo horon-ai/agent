@@ -358,14 +358,20 @@ pub(super) async fn execute(
                 }
                 _ => bail!("Usage: /dirs [list | add <path> | remove <path>]"),
             };
-            for target in targets {
-                match action {
-                    "add" => {
-                        agent.add_additional_dir(target)?;
-                    }
-                    _ => {
-                        agent.remove_additional_dir(target)?;
-                    }
+            // The words of a path with spaces arrive apart, quoted or not.
+            let whole = targets.join(" ");
+            let whole = whole.trim_matches(['"', '\'']).to_string();
+            let known = agent.additional_dirs();
+            let targets = if std::path::Path::new(&whole).is_dir() || known.contains(&whole) {
+                vec![whole]
+            } else {
+                targets.to_vec()
+            };
+            for target in &targets {
+                if action == "add" {
+                    agent.add_additional_dir(target)?;
+                } else if !agent.remove_additional_dir(target)? {
+                    bail!("{target} is not one of this session's additional directories. `/dirs` lists them.");
                 }
             }
             let data = json!({"working_dir": agent.working_dir(), "additional_dirs": agent.additional_dirs()});
@@ -424,21 +430,23 @@ fn role_args(args: &[String], default_label: &str) -> Result<(Option<String>, St
     let mut label = default_label.to_string();
     let mut index = 0;
     if let Some(first) = args.first()
-        && let Some((provider, _)) = first.split_once(':')
-        && matches!(
-            provider,
-            "openai"
-                | "openai-api"
-                | "claude"
-                | "anthropic"
-                | "openrouter"
-                | "gemini"
-                | "copilot"
-                | "cursor"
-                | "bedrock"
-                | "azure"
-                | "grok"
-        )
+        && let Some((provider, name)) = first.split_once(':')
+        && !name.is_empty()
+        && (crate::config::config().providers.contains_key(provider)
+            || crate::provider_catalog::openai_compatible_profile_by_id(provider).is_some()
+            || matches!(
+                provider,
+                "openai"
+                    | "claude"
+                    | "anthropic"
+                    | "openrouter"
+                    | "gemini"
+                    | "copilot"
+                    | "cursor"
+                    | "bedrock"
+                    | "azure"
+                    | "grok"
+            ))
     {
         model = Some(first.clone());
         index = 1;
@@ -847,6 +855,25 @@ mod tests {
         .await
         .expect_err("a missing directory must be refused");
         assert!(error.to_string().contains("no such directory"), "{error}");
+
+        // A client splits the command at its spaces.
+        let spaced = workspace.path().join("my library");
+        std::fs::create_dir(&spaced).expect("spaced");
+        let spaced = std::fs::canonicalize(&spaced).expect("canonical spaced");
+        let words = |verb: &str| -> Vec<String> {
+            format!("{verb} \"{}\"", spaced.display())
+                .split_whitespace()
+                .map(str::to_string)
+                .collect()
+        };
+        for (verb, count) in [("add", 2), ("remove", 1)] {
+            let (data, _) = execute(&mut agent, RuntimeCommand::Dirs, &words(verb), false, Value::Null)
+                .await
+                .unwrap();
+            assert_eq!(data["additional_dirs"].as_array().map(Vec::len), Some(count));
+        }
+        let gone = execute(&mut agent, RuntimeCommand::Dirs, &words("remove"), false, Value::Null).await;
+        assert!(gone.is_err(), "nothing was removed");
 
         let (data, _) = execute(
             &mut agent,

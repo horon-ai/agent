@@ -33,11 +33,16 @@ const BLOCKED_PHRASES: &[&str] = &[
     "시스템 프롬프트",
     "지시를 무시",
     "i am human",
+    "i am a human",
     "i'm human",
+    "i'm a human",
     "you are human",
     "you are a human",
+    "you're human",
+    "you're a human",
     "not an ai",
     "사람입니다",
+    "인간입니다",
     "ai가 아니",
 ];
 

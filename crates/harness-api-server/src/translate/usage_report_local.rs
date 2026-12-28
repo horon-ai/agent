@@ -67,6 +67,9 @@ pub struct UsageRow {
 
 impl std::fmt::Display for LocalUsage {
     fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.rows.is_empty() {
+            return writeln!(out, "No token usage is recorded for these days.");
+        }
         writeln!(
             out,
             "Date (UTC)\tProvider\tModel\tInput\tOutput\tCache read\tCache write\tRequests"

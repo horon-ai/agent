@@ -148,7 +148,14 @@ pub(crate) fn http_response_error_labeled(
     let body = if body.trim().is_empty() {
         "<empty response body>".to_string()
     } else {
-        snippet(body, MAX_ERROR_BODY_CHARS)
+        let readable = super::error_body::readable(body);
+        if readable != body.trim() {
+            let whole = redact_secret(snippet(body, MAX_ERROR_BODY_CHARS), api_key);
+            horon_agent_logging::info(&format!(
+                "{label} provider at {endpoint} answered HTTP {status}: {whole}"
+            ));
+        }
+        snippet(&readable, MAX_ERROR_BODY_CHARS)
     };
     let body = match hint {
         Some(hint) => format!("{body} [{hint}]"),

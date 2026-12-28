@@ -55,21 +55,31 @@ pub(super) async fn execute(agent: &mut Agent, command: RuntimeCommand, args: &[
         RuntimeCommand::Auth => {
             status_args(args)?;
             let status = tokio::task::spawn_blocking(crate::auth::AuthStatus::check_fast).await?;
+            let mut credentials = status.openai_compatible_any.label();
             let profiles: Vec<_> = crate::config::config()
                 .providers
                 .iter()
                 .map(|(name, profile)| {
+                    let key = match crate::provider::external::profile_credential_status(profile).1 {
+                        "unauthenticated" => "missing",
+                        "authenticated" => "found",
+                        _ => "not needed",
+                    };
+                    if key != "missing" {
+                        credentials = crate::auth::AuthState::Available.label();
+                    }
                     json!({
                         "profile": name,
                         "base_url": profile.base_url,
                         "default_model": profile.default_model,
                         "api_key_env": profile.api_key_env,
+                        "key": key,
                     })
                 })
                 .collect();
             let data = json!({
                 "scope": "runtime host",
-                "openai_compatible_credentials": status.openai_compatible_any,
+                "openai_compatible_credentials": credentials,
                 "profiles": profiles,
                 "note": "Model requests go directly to the OpenAI-compatible profiles in config.toml. Secrets and raw credential files are never returned.",
             });
