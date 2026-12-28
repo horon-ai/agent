@@ -164,7 +164,7 @@ A client that names itself `tern` gets the whole catalog the terminal client lis
 - A command with known values also lists one row per value, such as `switch <model>` and `effort high`, after every command.
 - `/commands` opens the whole catalog as one form, because Tern's unfiltered menu holds 50 rows.
 - A command sent without the value it needs asks for it with `elicitation/create`. Without `elicitation.form` it answers as the bare command does.
-- Skills, package commands and command files join in a second `available_commands_update` once the daemon has listed them.
+- Skills, package commands and command files join in a second `available_commands_update` on v1 once the daemon has listed them, and inline in the setup response on v2.
 - A command that is a terminal screen, such as `/settings` or `/keys`, answers with the line that opens the session in the terminal client.
 - Tern answers its own names itself (`/model`, `/agents`, `/copy`, `/new` and others), so Horon's `/agents` is listed as `/agent_models`.
 

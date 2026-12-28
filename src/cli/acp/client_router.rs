@@ -140,8 +140,30 @@ impl ClientCalls {
         CallOpen::Asked
     }
 
+    /// Track `key` for an adapter-local call (such as a Tern slash command
+    /// elicitation) without clearing or being blocked by a previous daemon
+    /// turn's `cancelled_turn` flag.
+    pub(super) fn open_local(&self, key: &str, client_call_id: Value, method: &str) {
+        self.lock().open.insert(
+            key.to_string(),
+            OpenClientCall {
+                client_call_id,
+                method: method.to_string(),
+            },
+        );
+    }
+
     fn close(&self, key: &str) {
         self.lock().open.remove(key);
+    }
+
+    /// Withdraw and remove one open client call by key (for example a local
+    /// slash command's elicitation whose prompt was cancelled).
+    pub(super) async fn cancel_key(&self, peer: &RpcPeer, key: &str) {
+        let id = self.lock().open.remove(key).map(|call| call.client_call_id);
+        if let Some(id) = id {
+            peer.cancel_outbound(&id).await;
+        }
     }
 
     /// The turn was cancelled: withdraw every open call except terminal
@@ -209,28 +231,6 @@ pub(super) fn client_params(session_id: &str, params: Value) -> std::result::Res
     Ok(params)
 }
 
-async fn call_client_within(
-    peer: &RpcPeer,
-    calls: &ClientCalls,
-    bounds: CallBounds,
-    key: &str,
-    method: &str,
-    params: Value,
-) -> std::result::Result<Value, RpcError> {
-    let call = peer.begin_call();
-    if calls.open(key, call.id.clone(), method) == CallOpen::CancelledTurn {
-        // The turn this call belongs to was cancelled: the daemon gets
-        // -32800 for it, and the client is never asked.
-        peer.abandon_call(call);
-        return Err(RpcError::cancelled());
-    }
-    let result = peer
-        .finish_call_within(call, method, params, bounds.for_method(method))
-        .await;
-    calls.close(key);
-    result
-}
-
 impl AcpSideChannel {
     /// Open a tracked client call, wait for it within the method's deadline,
     /// and retire it.
@@ -240,7 +240,19 @@ impl AcpSideChannel {
         method: &str,
         params: Value,
     ) -> std::result::Result<Value, RpcError> {
-        call_client_within(&self.peer, &self.client_calls, self.bounds, key, method, params).await
+        let call = self.peer.begin_call();
+        if self.client_calls.open(key, call.id.clone(), method) == CallOpen::CancelledTurn {
+            // The turn this call belongs to was cancelled: the daemon gets
+            // -32800 for it, and the client is never asked.
+            self.peer.abandon_call(call);
+            return Err(RpcError::cancelled());
+        }
+        let result = self
+            .peer
+            .finish_call_within(call, method, params, self.bounds.for_method(method))
+            .await;
+        self.client_calls.close(key);
+        result
     }
 
     pub(super) async fn route_client_request(
@@ -346,7 +358,14 @@ impl AcpRuntime {
         method: &str,
         params: Value,
     ) -> std::result::Result<Value, RpcError> {
-        call_client_within(&self.peer, &session.client_calls, self.call_bounds, key, method, params).await
+        let call = self.peer.begin_call();
+        session.client_calls.open_local(key, call.id.clone(), method);
+        let result = self
+            .peer
+            .finish_call_within(call, method, params, self.call_bounds.for_method(method))
+            .await;
+        session.client_calls.close(key);
+        result
     }
 
     pub(super) async fn write_local_update(

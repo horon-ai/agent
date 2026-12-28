@@ -6,10 +6,16 @@
 //! crates/protocol/src/wire/events.rs `TurnStopped`) and `ProviderGuardrail`
 //! name the cause; `Interrupted` or any recorded cancel means `cancelled`.
 
-use super::tern::run::{Ran, Turn};
+use super::tern::run::{Ran, SLASH_CALL_KEY, Turn};
 use super::*;
 use crate::protocol::TurnStopReason;
 use crate::server::foreground_state::{OUTPUT_LIMIT_STOPS, REFUSAL_STOPS};
+
+pub(super) enum PromptCommand {
+    Reply(Result<String>),
+    Turn(Turn),
+    Cancelled,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum StopReason {
@@ -421,6 +427,46 @@ impl AcpRuntime {
         Ok(())
     }
 
+    /// Resolve a prompt's text against Tern slash commands, standard ACP slash
+    /// commands, or plain user prose, cancelling any open elicitation call if
+    /// `cancel` fires while a Tern command runs.
+    pub(super) async fn resolve_prompt_command(
+        &self,
+        session: &DaemonSession,
+        text: String,
+        cancel: &CancelSignal,
+    ) -> PromptCommand {
+        if let Some(command) = self.tern_command(session, &text).await {
+            if cancel.is_recorded() {
+                return PromptCommand::Cancelled;
+            }
+            let ran = tokio::select! {
+                biased;
+                () = cancel.recorded() => {
+                    session.client_calls.cancel_key(&self.peer, SLASH_CALL_KEY).await;
+                    return PromptCommand::Cancelled;
+                }
+                ran = self.run_tern_command(session, command) => ran,
+            };
+            if cancel.is_recorded() {
+                session.client_calls.cancel_key(&self.peer, SLASH_CALL_KEY).await;
+                return PromptCommand::Cancelled;
+            }
+            match ran {
+                Ran::Reply(text) => PromptCommand::Reply(Ok(text)),
+                Ran::Turn(turn) => PromptCommand::Turn(turn),
+            }
+        } else if let Some(command) = parse_acp_slash_command(&text) {
+            let output = match command {
+                Ok(command) => self.run_session_command(session, command).await,
+                Err(err) => Err(err),
+            };
+            PromptCommand::Reply(output)
+        } else {
+            PromptCommand::Turn(Turn::message(text))
+        }
+    }
+
     async fn run_prompt(
         &self,
         rpc_id: Value,
@@ -434,27 +480,15 @@ impl AcpRuntime {
         let mut turn = Turn::default();
         let mut reply = None;
         if inbound_a2ui.is_none() {
-            if let Some(command) = self.tern_command(&session, &text).await {
-                let ran = tokio::select! {
-                    ran = self.run_tern_command(&session, command) => ran,
-                    () = cancel.recorded() => {
-                        guard.release();
-                        return self
-                            .write_result(rpc_id, prompt_response("cancelled", &TurnUsage::default()))
-                            .await;
-                    }
-                };
-                match ran {
-                    Ran::Reply(text) => reply = Some(Ok(text)),
-                    Ran::Turn(asked) => turn = asked,
+            match self.resolve_prompt_command(&session, text, cancel).await {
+                PromptCommand::Reply(output) => reply = Some(output),
+                PromptCommand::Turn(asked) => turn = asked,
+                PromptCommand::Cancelled => {
+                    guard.release();
+                    return self
+                        .write_result(rpc_id, prompt_response("cancelled", &TurnUsage::default()))
+                        .await;
                 }
-            } else if let Some(command) = parse_acp_slash_command(&text) {
-                reply = Some(match command {
-                    Ok(command) => self.run_session_command(&session, command).await,
-                    Err(err) => Err(err),
-                });
-            } else {
-                turn = Turn::message(text);
             }
         }
         if let Some(response) = reply {
@@ -636,6 +670,7 @@ impl AcpRuntime {
                     };
                     if changed && self.is_tern_client() {
                         self.write_config_option_update(&session).await?;
+                        self.write_available_commands(&session).await?;
                     }
                 }
                 ServerEvent::ModelChanged {

@@ -164,7 +164,7 @@ Neovim과 VS Code의 ACP 플러그인도 같은 두 값(command, args)을 받는
 - 값이 정해진 명령은 `switch <model>`, `effort high`처럼 값마다 한 줄씩 모든 명령 뒤에 덧붙인다.
 - Tern의 필터 없는 메뉴는 50줄까지라서 `/commands`가 전체 목록을 양식 하나로 연다.
 - 필요한 값 없이 보낸 명령은 `elicitation/create`로 값을 묻는다. `elicitation.form`이 없으면 이름만 보낸 명령의 답을 그대로 준다.
-- 스킬, 패키지 명령, 명령 파일은 데몬이 목록을 준 뒤 두 번째 `available_commands_update`로 더해진다.
+- 스킬, 패키지 명령, 명령 파일은 v1에서는 데몬이 목록을 준 뒤 두 번째 `available_commands_update`로 더해지고, v2에서는 세션 준비 응답에 함께 실린다.
 - `/settings`나 `/keys`처럼 터미널 화면이 필요한 명령은 그 세션을 터미널 클라이언트로 여는 명령줄을 답한다.
 - Tern은 자기 이름(`/model`, `/agents`, `/copy`, `/new` 등)을 직접 처리하므로 Horon의 `/agents`는 `/agent_models`로 나온다.
 

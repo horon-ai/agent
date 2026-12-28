@@ -268,7 +268,7 @@ pub(in crate::cli::acp) fn rows(lang: Language, session: &SessionCommands, value
         session
             .files
             .iter()
-            .find(|file| file.name == name && slash::builtin_name(name).is_none())
+            .find(|file| file.name == name && slash::builtin_name(name).is_none() && !matches!(name, ALL | "models"))
     };
     let mut rows: Vec<Value> = names
         .iter()
