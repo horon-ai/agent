@@ -738,12 +738,12 @@ fn read_session_call_meta_readonly(
             }
             None
         }
-        SourceLayout::Legacy => {
+        _ => {
             let Ok(raw) = std::fs::read(&source.snapshot) else {
                 return None;
             };
             #[derive(serde::Deserialize)]
-            struct LegacyMeta {
+            struct SnapshotMeta {
                 #[serde(default)]
                 short_name: Option<String>,
                 #[serde(default)]
@@ -757,7 +757,7 @@ fn read_session_call_meta_readonly(
                 #[serde(default)]
                 updated_at: Option<Timestamp>,
             }
-            let Ok(meta) = serde_json::from_slice::<LegacyMeta>(&raw) else {
+            let Ok(meta) = serde_json::from_slice::<SnapshotMeta>(&raw) else {
                 return None;
             };
             let label = meta.save_label.as_deref().filter(|_| meta.saved);

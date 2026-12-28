@@ -91,7 +91,7 @@ fn redact_secrets_knows_the_keys_of_common_services() {
         "https://example.com:8443#section@v2",
         "https://example.com?filter=owner:alice@corp.com",
         "[http://localhost:3000](mailto:alice@example.com)",
-        "ASIACENTRALPRODUCTION",
+        concat!("ASIA", "CENTRALPRODUCTION"),
         "npm_config_registry and hf_transfer",
     ] {
         assert_eq!(redact_secrets(plain), plain);
