@@ -1004,6 +1004,13 @@ mod tests {
                 key: "c".to_string(),
                 label: "Stream idle timeout (seconds)".to_string(),
                 value: "\x1b[31m240\x1b[0m".to_string(),
+                source: SettingSource::File,
+                origin: Some("\x1b[32mconfig.toml\x1b[0m".to_string()),
+            },
+            DaemonRow {
+                key: "d".to_string(),
+                label: "Provider".to_string(),
+                value: "anthropic-compatible".to_string(),
                 source: SettingSource::Default,
                 origin: None,
             },
@@ -1043,8 +1050,16 @@ mod tests {
             find_col("VAL2"),
             "CJK daemon label must align its value column by terminal display width"
         );
+        let wide_text: String = (0..16)
+            .map(|y| (0..90).map(|x| buf[(x, y)].symbol()).collect::<String>())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            wide_text.contains("config.toml") && !wide_text.contains("[32m"),
+            "daemon source origin leaked ANSI escapes:\n{wide_text}"
+        );
 
-        // At narrow 34x12, both short and long labels keep their values visible.
+        // At narrow 34x12, both short/long labels and long values stay readable.
         let mut narrow = Terminal::new(TestBackend::new(34, 12)).expect("narrow terminal");
         narrow
             .draw(|frame| {
@@ -1057,12 +1072,26 @@ mod tests {
             .collect::<Vec<_>>()
             .join("\n");
         assert!(
-            narrow_text.contains("VAL1") && narrow_text.contains("VAL2") && narrow_text.contains("240"),
+            narrow_text.contains("VAL1")
+                && narrow_text.contains("VAL2")
+                && narrow_text.contains("240")
+                && narrow_text.contains("anthropic-compat"),
             "narrow daemon tab hid values behind label padding:\n{narrow_text}"
         );
         assert!(
             !narrow_text.contains("[31m") && !narrow_text.contains("[0m"),
             "daemon value leaked ANSI escapes:\n{narrow_text}"
+        );
+
+        // Even at ultra-narrow 16-col inner width, values stay visible instead of disappearing behind long labels.
+        let tiny_rows = daemon_lines(&overlay, &theme, &symbols, 16)
+            .iter()
+            .map(|line| line.spans.iter().map(|s| s.content.as_ref()).collect::<String>())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            tiny_rows.contains("240"),
+            "ultra-narrow daemon tab hid value behind untruncated label:\n{tiny_rows}"
         );
 
         // Standard disconnected / unavailable daemon reasons localize in Korean and wrap on narrow panes.

@@ -515,6 +515,9 @@ pub(crate) fn strip_user_system_reminders(text: &str) -> Option<&str> {
         let Some(open) = before_close.rfind(INJECTED) else {
             break;
         };
+        if before_close[open + INJECTED.len()..].contains("</system-reminder>") {
+            break;
+        }
         let prefix = &before_close[..open];
         if !prefix.is_empty() && !prefix.ends_with('\n') {
             break;
@@ -692,7 +695,7 @@ fn single_line(text: &str) -> String {
 
 #[cfg(test)]
 mod preview_tests {
-    use super::single_line;
+    use super::{HistoryMessage, boundaries, single_line};
 
     #[test]
     fn session_preview_single_line_strips_ansi_escapes_and_collapses_newlines() {
@@ -700,5 +703,23 @@ mod preview_tests {
             single_line("\x1b[32m초록한글\x1b[0m\n\x1b]0;spoof\x07둘째줄"),
             "초록한글 둘째줄"
         );
+        let msg = |id: &str, content: &str| HistoryMessage {
+            role: "user".to_string(),
+            content: content.to_string(),
+            response_stats: None,
+            answer: None,
+            message_id: Some(id.to_string()),
+            tool: None,
+        };
+        let rows = boundaries(&[
+            msg("m0", "<system-reminder>\n# Session Context\n</system-reminder>"),
+            msg(
+                "m1",
+                "분기 경계 질문\n\n<system-reminder>\nSWARM COMPLETION REPORT REQUIRED\n</system-reminder>",
+            ),
+        ]);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].boundary, "m1");
+        assert_eq!(rows[0].label, "분기 경계 질문");
     }
 }

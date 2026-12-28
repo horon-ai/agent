@@ -460,9 +460,10 @@ pub fn draw(frame: &mut Frame<'_>, area: Rect, overlay: &mut SideOverlay, theme:
     };
     let raw_status = overlay.status_line().into_owned();
     let clean_status = look::sanitize_inline(&raw_status).into_owned();
-    let status_budget = usize::from(status_area.width).saturating_sub(2);
-    let status_truncated = matches!(&overlay.state, State::Failed(_))
-        && unicode_width::UnicodeWidthStr::width(clean_status.as_str()) > status_budget;
+    let mark_width = crate::wrap::drawn_width(mark.as_str()) + 1;
+    let status_budget = usize::from(status_area.width).saturating_sub(mark_width);
+    let status_truncated =
+        matches!(&overlay.state, State::Failed(_)) && crate::wrap::drawn_width(clean_status.as_str()) > status_budget;
     let status = look::truncate_text(&clean_status, status_budget, symbols.ellipsis).into_owned();
     frame.render_widget(
         Paragraph::new(Line::from(vec![
@@ -838,6 +839,30 @@ mod tests {
         assert!(
             both_compact.contains("곁가지질문을시작할수없습니다") && both_compact.contains("만들수없습니다"),
             "open overlay failure must localize prefix and wrap full tail:\n{both_text}"
+        );
+
+        // At minimum short height (34x8 -> content height 6, 4-row question leaves
+        // max_notice_rows == 0 and body height 1), truncated failure + overflow notice
+        // must stay scrollable without panicking or losing text.
+        let mut tiny = SideOverlay::starting(
+            5,
+            "아주 긴 질문이 여러 줄을 차지해도 최소 높이에서 본문과 오버플로 주의문구가 스크롤되어야 합니다"
+                .to_string(),
+            None,
+        );
+        tiny.set_language(horon_agent_tool_types::Language::Ko);
+        tiny.notice("짧은 높이 오버플로 주의문구입니다".to_string());
+        tiny.failed("매우 긴 실패 메시지가 짧은 높이에서 본문으로 접혀 표시됩니다".to_string());
+        let tiny_bottom = rows(&render(&mut tiny, 34, 8, SymbolPreset::Unicode)).join("\n");
+        assert!(
+            tiny_bottom.replace(['\n', ' ', '│'], "").contains("주의문구입니다"),
+            "tiny short height must show overflow notice at bottom:\n{tiny_bottom}"
+        );
+        let _ = tiny.on_key(KeyEvent::new(KeyCode::PageUp, crossterm::event::KeyModifiers::NONE));
+        let tiny_top = rows(&render(&mut tiny, 34, 8, SymbolPreset::Unicode)).join("\n");
+        assert!(
+            tiny_top != tiny_bottom,
+            "tiny short height must scroll up from overflow notice:\n{tiny_top}"
         );
     }
 }

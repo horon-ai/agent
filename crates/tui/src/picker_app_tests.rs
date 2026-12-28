@@ -134,6 +134,10 @@ fn attaching_swarm_worker_strips_trailing_and_leading_system_reminders() {
                     "user",
                     "하위 분석 작업: 한국어 로그 점검\n\n<system-reminder>\nSWARM COMPLETION REPORT REQUIRED\nBefore finishing, call the swarm tool.\n</system-reminder>",
                 ),
+                (
+                    "user",
+                    "예시:\n<system-reminder>quoted</system-reminder>\n닫는 태그 끝 </system-reminder>",
+                ),
                 ("assistant", "한국어 하위 작업자 완료 보고입니다."),
             ]),
             title: None,
@@ -150,5 +154,11 @@ fn attaching_swarm_worker_strips_trailing_and_leading_system_reminders() {
             _ => None,
         })
         .collect();
-    assert_eq!(users, vec!["하위 분석 작업: 한국어 로그 점검"]);
+    assert_eq!(
+        users,
+        vec![
+            "하위 분석 작업: 한국어 로그 점검",
+            "예시:\n<system-reminder>quoted</system-reminder>\n닫는 태그 끝 </system-reminder>",
+        ]
+    );
 }

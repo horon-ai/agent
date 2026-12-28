@@ -72,6 +72,10 @@ fn export_omits_internal_system_reminders_in_markdown_and_html() {
                     text: "실제 사용자 질문입니다\n\n<system-reminder>\nSWARM COMPLETION REPORT REQUIRED\nBefore finishing, call swarm.\n</system-reminder>".to_string(),
                     cache_control: None,
                 },
+                ContentBlock::Text {
+                    text: "예시:\n<system-reminder>quoted</system-reminder>\n닫는 태그 끝 </system-reminder>".to_string(),
+                    cache_control: None,
+                },
             ],
         ),
         message(
@@ -96,6 +100,10 @@ fn export_omits_internal_system_reminders_in_markdown_and_html() {
         assert!(
             rendered.contains("실제 사용자 질문입니다"),
             "missing user text:\n{rendered}"
+        );
+        assert!(
+            rendered.contains("닫는 태그 끝"),
+            "unmatched trailing closing tag ate user text:\n{rendered}"
         );
         assert!(rendered.contains("응답 완료"), "missing assistant text:\n{rendered}");
     }

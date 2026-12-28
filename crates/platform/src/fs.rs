@@ -313,7 +313,9 @@ pub fn open_verified_owner_only_secret_file(path: &Path) -> io::Result<File> {
             format!("refusing secret file {}: not a regular file", path.display()),
         ));
     }
-    let file = no_follow_open_options().read(true).open(path)?;
+    let mut options = no_follow_open_options();
+    harden_credential_open(&mut options, path)?;
+    let file = options.read(true).open(path)?;
     let actual = file.metadata()?;
     if !actual.file_type().is_file() {
         return Err(io::Error::new(
@@ -355,6 +357,10 @@ mod tests {
 
         set_file_permissions_owner_only(&secret).expect("chmod 0600");
         assert!(open_verified_owner_only_secret_file(&secret).is_ok());
+
+        std::fs::set_permissions(&secret, std::fs::Permissions::from_mode(0o400)).expect("chmod 0400");
+        assert!(open_verified_owner_only_secret_file(&secret).is_ok());
+        set_file_permissions_owner_only(&secret).expect("restore 0600");
 
         let link = dir.path().join("key-link.txt");
         symlink_file(&secret, &link).expect("symlink");

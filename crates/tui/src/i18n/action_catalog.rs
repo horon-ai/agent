@@ -450,10 +450,57 @@ fn localize_command_failure_detail<'a>(lang: Language, detail: &'a str) -> std::
         (L::Es, "nothing has failed in this session; there is no turn to continue") => {
             Some("nada ha fallado en esta sesión; no hay ningún turno para continuar")
         }
+        (L::Ko, "that run has not stopped, so there is nothing to retry") => {
+            Some("해당 실행이 아직 끝나지 않아 재시도할 내용이 없습니다")
+        }
+        (L::Jp, "that run has not stopped, so there is nothing to retry") => {
+            Some("その実行はまだ終了していないため再試行できません")
+        }
+        (L::Zh, "that run has not stopped, so there is nothing to retry") => Some("该次运行尚未停止，没有可重试的内容"),
+        (L::Es, "that run has not stopped, so there is nothing to retry") => {
+            Some("esa ejecución no se ha detenido, por lo que no hay nada que reintentar")
+        }
+        (L::Ko, "the run named is not current in this session; nothing was started") => {
+            Some("지정한 실행이 이 세션의 최신 실행이 아닙니다. 새로 시작하지 않았습니다")
+        }
+        (L::Jp, "the run named is not current in this session; nothing was started") => {
+            Some("指定された実行はこのセッションの最新ではありません。開始しませんでした")
+        }
+        (L::Zh, "the run named is not current in this session; nothing was started") => {
+            Some("指定的运行不是当前会话的最新运行；未启动新回合")
+        }
+        (L::Es, "the run named is not current in this session; nothing was started") => {
+            Some("la ejecución indicada no es la actual en esta sesión; no se inició nada")
+        }
         _ => None,
     };
     if let Some(text) = fixed {
         return std::borrow::Cow::Borrowed(text);
+    }
+    if let Some(current) = detail
+        .strip_prefix("the run named is no longer current (`")
+        .and_then(|s| s.strip_suffix("` is), so that work has moved on; nothing was started"))
+    {
+        let formatted = match lang {
+            L::En => return std::borrow::Cow::Borrowed(detail),
+            L::Ko => {
+                format!(
+                    "지정한 실행은 더 이상 최신이 아니며(현재 실행: `{current}`) 작업이 이미 진행되었습니다. 새로 시작하지 않았습니다"
+                )
+            }
+            L::Jp => {
+                format!(
+                    "指定された実行は最新ではないため（現在: `{current}`）作業は先に進んでいます。開始しませんでした"
+                )
+            }
+            L::Zh => format!("指定的运行已不再是最新（当前为 `{current}`），任务已继续推进；未启动新回合"),
+            L::Es => {
+                format!(
+                    "la ejecución indicada ya no es la actual (la actual es `{current}`), así que el trabajo ha avanzado; no se inició nada"
+                )
+            }
+        };
+        return std::borrow::Cow::Owned(formatted);
     }
     if let Some(cause) = detail
         .strip_prefix("the last turn ended as `")
@@ -713,6 +760,20 @@ mod command_failure_i18n_tests {
                 "could not continue the failed turn: that run ended as `completed`, which retrying would not change; nothing was started",
             ),
             "실패한 턴을 이어갈 수 없습니다: 마지막 턴이 `completed` 상태로 끝나 재시도해도 달라지지 않습니다. 새로 시작하지 않았습니다"
+        );
+        assert_eq!(
+            localize_command_failure(
+                Language::Ko,
+                "could not continue the failed turn: that run has not stopped, so there is nothing to retry",
+            ),
+            "실패한 턴을 이어갈 수 없습니다: 해당 실행이 아직 끝나지 않아 재시도할 내용이 없습니다"
+        );
+        assert_eq!(
+            localize_command_failure(
+                Language::Ko,
+                "could not continue the failed turn: the run named is no longer current (`run_2` is), so that work has moved on; nothing was started",
+            ),
+            "실패한 턴을 이어갈 수 없습니다: 지정한 실행은 더 이상 최신이 아니며(현재 실행: `run_2`) 작업이 이미 진행되었습니다. 새로 시작하지 않았습니다"
         );
         assert_eq!(
             localize_command_failure(

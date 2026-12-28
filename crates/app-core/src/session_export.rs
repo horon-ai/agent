@@ -162,6 +162,9 @@ fn visible_user_text(text: &str) -> Option<&str> {
         let Some(open) = before_close.rfind("<system-reminder>") else {
             break;
         };
+        if before_close[open + "<system-reminder>".len()..].contains("</system-reminder>") {
+            break;
+        }
         let prefix = &before_close[..open];
         if !prefix.is_empty() && !prefix.ends_with('\n') {
             break;

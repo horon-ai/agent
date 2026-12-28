@@ -82,6 +82,17 @@ fn clean_loaded_value(raw: &str, env_key: &str) -> Option<String> {
     Some(cleaned.to_string())
 }
 
+fn read_env_file_content(config_path: &std::path::Path) -> Option<String> {
+    match horon_agent_storage::read_secret_text(config_path) {
+        Ok(content) => Some(content),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
+        Err(err) => {
+            horon_agent_logging::warn(&format!("Refusing to read env file {}: {}", config_path.display(), err));
+            None
+        }
+    }
+}
+
 pub fn load_api_key_from_env_or_config(env_key: &str, file_name: &str) -> Option<String> {
     if !is_safe_env_key_name(env_key) {
         horon_agent_logging::warn(&format!(
@@ -106,7 +117,7 @@ pub fn load_api_key_from_env_or_config(env_key: &str, file_name: &str) -> Option
 
     let config_path = horon_agent_storage::app_config_dir().ok()?.join(file_name);
     horon_agent_storage::harden_secret_file_permissions(&config_path);
-    let content = std::fs::read_to_string(config_path).ok()?;
+    let content = read_env_file_content(&config_path)?;
     let prefix = format!("{}=", env_key);
 
     for line in content.lines() {
@@ -192,7 +203,7 @@ pub fn load_env_value_from_config_file(env_key: &str, file_name: &str) -> Option
 
     let config_path = horon_agent_storage::app_config_dir().ok()?.join(file_name);
     horon_agent_storage::harden_secret_file_permissions(&config_path);
-    let content = std::fs::read_to_string(config_path).ok()?;
+    let content = read_env_file_content(&config_path)?;
     let prefix = format!("{}=", env_key);
 
     for line in content.lines() {
@@ -306,5 +317,23 @@ mod tests {
             load_env_value_from_env_or_config("HORON_AGENT_PROVIDER_ENV_TEST_VALUE", "provider-env-test.env"),
             None
         );
+
+        let fifo_path = horon_agent_storage::app_config_dir()
+            .expect("config dir")
+            .join("fifo-provider.env");
+        if std::process::Command::new("mkfifo")
+            .arg(&fifo_path)
+            .status()
+            .is_ok_and(|s| s.success())
+        {
+            assert_eq!(
+                load_api_key_from_env_or_config("HORON_AGENT_PROVIDER_ENV_TEST_VALUE", "fifo-provider.env"),
+                None
+            );
+            assert_eq!(
+                load_env_value_from_config_file("HORON_AGENT_PROVIDER_ENV_TEST_VALUE", "fifo-provider.env"),
+                None
+            );
+        }
     }
 }
