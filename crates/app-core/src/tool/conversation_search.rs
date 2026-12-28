@@ -3,7 +3,6 @@
 //! Conversation search tool - RAG for compacted conversation history
 
 use super::{Tool, ToolContext, ToolOutput};
-use crate::compaction::CompactionManager;
 use crate::message::{Message, Role};
 use crate::session::Session;
 use anyhow::Result;
@@ -12,8 +11,6 @@ use horon_agent_session_types::{SessionSearchQueryProfile, score_session_search_
 use horon_agent_tool_types::ToolVerdict;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::sync::Arc;
-use tokio::sync::RwLock;
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -46,15 +43,7 @@ struct TurnRange {
     end: usize,
 }
 
-pub struct ConversationSearchTool {
-    compaction: Arc<RwLock<CompactionManager>>,
-}
-
-impl ConversationSearchTool {
-    pub fn new(compaction: Arc<RwLock<CompactionManager>>) -> Self {
-        Self { compaction }
-    }
-}
+pub struct ConversationSearchTool;
 
 #[async_trait]
 impl Tool for ConversationSearchTool {
@@ -94,8 +83,8 @@ impl Tool for ConversationSearchTool {
 
     async fn execute(&self, input: Value, ctx: ToolContext) -> Result<ToolOutput> {
         let params: SearchInput = serde_json::from_value(input)?;
-        let manager = self.compaction.read().await;
-        let session_messages = load_session_messages(&ctx.session_id);
+        let session = Session::load(&ctx.session_id).ok();
+        let session_messages = session.as_ref().and_then(history);
         if session_messages.is_none() {
             crate::logging::warn(&format!(
                 "[tool:conversation_search] failed to load session history for session {}",
@@ -107,22 +96,11 @@ impl Tool for ConversationSearchTool {
 
         // Handle stats request
         if params.stats == Some(true) {
-            let stats = manager.stats();
-            output.push_str(&format!(
-                "## Conversation Stats\n\n\
-                 - Total turns: {}\n\
-                 - Active messages in context: {}\n\
-                 - Has summary: {}\n\
-                 - Compaction in progress: {}\n\
-                 - Estimated tokens: {}\n\
-                 - Context usage: {:.1}%\n",
-                stats.total_turns,
-                stats.active_messages,
-                stats.has_summary,
-                stats.is_compacting,
-                stats.token_estimate,
-                stats.context_usage * 100.0
-            ));
+            let messages = session_messages.as_deref().unwrap_or(&[]);
+            match &session {
+                Some(session) => output.push_str(&stats(session, messages.len())),
+                None => output.push_str("This session has no stored history yet.\n"),
+            }
         }
 
         // Handle keyword search
@@ -272,8 +250,29 @@ struct SearchResult {
     snippet: String,
 }
 
-fn load_session_messages(session_id: &str) -> Option<Vec<Message>> {
-    let session = Session::load(session_id).ok()?;
+/// What the stored session says about itself. The registry a tool is built with
+/// keeps no session's token counts, so nothing here is read from it.
+fn stats(session: &Session, total: usize) -> String {
+    let active = session.active_context();
+    let mut stats = format!(
+        "## Conversation Stats\n\n\
+         - Total turns: {total}\n\
+         - Active messages in context: {}\n\
+         - Has summary: {}\n",
+        active.len(),
+        session.compaction_for_active_context().is_some(),
+    );
+    let last_request = active
+        .iter()
+        .rev()
+        .find_map(|message| message.token_usage.as_ref()?.prompt_tokens);
+    if let Some(tokens) = last_request {
+        stats.push_str(&format!("- Tokens in the last request: {tokens}\n"));
+    }
+    stats
+}
+
+fn history(session: &Session) -> Option<Vec<Message>> {
     Some(
         session
             .history_messages()
@@ -407,5 +406,33 @@ mod tests {
         assert_eq!(turns(search_words(&messages, "금요일 배포")), [0]);
         assert_eq!(turns(search_words(&messages, "timeout payment")), [1]);
         assert!(search_words(&messages, "nothing like this").is_empty());
+    }
+
+    #[test]
+    fn stats_count_the_session_itself() {
+        let _guard = crate::storage::lock_test_env();
+        let home = tempfile::tempdir().expect("home");
+        let previous = std::env::var_os("HORON_HOME");
+        crate::env::set_var("HORON_HOME", home.path());
+        let mut session = Session::create_with_id("session_stats".into(), None, None);
+        for text in ["one", "two"] {
+            let text = text.to_owned();
+            session.add_message(
+                Role::User,
+                vec![crate::message::ContentBlock::Text {
+                    text,
+                    cache_control: None,
+                }],
+            );
+        }
+        let report = stats(&session, session.active_context().len());
+        match previous {
+            Some(home) => crate::env::set_var("HORON_HOME", home),
+            None => crate::env::remove_var("HORON_HOME"),
+        }
+        assert!(
+            report.contains("Total turns: 2") && report.contains("Active messages in context: 2"),
+            "{report}"
+        );
     }
 }

@@ -90,7 +90,7 @@ Opens pages in a real browser and shows them as text: Chrome, Chromium, Edge or 
 
 ## `conversation_search`
 
-Finds the messages of this conversation that hold the `query` as it is written, in their order. When none does, it finds those that hold most of its words, best first, and says so. Compacted messages are included.
+Finds the messages of this conversation that hold the `query` as it is written, in their order. When none does, it finds those that hold most of its words, best first, and says so. Compacted messages are included. `stats` reports the stored conversation: its turns, the messages still in context, whether a summary replaced earlier ones, and the tokens of the last request.
 
 ## `session_search`
 

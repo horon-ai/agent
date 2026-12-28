@@ -260,7 +260,7 @@ pub fn load_attached_goal(session_id: &str, working_dir: Option<&Path>) -> Resul
 pub fn render_goals_overview(goals: &[Goal]) -> String {
     let mut out = String::from("# Goals\n\n");
     if goals.is_empty() {
-        out.push_str("No goals yet. Use the `goal` tool or `/goals show <id>` after creating one.\n");
+        out.push_str("No goals yet. `goal` with action `create` makes one.\n");
         return out;
     }
 

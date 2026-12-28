@@ -413,7 +413,7 @@ async fn built_in_tools_reject_unknown_fields_and_empty_inputs() {
         .expect_err("task must reject unknown subagent_type field");
     assert!(task_err.to_string().contains("unknown field"), "{task_err}");
 
-    let conv = conversation_search::ConversationSearchTool::new(registry.compaction());
+    let conv = conversation_search::ConversationSearchTool;
     for invalid in [
         serde_json::json!({"query": ""}),
         serde_json::json!({"query": "   "}),

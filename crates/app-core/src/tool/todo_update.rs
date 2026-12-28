@@ -116,6 +116,11 @@ mod tests {
             let error = call(json!({"update": refused})).await.expect_err(reason).to_string();
             assert!(error.contains(reason), "{error}");
         }
+        // An update could only ever reach the first of two todos with one id.
+        let mut twins = plan();
+        twins["todos"][1]["id"] = json!("1");
+        let error = call(twins).await.expect_err("one id twice").to_string();
+        assert!(error.contains("two todos have the id \"1\""), "{error}");
         assert_eq!(states(&load_todos(session).expect("the list")), expected);
 
         let read = call(json!({})).await.expect("a read").output;

@@ -10,6 +10,7 @@ use anyhow::Result;
 use horon_agent_message_types::{ContentBlock, Role};
 use horon_agent_session_store::{
     EventGraph, SessionMetadata, SessionPaths,
+    catalog::BRANCH_EXTENSION,
     reader::{self, SessionSource, SourceLayout},
 };
 use horon_agent_session_types::StoredMessage;
@@ -38,8 +39,8 @@ struct Cache {
     entries: HashMap<String, CacheEntry>,
 }
 
-// Version 3 keys summaries by session ID and includes event logs and snapshot journals.
-const CACHE_VERSION: u32 = 3;
+// Version 4 counts only what a person typed as a prompt, and a fork's own messages.
+const CACHE_VERSION: u32 = 4;
 
 fn cache_path() -> Result<PathBuf> {
     let dir = horon_agent_storage::horon_agent_dir()?
@@ -166,9 +167,17 @@ fn summarize<'a>(metadata: &SessionMetadata, messages: impl IntoIterator<Item = 
     };
     let mut active_dates = std::collections::BTreeSet::new();
     let mut last = None;
+    let child = metadata.parent_id.is_some();
+    // An agent writes the prompt of a worker, a reviewer or the advisor.
+    let typed_into = !child || metadata.extension(BRANCH_EXTENSION).is_some();
     for msg in messages {
+        // A fork holds a copy of its parent's messages, which the parent counts.
+        if child && msg.timestamp.is_some_and(|at| at < metadata.created_at) {
+            continue;
+        }
+        let prompt = typed_into && is_prompt(msg);
         match msg.role {
-            Role::User => s.user_msgs += 1,
+            Role::User => s.user_msgs += u32::from(prompt),
             Role::Assistant => s.assistant_msgs += 1,
         }
         if let Some(at) = msg.timestamp {
@@ -187,14 +196,10 @@ fn summarize<'a>(metadata: &SessionMetadata, messages: impl IntoIterator<Item = 
             match block {
                 ContentBlock::Text { text, .. } => {
                     let len = text.chars().count() as u64;
-                    if msg.role == Role::User {
-                        // Skip giant tool-result-ish or reminder blobs from the
-                        // human "typed" proxy; keep it to real prompts.
-                        if !text.trim_start().starts_with("<system-reminder>") {
-                            s.user_chars += len;
-                        }
-                    } else {
-                        s.assistant_chars += len;
+                    match msg.role {
+                        Role::User if prompt => s.user_chars += len,
+                        Role::User => {}
+                        Role::Assistant => s.assistant_chars += len,
                     }
                 }
                 ContentBlock::ToolUse { name, input, .. } => {
@@ -212,6 +217,27 @@ fn summarize<'a>(metadata: &SessionMetadata, messages: impl IntoIterator<Item = 
 
     s.active_dates = active_dates.into_iter().collect();
     s
+}
+
+/// Whether a person sent this message. The harness stores its reminders, its
+/// notices, scheduled turns and every tool result under the user role too.
+fn is_prompt(message: &StoredMessage) -> bool {
+    let mut sent = false;
+    for block in &message.content {
+        match block {
+            ContentBlock::ToolResult { .. } => return false,
+            ContentBlock::Text { text, .. } => {
+                let text = text.trim_start();
+                if text.starts_with("<system-reminder>") || text.starts_with("[Scheduled task]\n") {
+                    return false;
+                }
+                sent |= !text.is_empty();
+            }
+            ContentBlock::Image { .. } | ContentBlock::Audio { .. } => sent = true,
+            _ => {}
+        }
+    }
+    sent && message.role == Role::User && message.display_role.is_none()
 }
 
 /// Count one stored instant in the hour, weekday and day buckets it falls in
@@ -309,5 +335,46 @@ mod tests {
         assert_eq!(current[0].layout, SourceLayout::Canonical);
         let result = read_summary(&home, &paths, &current[0]).expect("event log");
         assert_eq!((result.user_msgs, result.user_chars), (1, 2));
+    }
+
+    #[test]
+    fn only_what_a_person_typed_is_a_prompt_and_a_fork_counts_its_own() {
+        let at = |second: u32| format!("2026-01-01T00:00:{second:02}Z");
+        let message = |second: u32, content: serde_json::Value| -> StoredMessage {
+            serde_json::from_value(serde_json::json!({
+                "id": format!("m{second}"), "role": "user", "timestamp": at(second), "content": content
+            }))
+            .expect("message")
+        };
+        let text = |text: &str| serde_json::json!([{ "type": "text", "text": text }]);
+        let messages = [
+            message(1, text("<system-reminder>\nturn context")),
+            message(2, text("한글")),
+            message(
+                3,
+                serde_json::json!([{ "type": "tool_result", "tool_use_id": "c", "content": "out" }]),
+            ),
+            message(4, text("[Scheduled task]\ncheck the build")),
+            message(8, text("second")),
+        ];
+        let metadata = |parent: Option<&str>, branch: bool| -> SessionMetadata {
+            let extensions = if branch {
+                serde_json::json!({ BRANCH_EXTENSION: true })
+            } else {
+                serde_json::json!({})
+            };
+            serde_json::from_value(serde_json::json!({
+                "created_at": at(if parent.is_some() { 5 } else { 0 }), "updated_at": at(9),
+                "parent_id": parent, "legacy_extensions": extensions
+            }))
+            .expect("metadata")
+        };
+        let count = |metadata: &SessionMetadata| {
+            let summary = summarize(metadata, &messages);
+            (summary.user_msgs, summary.user_chars)
+        };
+        assert_eq!(count(&metadata(None, false)), (2, 8));
+        assert_eq!(count(&metadata(Some("p"), true)), (1, 6), "a fork's copied messages");
+        assert_eq!(count(&metadata(Some("p"), false)), (0, 0), "a worker's prompt");
     }
 }

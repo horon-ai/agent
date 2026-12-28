@@ -14,6 +14,26 @@ impl InitiativeTool {
     }
 }
 
+/// The statuses the agent may set; `budget_limited` is the harness's own.
+const GOAL_STATUSES: [&str; 7] = [
+    "draft",
+    "active",
+    "paused",
+    "blocked",
+    "completed",
+    "archived",
+    "abandoned",
+];
+
+fn scope(value: Option<&str>) -> Result<Option<crate::goal::GoalScope>> {
+    value
+        .map(|value| {
+            crate::goal::GoalScope::parse(value)
+                .ok_or_else(|| anyhow::anyhow!("invalid goal scope {value:?}; use project or global"))
+        })
+        .transpose()
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct GoalInput {
@@ -95,8 +115,8 @@ impl Tool for InitiativeTool {
                 },
                 "id": {"type": "string"},
                 "title": {"type": "string"},
-                "scope": {"type": "string"},
-                "status": {"type": "string"},
+                "scope": {"type": "string", "enum": ["project", "global"]},
+                "status": {"type": "string", "enum": GOAL_STATUSES},
                 "description": {"type": "string"},
                 "why": {"type": "string"},
                 "success_criteria": {"type": "array", "items": {"type": "string"}},
@@ -132,11 +152,7 @@ impl Tool for InitiativeTool {
                     .title
                     .as_deref()
                     .ok_or_else(|| anyhow::anyhow!("title is required for create"))?;
-                let scope = params
-                    .scope
-                    .as_deref()
-                    .and_then(crate::goal::GoalScope::parse)
-                    .unwrap_or(crate::goal::GoalScope::Project);
+                let scope = scope(params.scope.as_deref())?.unwrap_or(crate::goal::GoalScope::Project);
                 let goal = crate::goal::create_goal(
                     crate::goal::GoalCreateInput {
                         id: params.id.clone(),
@@ -200,8 +216,12 @@ impl Tool for InitiativeTool {
                     .status
                     .as_deref()
                     .map(|value| {
-                        crate::goal::GoalStatus::parse(value)
-                            .ok_or_else(|| anyhow::anyhow!("invalid goal status: {}", value))
+                        crate::goal::GoalStatus::parse(value).ok_or_else(|| {
+                            anyhow::anyhow!(
+                                "invalid goal status {value:?}; use one of: {}",
+                                GOAL_STATUSES.join(", ")
+                            )
+                        })
                     })
                     .transpose()?;
                 // `create` takes no status, so only these two actions can move a
@@ -219,7 +239,7 @@ impl Tool for InitiativeTool {
                 }
                 let goal = crate::goal::update_goal(
                     id,
-                    params.scope.as_deref().and_then(crate::goal::GoalScope::parse),
+                    scope(params.scope.as_deref())?,
                     working_dir,
                     crate::goal::GoalUpdateInput {
                         title: params.title.clone(),
