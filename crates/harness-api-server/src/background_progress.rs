@@ -52,7 +52,8 @@ pub(crate) fn output_notice(event: &serde_json::Value, attached: Option<&str>) -
 }
 
 /// Translate what an awaited swarm child brought back: the outcome when the agent
-/// goes on with it, or the whole report when only the user is told.
+/// goes on with it, or the whole report when only the user is told. The line that
+/// names the schedule behind a turn comes the same way.
 pub(crate) fn report_notice(event: &serde_json::Value, attached: &str) -> Option<ApiEvent> {
     let text = event["notification_type"]["tldr"]
         .as_str()

@@ -14,6 +14,7 @@ pub mod scheduler;
 mod resume_tests;
 pub use manager::AmbientManager;
 pub use persistence::{AmbientLock, BlockedApproval, BlockedApprovalStore, ScheduledQueue, with_records_lock};
+pub(crate) use prompt::scheduled_notice;
 pub use prompt::{
     MemoryGraphHealth, RecentSessionInfo, ResourceBudget, build_ambient_system_prompt, format_minutes_human,
     format_scheduled_session_message, gather_feedback_memories, gather_memory_graph_health, gather_recent_sessions,

@@ -336,12 +336,16 @@ pub(super) async fn run_live_turn_if_idle_with_completion(
 pub(super) async fn run_live_system_turn_if_idle(
     session_id: &str,
     message: &str,
+    notice: ServerEvent,
     sessions: &SessionAgents,
     swarm: LiveTurnSwarmContext,
 ) -> bool {
     let Some(agent) = idle_live_agent(session_id, sessions, &swarm.members).await else {
         return false;
     };
+    // The turn has no message of a person in front of it, so its viewers are
+    // told what started it.
+    super::fanout_session_event(&swarm.members, session_id, notice).await;
     let detail = Some(truncate_detail(message, 120)).filter(|detail| !detail.is_empty());
     spawn_tracked_live_turn(
         session_id,

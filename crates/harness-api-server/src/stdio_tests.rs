@@ -178,6 +178,12 @@ async fn background_output_requires_opt_in_on_the_attached_session() {
         )
         .await
         .unwrap();
+        write_json_line(
+            &mut daemon_write,
+            &json!({"type":"notification","from_session":"schedule","notification_type":{"kind":"message","scope":"scheduled","tldr":"Loop sched_1, every 1m: check"},"message":"text for the agent"}),
+        )
+        .await
+        .unwrap();
         write_json_line(&mut daemon_write, &json!({"type":"text_delta","text":"normal stream"}))
             .await
             .unwrap();
@@ -200,6 +206,7 @@ async fn background_output_requires_opt_in_on_the_attached_session() {
             vec![
                 (json!("owner"), json!("matched line")),
                 (json!("owner"), json!("All 2 members are done")),
+                (json!("owner"), json!("Loop sched_1, every 1m: check")),
             ]
         } else {
             Vec::new()

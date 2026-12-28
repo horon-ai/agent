@@ -2349,7 +2349,10 @@ impl BridgeState {
                         .into_iter()
                         .collect();
                 }
-                if event["notification_type"]["scope"] == "swarm_await" {
+                if matches!(
+                    event["notification_type"]["scope"].as_str(),
+                    Some("swarm_await" | "scheduled")
+                ) {
                     return crate::background_progress::report_notice(event, &session(self))
                         .map(ServerFrame::event)
                         .into_iter()

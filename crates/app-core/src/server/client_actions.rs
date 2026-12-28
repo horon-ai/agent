@@ -53,10 +53,20 @@ pub(super) async fn handle_notify_session(request: Request, ctx: NotifySessionCo
     // resume the session itself, at once when it is not live and otherwise
     // when it has left its reconnect grace.
     let may_queue = target_has_client && !only_if_idle;
+    let notice = ServerEvent::Notification {
+        from_session: "schedule".to_string(),
+        from_name: Some("scheduled task".to_string()),
+        notification_type: NotificationType::Message {
+            scope: Some("scheduled".to_string()),
+            tldr: Some(crate::ambient::scheduled_notice(&message)),
+        },
+        message: message.clone(),
+    };
     let ran_immediately = if target_has_client || only_if_idle {
         super::live_turn::run_live_system_turn_if_idle(
             &session_id,
             &message,
+            notice.clone(),
             ctx.sessions,
             super::live_turn::LiveTurnSwarmContext::new(
                 ctx.swarm_members,
@@ -78,21 +88,7 @@ pub(super) async fn handle_notify_session(request: Request, ctx: NotifySessionCo
         let members = ctx.swarm_members.read().await;
         if members.contains_key(&session_id) {
             drop(members);
-            fanout_session_event(
-                ctx.swarm_members,
-                &session_id,
-                ServerEvent::Notification {
-                    from_session: "schedule".to_string(),
-                    from_name: Some("scheduled task".to_string()),
-                    notification_type: NotificationType::Message {
-                        scope: Some("scheduled".to_string()),
-                        tldr: None,
-                    },
-                    message: message.clone(),
-                },
-            )
-            .await
-                > 0
+            fanout_session_event(ctx.swarm_members, &session_id, notice).await > 0
         } else {
             false
         }

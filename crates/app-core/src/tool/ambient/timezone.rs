@@ -13,7 +13,23 @@ use horon_agent_time::{Date, Month, OffsetDateTime, PrimitiveDateTime, Time, Tim
 /// [`Timestamp`] for storage.
 pub(super) fn parse_wake_at_for_session(raw: &str, session_id: &str) -> Result<Timestamp> {
     let tz = crate::timezone::effective_session_timezone(session_id);
-    parse_wake_at(raw, tz, Timestamp::now())
+    let now = Timestamp::now();
+    let at = parse_wake_at(raw, tz, now)?;
+    refuse_past(at, tz, now)?;
+    Ok(at)
+}
+
+/// A task for a time that is over would run at once. That is seldom what was
+/// meant: the usual cause is a wrong day or year.
+fn refuse_past(at: Timestamp, tz: Timezone, now: Timestamp) -> Result<()> {
+    if (now - at).whole_seconds() > 60 {
+        bail!(
+            "wake_at {} is in the past; it is {} now. Give a later time, or `wake_in_minutes`",
+            tz.format_wall_clock(at),
+            tz.format_wall_clock(now)
+        );
+    }
+    Ok(())
 }
 
 /// Format a stored UTC `scheduled_for` timestamp for human output in the
@@ -159,4 +175,24 @@ fn parse_hms(input: &str) -> Option<Time> {
         return None;
     };
     Some(time)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_time_that_is_over_is_refused_and_the_message_says_what_time_it_is() {
+        let tz = Timezone::parse_strict("Asia/Seoul").expect("a zone");
+        let now: Timestamp = "2026-12-28T15:00:00Z".parse().expect("a time");
+        let at = |raw: &str| parse_wake_at(raw, tz, now).and_then(|at| refuse_past(at, tz, now));
+        for ahead in ["2026-12-29 09:00", "tomorrow 09:00", "2026-12-28T14:59:30Z"] {
+            assert!(at(ahead).is_ok(), "{ahead}");
+        }
+        let refused = at("2025-12-29 09:00").expect_err("last year").to_string();
+        assert!(
+            refused.contains("2025-12-29 09:00") && refused.contains("2026-12-29 00:00"),
+            "{refused}"
+        );
+    }
 }

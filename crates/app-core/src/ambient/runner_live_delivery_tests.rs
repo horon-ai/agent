@@ -1,5 +1,5 @@
 use super::*;
-use crate::protocol::ServerEvent;
+use crate::protocol::{NotificationType, ServerEvent};
 use crate::server::{Client, Server};
 
 // Keep the environment alive until the entire Tokio runtime has been dropped,
@@ -78,11 +78,19 @@ fn scheduled_live_delivery_reaches_subscribed_client() {
                 .await
                 .expect("deliver scheduled task");
             let mut saw_text = false;
+            let mut saw_cause = false;
             tokio::time::timeout(Duration::from_secs(3), async {
                 loop {
                     match attached.read_event().await.expect("attached client event") {
                         ServerEvent::TextDelta { text } => {
                             saw_text |= text.contains("Scheduled live output.");
+                        }
+                        ServerEvent::Notification {
+                            notification_type: NotificationType::Message { tldr: Some(cause), .. },
+                            ..
+                        } => {
+                            assert!(!saw_text, "the cause comes before the answer");
+                            saw_cause |= cause == "Scheduled task: Report scheduled live output";
                         }
                         ServerEvent::Done { id: 0 } => break,
                         ServerEvent::Error { message, .. } => panic!("live turn error: {message}"),
@@ -93,6 +101,7 @@ fn scheduled_live_delivery_reaches_subscribed_client() {
             .await
             .expect("scheduled output and Done must reach the original attachment");
             assert!(saw_text, "live attachment must receive the scheduled response");
+            assert!(saw_cause, "live attachment must be told what started the turn");
             let error = runner
                 .notify_live_session("missing-scheduled-target", "not delivered", false)
                 .await

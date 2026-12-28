@@ -481,6 +481,26 @@ pub fn format_scheduled_session_message(item: &ScheduledItem) -> String {
     lines.join("\n")
 }
 
+/// The line that tells a person which schedule started the turn they see, from
+/// the text [`format_scheduled_session_message`] made for the agent.
+pub(crate) fn scheduled_notice(message: &str) -> String {
+    let (label, task) = match message.split_once('\n') {
+        Some((header, rest)) if header.starts_with("[Loop ") => (
+            header.trim_matches(['[', ']']),
+            rest.split("\n\nWhen this needs no more runs").next().unwrap_or(rest),
+        ),
+        Some(("[Scheduled task]", rest)) => (
+            "Scheduled task",
+            rest.lines()
+                .find_map(|line| line.strip_prefix("Task: "))
+                .unwrap_or(rest),
+        ),
+        _ => ("Scheduled task", message),
+    };
+    let task = task.split_whitespace().collect::<Vec<_>>().join(" ");
+    format!("{label}: {}", crate::util::truncate_str(&task, 200))
+}
+
 /// Format a [`TimeDelta`] into a rough human-readable string.
 pub(crate) fn format_duration_rough(d: TimeDelta) -> String {
     let secs = d.whole_seconds().max(0);

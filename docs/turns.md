@@ -76,7 +76,7 @@ Automatic structured compaction starts above the prompt budget, not at equality.
 | Only a few times | `/loop 10m x6 check the deploy` |
 | See the loops of this session | `/loop` |
 | Stop | `/loop stop` for all of them, `/loop stop <id>` for one. A turn that is running goes on. |
-| Let the agent do it | The `schedule` tool: `wake_in_minutes` or `wake_at` runs a task once, `every_minutes` repeats it, `action: "cancel"` ends it. The agent can end a loop itself when it has nothing left to do. |
+| Let the agent do it | The `schedule` tool: `wake_in_minutes` or `wake_at` runs a task once (a time that is over is refused), `every_minutes` repeats it, `action: "cancel"` ends it. The agent can end a loop itself when it has nothing left to do. Each run starts with a line that names the task or loop behind it. |
 
 - A loop belongs to the daemon: it goes on after the client closed and after the daemon restarted. It ends after 7 days, after its last run, or with its session.
 - It never interrupts. When its session is at work, it waits until the turn is over, and runs it missed are not made up for.
