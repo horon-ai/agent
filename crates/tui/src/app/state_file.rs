@@ -180,20 +180,22 @@ mod tests {
 
         let repo = dir.path().join("repo");
         fs::create_dir_all(repo.join(".git")).expect("git dir");
+        let head_fifo = repo.join(".git/HEAD");
         if std::process::Command::new("mkfifo")
-            .arg(repo.join(".git/HEAD"))
+            .arg(&head_fifo)
             .status()
-            .is_ok_and(|status| status.success())
+            .is_ok_and(|status| status.success() && head_fifo.exists())
         {
             assert_eq!(crate::statusline::git_branch(repo.to_str()), None);
         }
 
         let themes_dir = dir.path().join("themes");
         fs::create_dir_all(&themes_dir).expect("themes dir");
+        let theme_fifo = themes_dir.join("custom.json");
         if std::process::Command::new("mkfifo")
-            .arg(themes_dir.join("custom.json"))
+            .arg(&theme_fifo)
             .status()
-            .is_ok_and(|status| status.success())
+            .is_ok_and(|status| status.success() && theme_fifo.exists())
         {
             let mut manager = crate::theme::load::ThemeLoader::in_dir(themes_dir);
             let theme_warnings = manager.apply_choice("custom", None);

@@ -2,8 +2,11 @@ schema = 1
 id = "horon"
 name = "Horon"
 version = "0.2.0"
-styles = ["sky.css", "sky-dots.css", "wordmark.css", "commands.css"]
+styles = ["sky.css", "sky-dots.css", "wordmark.css", "commands.css", "icon.css"]
 description = "Open Horon in Tern chat or its terminal interface, and resume saved conversations."
-icon = "sparkle"
+icon = "horon"
 host = "host.luau"
 window = "window.luau"
+
+[icons]
+horon = "icons/horon.svg"

@@ -33,15 +33,71 @@ local function register(cx: WindowCx): boolean
     return true
 end
 
+-- `horon`, `tern acp horon`, `tern plain horon` and a restored
+-- `tern acp --resume horon:<session>`, by any path.
+local function runs_horon(line: string?): boolean
+    local words = {}
+    for word in (line or ""):gmatch("%S+") do
+        table.insert(words, word:match("([^/\\'\"]+)['\"]?$") or word)
+    end
+    local program = words[1]
+    if program == "horon" or program == "horon-agent" or program == "horon-tui" or program == "hrn" then
+        return true
+    end
+    if program ~= "tern" or (words[2] ~= "acp" and words[2] ~= "plain") then return false end
+    for i = 3, #words do
+        if words[i] == "horon" or words[i]:sub(1, 6) == "horon:" then return true end
+    end
+    return false
+end
+
+-- Tern calls every ACP agent `agent`, so Horon's panes are picked by id.
+local ICON_CSS = [[
+.tn-dk-c:is(PANES) { background: var(--horon-tile) center / 100% 100% no-repeat; }
+.tn-dk-c:is(PANES) > *, .tn-face:is(PANES) > * { display: none; }
+.tn-face:is(PANES)::before {
+    content: '';
+    display: block;
+    width: 1em;
+    height: 1em;
+    background: currentColor;
+    mask: var(--horon-mark) center / contain no-repeat;
+}
+]]
+local styled = ""
+local function style_icons(cx: WindowCx)
+    local commands: { [number]: string? } = {}
+    for _, agent in ipairs(cx.agents:list()) do
+        commands[agent.pane] = agent.command
+    end
+    local ids = {}
+    for _, pane in ipairs(cx.session:panes()) do
+        if runs_horon(if pane.running then pane.running.line else commands[pane.pane]) then
+            table.insert(ids, `[data-pane='{pane.pane}']`)
+        end
+    end
+    local panes = table.concat(ids, ", ")
+    if panes == styled then return end
+    styled = panes
+    tern.css("icons", if panes == "" then "" else (ICON_CSS:gsub("PANES", panes)))
+end
+
+for _, event in { "command_started", "command_finished", "agent_state", "pane_created", "pane_closed" } do
+    tern.on(event :: any, function(_, cx) style_icons(cx) end)
+end
+
 local registered = false
 tern.on("window_start", function(cx)
     registered = register(cx)
+    style_icons(cx)
 end)
 
 -- A hot reload keeps the window and skips window_start. The timer gets a
 -- fresh window context even if the user stays on the current tab.
 tern.timer(250, function(cx)
-    if cx and not registered then register(cx) end
+    if not cx then return end
+    if not registered then register(cx) end
+    style_icons(cx)
 end)
 
 local function directory(cx: WindowCx): string?
@@ -53,7 +109,7 @@ local function launch(id: string, title: string, command: string, plain: boolean
     tern.command({
         id = id,
         title = title,
-        icon = if plain then "terminal" else "sparkle",
+        icon = if plain then "terminal" else "horon",
         run = function(cx)
             if plain or register(cx) then
                 cx.layout:new_tab({ cwd = directory(cx), command = command })
@@ -70,7 +126,7 @@ launch("terminal", "Horon: Open terminal", "tern plain horon", true)
 tern.command({
     id = "ask",
     title = "Horon: Ask in a new chat",
-    icon = "sparkle",
+    icon = "horon",
     run = function(cx)
         local cwd = directory(cx)
         if not cwd or not register(cx) then return end

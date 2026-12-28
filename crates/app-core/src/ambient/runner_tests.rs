@@ -134,3 +134,176 @@ fn a_cycle_ends_when_the_daily_budget_is_used_up() {
     assert!(stop.until > horon_agent_time::Timestamp::now());
     crate::config::invalidate_config_cache();
 }
+
+#[test]
+fn daily_budget_usd_refuses_unpriced_remote_route_upfront() {
+    let _guard = crate::storage::lock_test_env();
+    let temp = tempfile::tempdir().expect("isolated home");
+    let _home = EnvVarGuard::set_path("HORON_HOME", temp.path());
+    std::fs::write(temp.path().join("config.toml"), "[ambient]\ndaily_budget_usd = 1.0\n").expect("config");
+    crate::config::invalidate_config_cache();
+    let answers = StreamingTestProvider::default();
+    answers.queue_response(vec![
+        StreamEvent::TextDelta("should never run".to_string()),
+        StreamEvent::MessageEnd { stop_reason: None },
+    ]);
+    let provider: Arc<dyn Provider> = Arc::new(answers.clone());
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("test runtime");
+    let runner = AmbientRunnerHandle::new(Arc::new(crate::safety::SafetySystem::new()));
+    let error = runtime
+        .block_on(runner.run_cycle(&provider))
+        .expect_err("unpriced remote route must refuse before attempt 1");
+    let msg = format!("{error:#}");
+    assert!(msg.contains("daily_budget_usd"), "{msg}");
+    assert!(msg.contains("has no known pricing"), "{msg}");
+    assert_eq!(answers.responses.lock().unwrap().len(), 1, "no model call sent");
+    crate::config::invalidate_config_cache();
+}
+
+#[test]
+fn cached_tokens_are_not_double_counted_on_inclusive_wires() {
+    let _guard = crate::storage::lock_test_env();
+    let temp = tempfile::tempdir().expect("isolated home");
+    let _home = EnvVarGuard::set_path("HORON_HOME", temp.path());
+    std::fs::write(
+        temp.path().join("config.toml"),
+        "[providers.oai]\ntype = \"openai-compatible\"\nbase_url = \"https://api.example.com/v1\"\n\
+         [providers.gem]\ntype = \"gemini-compatible\"\nbase_url = \"https://gem.example.com/v1\"\n\
+         [providers.ant]\ntype = \"anthropic-compatible\"\nbase_url = \"https://ant.example.com/v1\"\n",
+    )
+    .expect("config");
+    crate::config::invalidate_config_cache();
+
+    assert_eq!(
+        crate::agent::provider::billed_usage_tokens("openai-compatible:oai", Some("oai"), 1000, 100, 800, 0),
+        1100
+    );
+    assert_eq!(
+        crate::agent::provider::billed_usage_tokens("openai-compatible:gem", Some("gem"), 1000, 100, 800, 0),
+        1100
+    );
+    assert_eq!(
+        crate::agent::provider::billed_usage_tokens("openai:api-key", None, 1000, 100, 800, 0),
+        1100
+    );
+    assert_eq!(
+        crate::agent::provider::billed_usage_tokens("openai-compatible:ant", Some("ant"), 200, 100, 800, 50),
+        1150
+    );
+    assert_eq!(
+        crate::agent::provider::billed_usage_tokens("openai-compatible:ant", Some("ant"), 1000, 100, 500, 0),
+        1600
+    );
+    crate::config::invalidate_config_cache();
+}
+
+#[test]
+fn trigger_persists_idle_and_secs_until_wake_ignores_past_wakes() {
+    let _guard = crate::storage::lock_test_env();
+    let temp = tempfile::tempdir().expect("isolated home");
+    let _home = EnvVarGuard::set_path("HORON_HOME", temp.path());
+    let now = horon_agent_time::Timestamp::now();
+
+    let future = crate::ambient::AmbientStatus::Scheduled {
+        next_wake: now + horon_agent_time::Duration::minutes(30),
+    };
+    let secs = super::secs_until_wake(&future).expect("future wake returns seconds");
+    assert!((1795..=1805).contains(&secs), "expected ~30m, got {secs}");
+
+    let past = crate::ambient::AmbientStatus::Scheduled {
+        next_wake: now - horon_agent_time::Duration::seconds(10),
+    };
+    assert_eq!(super::secs_until_wake(&past), None, "past wake must not spin at 1s");
+
+    let saved = crate::ambient::AmbientState {
+        status: future.clone(),
+        ..Default::default()
+    };
+    saved.save().expect("save scheduled state");
+
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("test runtime");
+    let runner = AmbientRunnerHandle::new(Arc::new(crate::safety::SafetySystem::new()));
+    runtime.block_on(async {
+        runner.inner.state.write().await.status = future;
+        runner.trigger().await;
+    });
+    let reloaded = crate::ambient::AmbientState::load().expect("reload state");
+    assert!(
+        matches!(reloaded.status, crate::ambient::AmbientStatus::Idle),
+        "trigger must persist Idle to disk, got {:?}",
+        reloaded.status
+    );
+}
+
+struct FailingTestProvider;
+
+#[async_trait]
+impl Provider for FailingTestProvider {
+    async fn complete(
+        &self,
+        _messages: &[Message],
+        _tools: &[ToolDefinition],
+        _system: &str,
+        _resume_session_id: Option<&str>,
+    ) -> Result<EventStream> {
+        Err(anyhow::anyhow!("upstream HTTP 503 service unavailable"))
+    }
+
+    fn name(&self) -> &str {
+        "failing-test"
+    }
+
+    fn fork(&self) -> Arc<dyn Provider> {
+        Arc::new(FailingTestProvider)
+    }
+}
+
+#[test]
+fn provider_errors_on_all_attempts_fail_the_cycle_without_dropping_due_tasks() {
+    let _guard = crate::storage::lock_test_env();
+    let temp = tempfile::tempdir().expect("isolated home");
+    let _home = EnvVarGuard::set_path("HORON_HOME", temp.path());
+    crate::config::invalidate_config_cache();
+
+    let mut mgr = crate::ambient::AmbientManager::new().expect("manager");
+    let due_id = mgr
+        .schedule(crate::ambient::ScheduleRequest {
+            wake_in_minutes: None,
+            wake_at: Some(horon_agent_time::Timestamp::now() - horon_agent_time::Duration::minutes(2)),
+            context: "keep me queued on provider failure".into(),
+            priority: Priority::Normal,
+            target: ScheduleTarget::Ambient,
+            created_by_session: "s".into(),
+            working_dir: None,
+            task_description: None,
+            relevant_files: Vec::new(),
+            git_branch: None,
+            additional_context: None,
+            repeat: None,
+        })
+        .expect("schedule due task");
+
+    let provider: Arc<dyn Provider> = Arc::new(FailingTestProvider);
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("test runtime");
+    let runner = AmbientRunnerHandle::new(Arc::new(crate::safety::SafetySystem::new()));
+    let error = runtime
+        .block_on(runner.run_cycle(&provider))
+        .expect_err("all attempts failing must return Err rather than forced Incomplete");
+    assert!(format!("{error:#}").contains("503"), "{error:#}");
+
+    let reloaded = crate::ambient::AmbientManager::new().expect("reload manager");
+    assert!(
+        reloaded.queue().items().iter().any(|item| item.id == due_id),
+        "due task must remain queued after a failing cycle"
+    );
+    crate::config::invalidate_config_cache();
+}

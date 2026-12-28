@@ -324,7 +324,7 @@ mod tests {
         if std::process::Command::new("mkfifo")
             .arg(&fifo_path)
             .status()
-            .is_ok_and(|s| s.success())
+            .is_ok_and(|s| s.success() && fifo_path.exists())
         {
             assert_eq!(
                 load_api_key_from_env_or_config("HORON_AGENT_PROVIDER_ENV_TEST_VALUE", "fifo-provider.env"),

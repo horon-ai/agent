@@ -195,16 +195,18 @@ async fn task_tool_child_sends_irc_to_parent_and_wait_wakes_on_message() {
     .expect("wait wakes before deadline")
     .expect("wait returns Ok");
     let wait_meta = wait_output.metadata.expect("wait metadata");
-    assert_eq!(
-        wait_meta["wait_reason"].as_str(),
-        Some("message"),
-        "wait on a task job must wake on child IRC message: {wait_meta}"
-    );
-    assert!(
-        wait_output.output.contains("quick question from task child"),
-        "wait output must contain the child IRC message envelope: {}",
-        wait_output.output
-    );
+    // Under load the message can be in the parent's queue before the wait takes
+    // it from the bus. The wait ends then too, and the parent reads the queue.
+    let body = "quick question from task child";
+    let queued = || {
+        let pending = parent_queue.lock().expect("parent queue");
+        pending.iter().any(|message| message.content.contains(body))
+    };
+    match wait_meta["wait_reason"].as_str() {
+        Some("message") => assert!(wait_output.output.contains(body), "{}", wait_output.output),
+        Some("interrupted") => assert!(queued(), "the message is neither in the answer nor queued"),
+        _ => panic!("wait on a task job must wake on child IRC message: {wait_meta}"),
+    }
     drop(hold_tx);
     // Confirm parent wait on active child directly via `IrcBus::wait`.
     let bus_again = local_peers::active_bus_for(&parent_id).expect("bus");

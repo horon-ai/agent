@@ -37,13 +37,26 @@ impl App {
                     let entries = self.commands.entries();
                     match crate::help::detail_in(self.language, &entries, name) {
                         Some(detail) => self.transcript.push_notice(detail),
-                        None => self.warn(crate::help::unknown_in(self.language, name)),
+                        None => self.warn(crate::help::unknown_in(self.language, name, &entries)),
                     }
                     None
                 }
             },
             Local::Keys => {
-                let listing = crate::help::key_text_in(self.language, &self.bindings);
+                let text = arguments.trim();
+                if !text.is_empty() {
+                    match crate::help::find_keys_in(self.language, &self.bindings, text) {
+                        Some(found) => self.transcript.push_notice(found),
+                        None => self.warn(crate::i18n::help_catalog::keys_none(self.language, text)),
+                    }
+                    return None;
+                }
+                let path = crate::keys::load::file().display().to_string();
+                let listing = format!(
+                    "{}\n\n{}",
+                    crate::help::key_text_in(self.language, &self.bindings),
+                    crate::i18n::help_catalog::keys_find(self.language, &path)
+                );
                 self.transcript.push_notice(listing);
                 // A listing of every key is taller than most panes and would be
                 // drawn from its end; the next frame measures it and puts its

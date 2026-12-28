@@ -9,17 +9,36 @@ use crate::provider::{EventStream, ModelRoute, ProviderFailoverPrompt, RouteSele
 const TARGET_ROUTE: &str = "openai-api:gpt-5.4";
 const START_MODEL: &str = "test-model-a";
 
-fn write_provider_settings(sandbox: &AuthTestSandbox, autonomous_failover: bool, max_attempts: u32) {
+fn write_provider_settings_with_fallbacks(
+    sandbox: &AuthTestSandbox,
+    autonomous_failover: bool,
+    max_attempts: u32,
+    fallback_models: &[&str],
+) {
+    let fallback_line = if fallback_models.is_empty() {
+        String::new()
+    } else {
+        let joined = fallback_models
+            .iter()
+            .map(|model| format!("\"{model}\""))
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!("fallback_models = [{joined}]\n")
+    };
     std::fs::write(
         sandbox.root().join("config.toml"),
         format!(
             "[provider]\nautonomous_failover = {autonomous_failover}\nautonomous_failover_max_attempts = {max_attempts}\n\n\
-             [providers.main]\nbase_url = \"http://127.0.0.1:1/v1\"\nauth = \"none\"\ndefault_model = \"{START_MODEL}\"\n\n\
+             [providers.main]\nbase_url = \"http://127.0.0.1:1/v1\"\nauth = \"none\"\ndefault_model = \"{START_MODEL}\"\n{fallback_line}\n\
              [providers.spare]\nbase_url = \"http://127.0.0.1:2/v1\"\nauth = \"none\"\ndefault_model = \"spare-model\"\n"
         ),
     )
     .expect("write settings file");
     crate::config::Config::invalidate_cache();
+}
+
+fn write_provider_settings(sandbox: &AuthTestSandbox, autonomous_failover: bool, max_attempts: u32) {
+    write_provider_settings_with_fallbacks(sandbox, autonomous_failover, max_attempts, &[]);
 }
 
 fn api_key_route(model: &str) -> ModelRoute {
@@ -56,6 +75,9 @@ enum Behavior {
     PartialThenFailOnce,
     /// The `main` profile answers 503 to everything; any other one works.
     MainIsDown,
+    /// `START_MODEL` on `main` answers HTTP 529 without naming "overloaded";
+    /// any fallback model or other profile succeeds.
+    StartModelReturns529,
 }
 
 struct StreamingFailoverProvider {
@@ -104,6 +126,11 @@ impl Provider for StreamingFailoverProvider {
             }
             (Behavior::MainIsDown, _) if self.session_provider_key().as_deref() == Some("main") => {
                 anyhow::bail!("OpenAI-compatible provider server error (HTTP 503) at http://127.0.0.1:1/v1: outage")
+            }
+            (Behavior::StartModelReturns529, _)
+                if self.session_provider_key().as_deref() == Some("main") && self.model() == START_MODEL =>
+            {
+                anyhow::bail!("Provider HTTP 529 at http://127.0.0.1:1/v1: backend busy")
             }
             _ => Ok(Box::pin(futures::stream::iter(vec![
                 Ok(StreamEvent::TextDelta("partial answer".to_string())),
@@ -295,5 +322,38 @@ async fn a_watched_switch_is_shown_first_and_can_be_refused() {
         );
         client.abort();
         crate::tool::ask_bridge::clear(&agent.session.id, token);
+    }
+}
+
+/// HTTP 529 (even without an "overloaded" phrase in the body) falls back to the
+/// profile's configured `fallback_models` first, and fails over to the next
+/// profile when no fallback model is configured and autonomous failover is on.
+#[tokio::test]
+async fn http_529_triggers_model_fallback_and_provider_failover() {
+    {
+        let (home, provider, mut agent, _events) = setup(Behavior::StartModelReturns529, false);
+        write_provider_settings_with_fallbacks(&home, false, 3, &["fallback-model"]);
+        let (event_tx, _turn_events) = mpsc::unbounded_channel();
+        agent
+            .run_turn_streaming_mpsc(event_tx)
+            .await
+            .expect("HTTP 529 falls back to the configured model");
+        assert_eq!(provider.calls(), 2);
+        assert_eq!(agent.provider_model(), "fallback-model");
+        assert_eq!(provider.session_provider_key().as_deref(), Some("main"));
+    }
+
+    {
+        let (_home, provider, mut agent, mut events) = setup(Behavior::StartModelReturns529, true);
+        let (event_tx, _turn_events) = mpsc::unbounded_channel();
+        agent
+            .run_turn_streaming_mpsc(event_tx)
+            .await
+            .expect("HTTP 529 fails over to the spare profile when allowed");
+        let switches = count_matching(
+            &mut events,
+            |event| matches!(event, ServerEvent::FailoverSwitched { from, to, .. } if from == "main:test-model-a" && to == "spare:spare-model"),
+        );
+        assert_eq!((provider.calls(), switches), (2, 1));
     }
 }

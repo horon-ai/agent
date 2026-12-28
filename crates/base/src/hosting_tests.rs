@@ -47,7 +47,7 @@ fn hosting_inputs_ignore_fifo_config_without_blocking() {
     if !std::process::Command::new("mkfifo")
         .arg(&config_path)
         .status()
-        .is_ok_and(|status| status.success())
+        .is_ok_and(|status| status.success() && config_path.exists())
     {
         return;
     }

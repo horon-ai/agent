@@ -335,6 +335,17 @@ pub(super) async fn create_headless_session(
         }
     }
 
+    let friendly_name = crate::id::extract_session_name(&client_session_id)
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| client_session_id[..8.min(client_session_id.len())].to_string());
+    if let Some(parent) = report_back_to_session_id.as_deref() {
+        new_agent.set_child_feed(crate::tool::acp_session::child_feed::ChildFeed::for_worker(
+            &client_session_id,
+            parent,
+            &friendly_name,
+        ));
+    }
+
     let agent = Arc::new(Mutex::new(new_agent));
     {
         let mut sessions_guard = sessions.write().await;
@@ -386,9 +397,6 @@ pub(super) async fn create_headless_session(
     } else {
         None
     };
-    let friendly_name = crate::id::extract_session_name(&client_session_id)
-        .map(|s| s.to_string())
-        .unwrap_or_else(|| client_session_id[..8.min(client_session_id.len())].to_string());
 
     {
         let now = Instant::now();

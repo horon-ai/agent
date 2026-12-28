@@ -371,6 +371,17 @@ The `initialize` response reports the running build's semantic version in `agent
 
 A v1 editor can request child responses with `clientCapabilities._meta["horon-agent"].taskTranscript = true` under `extended` or `full`. Only the attachment that started the parent turn receives these `notification` events, with `notification_type.scope = "task_transcript"` and `tldr` identifying the job. The daemon redacts completed lines before forwarding them. Internal reasoning, memory-only and structured-output tasks stay out of this channel.
 
+### Subagents in Tern
+
+For a v1 or v2 client whose name is `tern`, the adapter shows `task` children and swarm workers itself, under any profile. No other client receives these frames.
+
+- `subagent_spawned` and `subagent_state_update` (`completed`, `failed`, `cancelled`) go to the parent session. The child's `tool_call`, `tool_call_update` and `agent_message_chunk` go to the session id `<parent>/task/<job>`. A call's title is its command or file.
+- The daemon sends the child's calls because `subscribe` carries `task_events`. They travel as `notification` events with the scope `task_event`, redacted and cut to 8,192 characters of input and 16,384 characters of output per call. Memory-only sessions send none. Without these events, the adapter falls back to progress notices, which carry tool names only.
+- A background child's end adds a `notice` if the client advertised `session.notices`.
+- On v1, the text and tool calls of a turn the daemon starts between prompts, such as its reply to a finished child, reach the client as ordinary updates.
+- A wrapper that sets `_meta["horon-agent"].nativePresentation = true` beside `taskTranscript` leaves all of this to the adapter. The `initialize` response repeats the flag under the agent capabilities. A wrapper that finds no flag there talks to an older build and draws the cards itself.
+- Tern gets the `[tools] profile` of the terminal while `[acp] tool_profile` is `acp`, the value the generated `config.toml` carries. `--tool-profile`, `HORON_AGENT_ACP_TOOL_PROFILE` and any other value in the file apply as they are.
+
 ## Known limitations
 
 - A v1 connection does not support `logout`. For `auth/logout` on a v2 connection see [Per-connection `auth/logout`](#per-connection-auth/logout).

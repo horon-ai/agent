@@ -22,6 +22,8 @@
 //! command and its absolute cwd for `bash`, the tool call upsert for every
 //! other tool. Options, remembered answers and outcome handling are shared.
 
+use super::mapper::{EventMapper, MapperOptions};
+use super::prompt::turn_token;
 use super::*;
 use crate::protocol::PermissionDecision;
 use std::collections::VecDeque;
@@ -341,6 +343,8 @@ pub(super) struct AcpSideChannel {
     pub(super) user_actions: Option<v2::state::UserActions>,
     /// Shared per-session Tern live translator (active only for direct Tern clients).
     pub(super) tern_state: Arc<Mutex<tern::TernSessionState>>,
+    /// Maps a turn no prompt of this connection started, for Tern on v1.
+    pub(super) idle_turn: Arc<Mutex<Option<EventMapper>>>,
 }
 
 impl SideChannel for AcpSideChannel {
@@ -411,20 +415,16 @@ impl SideChannel for AcpSideChannel {
             {
                 Box::pin(async move {
                     let (_, updates) = this.tern_state.lock().await.on_server_event(&notice, true, false);
-                    for (target_session_id, update) in updates {
-                        let frame = json!({
-                            "jsonrpc": "2.0",
-                            "method": "session/update",
-                            "params": {
-                                "sessionId": target_session_id,
-                                "update": update,
-                            }
-                        });
-                        if let Err(err) = this.peer.write_value(frame).await {
-                            crate::logging::warn(&format!("ACP: failed to write Tern background update: {err:#}"));
-                        }
-                    }
+                    this.write_tern_updates(updates).await;
                 })
+            }
+            // The daemon answers a finished background child on its own.
+            event
+                if this.user_actions.is_none()
+                    && pump::is_idle_turn_event(&event)
+                    && this.native_tern_presentation() =>
+            {
+                Box::pin(async move { this.idle_turn_event(event).await })
             }
             // A detached job can finish while the editor has no prompt open.
             // The v2 stream already owns these events whenever it is present.
@@ -443,6 +443,57 @@ impl SideChannel for AcpSideChannel {
 }
 
 impl AcpSideChannel {
+    async fn write_tern_updates(&self, mut updates: Vec<(String, Value)>) {
+        tern::retain_supported(&mut updates, &self.client_capabilities());
+        for (session_id, update) in updates {
+            let frame = json!({
+                "jsonrpc": "2.0",
+                "method": "session/update",
+                "params": { "sessionId": session_id, "update": update },
+            });
+            if let Err(err) = self.peer.write_value(frame).await {
+                crate::logging::warn(&format!("ACP: failed to write Tern background update: {err:#}"));
+            }
+        }
+    }
+
+    /// Show one event of a turn that runs while the editor has no prompt open.
+    async fn idle_turn_event(&self, event: ServerEvent) {
+        let cwd = self.cwd.lock().await.clone();
+        let mut turn = self.idle_turn.lock().await;
+        let mapper = turn.get_or_insert_with(|| {
+            EventMapper::new(
+                AcpProfile::Standard,
+                MapperOptions::new(&self.client_capabilities(), cwd.clone()),
+                turn_token(self.daemon.next_id()),
+            )
+        });
+        let stop_reason = match &event {
+            ServerEvent::TurnStopped { reason, .. } => Some(*reason),
+            _ => None,
+        };
+        let message_ended = matches!(event, ServerEvent::MessageEnd { .. });
+        let mut mapped = mapper.map_event(event);
+        if let Some(reason) = stop_reason {
+            mapped.extend(mapper.finish_open_tools(matches!(reason, crate::protocol::TurnStopReason::Interrupted)));
+        }
+        // The next message, of this turn or a later one, is a message of its own.
+        if (stop_reason.is_some() || message_ended) && mapper.is_settled() {
+            *turn = None;
+        }
+        drop(turn);
+        let mut updates = Vec::with_capacity(mapped.len());
+        {
+            let mut state = self.tern_state.lock().await;
+            for mut update in mapped {
+                let followups = state.adapt_session_update(&mut update, cwd.as_deref(), true, true, false);
+                updates.push((self.session_id.clone(), update));
+                updates.extend(followups);
+            }
+        }
+        self.write_tern_updates(updates).await;
+    }
+
     async fn ask(&self, request_id: String, tool_call_id: &str, tool_name: &str, title: &str, input: &Value) {
         let decision = match self.permissions.remembered(tool_name) {
             Some(true) => PermissionDecision::Allow,
@@ -537,8 +588,7 @@ impl AcpSideChannel {
             .connection
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        tern::is_tern_client_info(connection.client_info.as_ref())
-            && !tern::client_requested_task_transcript(&connection.client_capabilities)
+        tern::presents_natively(connection.client_info.as_ref(), &connection.client_capabilities)
     }
 
     async fn models_updated(
@@ -653,6 +703,10 @@ impl AcpRuntime {
             cwd: Arc::clone(&session.cwd),
             user_actions: session.v2.get().map(|v2| v2.user_actions()),
             tern_state: Arc::clone(&session.tern_state),
+            idle_turn: Arc::default(),
         }));
+        if session.v2.get().is_none() && self.native_tern_presentation() {
+            session.follow_idle_turns();
+        }
     }
 }

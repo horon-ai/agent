@@ -27,11 +27,23 @@
 //! one, and installing again drops the recorded turn — a re-subscribe starts a
 //! new attachment, not a continuation of the previous attachment's turns.
 
+pub(crate) mod child_feed;
+
 use crate::protocol::ServerEvent;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 use tokio::sync::mpsc;
+
+/// How much of the agents a session starts its editor asked to see.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Detail {
+    None,
+    /// Finished lines of a child's answer.
+    Text,
+    /// The answer, each tool call with its input and result, and the end.
+    Tools,
+}
 
 struct ActiveTurn {
     id: u64,
@@ -46,7 +58,7 @@ struct Installed {
     turn: Option<ActiveTurn>,
     /// ACP protocol version the connection negotiated; `None` is v1.
     protocol_version: Option<u32>,
-    task_transcript: bool,
+    detail: Detail,
 }
 
 fn registry() -> &'static Mutex<HashMap<String, Installed>> {
@@ -73,7 +85,7 @@ fn lock_turns() -> MutexGuard<'static, HashMap<String, ActiveTurn>> {
 /// user is looking at. Returns the token a later [`clear`] must present.
 #[cfg(test)]
 pub(crate) fn install(session_id: &str, connection_id: &str, tx: mpsc::UnboundedSender<ServerEvent>) -> u64 {
-    install_with_version(session_id, connection_id, tx, None, false)
+    install_with_version(session_id, connection_id, tx, None, Detail::None)
 }
 
 /// [`install`] for a connection that negotiated `protocol_version`.
@@ -82,7 +94,7 @@ pub(crate) fn install_with_version(
     connection_id: &str,
     tx: mpsc::UnboundedSender<ServerEvent>,
     protocol_version: Option<u32>,
-    task_transcript: bool,
+    detail: Detail,
 ) -> u64 {
     static NEXT_TOKEN: AtomicU64 = AtomicU64::new(1);
     let token = NEXT_TOKEN.fetch_add(1, Ordering::Relaxed);
@@ -97,7 +109,7 @@ pub(crate) fn install_with_version(
                 tx,
                 turn: None,
                 protocol_version,
-                task_transcript,
+                detail,
             },
         )
         .map(|entry| entry.connection_id);
@@ -139,16 +151,23 @@ pub(crate) fn sender_for(session_id: &str) -> Option<mpsc::UnboundedSender<Serve
     lock().get(session_id).map(|entry| entry.tx.clone())
 }
 
-/// Bind a child to the original attachment. Never redirect its messages to
-/// another editor that happens to subscribe while the child is running.
-pub(super) fn task_transcript(session_id: &str) -> Option<u64> {
+/// What this session's editor asked to see of a child started now, with the
+/// attachment to bind the child to. `None` while another client's turn runs: its
+/// children are not this editor's. A turn the daemon started itself, as after a
+/// background child finished, still answers this editor's conversation.
+pub(super) fn child_detail(session_id: &str) -> Option<(u64, Detail)> {
     let installed = lock();
     let entry = installed.get(session_id)?;
-    let turn = entry.turn.as_ref()?;
-    (entry.task_transcript && turn.connection_id.as_ref() == Some(&entry.connection_id)).then_some(entry.token)
+    let own_turn = entry
+        .turn
+        .as_ref()
+        .is_none_or(|turn| turn.connection_id.as_ref() == Some(&entry.connection_id));
+    (own_turn && entry.detail != Detail::None).then_some((entry.token, entry.detail))
 }
 
-pub(super) fn transcript_sender(session_id: &str, token: u64) -> Option<mpsc::UnboundedSender<ServerEvent>> {
+/// The sender of one attachment. Never redirect a child's messages to another
+/// editor that happens to subscribe while the child is running.
+pub(super) fn sender_for_token(session_id: &str, token: u64) -> Option<mpsc::UnboundedSender<ServerEvent>> {
     lock()
         .get(session_id)
         .filter(|entry| entry.token == token)

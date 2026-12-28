@@ -29,7 +29,7 @@ pub(super) fn tool_block(item: &Value) -> Option<(Role, ContentBlock)> {
         }
         "custom_tool_call" => call(text("name"), item["input"].clone()),
         "local_shell_call" => call("shell", item["action"].clone()),
-        "function_call_output" | "custom_tool_call_output" => {
+        "function_call_output" | "custom_tool_call_output" | "local_shell_call_output" => {
             let (output, failed) = result(&item["output"]);
             let block = ContentBlock::tool_result(text("call_id"), &output, failed.then_some(true));
             Some((Role::User, block))
@@ -49,8 +49,9 @@ fn result(output: &Value) -> (String, bool) {
         Some((text, value["metadata"]["exit_code"].as_i64().unwrap_or(0) != 0))
     });
     wrapped.unwrap_or_else(|| {
-        let content = if output.is_object() { &output["content"] } else { output };
-        let failed = output["success"] == Value::Bool(false);
+        let content = output.get("content").or_else(|| output.get("output")).unwrap_or(output);
+        let failed = output["success"] == Value::Bool(false)
+            || output["metadata"]["exit_code"].as_i64().is_some_and(|code| code != 0);
         (super::extract_text_from_json_value(content), failed)
     })
 }

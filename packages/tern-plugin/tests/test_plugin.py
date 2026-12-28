@@ -1,5 +1,6 @@
 """Exercise the installed launcher with a real tty and the Luau entries in a small host."""
 
+import base64
 import json
 import os
 from pathlib import Path
@@ -153,11 +154,13 @@ class Plugin(unittest.TestCase):
             script = Path(tmp) / 'test.luau'
             script.write_text('''
 local commands, hooks, reload = {}, {}, nil
+local panes, blocks, sheet = {}, {}, ''
 local tern = {
     plugin = {dir = '/path with spaces'},
     command = function(def) commands[def.id] = def.run end,
     on = function(event, fn) hooks[event] = fn end,
     timer = function(_, fn) reload = fn end,
+    css = function(_, source) sheet = source end,
 }
 ''' + source + '''
 local agent = {id = 'custom', command = '/my/cli'}
@@ -169,9 +172,15 @@ local cx = {
         get = function(_, key) assert(key == 'agents.custom') return table.clone(list) end,
         set = function(_, _, value) list = value end,
     },
-    session = {pane = function() return {cwd = '/folder with spaces'} end},
+    session = {
+        pane = function() return {cwd = '/folder with spaces'} end,
+        panes = function() return panes end,
+    },
     layout = {new_tab = function(_, launch) opened = launch end},
-    agents = {start = function(_, req) submitted = req end},
+    agents = {
+        start = function(_, req) submitted = req end,
+        list = function() return blocks end,
+    },
     toast = function(_, level) message = level end,
 }
 cx.prompt = function() return {next = function(_, f) f(input, nil, cx) end} end
@@ -192,7 +201,7 @@ assert(submitted.prompt == input and submitted.command == 'tern acp horon')
 assert(submitted.cwd == '/folder with spaces')
 list[2] = {id = 'horon', name = 'Horon', command = '/opt/horon/bin/horon-agent', args = {'acp'}}
 assert(hooks.window_start(cx) == nil and message == nil)
-list[2] = {id = 'horon', name = 'Horon', command = 'C:\\Program Files\\Horon\\horon.exe', args = {'acp'}}
+list[2] = {id = 'horon', name = 'Horon', command = 'C:\\\\Program Files\\\\Horon\\\\horon.exe', args = {'acp'}}
 commands.chat(cx)
 assert(opened.command == 'tern acp horon' and message == nil)
 opened = nil
@@ -209,8 +218,31 @@ commands.chat(cx)
 assert(not opened and message == 'error' and list[2].command == 'unrelated')
 commands.terminal(cx)
 assert(opened.command == 'tern plain horon' and opened.cwd == '/folder with spaces')
+
+-- Horon's panes wear its icon, whatever started them. No other agent does.
+local function shown(line, command)
+    panes = {{pane = 7, running = if line then {line = line, ms = 1} else nil}}
+    blocks = {{pane = 7, command = command}}
+    hooks.agent_state({pane = 7}, cx)
+    return sheet:find("[data-pane='7']", 1, true) ~= nil
+end
+for _, line in {'horon', "'/a/bin/horon' --model x", 'hrn', 'tern acp horon', '/opt/tern plain horon',
+                'tern acp --resume horon:session_a'} do
+    assert(shown(line), line)
+    assert(shown(nil, line), line)
+end
+for _, line in {'vim horon', 'tern acp aider', 'tern run horon', 'horon-notes', ''} do
+    assert(not shown(line), line)
+end
+assert(shown('horon') and not shown(nil, nil) and sheet == '')
 ''')
             subprocess.run(['luau', script], check=True, timeout=5)
+
+    def test_icon_sheet_carries_the_icon_files(self):
+        sheet = (ROOT / 'icon.css').read_text()
+        for name, file in [('--horon-tile', 'tile.svg'), ('--horon-mark', 'horon.svg')]:
+            encoded = sheet.split(name + ': url("data:image/svg+xml;base64,', 1)[1].split('"', 1)[0]
+            self.assertEqual(base64.b64decode(encoded), (ROOT / 'icons' / file).read_bytes().strip(), file)
 
     def test_launcher(self):
         with tempfile.TemporaryDirectory(prefix='horon test ') as tmp:

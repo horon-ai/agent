@@ -152,6 +152,11 @@ impl EventMapper {
         updates
     }
 
+    /// Whether every announced call has ended.
+    pub(super) fn is_settled(&self) -> bool {
+        self.open_tools.is_empty()
+    }
+
     fn track_open_tool(&mut self, id: &str, name: &str) {
         if !self.open_tools.iter().any(|(open_id, _)| open_id == id) {
             self.open_tools.push((id.to_string(), name.to_string()));
@@ -337,7 +342,7 @@ impl EventMapper {
             ServerEvent::Notification {
                 notification_type: crate::protocol::NotificationType::Message { scope: Some(scope), .. },
                 ..
-            } if scope == "task_transcript" => Vec::new(),
+            } if matches!(scope.as_str(), "task_transcript" | "task_event") => Vec::new(),
             ServerEvent::Notification { message, .. } if self.options.notices => {
                 vec![notice("info", &message, "Notification")]
             }

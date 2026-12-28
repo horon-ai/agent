@@ -375,7 +375,7 @@ mod tests {
         if std::process::Command::new("mkfifo")
             .arg(&fifo)
             .status()
-            .is_ok_and(|s| s.success())
+            .is_ok_and(|s| s.success() && fifo.exists())
         {
             let err = open_verified_owner_only_secret_file(&fifo).expect_err("FIFO must be rejected without blocking");
             assert_eq!(err.kind(), io::ErrorKind::InvalidInput);

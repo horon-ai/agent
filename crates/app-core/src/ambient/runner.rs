@@ -74,12 +74,13 @@ fn configured_model(config: &crate::config::Config) -> anyhow::Result<Option<Str
     Ok(Some(format!("{provider}:{model}")))
 }
 
-/// Seconds until the cycle that is scheduled next, one at least.
+/// Seconds until a future scheduled wake, or `None` when none is set or the
+/// wake time has already passed.
 fn secs_until_wake(status: &AmbientStatus) -> Option<u64> {
     let AmbientStatus::Scheduled { next_wake } = status else {
         return None;
     };
-    Some((*next_wake - Timestamp::now()).whole_seconds().saturating_add(1).max(1) as u64)
+    ambient::due::secs_until(*next_wake, Timestamp::now())
 }
 
 /// The limit of `[ambient]` that leaves nothing for a cycle now, if one does.
@@ -593,6 +594,9 @@ impl AmbientRunnerHandle {
             self.reconcile_blocked_approvals().await;
         }
 
+        // No cycle for a due task before this, however the last one ended.
+        let mut not_before = None;
+
         loop {
             // Resume runs whose approval landed while nobody was watching. This
             // runs on every iteration, including the ones that only sleep.
@@ -647,7 +651,7 @@ impl AmbientRunnerHandle {
 
             let delivery = ACTIVE_WORK.read().await;
             // Load manager to check should_run and update queue info
-            let (should_run, ready_direct_items, next_direct_due) = match AmbientManager::new() {
+            let (should_run, mgr_status, ready_direct_items, next_direct_due, task_wake) = match AmbientManager::new() {
                 Ok(mut mgr) => {
                     let ready_direct_items = mgr.take_ready_direct_items();
                     let next_direct_due = mgr
@@ -666,11 +670,22 @@ impl AmbientRunnerHandle {
                         let mut qp = self.inner.next_queue_preview.write().await;
                         *qp = mgr.queue().peek_next().map(|i| i.context.clone());
                     }
-                    (ambient_allowed && mgr.should_run(), ready_direct_items, next_direct_due)
+                    let waits = mgr.waits_for_its_time();
+                    let task_wake = waits
+                        .then(|| ambient::due::next_wake(mgr.queue().items(), not_before))
+                        .flatten();
+                    let task_due = task_wake.is_some_and(|wake| wake <= Timestamp::now());
+                    (
+                        ambient_allowed && (mgr.should_run() || task_due),
+                        Some(mgr.state().status.clone()),
+                        ready_direct_items,
+                        next_direct_due,
+                        task_wake,
+                    )
                 }
                 Err(e) => {
-                    logging::error(&format!("Ambient runner: failed to load manager: {}", e));
-                    (false, Vec::new(), None)
+                    logging::error(&format!("Ambient runner: failed to load manager: {e:#}"));
+                    (false, None, Vec::new(), None, None)
                 }
             };
 
@@ -700,16 +715,35 @@ impl AmbientRunnerHandle {
             }
 
             if !should_run || stop.is_some() {
+                let now = Timestamp::now();
                 let sleep_secs = if ambient_allowed {
                     let interval = scheduler.calculate_interval(None).as_secs().max(MAX_IDLE_POLL_SECS);
                     let next_direct_secs = next_direct_due
-                        .map(|next| (next - Timestamp::now()).whole_seconds().max(0) as u64)
+                        .map(|next| ambient::due::secs_until(next, now).unwrap_or(1))
                         .unwrap_or(interval);
-                    let wake = secs_until_wake(&self.inner.state.read().await.status).unwrap_or(interval);
-                    interval.min(next_direct_secs).min(wake).max(1)
+                    let wake = if stop.is_some() {
+                        secs_until_wake(&self.inner.state.read().await.status)
+                    } else {
+                        match mgr_status.as_ref() {
+                            Some(status) => secs_until_wake(status),
+                            None => None,
+                        }
+                    }
+                    .unwrap_or(interval);
+                    // A task wake is set only while the runner waits for its
+                    // next scheduled cycle; when a daily budget holds it back,
+                    // waking early for a task cannot run it.
+                    let task = if stop.is_some() {
+                        interval
+                    } else {
+                        task_wake
+                            .map(|wake| ambient::due::secs_until(wake, now).unwrap_or(1))
+                            .unwrap_or(interval)
+                    };
+                    interval.min(next_direct_secs).min(wake).min(task).max(1)
                 } else {
                     next_direct_due
-                        .map(|next| (next - Timestamp::now()).whole_seconds().max(0) as u64)
+                        .map(|next| ambient::due::secs_until(next, now).unwrap_or(1))
                         .map(|secs| secs.clamp(1, MAX_IDLE_POLL_SECS))
                         .unwrap_or(MAX_IDLE_POLL_SECS)
                 };
@@ -745,7 +779,7 @@ impl AmbientRunnerHandle {
             logging::info("Ambient runner: starting ambient cycle");
             self.set_running_detail("starting cycle").await;
 
-            let cycle_result = self.run_cycle(&provider).await;
+            let cycle_result = self.run_cycle_inner(&provider).await;
 
             // Clear the soft interrupt queue — cycle is done
             {
@@ -753,16 +787,34 @@ impl AmbientRunnerHandle {
                 *aq = None;
             }
 
+            let failed = cycle_result.is_err();
             match cycle_result {
-                Ok(result) => {
+                Ok((result, due_ids)) => {
                     logging::info(&format!(
                         "Ambient cycle complete: {} memories modified, {} compactions",
                         result.memories_modified, result.compactions
                     ));
 
                     // Update state
-                    if let Ok(mut mgr) = AmbientManager::new() {
-                        let _ = mgr.record_cycle_result(result.clone());
+                    match AmbientManager::new() {
+                        Ok(mut mgr) => {
+                            // Only a cycle that finished its own work takes due
+                            // tasks out of the queue; interrupted or incomplete
+                            // cycles leave them for a later attempt.
+                            if matches!(result.status, CycleStatus::Complete)
+                                && let Err(error) = mgr.finish_cycle(&due_ids)
+                            {
+                                logging::warn(&format!("Ambient runner: finished tasks stay queued: {error:#}"));
+                            }
+                            if let Err(error) = mgr.record_cycle_result(result.clone()) {
+                                logging::warn(&format!("Ambient runner: cycle result was not recorded: {error:#}"));
+                            }
+                        }
+                        Err(error) => {
+                            logging::warn(&format!(
+                                "Ambient runner: failed to load manager after cycle: {error:#}"
+                            ));
+                        }
                     }
                     let mut s = self.inner.state.write().await;
                     s.record_cycle(&result);
@@ -821,6 +873,13 @@ impl AmbientRunnerHandle {
             // Calculate next sleep interval
             let interval = scheduler.calculate_interval(None);
             let mut sleep_secs = interval.as_secs().max(30);
+            // A task that comes due may cut that short, but not after a failure.
+            let earliest = if failed {
+                sleep_secs as i64
+            } else {
+                i64::from(amb_config.min_interval_minutes) * 60
+            };
+            not_before = Some(Timestamp::now() + TimeDelta::seconds(earliest));
 
             // Update state with scheduled wake
             {
@@ -837,8 +896,14 @@ impl AmbientRunnerHandle {
                 }
             }
 
+            // Reminders and tasks that were there before the cycle keep their time.
+            let queued = AmbientManager::new().map(|mgr| ambient::due::secs_until_any(mgr.queue().items(), not_before));
+            if let Ok(Some(secs)) = queued {
+                sleep_secs = sleep_secs.min(secs);
+            }
+
             drop(cycle);
-            logging::info(&format!("Ambient runner: next cycle in {}s", sleep_secs));
+            logging::info(&format!("Ambient runner: next look in {}s", sleep_secs));
 
             tokio::select! {
                 _ = self.inner.wake_notify.notified() => {
@@ -858,12 +923,19 @@ impl AmbientRunnerHandle {
         let _ = s.save();
     }
 
-    /// Build the ambient system prompt and initial message for a cycle.
-    async fn build_cycle_context(&self, provider: &Arc<dyn Provider>) -> anyhow::Result<(String, String)> {
+    /// Build the ambient system prompt, initial message, and the IDs of ambient
+    /// tasks already due at that moment for a cycle.
+    async fn build_cycle_context(&self, provider: &Arc<dyn Provider>) -> anyhow::Result<(String, String, Vec<String>)> {
         let state = self.inner.state.read().await.clone();
 
+        let now = Timestamp::now();
         let mgr = AmbientManager::new()?;
-        let queue_items: Vec<_> = mgr.queue().items().to_vec();
+        let queue_items = ambient::due::for_cycle(mgr.queue().items());
+        let due_ids: Vec<String> = queue_items
+            .iter()
+            .filter(|item| item.scheduled_for <= now)
+            .map(|item| item.id.clone())
+            .collect();
 
         let memory_manager = MemoryManager::new();
         let graph_health = ambient::gather_memory_graph_health(&memory_manager);
@@ -874,7 +946,7 @@ impl AmbientRunnerHandle {
             provider: provider.name().to_string(),
             tokens_remaining_desc: match ambient::budget::Limits::configured().tokens {
                 Some(max) => {
-                    let spent = ambient::budget::Spent::load(Timestamp::now())?;
+                    let spent = ambient::budget::Spent::load(now)?;
                     format!("{} of {max} in 24 hours", max.saturating_sub(spent.tokens()))
                 }
                 None => "unknown (adaptive)".to_string(),
@@ -886,7 +958,7 @@ impl AmbientRunnerHandle {
 
         let active_sessions = *self.inner.active_user_sessions.read().await;
 
-        let system_prompt = ambient::build_ambient_system_prompt(
+        let system_prompt = super::prompt::build_ambient_system_prompt_at(
             &state,
             &queue_items,
             &graph_health,
@@ -894,19 +966,27 @@ impl AmbientRunnerHandle {
             &feedback_memories,
             &budget,
             active_sessions,
+            now,
         );
 
         let initial_message = "Begin your ambient cycle. Check the scheduled queue, assess memory graph health, and plan your work using the `todo` tool.".to_string();
 
-        Ok((system_prompt, initial_message))
+        Ok((system_prompt, initial_message, due_ids))
     }
 
     /// Run a single ambient cycle. Returns the cycle result.
+    #[cfg(test)]
     async fn run_cycle(&self, provider: &Arc<dyn Provider>) -> anyhow::Result<AmbientCycleResult> {
+        self.run_cycle_inner(provider).await.map(|(result, _)| result)
+    }
+
+    /// Run a single ambient cycle and return its result alongside the IDs of
+    /// due ambient tasks presented to the cycle.
+    async fn run_cycle_inner(&self, provider: &Arc<dyn Provider>) -> anyhow::Result<(AmbientCycleResult, Vec<String>)> {
         let started_at = Timestamp::now();
 
         self.set_running_detail("gathering context").await;
-        let (system_prompt, initial_message) = self.build_cycle_context(provider).await?;
+        let (system_prompt, initial_message, due_ids) = self.build_cycle_context(provider).await?;
 
         self.set_running_detail("setting up tools").await;
 
@@ -927,6 +1007,12 @@ impl AmbientRunnerHandle {
         let ambient_session_id = agent.session_id().to_string();
         ambient_tools::register_ambient_session(ambient_session_id.clone());
 
+        if let Err(error) = agent.admit_request() {
+            ambient_tools::unregister_ambient_session(&ambient_session_id);
+            agent.mark_closed();
+            return Err(error);
+        }
+
         // Clear any previous cycle result
         ambient_tools::take_cycle_result();
 
@@ -944,6 +1030,8 @@ impl AmbientRunnerHandle {
             ("running agent", initial_message.as_str()),
             ("continuation turn", continuation),
         ];
+        let mut any_attempt_succeeded = false;
+        let mut last_error: Option<anyhow::Error> = None;
         for (detail, message) in attempts {
             self.set_running_detail(detail).await;
             let outcome = agent.run_once_capture(message).await;
@@ -953,36 +1041,56 @@ impl AmbientRunnerHandle {
                     logging::warn(&format!(
                         "Ambient cycle: agent error without end_ambient_cycle: {error:#}"
                     ));
-                    daily_stop().map(|stop| AmbientCycleResult {
-                        summary: format!("{} and stopped in the middle of a cycle", stop.reason),
-                        memories_modified: 0,
-                        compactions: 0,
-                        proactive_work: None,
-                        next_schedule: None,
-                        started_at,
-                        ended_at: started_at,
-                        status: CycleStatus::Interrupted,
-                        conversation: None,
-                    })
+                    if let Some(stop) = daily_stop() {
+                        Some(AmbientCycleResult {
+                            summary: format!("{} and stopped in the middle of a cycle", stop.reason),
+                            memories_modified: 0,
+                            compactions: 0,
+                            proactive_work: None,
+                            next_schedule: None,
+                            started_at,
+                            ended_at: started_at,
+                            status: CycleStatus::Interrupted,
+                            conversation: None,
+                        })
+                    } else if agent.admit_request().is_err() {
+                        ambient_tools::unregister_ambient_session(&ambient_session_id);
+                        agent.mark_closed();
+                        return Err(error);
+                    } else {
+                        last_error = Some(error);
+                        None
+                    }
                 }
-                (None, Ok(_)) => None,
+                (None, Ok(_)) => {
+                    any_attempt_succeeded = true;
+                    None
+                }
             };
             if let Some(result) = result {
                 ambient_tools::unregister_ambient_session(&ambient_session_id);
                 let conversation = agent.export_conversation_markdown()?;
                 agent.mark_closed();
-                return Ok(AmbientCycleResult {
-                    started_at,
-                    ended_at: Timestamp::now(),
-                    conversation: Some(conversation),
-                    ..result
-                });
+                return Ok((
+                    AmbientCycleResult {
+                        started_at,
+                        ended_at: Timestamp::now(),
+                        conversation: Some(conversation),
+                        ..result
+                    },
+                    due_ids,
+                ));
             }
             logging::info("Ambient cycle: the agent stopped without calling end_ambient_cycle");
         }
 
-        // Forced end
         ambient_tools::unregister_ambient_session(&ambient_session_id);
+        if !any_attempt_succeeded && let Some(error) = last_error {
+            agent.mark_closed();
+            return Err(error);
+        }
+
+        // Forced end
         logging::warn("Ambient cycle: forced end after 2 attempts without end_ambient_cycle");
         let forced = AmbientCycleResult {
             summary: "Cycle ended without calling end_ambient_cycle (forced end after 2 attempts)".to_string(),
@@ -996,7 +1104,7 @@ impl AmbientRunnerHandle {
             conversation: Some(agent.export_conversation_markdown()?),
         };
         agent.mark_closed();
-        Ok(forced)
+        Ok((forced, due_ids))
     }
 }
 

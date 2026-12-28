@@ -1,5 +1,5 @@
 use super::*;
-use crate::protocol::{NotificationType, ServerEvent};
+use crate::protocol::{NotificationType, ServerEvent, SwarmMemberStatus};
 use std::fs;
 
 fn roundtrip_card(name: &str, raw_input: Value, output: &str) -> (Value, Value) {
@@ -311,4 +311,170 @@ fn spend_tracker_handles_capitalized_provider_names_and_inclusive_openai_cache()
     // 600k uncached input ($6) + 500k output ($10) + 400k cache read ($0.40) = $16.40.
     let amount = cost["amount"].as_f64().expect("amount");
     assert!((amount - 16.4).abs() < 1e-9, "unexpected amount: {amount}");
+}
+
+fn child_event(job: &str, event: Value) -> ServerEvent {
+    ServerEvent::Notification {
+        from_session: "background_task".to_owned(),
+        from_name: Some("Reader".to_owned()),
+        notification_type: NotificationType::Message {
+            scope: Some("task_event".to_owned()),
+            tldr: Some(job.to_owned()),
+        },
+        message: event.to_string(),
+    }
+}
+
+fn worker(session_id: &str, parent: &str, status: &str) -> SwarmMemberStatus {
+    serde_json::from_value(json!({
+        "session_id": session_id,
+        "friendly_name": session_id,
+        "status": status,
+        "report_back_to_session_id": parent,
+        "output_tail": "tail text",
+    }))
+    .expect("member")
+}
+
+fn updates(state: &mut TernSessionState, event: ServerEvent) -> Vec<(String, Value)> {
+    state.on_server_event(&event, true, false).1
+}
+
+fn kinds(updates: &[(String, Value)]) -> Vec<&str> {
+    updates
+        .iter()
+        .map(|(_, update)| update["sessionUpdate"].as_str().expect("kind"))
+        .collect()
+}
+
+#[test]
+fn a_child_shows_its_command_its_result_and_its_end() {
+    let mut state = TernSessionState::new("parent".to_owned(), None);
+    let started = json!({"kind": "started", "prompt": "inspect sample.rs", "background": true});
+    let shown = updates(&mut state, child_event("job1", started));
+    assert_eq!(kinds(&shown), ["subagent_spawned"]);
+    assert_eq!(shown[0].1["prompt"], "inspect sample.rs");
+
+    let tool = json!({"kind": "tool", "id": "c1", "name": "bash", "input": {"command": "cargo build\n--locked"}});
+    let shown = updates(&mut state, child_event("job1", tool));
+    assert_eq!(shown[0].0, "parent/task/job1");
+    assert_eq!(shown[0].1["sessionUpdate"], "tool_call");
+    assert_eq!(shown[0].1["title"], "cargo build --locked");
+    assert_eq!(shown[0].1["rawInput"]["command"], "cargo build\n--locked");
+
+    // The older progress notice of the same call adds no second card.
+    let notice = ServerEvent::Notification {
+        from_session: "background_task".to_owned(),
+        from_name: None,
+        notification_type: NotificationType::Message {
+            scope: None,
+            tldr: None,
+        },
+        message: "**Background task progress** `job1` · `task: Reader` (`task`)\n\ntool: bash (reported)".to_owned(),
+    };
+    assert!(updates(&mut state, notice).is_empty());
+
+    let done = json!({"kind": "tool_done", "id": "c1", "name": "bash", "output": "built", "failed": false});
+    let shown = updates(&mut state, child_event("job1", done));
+    assert_eq!(kinds(&shown), ["tool_call_update"]);
+    assert_eq!(shown[0].1["status"], "completed");
+    assert_eq!(shown[0].1["rawOutput"]["output"], "built");
+
+    let ended = json!({"kind": "ended", "state": "completed", "result": "One function."});
+    let shown = updates(&mut state, child_event("job1", ended));
+    assert_eq!(
+        kinds(&shown),
+        ["agent_message_chunk", "subagent_state_update", "notice"]
+    );
+    assert_eq!(shown[1].1["state"], "completed");
+    let title = shown[2].1["title"].as_str().expect("title");
+    assert!(
+        title.starts_with("Reader finished · ") && title.ends_with(" · One function."),
+        "{title}"
+    );
+}
+
+#[test]
+fn a_child_cancelled_during_a_call_leaves_nothing_running() {
+    let mut state = TernSessionState::new("parent".to_owned(), None);
+    let tool = json!({"kind": "tool", "id": "c1", "name": "read", "input": {"file_path": "a.rs"}});
+    updates(&mut state, child_event("job1", tool));
+    let ended = json!({"kind": "ended", "state": "cancelled", "result": ""});
+    let shown = updates(&mut state, child_event("job1", ended));
+    assert_eq!(kinds(&shown), ["tool_call_update", "subagent_state_update"]);
+    assert_eq!(shown[0].1["status"], "failed");
+    assert_eq!(shown[1].1["state"], "cancelled");
+    // News that arrives late does not bring the child back.
+    let late = json!({"kind": "tool_done", "id": "c1", "name": "read", "output": "", "failed": true});
+    assert!(updates(&mut state, child_event("job1", late)).is_empty());
+}
+
+#[test]
+fn swarm_workers_of_workers_show_until_they_end_or_disappear() {
+    let mut state = TernSessionState::new("parent".to_owned(), None);
+    let status = |members: Vec<SwarmMemberStatus>| ServerEvent::SwarmStatus { members };
+    let shown = updates(
+        &mut state,
+        status(vec![
+            worker("otter", "parent", "running"),
+            worker("inner", "otter", "running"),
+            worker("stranger", "someone-else", "running"),
+            worker("idle", "parent", "ready"),
+        ]),
+    );
+    let spawned: Vec<_> = shown
+        .iter()
+        .filter(|(_, update)| update["sessionUpdate"] == "subagent_spawned")
+        .map(|(_, update)| update["name"].as_str().expect("name"))
+        .collect();
+    assert_eq!(spawned, ["otter", "inner"]);
+
+    let shown = updates(&mut state, status(vec![worker("otter", "parent", "ready")]));
+    let ends: Vec<_> = shown
+        .iter()
+        .filter(|(_, update)| update["sessionUpdate"] == "subagent_state_update")
+        .map(|(_, update)| (update["subagentSessionId"].as_str(), update["state"].as_str()))
+        .collect();
+    assert_eq!(
+        ends,
+        [
+            (Some("parent/task/otter"), Some("completed")),
+            (Some("parent/task/inner"), Some("cancelled")),
+        ]
+    );
+
+    let again = updates(&mut state, status(vec![worker("otter", "parent", "running")]));
+    assert_eq!(again[0].1["sessionUpdate"], "subagent_spawned");
+}
+
+#[test]
+fn only_a_wrapper_that_leaves_the_cards_to_horon_is_told_so() {
+    let tern = json!({"name": "tern"});
+    let proxy = json!({"_meta": {"horon-agent": {"taskTranscript": true}}});
+    let newer = json!({"_meta": {"horon-agent": {"taskTranscript": true, "nativePresentation": true}}});
+    let answer = |info: &Value, capabilities: &Value| {
+        let mut result = json!({"agentCapabilities": {}});
+        attach_initialize_capability(&mut result, "agentCapabilities", Some(info), capabilities);
+        result["agentCapabilities"].clone()
+    };
+    assert!(!presents_natively(Some(&tern), &proxy));
+    assert_eq!(answer(&tern, &proxy), json!({}));
+    assert_eq!(answer(&tern, &json!({})), json!({}));
+    assert_eq!(answer(&json!({"name": "zed"}), &newer), json!({}));
+    assert_eq!(
+        answer(&tern, &newer),
+        json!({"_meta": {"horon-agent": {"nativePresentation": true}}})
+    );
+}
+
+#[test]
+fn a_client_without_notices_gets_none() {
+    let mut shown = vec![
+        ("s".to_owned(), json!({"sessionUpdate": "notice"})),
+        ("s".to_owned(), json!({"sessionUpdate": "subagent_state_update"})),
+    ];
+    retain_supported(&mut shown, &json!({"session": {"notices": {}}}));
+    assert_eq!(shown.len(), 2);
+    retain_supported(&mut shown, &json!({}));
+    assert_eq!(kinds(&shown), ["subagent_state_update"]);
 }

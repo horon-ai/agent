@@ -118,8 +118,12 @@ impl Agent {
         let (input, output) = (usage.input_tokens, usage.output_tokens);
         let cost = crate::provider::pricing::metered_usage_cost_usd(&source_key, &model, input, output, read, written);
         crate::spend_cap::settle(&format!("{model} on route {source_key}"), cost);
-        if paid_by_ambient && let Err(error) = crate::ambient::budget::settle(input + output + read + written, cost) {
-            logging::warn(&format!("Ambient spending was not written down: {error:#}"));
+        if paid_by_ambient {
+            let provider_key = self.provider.session_provider_key();
+            let total_tokens = billed_usage_tokens(&source_key, provider_key.as_deref(), input, output, read, written);
+            if let Err(error) = crate::ambient::budget::settle(total_tokens, cost) {
+                logging::warn(&format!("Ambient spending was not written down: {error:#}"));
+            }
         }
     }
 
@@ -155,15 +159,15 @@ impl Agent {
 
     /// Refuse a request that the run's ceiling or ambient mode's budget no
     /// longer covers.
-    pub(super) fn admit_request(&self) -> Result<()> {
+    pub(crate) fn admit_request(&self) -> Result<()> {
         crate::spend_cap::admit()?;
         if !self.is_paid_by_ambient() {
             return Ok(());
         }
         let limits = crate::ambient::budget::Limits::configured();
+        crate::ambient::budget::admit(limits)?;
         self.verify_spend_cap_route(limits.usd)
-            .context("[ambient] daily_budget_usd (api_daily_budget limits tokens instead)")?;
-        crate::ambient::budget::admit(limits)
+            .context("[ambient] daily_budget_usd (api_daily_budget limits tokens instead)")
     }
 
     fn is_paid_by_ambient(&self) -> bool {
@@ -717,4 +721,51 @@ fn named_profile_route(provider_key: Option<&str>) -> Option<String> {
         .providers
         .contains_key(profile)
         .then(|| format!("openai-compatible:{profile}"))
+}
+
+/// Total tokens billed for one response without double-counting cached subsets.
+///
+/// OpenAI (Chat Completions and Responses) and Gemini report `input_tokens`
+/// inclusive of cached tokens, whereas Anthropic reports uncached `input_tokens`
+/// separately from `cache_read` and `cache_creation`.
+pub(crate) fn billed_usage_tokens(
+    source_key: &str,
+    provider_key: Option<&str>,
+    input: u64,
+    output: u64,
+    cache_read: u64,
+    cache_creation: u64,
+) -> u64 {
+    let named_type = provider_key
+        .map(str::trim)
+        .filter(|key| !key.is_empty())
+        .and_then(|key| {
+            crate::config::config()
+                .providers
+                .get(key)
+                .map(|cfg| cfg.provider_type.clone())
+        });
+    let split = match named_type {
+        Some(crate::config::NamedProviderType::AnthropicCompatible) => true,
+        Some(
+            crate::config::NamedProviderType::OpenAiCompatible
+            | crate::config::NamedProviderType::OpenAiResponses
+            | crate::config::NamedProviderType::GeminiCompatible,
+        ) => false,
+        Some(crate::config::NamedProviderType::OpenRouter) | None => {
+            if source_key.starts_with("anthropic:") || source_key.starts_with("claude:") {
+                true
+            } else if source_key.starts_with("openai:") || source_key.starts_with("gemini:") {
+                false
+            } else {
+                cache_creation > 0 || cache_read > input
+            }
+        }
+    };
+    let base = input.saturating_add(output);
+    if split {
+        base.saturating_add(cache_read).saturating_add(cache_creation)
+    } else {
+        base
+    }
 }

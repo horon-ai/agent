@@ -2,10 +2,15 @@
 //! `subagent_state_update`, child transcripts/tools, generated image previews,
 //! background terminal jobs, and batch progress).
 //!
-//! Strictly active only for direct Tern clients that did not send
-//! `_meta["horon-agent"].taskTranscript = true` (meaning no external `acp.py` /
-//! `live.py` proxy is wrapping stdout).
+//! Active only for Tern, and only while no wrapper draws the cards instead
+//! ([`super::presents_natively`]).
+//!
+//! A `task` child and a swarm worker report through `task_event` notices
+//! (`crates/app-core/src/tool/acp_session/child_feed.rs`). Progress notices and the swarm
+//! status text tail stand in for them when the daemon is older.
 
+use super::super::mapper::tool_location;
+use super::super::util::{tool_kind, tool_title};
 use crate::acp_render::base64_encode;
 use crate::bus::{BatchProgress, BatchSubcallState};
 use crate::protocol::{BackgroundWorkEvent, NotificationType, ServerEvent, SwarmMemberStatus};
@@ -16,17 +21,28 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 const MAX_IMAGE_BYTES: usize = 8 * 1024 * 1024;
 const MAX_IMAGE_BASE64_LEN: usize = 4 * MAX_IMAGE_BYTES.div_ceil(3);
 const FINISHED_CAPACITY: usize = 128;
+const TITLE_CHARS: usize = 120;
 
-#[derive(Default)]
 struct ChildState {
     id: String,
+    name: String,
+    started: Instant,
+    /// Nobody waits for the child, so its end is worth a line in the chat.
+    background: bool,
+    /// The child reports its calls itself, so progress notices repeat them.
+    detailed: bool,
+    /// Known from the swarm status, which also tells when it is gone.
+    worker: bool,
     sequence: u64,
     tail: String,
+    /// Calls known only by tool name, from progress notices.
     tools: HashMap<String, VecDeque<String>>,
+    open_calls: HashSet<String>,
 }
 
 /// Per-session live translator from Horon daemon events to Tern ACP updates.
@@ -53,6 +69,10 @@ impl TernLive {
             generators: HashSet::new(),
             images: HashSet::new(),
         }
+    }
+
+    pub(crate) fn is_session(&self, session_id: &str) -> bool {
+        self.session_id == session_id
     }
 
     pub(crate) fn set_session_id(&mut self, session_id: &str) {
@@ -215,9 +235,15 @@ impl TernLive {
             job.to_owned(),
             ChildState {
                 id: child_id.clone(),
+                name: label.to_owned(),
+                started: Instant::now(),
+                background: false,
+                detailed: false,
+                worker: false,
                 sequence: 0,
                 tail: String::new(),
                 tools: HashMap::new(),
+                open_calls: HashSet::new(),
             },
         );
         out.push((
@@ -236,7 +262,8 @@ impl TernLive {
         let Some(child) = self.children.remove(job) else {
             return;
         };
-        if self.finished.insert(job.to_owned()) {
+        // A worker can be given more work, which shows as a new run.
+        if !child.worker && self.finished.insert(job.to_owned()) {
             self.finished_order.push_back(job.to_owned());
             while self.finished_order.len() > FINISHED_CAPACITY {
                 if let Some(evicted) = self.finished_order.pop_front() {
@@ -244,6 +271,16 @@ impl TernLive {
                 }
             }
         }
+        // A child stopped mid-call never reports the call's end.
+        let open = child.tools.values().flatten().chain(&child.open_calls);
+        out.extend(open.map(|call_id| {
+            let update = json!({
+                "sessionUpdate": "tool_call_update",
+                "toolCallId": call_id,
+                "status": "failed",
+            });
+            (child.id.clone(), update)
+        }));
         if !answer.is_empty() && !child.tail.trim_end().ends_with(answer.trim_end()) {
             let delta = if answer.starts_with(&child.tail) {
                 &answer[child.tail.len()..]
@@ -262,6 +299,86 @@ impl TernLive {
                 "state": state,
             }),
         ));
+        if child.background {
+            let (severity, outcome) = match state {
+                "completed" => ("info", "finished"),
+                "failed" => ("error", "failed"),
+                _ => ("warning", "stopped"),
+            };
+            let mut title = format!(
+                "{} {outcome} · {:.1}s",
+                child.name,
+                child.started.elapsed().as_secs_f64()
+            );
+            let answer = if answer.trim().is_empty() { &child.tail } else { answer };
+            if let Some(line) = answer.lines().rev().find(|line| !line.trim().is_empty()) {
+                title.push_str(" · ");
+                title.push_str(&one_line(line));
+            }
+            out.push((
+                self.session_id.clone(),
+                json!({"sessionUpdate": "notice", "severity": severity, "title": title}),
+            ));
+        }
+    }
+
+    /// One `task_event` of `child_feed.rs`.
+    fn handle_child_event(&mut self, job: &str, name: &str, event: &Value, v2: bool, out: &mut Vec<(String, Value)>) {
+        let text = |key: &str| event[key].as_str().unwrap_or("");
+        self.spawn(job, name, event["prompt"].as_str(), out);
+        if event["kind"] == "ended" {
+            self.finish(job, text("state"), text("result"), v2, out);
+            return;
+        }
+        let Some(child) = self.children.get_mut(job) else {
+            return;
+        };
+        child.detailed = true;
+        if event["kind"] == "started" {
+            child.background = event["background"] == true;
+            return;
+        }
+        let call_id = format!("{}/{}", child.id, text("id"));
+        let done = match text("kind") {
+            "tool" => false,
+            "tool_done" => true,
+            _ => return,
+        };
+        // A call refused before it ran reports only its end.
+        if child.open_calls.insert(call_id.clone()) {
+            let tool = text("name");
+            let input = &event["input"];
+            let mut update = json!({
+                "sessionUpdate": if v2 { "tool_call_update" } else { "tool_call" },
+                "toolCallId": call_id,
+                "name": tool,
+                "title": child_call_title(tool, input),
+                "kind": tool_kind(tool),
+                "status": "in_progress",
+            });
+            if input.is_object() {
+                update["rawInput"] = input.clone();
+            }
+            if let Some(path) = tool_location(input, None) {
+                update["locations"] = json!([{ "path": path }]);
+            }
+            out.push((child.id.clone(), update));
+        }
+        if done {
+            child.open_calls.remove(&call_id);
+            let output = text("output");
+            let failed = event["failed"] == true;
+            out.push((
+                child.id.clone(),
+                json!({
+                    "sessionUpdate": "tool_call_update",
+                    "toolCallId": call_id,
+                    "status": if failed { "failed" } else { "completed" },
+                    "content": [content_text_block(output)],
+                    "rawOutput": { "output": output },
+                }),
+            ));
+        }
     }
 
     fn handle_background_notification(
@@ -276,7 +393,7 @@ impl TernLive {
             scope: Some(scope),
             tldr,
         } = notification_type
-            && scope == "task_transcript"
+            && matches!(scope.as_str(), "task_transcript" | "task_event")
         {
             let Some(job) = tldr.as_deref().filter(|id| !id.is_empty()) else {
                 return;
@@ -285,9 +402,17 @@ impl TernLive {
                 return;
             }
             let name = from_name.filter(|s| !s.is_empty()).unwrap_or(job);
+            if scope == "task_event" {
+                match serde_json::from_str(message) {
+                    Ok(event) => self.handle_child_event(job, name, &event, v2, out),
+                    Err(err) => crate::logging::warn(&format!("ACP: skipping undecodable task_event: {err}")),
+                }
+                return;
+            }
             let prompt = self.tasks.get(name).cloned();
             self.spawn(job, name, prompt.as_deref(), out);
             if let Some(child) = self.children.get_mut(job) {
+                child.detailed |= child.worker;
                 child.tail.push_str(message);
                 out.push((child.id.clone(), text_chunk(&child.id, message, v2)));
             }
@@ -351,6 +476,9 @@ impl TernLive {
         let Some(child) = self.children.get_mut(parsed.job) else {
             return;
         };
+        if child.detailed && kind != "agent" {
+            return;
+        }
         match kind {
             "tool" => {
                 child.sequence += 1;
@@ -394,19 +522,38 @@ impl TernLive {
     }
 
     fn handle_swarm_status(&mut self, members: &[SwarmMemberStatus], v2: bool, out: &mut Vec<(String, Value)>) {
-        for member in members {
-            if member.report_back_to_session_id.as_deref() != Some(self.session_id.as_str()) {
-                continue;
-            }
+        let parents: HashMap<&str, &str> = members
+            .iter()
+            .filter_map(|member| Some((member.session_id.as_str(), member.report_back_to_session_id.as_deref()?)))
+            .collect();
+        // Workers started by this session's workers belong to it as well.
+        let descends = |session: &str| {
+            std::iter::successors(parents.get(session), |parent| parents.get(*parent))
+                .take(parents.len())
+                .any(|parent| *parent == self.session_id)
+        };
+        let mine: Vec<_> = members.iter().filter(|member| descends(&member.session_id)).collect();
+        for member in &mine {
             let job = member.session_id.as_str();
-            let state = member.status.as_str();
-            if !matches!(state, "running" | "queued") && !self.children.contains_key(job) {
+            let status = member.status.as_str();
+            let active = matches!(status, "running" | "queued" | "streaming" | "thinking");
+            if !active && !self.children.contains_key(job) {
                 continue;
             }
-            let label = member.friendly_name.as_deref().filter(|s| !s.is_empty()).unwrap_or(job);
+            // What it was asked to do says more than its generated name.
+            let label = [member.task_label.as_deref(), member.friendly_name.as_deref()]
+                .into_iter()
+                .flatten()
+                .find(|label| !label.is_empty())
+                .unwrap_or(job);
             self.spawn(job, label, member.task_label.as_deref(), out);
-            if let Some(tail) = member.output_tail.as_deref().filter(|s| !s.is_empty())
-                && let Some(child) = self.children.get_mut(job)
+            let Some(child) = self.children.get_mut(job) else {
+                continue;
+            };
+            child.worker = true;
+            child.background = true;
+            if !child.detailed
+                && let Some(tail) = member.output_tail.as_deref().filter(|s| !s.is_empty())
                 && tail != child.tail
             {
                 let overlap = suffix_prefix_overlap(&child.tail, tail);
@@ -415,10 +562,23 @@ impl TernLive {
                     out.push((child.id.clone(), text_chunk(&child.id, &tail[overlap..], v2)));
                 }
             }
-            if matches!(state, "completed" | "failed" | "stopped" | "cancelled") {
-                let mapped = if state == "stopped" { "cancelled" } else { state };
-                self.finish(job, mapped, "", v2, out);
+            let detail = member.detail.as_deref().unwrap_or("");
+            match status {
+                // An idle worker has finished what it was given.
+                "completed" | "done" | "ready" => self.finish(job, "completed", "", v2, out),
+                "failed" | "crashed" => self.finish(job, "failed", detail, v2, out),
+                "stopped" | "cancelled" => self.finish(job, "cancelled", "", v2, out),
+                _ => {}
             }
+        }
+        let gone: Vec<String> = self
+            .children
+            .iter()
+            .filter(|(job, child)| child.worker && !mine.iter().any(|member| member.session_id == **job))
+            .map(|(job, _)| job.clone())
+            .collect();
+        for job in gone {
+            self.finish(&job, "cancelled", "", v2, out);
         }
     }
 
@@ -570,6 +730,31 @@ fn parse_progress_header(header: &str) -> Option<ParsedProgress<'_>> {
         tool,
         suffix,
     })
+}
+
+fn one_line(text: &str) -> String {
+    let mut line: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if let Some((end, _)) = line.char_indices().nth(TITLE_CHARS) {
+        line.truncate(end);
+        line.push('…');
+    }
+    line
+}
+
+/// What a child is doing, for the one line its card has room for.
+fn child_call_title(tool: &str, input: &Value) -> String {
+    let field = |keys: &[&str]| {
+        keys.iter()
+            .find_map(|key| input[*key].as_str())
+            .filter(|text| !text.is_empty())
+    };
+    if let Some(command) = field(&["command"]) {
+        return one_line(command);
+    }
+    match field(&["file_path", "path", "query", "pattern", "url", "description", "intent"]) {
+        Some(subject) => one_line(&format!("{tool} {subject}")),
+        None => tool_title(tool),
+    }
 }
 
 fn extract_fenced_text_block(body: &str) -> Option<&str> {

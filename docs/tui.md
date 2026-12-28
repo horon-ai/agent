@@ -69,7 +69,7 @@ Open a regular terminal pane in Orca and run `horon`. If Orca supplies its pane 
 | `tab` | Take the slash-menu selection or complete a path |
 | `y` / `a` / `n` | Approve once / always / deny a parked tool call. A prompt that comes up while you type takes the keys once the typing pauses |
 
-`/keys` lists the keys in force.
+`/keys` lists the keys in force. `/keys <text>` finds some of them and shows the action name that `keybindings.toml` uses, such as `"app.submit" = ["enter", "ctrl+y"]`.
 
 ### Vim keys
 

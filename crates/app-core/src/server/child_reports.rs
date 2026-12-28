@@ -20,6 +20,49 @@ pub(super) fn child_ended(
     horon_agent_swarm_core::completion_notification_message(name, status, report.as_deref())
 }
 
+/// Announce that a child was stopped before finishing its own completion path.
+pub(super) fn child_stopped(session_id: &str, name: Option<String>) {
+    Bus::global().publish(BusEvent::SwarmChildEnded {
+        session_id: session_id.to_string(),
+        name: name.unwrap_or_else(|| session_id.to_string()),
+        status: "stopped".to_string(),
+        report: None,
+    });
+}
+
+/// Publishes a terminal `SwarmChildEnded` if a spawned child task exits early
+/// (for example via panic or abort) without reaching normal status completion.
+pub(super) struct EndGuard {
+    session_id: String,
+    armed: bool,
+}
+
+impl EndGuard {
+    pub(super) fn new(session_id: &str) -> Self {
+        Self {
+            session_id: session_id.to_string(),
+            armed: true,
+        }
+    }
+
+    pub(super) fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for EndGuard {
+    fn drop(&mut self) {
+        if self.armed {
+            Bus::global().publish(BusEvent::SwarmChildEnded {
+                session_id: self.session_id.clone(),
+                name: self.session_id.clone(),
+                status: "failed".to_string(),
+                report: None,
+            });
+        }
+    }
+}
+
 /// Wait until this child ends its work: its name, its status and its report.
 pub(super) async fn wait_for_end(
     mut events: Receiver<BusEvent>,

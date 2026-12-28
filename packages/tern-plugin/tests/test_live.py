@@ -168,10 +168,36 @@ class Presentation(unittest.TestCase):
             display_version(info)
         self.assertEqual(info['version'], '0.2.1-alpha.3')
 
-    def test_explicit_profile_is_preserved(self):
-        (self.home / 'config.toml').write_text('[acp]\nprofile="standard"\ntool_profile="minimal"\n')
+    def test_only_values_other_than_the_generated_ones_are_a_choice(self):
+        config = self.home / 'config.toml'
         with patch.dict('os.environ', {'HORON_AGENT_TOOL_PROFILE': 'core'}):
-            self.assertEqual(settings(self.home)[1], {'profile': 'standard', 'tool_profile': 'minimal'})
+            config.write_text('[acp]\nprofile="full"\ntool_profile="minimal"\n')
+            self.assertEqual(settings(self.home)[1], {'profile': 'full', 'tool_profile': 'minimal'})
+            config.write_text('[acp]\nprofile="standard"\ntool_profile="acp"\n')
+            self.assertEqual(settings(self.home)[1], {'tool_profile': 'core'})
+
+    def test_a_build_that_draws_its_own_cards_passes_through(self):
+        import io
+        from acp import initialize
+
+        def handshake(meta):
+            reply = {'jsonrpc': '2.0', 'id': 1, 'result': {
+                'protocolVersion': 1, 'agentCapabilities': {'_meta': {'horon-agent': meta}}}}
+            agent = type('Agent', (), {'stdin': io.BytesIO(), 'stdout': io.BytesIO(json.dumps(reply).encode() + b'\n')})
+            request = {'jsonrpc': '2.0', 'id': 1, 'method': 'initialize', 'params': {'protocolVersion': 1}}
+            with patch('sys.stdin') as stdin, patch('sys.stdout'):
+                stdin.buffer.readline.return_value = json.dumps(request).encode() + b'\n'
+                native = initialize(agent)
+            sent = json.loads(agent.stdin.getvalue())['params']['clientCapabilities']['_meta']['horon-agent']
+            self.assertEqual(sent, {'taskTranscript': True, 'nativePresentation': True})
+            return native
+
+        self.assertFalse(handshake({'profile': 'extended'}))
+        self.bridge.native = handshake({'nativePresentation': True})
+        card = update('parent', 'tool_call', toolCallId='t', name='task', rawInput={'tasks': [{'task': 'a'}]})
+        self.assertEqual(self.frame(card), [card])
+        self.assertEqual(self.raw('notification', from_session='background_task', message=(
+            '**Background task** `job1` · `task: A` (`task`) · ✓ completed · 2.3s · exit 0')), [])
 
     def test_acp_v2_initialize_advertises_task_transcript_quota_and_auth_probe(self):
         import io

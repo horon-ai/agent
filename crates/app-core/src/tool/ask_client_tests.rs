@@ -164,7 +164,13 @@ async fn dual_client_ask_prefers_turn_owner_and_falls_back_when_owner_absent() {
     // Even if a sibling ACP connection subscribes and disconnects during Client A's
     // turn, Client A keeps turn ownership.
     let (acp_tx, _acp_rx) = tokio::sync::mpsc::unbounded_channel();
-    let acp_token = crate::tool::acp_session::install_with_version(session, "conn-acp", acp_tx, Some(2), false);
+    let acp_token = crate::tool::acp_session::install_with_version(
+        session,
+        "conn-acp",
+        acp_tx,
+        Some(2),
+        crate::tool::acp_session::Detail::None,
+    );
     crate::tool::acp_session::clear(session, acp_token);
 
     let owner_responder = tokio::spawn(async move {

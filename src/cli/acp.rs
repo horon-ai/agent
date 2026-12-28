@@ -325,7 +325,10 @@ impl AcpRuntime {
         .await
     }
 
-    pub(super) async fn write_tern_updates(&self, updates: Vec<(String, Value)>) -> Result<()> {
+    pub(super) async fn write_tern_updates(&self, mut updates: Vec<(String, Value)>) -> Result<()> {
+        if !updates.is_empty() {
+            tern::retain_supported(&mut updates, &self.client_capabilities());
+        }
         for (target_session_id, update) in updates {
             self.write_notification(
                 "session/update",

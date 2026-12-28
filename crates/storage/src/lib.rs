@@ -529,7 +529,7 @@ mod env_file_tests {
         if std::process::Command::new("mkfifo")
             .arg(&fifo)
             .status()
-            .is_ok_and(|s| s.success())
+            .is_ok_and(|s| s.success() && fifo.exists())
         {
             let err = read_secret_text(&fifo).expect_err("FIFO env file must be rejected without blocking");
             assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);

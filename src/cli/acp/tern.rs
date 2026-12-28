@@ -40,6 +40,49 @@ pub(super) fn client_requested_task_transcript(client_capabilities: &Value) -> b
         == Some(true)
 }
 
+/// True when the client wraps this process but leaves the presentation to it
+/// (newer `packages/tern-plugin/acp.py`).
+fn client_requested_native_presentation(client_capabilities: &Value) -> bool {
+    client_capabilities
+        .pointer("/_meta/horon-agent/nativePresentation")
+        .and_then(Value::as_bool)
+        == Some(true)
+}
+
+/// Whether this process draws Tern's cards itself: for Tern, unless a wrapper
+/// asked for the raw child transcript to draw them.
+pub(super) fn presents_natively(client_info: Option<&Value>, client_capabilities: &Value) -> bool {
+    is_tern_client_info(client_info)
+        && (!client_requested_task_transcript(client_capabilities)
+            || client_requested_native_presentation(client_capabilities))
+}
+
+/// Confirm to a wrapper that asked for it that this process presents natively.
+/// An older build leaves the field out, and the wrapper draws the cards.
+pub(super) fn attach_initialize_capability(
+    result: &mut Value,
+    capabilities_key: &str,
+    client_info: Option<&Value>,
+    client_capabilities: &Value,
+) {
+    if client_requested_native_presentation(client_capabilities)
+        && presents_natively(client_info, client_capabilities)
+        && let Some(capabilities) = result.get_mut(capabilities_key)
+    {
+        capabilities["_meta"]["horon-agent"]["nativePresentation"] = json!(true);
+    }
+}
+
+/// Drop what the client did not say it can show.
+pub(super) fn retain_supported(updates: &mut Vec<(String, Value)>, client_capabilities: &Value) {
+    if !client_capabilities
+        .pointer("/session/notices")
+        .is_some_and(Value::is_object)
+    {
+        updates.retain(|(_, update)| update["sessionUpdate"] != "notice");
+    }
+}
+
 /// Add top-level `usage` on a v1 `session/prompt` response strictly for Tern.
 pub(super) fn adapt_prompt_response(response: &mut Value) {
     let Some(obj) = response.as_object_mut() else {
@@ -130,7 +173,14 @@ impl TernSessionState {
         include_terminal_bg: bool,
         v2: bool,
     ) -> (bool, Vec<(String, Value)>) {
-        self.live.on_server_event(event, include_terminal_bg, v2)
+        let (consumed, mut updates) = self.live.on_server_event(event, include_terminal_bg, v2);
+        // A child's calls get the same cards as the session's own.
+        for (session, update) in &mut updates {
+            if !self.live.is_session(session) {
+                self.adapt_update_in_place(update, None);
+            }
+        }
+        (consumed, updates)
     }
 
     /// Adapt one outgoing `session/update` payload for Tern's native cards and

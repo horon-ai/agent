@@ -1,4 +1,4 @@
-//! `sessions anonymize`: a structure-preserving export for diagnostics.
+//! `horon session anonymize`: a structure-preserving export for diagnostics.
 //!
 //! The export keeps what a bug report needs, the order of messages, their roles,
 //! the kinds and sizes of their content blocks, which tool result answers which

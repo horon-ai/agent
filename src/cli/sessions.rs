@@ -39,9 +39,12 @@ pub(crate) fn run_session_command(command: SessionCommand) -> Result<()> {
         SessionCommand::Move(args) => {
             super::commands::run_session_move_command(&args.session, &args.to, args.apply, args.json)
         }
-        SessionCommand::Inspect { session, json } => branches::inspect(&home()?, &session, json),
-        SessionCommand::Recovery { session, json } => recovery::run(&home()?, &session, json),
-        SessionCommand::Doctor { session, json } => doctor(&home()?, session.as_deref(), json),
+        SessionCommand::Inspect { session, json } => branches::inspect(&home()?, &one(&session)?, json),
+        SessionCommand::Recovery { session, json } => recovery::run(&home()?, &one(&session)?, json),
+        SessionCommand::Doctor { session, json } => {
+            let session = session.as_deref().map(one).transpose()?;
+            doctor(&home()?, session.as_deref(), json)
+        }
         SessionCommand::Migrate {
             session,
             all,
@@ -77,7 +80,7 @@ pub(crate) fn run_session_command(command: SessionCommand) -> Result<()> {
             let output = options.output.as_deref().map(resolve_path).transpose()?;
             anonymize::run(
                 &store_paths(&home()?),
-                &parse_id(&options.session)?,
+                &parse_id(&one(&options.session)?)?,
                 output.as_deref(),
                 &anonymize::Options {
                     with_children: options.with_children,
@@ -88,7 +91,7 @@ pub(crate) fn run_session_command(command: SessionCommand) -> Result<()> {
                 options.json,
             )
         }
-        SessionCommand::Export { session, output, json } => export(&home()?, &session, &output, json),
+        SessionCommand::Export { session, output, json } => export(&home()?, &one(&session)?, &output, json),
         SessionCommand::Import { input, json } => import(&home()?, &input, json),
         SessionCommand::ImportTranscript(options) => {
             transcript::run(&options.file, options.format.as_deref(), options.apply, options.json)
@@ -98,15 +101,20 @@ pub(crate) fn run_session_command(command: SessionCommand) -> Result<()> {
             output,
             head,
             json,
-        } => export_legacy(&home()?, &session, &output, head.as_deref(), json),
-        SessionCommand::Select { session, head, json } => branches::select(&home()?, &session, &head, json),
-        SessionCommand::RecoverTo { session, output, json } => recover_to(&home()?, &session, &output, json),
-        SessionCommand::Archive { session, json } => archive(&home()?, &session, true, json),
-        SessionCommand::Restore { session, json } => archive(&home()?, &session, false, json),
+        } => export_legacy(&home()?, &one(&session)?, &output, head.as_deref(), json),
+        SessionCommand::Select { session, head, json } => branches::select(&home()?, &one(&session)?, &head, json),
+        SessionCommand::RecoverTo { session, output, json } => recover_to(&home()?, &one(&session)?, &output, json),
+        SessionCommand::Archive { session, json } => archive(&home()?, &one(&session)?, true, json),
+        SessionCommand::Restore { session, json } => archive(&home()?, &one(&session)?, false, json),
         // `delete` is async and talks to the daemon, so dispatch.rs intercepts it
         // before this match. Reaching here would mean the interception regressed.
         SessionCommand::Delete { .. } => unreachable!("session delete is dispatched before run_session_command"),
     }
+}
+
+/// The session with this ID, memorable name or whole title.
+fn one(session: &str) -> Result<String> {
+    session::require_one_session(session.trim())
 }
 
 fn home() -> Result<PathBuf> {
@@ -631,7 +639,7 @@ fn export(home: &Path, session: &str, output: &str, json_output: bool) -> Result
     };
     if layout != store::reader::SourceLayout::Canonical {
         bail!(
-            "session {} still uses the legacy layout; run `sessions migrate --apply` first",
+            "session {0} still uses the legacy layout; run `horon session migrate {0} --apply` first",
             id.as_str()
         );
     }
@@ -1085,7 +1093,7 @@ fn archive(home: &Path, session: &str, archived: bool, json_output: bool) -> Res
     };
     if layout != store::reader::SourceLayout::Canonical {
         bail!(
-            "session {} still uses the legacy layout; run `sessions migrate --apply` first",
+            "session {0} still uses the legacy layout; run `horon session migrate {0} --apply` first",
             id.as_str()
         );
     }

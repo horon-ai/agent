@@ -1,4 +1,8 @@
-"""Prepare Horon's model list and adapt ACP tool events for Tern's native cards."""
+"""Prepare Horon's model list and add account limits for Tern.
+
+Horon draws Tern's cards itself and says so at initialize. For an older build
+that does not, this proxy adapts tool events and child sessions instead.
+"""
 
 import json
 import os
@@ -260,39 +264,41 @@ def display_version(info):
 
 
 def initialize(agent):
+    """Pass the handshake on. True when Horon draws Tern's cards itself."""
     # Tern sends initialize first. Hold its response until the configured provider
     # has been probed, so the daemon can populate its initially lazy model catalog.
     request = sys.stdin.buffer.readline()
     if not request:
-        return
+        return False
     init = json.loads(request)
     if init.get('method') == 'initialize' and isinstance(init.get('params'), dict):
         params = init['params']
         version = params.get('protocolVersion')
-        if version == 1:
-            capabilities = params.setdefault('clientCapabilities', {})
+        if isinstance(version, int) and version >= 1:
+            capabilities = params.setdefault('clientCapabilities' if version == 1 else 'capabilities', {})
             if isinstance(capabilities, dict):
-                capabilities.setdefault('_meta', {}).setdefault('horon-agent', {})['taskTranscript'] = True
-                request = encode(init)
-        elif isinstance(version, int) and version >= 2:
-            capabilities = params.setdefault('capabilities', {})
-            if isinstance(capabilities, dict):
-                capabilities.setdefault('_meta', {}).setdefault('horon-agent', {})['taskTranscript'] = True
+                # An older build knows only the transcript this proxy draws from.
+                capabilities.setdefault('_meta', {}).setdefault('horon-agent', {}).update(
+                    taskTranscript=True, nativePresentation=True)
                 request = encode(init)
     agent.stdin.write(request)
     agent.stdin.flush()
     response = agent.stdout.readline()
     if not response:
-        return
+        return False
     handshake = json.loads(response)
     result = handshake.get('result', {})
     changed = False
+    native = False
     if isinstance(result, dict):
-        if isinstance(result.get('agentCapabilities'), dict):
-            result['agentCapabilities']['quota'] = {}
-            changed = True
-        elif isinstance(result.get('capabilities'), dict):
-            result['capabilities']['quota'] = {}
+        capabilities = (
+            result.get('agentCapabilities')
+            if isinstance(result.get('agentCapabilities'), dict)
+            else result.get('capabilities')
+        )
+        if isinstance(capabilities, dict):
+            native = horon_meta(capabilities).get('nativePresentation') is True
+            capabilities['quota'] = {}
             changed = True
         if 'agentInfo' in result or 'info' in result:
             display_version(result.get('agentInfo') or result.get('info'))
@@ -318,6 +324,7 @@ def initialize(agent):
                 sys.stdout.buffer.write(frame)
     sys.stdout.buffer.write(response)
     sys.stdout.buffer.flush()
+    return native
 
 
 def encode(message):
@@ -330,7 +337,9 @@ def settings(home):
         with (home / 'config.toml').open('rb') as source:
             config = tomllib.load(source)
         provider = config.get('provider', {}).get('default_provider', '')
-        acp = config.get('acp', {})
+        # The generated file spells out both defaults. They are not a choice.
+        generated = {'profile': 'standard', 'tool_profile': 'acp'}
+        acp = {key: value for key, value in config.get('acp', {}).items() if generated.get(key) != value}
         # Follow the terminal's tool set when the user has not separately
         # selected an editor profile. Explicit restrictions always win.
         if 'tool_profile' not in acp:
@@ -349,6 +358,7 @@ class Bridge:
         self.calls = {}
         self.sessions = {}
         self.spend = {}
+        self.native = False
 
     def send(self, message):
         frame = message if isinstance(message, bytes) else encode(message)
@@ -391,7 +401,7 @@ class Bridge:
         if method.startswith('_horon_agent/'):
             # Raw events include provider diagnostics and copies of visible
             # messages. Only the selected presentation data may leave here.
-            if method == '_horon_agent/server_event':
+            if method == '_horon_agent/server_event' and not self.native:
                 session = params.get('sessionId')
                 event = params.get('event')
                 if session in self.sessions and isinstance(event, dict):
@@ -406,7 +416,7 @@ class Bridge:
             self.spend.setdefault(session, Spend(self.home))
             self.select(session, result.get('configOptions', []))
         if method != 'session/update':
-            yield render_frame(frame, self.calls)
+            yield frame if self.native else render_frame(frame, self.calls)
             return
         session, event = params.get('sessionId'), params.get('update')
         if not isinstance(session, str) or not isinstance(event, dict):
@@ -427,6 +437,9 @@ class Bridge:
                 event.setdefault('cost', spend.pending)
                 spend.pending = None
             yield message
+            return
+        elif self.native:
+            yield frame
             return
         elif kind in ('tool_call', 'tool_call_update'):
             call_id = event.get('toolCallId')
@@ -459,7 +472,7 @@ def main():
     with subprocess.Popen(['horon', 'acp', *sys.argv[1:]], stdin=subprocess.PIPE,
                           stdout=subprocess.PIPE, env=env) as agent:
         try:
-            initialize(agent)
+            bridge.native = initialize(agent)
             threading.Thread(target=bridge.send_input, args=(agent.stdin,), daemon=True).start()
             for frame in agent.stdout:
                 for item in bridge.frames(frame):

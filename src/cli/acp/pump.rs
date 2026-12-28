@@ -8,8 +8,8 @@
 
 use super::*;
 use crate::protocol::TurnStopReason;
-pub(super) use routes::is_background_notice;
 use routes::*;
+pub(super) use routes::{is_background_notice, is_idle_turn_event};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Mutex as StdMutex;
@@ -278,6 +278,11 @@ struct Routes {
     /// event no waiter or foreground claims goes here instead of being
     /// dropped, whoever started the turn.
     v2_stream: Option<EventTx>,
+    /// The side channel also takes the turns no prompt started (Tern on v1).
+    follows_idle_turns: bool,
+    /// Side-channel sender so releasing a foreground stream forwards buffered
+    /// child/side updates in arrival order under the routes lock.
+    side: Option<mpsc::UnboundedSender<ServerEvent>>,
     /// Signals that the release of a turn's tail is over, so a waiting prompt
     /// may start its own turn.
     tail_done: Arc<tokio::sync::Notify>,
@@ -495,6 +500,7 @@ impl DaemonSession {
         let routes: SharedRoutes = Arc::default();
         let side_channel: SharedSideChannel = Arc::new(StdMutex::new(Arc::new(DefaultSideChannel)));
         let (side_tx, side_rx) = mpsc::unbounded_channel();
+        lock_routes(&routes).side = Some(side_tx.clone());
         let pump = tokio::spawn(pump_events(
             reader,
             Arc::clone(&routes),
@@ -744,6 +750,11 @@ impl DaemonSession {
             .unwrap_or_else(std::sync::PoisonError::into_inner) = handler;
     }
 
+    /// Hand the turns no prompt started to the side channel.
+    pub(super) fn follow_idle_turns(&self) {
+        lock_routes(&self.routes).follows_idle_turns = true;
+    }
+
     pub(super) fn requester(&self) -> DaemonRequester {
         DaemonRequester {
             link: Arc::clone(&self.link),
@@ -885,6 +896,7 @@ impl EventStream {
             && routes.foreground.as_ref().is_some_and(|(current, _)| *current == token)
         {
             routes.foreground = None;
+            let draining = stale_turn.is_some() && !routes.closed;
             if let Some((id, tail)) = stale_turn
                 && !routes.closed
             {
@@ -894,18 +906,6 @@ impl EventStream {
                     interrupted: false,
                     released: std::time::Instant::now(),
                 });
-                // Events the pump already routed here, but the prompt never
-                // read, are the oldest part of the turn's tail: a fast cancel
-                // delivers `TurnStopped`, the worker's `Done`, `Interrupted`
-                // and the final `Done` back to back. Run them through the
-                // drain in arrival order, under the routes lock, before any
-                // later event can be routed. A local update is not part of the
-                // daemon's tail, so it stays out of the drain.
-                while let Ok(event) = self.rx.try_recv() {
-                    if let Routed::Daemon(event) = event {
-                        routes.drain_stale(&event);
-                    }
-                }
             } else if routes
                 .stale
                 .is_some_and(|stale| stale.tail == StaleTail::StrayCancelNote)
@@ -913,6 +913,22 @@ impl EventStream {
                 // A whole turn went by after the cancel, and the daemon queues
                 // its note ahead of every event of that turn: no note is coming.
                 routes.clear_stale();
+            }
+            if !routes.closed {
+                let side = routes.side.clone();
+                while let Ok(event) = self.rx.try_recv() {
+                    if let Routed::Daemon(event) = event {
+                        if forward_on_release(routes.follows_idle_turns, draining, &event) {
+                            if let Some(side) = &side
+                                && side.send(*event).is_err()
+                            {
+                                routes.side = None;
+                            }
+                        } else if draining {
+                            routes.drain_stale(&event);
+                        }
+                    }
+                }
             }
         }
     }
@@ -987,7 +1003,9 @@ fn route_event(
             }
         }
     }
-    if routes.drain_stale(&event) {
+    // Children end after the cancelled turn that started them, inside its tail.
+    let child_news = routes.follows_idle_turns && is_child_news(&event);
+    if !child_news && routes.drain_stale(&event) {
         return;
     }
     if let Some((_, foreground)) = &routes.foreground {
@@ -1013,8 +1031,9 @@ fn route_event(
             }
         }
     }
+    let idle_turn = routes.follows_idle_turns && is_idle_turn_event(&event);
     drop(routes);
-    if is_side_event(&event) {
+    if idle_turn || is_side_event(&event) {
         let _ = side.send(event);
     }
 }
@@ -1024,26 +1043,6 @@ fn unrouted(routed: Routed) -> ServerEvent {
     match routed {
         Routed::Daemon(event) => *event,
         Routed::Local(_) => unreachable!("the pump only routes daemon events"),
-    }
-}
-
-/// Move the connection's advertised cancellable calls with `event`.
-///
-/// The mapper writes the update that advertises `capabilities.cancel` for a
-/// call at its `ToolExec`, and a final update for it at its `ToolDone` or
-/// `ToolCancelled`, so the registry follows the same events. A turn reporting
-/// its end clears the rest: nothing of a finished turn is cancellable.
-fn track_cancelable(cancelable: &v2::cancel::CancelRegistry, event: &ServerEvent) {
-    match event {
-        ServerEvent::ToolExec { id, .. } => cancelable.advertise(id),
-        ServerEvent::ToolDone { id, .. } | ServerEvent::ToolCancelled { id } => cancelable.withdraw(id),
-        ServerEvent::ForegroundState {
-            running: true, run_id, ..
-        } => cancelable.run_started(run_id),
-        ServerEvent::ForegroundState {
-            running: false, run_id, ..
-        } => cancelable.run_ended(run_id),
-        _ => {}
     }
 }
 

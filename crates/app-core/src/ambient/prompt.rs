@@ -1,6 +1,6 @@
 use horon_agent_time::{Duration as TimeDelta, Timestamp};
 
-use super::{AmbientState, Priority, ScheduleTarget, ScheduledItem};
+use super::{AmbientState, Priority, ScheduledItem};
 
 // ---------------------------------------------------------------------------
 // Ambient System Prompt Builder
@@ -252,6 +252,29 @@ pub fn build_ambient_system_prompt(
     budget: &ResourceBudget,
     active_user_sessions: usize,
 ) -> String {
+    build_ambient_system_prompt_at(
+        state,
+        queue,
+        graph_health,
+        recent_sessions,
+        feedback_memories,
+        budget,
+        active_user_sessions,
+        Timestamp::now(),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn build_ambient_system_prompt_at(
+    state: &AmbientState,
+    queue: &[ScheduledItem],
+    graph_health: &MemoryGraphHealth,
+    recent_sessions: &[RecentSessionInfo],
+    feedback_memories: &[String],
+    budget: &ResourceBudget,
+    active_user_sessions: usize,
+    now: Timestamp,
+) -> String {
     let mut prompt = String::with_capacity(4096);
 
     prompt.push_str(
@@ -263,7 +286,6 @@ pub fn build_ambient_system_prompt(
     // --- Current State ---
     prompt.push_str("## Current State\n");
     let tz = crate::config::config().effective_timezone();
-    let now = Timestamp::now();
     prompt.push_str(&format!("- Current time: {}\n", tz.format_wall_clock(now)));
     if let Some(last_run) = state.last_run {
         let ago = now - last_run;
@@ -290,28 +312,20 @@ pub fn build_ambient_system_prompt(
         prompt.push_str("Empty -- do general ambient work.\n");
     } else {
         for item in queue {
-            let age = Timestamp::now() - item.created_at;
+            let when = if item.scheduled_for <= now {
+                "due now".to_string()
+            } else {
+                format!("due in {}", format_duration_rough(item.scheduled_for - now))
+            };
             let priority = match item.priority {
                 Priority::Low => "low",
                 Priority::Normal => "normal",
                 Priority::High => "HIGH",
             };
             prompt.push_str(&format!(
-                "- [{}] {} (scheduled {} ago, priority: {})\n",
-                item.id,
-                item.context,
-                format_duration_rough(age),
-                priority,
+                "- [{}] {} ({when}, priority: {})\n",
+                item.id, item.context, priority,
             ));
-            match &item.target {
-                ScheduleTarget::Ambient => {}
-                ScheduleTarget::Session { session_id } => {
-                    prompt.push_str(&format!("  Target session: {}\n", session_id));
-                }
-                ScheduleTarget::Spawn { parent_session_id } => {
-                    prompt.push_str(&format!("  Spawn from session: {}\n", parent_session_id));
-                }
-            }
             if let Some(ref dir) = item.working_dir {
                 prompt.push_str(&format!("  Working dir: {}\n", dir));
             }
@@ -413,7 +427,8 @@ pub fn build_ambient_system_prompt(
          also available.\n\n\
          Start by using the `todo` tool to plan what you'll do this cycle.\n\n\
          Priority order:\n\
-         1. Execute any scheduled queue items first.\n\
+         1. Execute the scheduled queue items that are due now first; the others wait for \
+            their time.\n\
          2. Garden the memory graph -- consolidate duplicates, resolve \
             contradictions, prune dead memories, verify stale facts, \
             extract from missed sessions.\n\

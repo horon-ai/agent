@@ -384,6 +384,30 @@ mod tests {
     }
 
     #[test]
+    fn a_session_command_takes_the_short_name_and_refuses_an_unknown_one() -> Result<()> {
+        let _home = Home::new();
+        let id = "session_fox_1767225600000_0123456789abcdef";
+        store_session(id, None, vec![(Role::User, vec![text("plan")])])?;
+        let archive = |session: &str| {
+            crate::cli::sessions::run_session_command(crate::cli::args::SessionCommand::Archive {
+                session: session.to_owned(),
+                json: false,
+            })
+        };
+        archive("fox")?;
+        assert!(
+            crate::cli::sessions::saved_sessions(&super::super::store_paths(&super::super::home()?), false)?[0]
+                .archived
+        );
+        let unknown = archive("wolf").expect_err("there is no such session");
+        assert!(
+            unknown.to_string().contains("No session found matching 'wolf'"),
+            "{unknown}"
+        );
+        Ok(())
+    }
+
+    #[test]
     fn the_preview_offers_only_interrupted_children_parks_tool_calls_and_changes_nothing() -> Result<()> {
         let home = Home::new();
         let root = "session_recovery_parent";

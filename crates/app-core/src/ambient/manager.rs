@@ -21,7 +21,7 @@ impl AmbientManager {
         let _ = transcripts_dir()?;
 
         let state = AmbientState::load()?;
-        let queue = ScheduledQueue::load(queue_path()?);
+        let queue = ScheduledQueue::load(queue_path()?)?;
 
         Ok(Self { state, queue })
     }
@@ -56,9 +56,14 @@ impl AmbientManager {
         Ok(())
     }
 
-    /// Remove and return all ready scheduled items.
-    pub fn take_ready_items(&mut self) -> Vec<ScheduledItem> {
-        self.queue.pop_ready()
+    /// Whether a cycle that nothing holds back may begin before its time.
+    pub(super) fn waits_for_its_time(&self) -> bool {
+        Self::is_enabled() && matches!(self.state.status, AmbientStatus::Scheduled { .. })
+    }
+
+    /// Take out the ambient tasks in `finished_ids` that were due when a cycle began.
+    pub(super) fn finish_cycle(&mut self, finished_ids: &[String]) -> Result<()> {
+        self.queue.finish_cycle(finished_ids)
     }
 
     /// Remove and return only ready items targeted at direct delivery into a

@@ -194,7 +194,9 @@ async fn post_remote_embedding(
     } else {
         format!("{}/embeddings", api_url.trim_end_matches('/'))
     };
-    let client = reqwest::Client::builder().timeout(Duration::from_secs(10)).build()?;
+    let client = horon_agent_provider_core::http_tls::client_builder(&url)
+        .timeout(Duration::from_secs(10))
+        .build()?;
     let mut payload = json!({
         "model": model,
         "input": input,

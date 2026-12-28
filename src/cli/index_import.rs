@@ -20,5 +20,5 @@ pub const AVAILABLE: bool = cfg!(feature = "legacy-session-index-import");
 /// operator to re-run with the flag would name a step whose next hop refuses.
 /// The remedy there is the build itself.
 pub fn remedy() -> &'static str {
-    "install a build compiled with `cargo build -p horon-agent --features legacy-session-index-import`, then run `horon-agent sessions migrate --apply --legacy-index`. Released binaries omit that feature; they open no database and cannot import it"
+    "install a build compiled with `cargo build -p horon-agent --features legacy-session-index-import`, then run `horon session migrate --apply --legacy-index`. Released binaries omit that feature; they open no database and cannot import it"
 }

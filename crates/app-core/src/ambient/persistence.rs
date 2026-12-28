@@ -1,4 +1,4 @@
-use anyhow::Result;
+use anyhow::{Context, Result};
 use horon_agent_time::{Duration as TimeDelta, Timestamp};
 use serde::{Deserialize, Serialize};
 use std::io::Write;
@@ -62,13 +62,16 @@ pub struct ScheduledQueue {
 }
 
 impl ScheduledQueue {
-    pub fn load(path: PathBuf) -> Self {
+    /// A queue that cannot be read is an error: taken as empty, the next task
+    /// that is scheduled would write over all the others.
+    pub fn load(path: PathBuf) -> Result<Self> {
         let items: Vec<ScheduledItem> = if path.exists() {
-            storage::read_json(&path).unwrap_or_default()
+            storage::read_json(&path)
+                .with_context(|| format!("The scheduled tasks in {} could not be read", path.display()))?
         } else {
             Vec::new()
         };
-        Self { items, path }
+        Ok(Self { items, path })
     }
 
     pub fn save(&self) -> Result<()> {
@@ -97,29 +100,6 @@ impl ScheduledQueue {
         let item = self.items.remove(index);
         self.save()?;
         Ok(Some(item))
-    }
-
-    /// Pop items whose `scheduled_for` is in the past, sorted by priority
-    /// (highest first) then by time (earliest first).
-    pub fn pop_ready(&mut self) -> Vec<ScheduledItem> {
-        let now = Timestamp::now();
-        let (ready, remaining): (Vec<_>, Vec<_>) = self.items.drain(..).partition(|i| i.scheduled_for <= now);
-
-        self.items = remaining;
-
-        let mut ready = ready;
-        // Sort: highest priority first, then earliest scheduled_for
-        ready.sort_by(|a, b| {
-            b.priority
-                .cmp(&a.priority)
-                .then_with(|| a.scheduled_for.cmp(&b.scheduled_for))
-        });
-
-        if !ready.is_empty() {
-            let _ = self.save();
-        }
-
-        ready
     }
 
     /// Remove and return ready items targeted at a specific direct-delivery session,
@@ -166,6 +146,12 @@ impl ScheduledQueue {
 
     pub fn is_empty(&self) -> bool {
         self.items.is_empty()
+    }
+
+    /// Hold `items` from now on, on disk too.
+    pub(super) fn replace(&mut self, items: Vec<ScheduledItem>) -> Result<()> {
+        self.items = items;
+        self.save()
     }
 
     pub fn items(&self) -> &[ScheduledItem] {
@@ -1020,8 +1006,7 @@ mod blocked_approval_tests {
                 .status()
                 .is_ok_and(|s| s.success() && queue.exists())
             {
-                let loaded = ScheduledQueue::load(queue);
-                assert!(loaded.items().is_empty());
+                assert!(ScheduledQueue::load(queue).is_err());
             }
         });
     }

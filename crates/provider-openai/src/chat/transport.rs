@@ -7,6 +7,7 @@
 //! out of every message that leaves this crate.
 
 use anyhow::Result;
+use horon_agent_provider_core::http_tls;
 use horon_agent_provider_core::retry_after::{RetryAfter, error_with_retry_after};
 use horon_agent_provider_core::transport::is_transient_transport_error;
 use reqwest::header::{HeaderName, HeaderValue};
@@ -186,7 +187,16 @@ pub fn transport_error_message(endpoint: &str, error: &str) -> String {
 
 /// [`transport_error_message`], naming the wire the failure came from.
 pub(crate) fn transport_error_message_labeled(label: &str, endpoint: &str, error: &str) -> String {
-    let message = format!("{label} provider transport error at {endpoint}: {error}");
+    // The HTTP client names the address once more.
+    let shown = error.replacen(&format!(" for url ({endpoint})"), "", 1);
+    let mut message = format!("{label} provider transport error at {endpoint}: {shown}");
+    if error.contains("(Connect)")
+        && let Some(variable) = http_tls::proxy_variable(endpoint, |name| {
+            std::env::var_os(name).map(|value| value.to_string_lossy().into_owned())
+        })
+    {
+        message.push_str(&format!("; the request goes through the proxy in {variable}"));
+    }
     if is_transient_transport_error(error) {
         format!("{message} (transient transport error)")
     } else {

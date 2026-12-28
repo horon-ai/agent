@@ -8,7 +8,7 @@ tern plugin install ./packages/tern-plugin
 
 Tern loads the plugin on install or the next launch. It adds **Horon** under Settings → Agents → Custom agents and leaves your default agent alone. Select it as the default to use New agent block. Open a **new shell** for command interception. Existing shells keep their environment.
 
-A new chat shows the [Horon](https://horon.ai) wordmark and the running version. The dotted sky clears when you send the first message. Settings → Agents → Chat controls folding and edit layout. Use Tern 1.0.3+ and Python 3.11+ for all features. Without Python the launcher runs `horon acp` directly and skips the additional presentation features.
+A new chat shows the [Horon](https://horon.ai) wordmark and the running version. The dotted sky clears when you send the first message. Horon's tabs, pane rows and parked cards carry the owl eye of horon.ai in place of the icon Tern gives every agent. Settings → Agents → Chat controls folding and edit layout. Use Tern 1.0.3+ and Python 3.11+ for all features. Without Python the launcher runs `horon acp` directly and skips the additional presentation features.
 
 | In Tern | From a shell | Result |
 |---|---|---|
@@ -53,8 +53,10 @@ The Python bridge interprets Horon's ACP events as they arrive. It adapts only t
 
 ## Progress and usage
 
-- Click a child above the composer or select it from `/agents` to see its assignment, tool progress and answers. Esc returns to the parent. New daemons send completed lines after redaction. Older ones may only report progress and the final answer. Detached work shows the preview supplied by the daemon.
-- The bridge requests `extended` events. An explicit `[acp] profile` or environment setting takes priority. On Python 3.11+, unless `[acp] tool_profile` is set, the plugin asks a new daemon for the terminal tool profile. An existing daemon keeps its tools and explicit restrictions such as `minimal` still apply.
+- Click a child above the composer or select it from `/agents` to see its assignment, tool calls with their results, and answers. Its card names the command or file it is on. Esc returns to the parent. Swarm workers show the same way, including workers a worker starts.
+- A background child leaves a line in the chat when it finishes, fails or stops, and Horon's own reply to that result follows it.
+- Child tool input, results and answers are redacted and shortened before they reach Tern. A daemon older than the plugin may only report tool names and the final answer.
+- The bridge requests `extended` events. An explicit `[acp] profile` or environment setting takes priority. On Python 3.11+, unless `[acp] tool_profile` names a profile other than the generated `acp`, the plugin asks a new daemon for the terminal tool profile, which includes `task`. An existing daemon keeps its tools and explicit restrictions such as `minimal` still apply.
 - With a Magpie profile the bridge reads today's matching session records and provider quota windows. Choose **Edit widgets** in the palette to add Horon usage. Accounts remain separate. To show Magpie limits for another profile, set `HORON_TERN_QUOTA_PROVIDER` to the provider ID.
 - For other models, matching local Horon catalog rates provide an estimated USD cost for this connection. This can differ from the invoice. Missing usage or prices leave the cost blank.
 
@@ -67,6 +69,6 @@ The Python bridge interprets Horon's ACP events as they arrive. It adapts only t
 
 ## Development
 
-After changing the Rust sky generator, run `make sky` to rebuild `sky-dots.css`. Tern draws the dot field, stars and horizon for each pane. `wordmark.css` contains the six original vector paths from the site's hero heading. The theme sets the ink.
+`icon.css` embeds `icons/tile.svg` and `icons/horon.svg`. After changing either, encode it again, and `make test` compares them. After changing the Rust sky generator, run `make sky` to rebuild `sky-dots.css`. Tern draws the dot field, stars and horizon for each pane. `wordmark.css` contains the six original vector paths from the site's hero heading. The theme sets the ink.
 
 Run `tern plugin link ./packages/tern-plugin` for live edits and `tern plugin unlink horon` to stop. Tern installs this directory directly. No compilation or service is required at runtime. In this directory `make check` runs Luau compilation, type checking against `tern plugin types`, ShellCheck, isolated installation and pseudo-terminal tests. It requires Tern, Luau, luau-lsp, ShellCheck, make and Python 3.10+ on Unix. `make smoke` also needs Horon and a desktop session. It opens an isolated Tern test window and uses a local test provider.

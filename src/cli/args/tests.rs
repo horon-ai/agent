@@ -111,3 +111,17 @@ fn a_launch_flag_cannot_change_what_the_administrator_fixed() {
     .expect("so do these");
     launch(&["--thinking", "high", "--tools", "read"]).expect("the file leaves these to the user");
 }
+
+#[test]
+fn the_help_of_a_command_lists_its_own_options_first() {
+    let mut command = <Args as clap::CommandFactory>::command();
+    command.build();
+    let session = command.find_subcommand_mut("session").expect("session");
+    let help = session
+        .find_subcommand_mut("anonymize")
+        .expect("anonymize")
+        .render_long_help()
+        .to_string();
+    let at = |text: &str| help.find(text).unwrap_or_else(|| panic!("no {text} in {help}"));
+    assert!(at("--output") < at("Options for every command") && at("Options for every command") < at("--provider"));
+}

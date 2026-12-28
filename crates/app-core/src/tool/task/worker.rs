@@ -9,13 +9,14 @@ use crate::config::ApprovalMode;
 use crate::message::redact_secrets;
 use crate::protocol::ServerEvent;
 use crate::server::irc::local_peers::{self, LocalPeerGuard};
+use crate::tool::acp_session::child_feed::{ChildFeed, Watcher};
 use crate::tool::run_approval;
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use horon_agent_agent_runtime::{SoftInterruptQueue, SoftInterruptSource};
 use horon_agent_time::Timestamp;
 use serde_json::{Map, Value};
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 use tokio::sync::{Semaphore, mpsc};
 
@@ -31,21 +32,21 @@ pub(super) struct Launch {
     pub(super) slots: Option<Arc<Semaphore>>,
     pub(super) memory_only: bool,
     pub(super) detached: bool,
-    /// ACP transcript attachment token captured synchronously while the parent
-    /// turn is active so detached children still stream live transcript chunks
-    /// even if the parent turn finishes before the child task starts.
-    pub(super) transcript_token: Option<u64>,
+    /// The editor that watches the children, looked up while the parent's turn
+    /// is active so detached children keep it after that turn ends.
+    pub(super) watcher: Option<Watcher>,
 }
 
 pub(super) struct Child {
     launch: Arc<Launch>,
     plan: Prepared,
     /// The role, model and effort the child started with, kept even when it fails.
-    profile: std::sync::Mutex<Option<Profile>>,
+    profile: Mutex<Option<Profile>>,
     session_id: String,
     child_queue: SoftInterruptQueue,
     peer_guard: Option<LocalPeerGuard>,
     job: Option<String>,
+    feed: Option<Mutex<ChildFeed>>,
     settled: bool,
 }
 
@@ -137,11 +138,12 @@ impl Child {
         Self {
             launch,
             plan,
-            profile: std::sync::Mutex::new(None),
+            profile: Mutex::new(None),
             session_id,
             child_queue,
             peer_guard,
             job: None,
+            feed: None,
             settled: false,
         }
     }
@@ -177,10 +179,7 @@ impl Child {
     }
 
     fn started_profile(&self) -> Option<Profile> {
-        self.profile
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone()
+        self.profile.lock().unwrap_or_else(PoisonError::into_inner).clone()
     }
 
     fn report(&self, message: String) {
@@ -205,7 +204,14 @@ impl Child {
     }
 
     pub(super) async fn run(mut self, job: String, output: Option<&Path>) -> (Result<String>, Option<Profile>) {
+        self.feed = self.launch.watcher.clone().map(|watcher| {
+            let structured = self.plan.role.output_schema.is_some();
+            Mutex::new(ChildFeed::for_task(watcher, &job, &self.plan.name, structured))
+        });
         self.job = Some(job);
+        if let Some(feed) = self.feed() {
+            feed.started(&self.plan.prompt, self.launch.detached);
+        }
         if !self.launch.memory_only {
             agent_result_cache::publish_running(&self.session_id, &self.launch.parent, "running");
         }
@@ -228,6 +234,12 @@ impl Child {
             };
             if let Err(error) = tokio::fs::write(path, text).await {
                 result = Err(error.into());
+            }
+        }
+        if let Some(feed) = self.feed() {
+            match &result {
+                Ok(answer) => feed.ended("completed", answer),
+                Err(error) => feed.ended("failed", &error.to_string()),
             }
         }
         match &result {
@@ -310,7 +322,7 @@ impl Child {
         let provider = launch.provider.fork();
         let profile = self.apply_selection(&provider)?;
         self.report(profile.summary());
-        *self.profile.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(profile);
+        *self.profile.lock().unwrap_or_else(PoisonError::into_inner) = Some(profile);
         self.report("running".into());
         let mut session = Session::create_with_id(
             self.session_id.clone(),
@@ -368,13 +380,6 @@ impl Child {
             }
         }
         child.0.set_appended_system_text(&instruction)?;
-        let mut transcript = launch
-            .transcript_token
-            .filter(|_| !launch.memory_only && role.output_schema.is_none())
-            .map(|token| Transcript {
-                token,
-                pending: String::new(),
-            });
         let (tx, mut rx) = mpsc::unbounded_channel();
         {
             let turn = child
@@ -384,10 +389,10 @@ impl Child {
             loop {
                 tokio::select! {
                     biased;
-                    Some(event) = rx.recv() => self.observe(event, &mut transcript)?,
+                    Some(event) = rx.recv() => self.observe(event)?,
                     result = &mut turn => {
                         result?;
-                        while let Ok(event) = rx.try_recv() { self.observe(event, &mut transcript)?; }
+                        while let Ok(event) = rx.try_recv() { self.observe(event)?; }
                         break;
                     }
                 }
@@ -414,10 +419,10 @@ impl Child {
             loop {
                 tokio::select! {
                     biased;
-                    Some(event) = rx.recv() => self.observe(event, &mut transcript)?,
+                    Some(event) = rx.recv() => self.observe(event)?,
                     result = &mut turn => {
                         result?;
-                        while let Ok(event) = rx.try_recv() { self.observe(event, &mut transcript)?; }
+                        while let Ok(event) = rx.try_recv() { self.observe(event)?; }
                         break;
                     }
                 }
@@ -437,12 +442,13 @@ impl Child {
         Ok(text)
     }
 
-    fn observe(&self, event: ServerEvent, transcript: &mut Option<Transcript>) -> Result<()> {
-        if let Some(stream) = transcript
-            && !stream.forward(self, &event)
-        {
-            // Losing the editor ends only the live view, never the job.
-            *transcript = None;
+    fn feed(&self) -> Option<MutexGuard<'_, ChildFeed>> {
+        Some(self.feed.as_ref()?.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    fn observe(&self, event: ServerEvent) -> Result<()> {
+        if let Some(mut feed) = self.feed() {
+            feed.observe(&event);
         }
         match event {
             ServerEvent::ToolStart { name, .. } => self.report(format!("tool: {}", preview(&name))),
@@ -457,46 +463,6 @@ impl Child {
     }
 }
 
-/// Only the opt-in parent editor sees public text. Hold incomplete lines so
-/// a provider splitting a credential across deltas cannot defeat redaction.
-struct Transcript {
-    token: u64,
-    pending: String,
-}
-
-impl Transcript {
-    fn forward(&mut self, child: &Child, event: &ServerEvent) -> bool {
-        let end = match event {
-            ServerEvent::TextDelta { text } => {
-                self.pending.push_str(text);
-                let Some(last) = text.rfind('\n') else { return true };
-                self.pending.len() - text.len() + last + 1
-            }
-            ServerEvent::TextDone | ServerEvent::ToolStart { .. } => self.pending.len(),
-            _ => return true,
-        };
-        if end == 0 {
-            return true;
-        }
-        let Some(sender) = crate::tool::acp_session::transcript_sender(&child.launch.parent, self.token) else {
-            return false;
-        };
-        let message = redact_secrets(&self.pending[..end]);
-        self.pending.drain(..end);
-        sender
-            .send(ServerEvent::Notification {
-                from_session: "background_task".into(),
-                from_name: Some(child.plan.name.clone()),
-                notification_type: crate::protocol::NotificationType::Message {
-                    scope: Some("task_transcript".into()),
-                    tldr: child.job.clone(),
-                },
-                message,
-            })
-            .is_ok()
-    }
-}
-
 impl Drop for Child {
     fn drop(&mut self) {
         if self.job.is_some() && !self.settled {
@@ -507,6 +473,9 @@ impl Drop for Child {
                     "cancelled",
                     "Task cancelled",
                 );
+            }
+            if let Some(feed) = self.feed() {
+                feed.ended("cancelled", "");
             }
             self.report("cancelled".into());
         }
