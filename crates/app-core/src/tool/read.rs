@@ -819,7 +819,9 @@ fn classify_file(path: &Path) -> FileKind {
     let Some(ext) = path.extension().and_then(|ext| ext.to_str()) else {
         return FileKind::Text;
     };
-    const IMAGE_EXTS: &[&str] = &["png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "tif", "tiff"];
+    const IMAGE_EXTS: &[&str] = &[
+        "png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "tif", "tiff", "heic", "heif", "avif",
+    ];
     const BINARY_EXTS: &[&str] = &[
         "zip", "tar", "gz", "bz2", "xz", "7z", "rar", "exe", "dll", "so", "dylib", "o", "a", "class", "pyc", "wasm",
         "mp3", "mp4", "avi", "mov", "mkv", "flac", "ogg", "wav",

@@ -212,7 +212,12 @@ fn a_timeout_under_a_second_is_read_as_seconds() {
     let (seconds, note) = used(Some(60));
     assert_eq!(seconds, Some(60));
     assert!(note.contains("60 was read as seconds: 60000ms"), "{note}");
-    assert_eq!(used(Some(900)).0, Some(600));
+    let (clamped_secs, clamped_note) = used(Some(900));
+    assert_eq!(clamped_secs, Some(600));
+    assert!(
+        clamped_note.contains("900 was read as seconds and clamped to 600000ms"),
+        "{clamped_note}"
+    );
     assert!(used(Some(700_000)).1.contains("clamped to 600000ms"));
 }
 

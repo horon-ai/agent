@@ -767,7 +767,7 @@ impl Registry {
             };
         }
         // A file dragged into the terminal starts the line with its path.
-        if word.contains('/') || std::path::Path::new("/").join(word).exists() {
+        if word.contains('/') {
             return Invocation::Message(text.to_string());
         }
         Invocation::Error(crate::help::unknown_in(self.lang, word, &self.entries()))

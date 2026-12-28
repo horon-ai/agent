@@ -57,12 +57,26 @@ pub(super) fn settle(schema: &Value, input: &Value) -> Option<(Value, Vec<String
 /// `{prompt, subagent_type}` as the only item of the `tasks` the tool takes:
 /// other agents hand out one task to a call.
 fn one_of_many(schema: &Value, input: &Value) -> Option<Value> {
+    if schema.pointer("/properties/tasks/type").and_then(Value::as_str) != Some("array") {
+        return None;
+    }
+    let required_tasks = schema
+        .get("required")
+        .and_then(Value::as_array)
+        .is_some_and(|required| required.iter().any(|name| name.as_str() == Some("tasks")));
+    if !required_tasks {
+        return None;
+    }
+    let props = schema.get("properties")?.as_object()?;
     let item = schema.pointer("/properties/tasks/items/properties")?.as_object()?;
     let sent = input.as_object()?;
     if sent.contains_key("tasks") || !item.contains_key("task") {
         return None;
     }
     let part = |key: &str| {
+        if props.contains_key(key) {
+            return None;
+        }
         let key = plain(key);
         SAME.iter()
             .find(|group| group.contains(&key.as_str()))
@@ -75,12 +89,8 @@ fn one_of_many(schema: &Value, input: &Value) -> Option<Value> {
     {
         return None;
     }
-    let (task, rest): (Map<_, _>, Map<_, _>) = sent.clone().into_iter().partition(|(key, _)| part(key).is_some());
-    let mut settled = rest;
-    // What the call is for, which every tool takes as `intent`.
-    if let Some(description) = settled.remove("description") {
-        settled.entry("intent").or_insert(description);
-    }
+    let (task, mut settled): (Map<_, _>, Map<_, _>) =
+        sent.clone().into_iter().partition(|(key, _)| part(key).is_some());
     settled.insert("tasks".to_string(), Value::Array(vec![Value::Object(task)]));
     Some(Value::Object(settled))
 }
@@ -254,6 +264,7 @@ mod tests {
         let schema = json!({
             "type": "object",
             "properties": {
+                "intent": {},
                 "context": {},
                 "tasks": {"type": "array", "items": {
                     "type": "object",
@@ -268,12 +279,40 @@ mod tests {
             settled(json!({"description": "look", "prompt": "find it", "subagent_type": "general"})),
             Some(json!({"intent": "look", "tasks": [{"task": "find it", "agent": "general"}]}))
         );
+        // Sending both `intent` and `description` must not silently drop `description`.
+        assert_eq!(
+            settled(json!({"intent": "keep", "description": "extra", "prompt": "find it"})),
+            Some(json!({"intent": "keep", "description": "extra", "tasks": [{"task": "find it"}]}))
+        );
         assert_eq!(
             settled(json!({"tasks": [{"prompt": "find it"}]})),
             Some(json!({"tasks": [{"task": "find it"}]}))
         );
         assert_eq!(settled(json!({"tasks": [{"task": "find it"}]})), None);
         assert_eq!(settled(json!({"intent": "look"})), None);
+
+        // An external schema with optional `tasks` or declared top-level
+        // `prompt`/`name`/`description` must never be rewritten.
+        let custom_schema = json!({
+            "type": "object",
+            "properties": {
+                "description": {"type": "string"},
+                "prompt": {"type": "string"},
+                "name": {"type": "string"},
+                "tasks": {"type": "array", "items": {
+                    "type": "object",
+                    "properties": {"name": {"type": "string"}, "task": {"type": "string"}},
+                    "required": ["task"],
+                }},
+            },
+        });
+        assert_eq!(
+            settle(
+                &custom_schema,
+                &json!({"description": "sprint 1", "prompt": "hello", "name": "plan"})
+            ),
+            None
+        );
     }
 
     #[test]

@@ -240,6 +240,7 @@ impl Tool for TaskTool {
     fn parameters_schema(&self) -> Value {
         json!({
             "type":"object", "required":["tasks"], "properties":{
+                "intent": super::intent_schema_property(),
                 "context":{"type":"string","description":"Shared instructions."},
                 "blocking":{"type":"boolean","description":"Wait for answers. Omit for live IRC."},
                 "tasks":{"type":"array", "items": {"type":"object", "required":["task"], "properties":{

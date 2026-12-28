@@ -138,11 +138,16 @@ impl BashTimeout {
     fn note(&self) -> String {
         let used = self.duration.unwrap_or_default().as_millis();
         match self.requested {
-            Some(requested) if requested < MIN_TIMEOUT_MS => {
-                format!("\n\n[`timeout` is in milliseconds. {requested} was read as seconds: {used}ms.]")
+            Some(r) if r < MIN_TIMEOUT_MS && r * 1000 > MAX_TIMEOUT_MS => {
+                format!(
+                    "\n\n[`timeout` is in milliseconds. {r} was read as seconds and clamped to {MAX_TIMEOUT_MS}ms.]"
+                )
             }
-            Some(requested) => format!(
-                "\n\n[Timeout clamped to {MAX_TIMEOUT_MS}ms (requested {requested}ms; allowed range {MIN_TIMEOUT_MS}-{MAX_TIMEOUT_MS}ms).]"
+            Some(r) if r < MIN_TIMEOUT_MS => {
+                format!("\n\n[`timeout` is in milliseconds. {r} was read as seconds: {used}ms.]")
+            }
+            Some(r) => format!(
+                "\n\n[Timeout clamped to {MAX_TIMEOUT_MS}ms (requested {r}ms; allowed range {MIN_TIMEOUT_MS}-{MAX_TIMEOUT_MS}ms).]"
             ),
             None => String::new(),
         }
@@ -1888,8 +1893,7 @@ impl BashTool {
                         work_handle,
                     )
                     .await;
-                // The background manager now owns this intentionally promoted worker,
-                // and the pid lets it end the children of the command too.
+                // Background manager now owns the promoted worker and its pid.
                 local_worker.disarm();
                 if child_pid != 0 {
                     let bg = crate::background::global();
@@ -1910,10 +1914,7 @@ impl BashTool {
                 let waits_for_keys = has_terminal
                     && horon_agent_platform::term::process_tree_stdin_state(child_pid)
                         == horon_agent_platform::term::StdinState::Reading;
-                // Route output and progress of the still-running command to the
-                // new background task, including what was seen before promotion,
-                // so the task row shows real progress from the start and its
-                // output can be read while it runs.
+                // Hand captured output/progress to the new background task.
                 let so_far = promoted_progress.attach_task(&info.task_id, &info.output_file).await;
                 if let Some(status) = shell_status {
                     if let Some(capture) = cwd_capture.as_ref() {

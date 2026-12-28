@@ -145,7 +145,11 @@ fn a_mistyped_command_names_the_one_that_was_meant() {
 
 #[test]
 fn a_line_that_starts_with_a_path_is_a_message() {
-    let (_user, project, app) = app_fixture();
+    let (_user, project, mut app) = app_fixture();
+    app.commands.set_skills(vec![Skill {
+        name: "dir/notes".to_string(),
+        description: "nested skill".to_string(),
+    }]);
     let file = project.path().join("notes.txt");
     for line in [
         format!("{} summarize this", file.display()),
@@ -156,10 +160,23 @@ fn a_line_that_starts_with_a_path_is_a_message() {
             assert_eq!(app.commands.resolve(&line), Invocation::Message(line.clone()), "{line}");
         }
     }
+    // Single-segment typos and root directory names (e.g. /bin, 1 edit from /pin)
+    // must remain command errors rather than being sent as plain messages.
     assert!(matches!(app.commands.resolve("/hepl"), Invocation::Error(_)));
+    assert!(matches!(app.commands.resolve("/bin"), Invocation::Error(_)));
+
     let mut popup = crate::help::SlashPopup::new();
     popup.sync(&app.commands, "/no/such/file.txt");
+    assert!(!popup.is_open());
     assert!(popup.empty().is_none());
+    // A dragged path that overlaps a slash-named skill must not open the popup
+    // and let Enter overwrite the path.
+    popup.sync(&app.commands, "/dir/notes");
+    assert!(!popup.is_open());
+    assert!(popup.empty().is_none());
+    // Explicit `/skill:` addresses with slashes still report empty when unknown.
+    popup.sync(&app.commands, "/skill:dir/nonexistent");
+    assert_eq!(popup.empty(), Some(crate::help::Empty::Commands));
     popup.sync(&app.commands, "/zzzz");
     assert!(popup.empty().is_some());
 }
