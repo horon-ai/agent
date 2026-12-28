@@ -40,8 +40,40 @@ pub(crate) fn is_process_running(pid: u32) -> bool {
     !matches!(err.raw_os_error(), Some(code) if code == libc::ESRCH)
 }
 
+/// Whether the OS reports the process as ended and waiting to be reaped.
+///
+/// On Darwin, `kill(pid, 0)` still succeeds for an unreaped zombie while
+/// `proc_pidinfo(PROC_PIDTBSDINFO)` fails with `ESRCH` (another user's live
+/// process fails with `EPERM`, so it still counts as running).
+#[cfg(target_os = "macos")]
+fn has_ended(pid: i32) -> bool {
+    const SZOMB: u32 = 5; // <sys/proc.h>
+    let mut info = std::mem::MaybeUninit::<libc::proc_bsdinfo>::zeroed();
+    let expected = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
+    // SAFETY: `info` is writable for `expected` bytes, matching `PROC_PIDTBSDINFO`.
+    let written = unsafe {
+        libc::proc_pidinfo(
+            pid,
+            libc::PROC_PIDTBSDINFO,
+            0,
+            info.as_mut_ptr().cast::<libc::c_void>(),
+            expected,
+        )
+    };
+    if written <= 0 {
+        return io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH);
+    }
+    if written < expected {
+        return false;
+    }
+    // SAFETY: `proc_pidinfo` reported that it wrote the full `proc_bsdinfo` struct.
+    let info = unsafe { info.assume_init() };
+    info.pbi_status == SZOMB
+}
+
 /// Whether `/proc` shows the process as ended and not yet collected. A system
 /// without `/proc` answers no.
+#[cfg(not(target_os = "macos"))]
 fn has_ended(pid: i32) -> bool {
     let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else {
         return false;
@@ -77,6 +109,50 @@ pub(crate) fn signal_process(pid: u32, signal: i32) -> io::Result<()> {
     Err(io::Error::last_os_error())
 }
 
+#[cfg(target_os = "macos")]
+fn group_members_ended(group: i32) -> bool {
+    const PROC_PGRP_ONLY: u32 = 2; // <sys/proc_info.h>
+    let Ok(pgid) = u32::try_from(group) else {
+        return true;
+    };
+    let width = std::mem::size_of::<libc::pid_t>();
+    let mut capacity = 64usize;
+    loop {
+        let bytes = capacity * width;
+        let mut members = vec![0 as libc::pid_t; capacity];
+        // SAFETY: `members` holds `capacity` aligned `pid_t` values (`bytes` bytes).
+        let written = unsafe {
+            libc::proc_listpids(
+                PROC_PGRP_ONLY,
+                pgid,
+                members.as_mut_ptr().cast::<libc::c_void>(),
+                bytes as libc::c_int,
+            )
+        };
+        if written < 0 {
+            return false;
+        }
+        let written = written as usize;
+        if written < bytes || capacity >= 1 << 16 {
+            members.truncate(written / width);
+            return !members.into_iter().filter(|id| *id > 0).any(|id| !has_ended(id));
+        }
+        capacity *= 2;
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn group_members_ended(group: i32) -> bool {
+    // Linux also counts members that ended and wait to be collected.
+    let Ok(entries) = std::fs::read_dir("/proc") else {
+        return false;
+    };
+    !entries
+        .flatten()
+        .filter_map(|entry| entry.file_name().to_str().map(str::parse::<i32>))
+        .any(|member| member.is_ok_and(|id| unsafe { libc::getpgid(id) } == group && !has_ended(id)))
+}
+
 /// Whether nothing of the group led by `pid` runs any more. The leader is often
 /// a shell that ends at once while a child of it ignores the signal.
 fn group_has_ended(pid: u32) -> bool {
@@ -87,16 +163,15 @@ fn group_has_ended(pid: u32) -> bool {
         return false;
     }
     if unsafe { libc::kill(-group, 0) } != 0 {
-        return io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH);
+        let err = io::Error::last_os_error().raw_os_error();
+        if err == Some(libc::ESRCH) {
+            return true;
+        }
+        if err != Some(libc::EPERM) {
+            return false;
+        }
     }
-    // Linux also counts members that ended and wait to be collected.
-    let Ok(entries) = std::fs::read_dir("/proc") else {
-        return false;
-    };
-    !entries
-        .flatten()
-        .filter_map(|entry| entry.file_name().to_str().map(str::parse::<i32>))
-        .any(|member| member.is_ok_and(|id| unsafe { libc::getpgid(id) } == group && !has_ended(id)))
+    group_members_ended(group)
 }
 
 /// Stop a process group gracefully: send SIGTERM to the group led by `pid`,

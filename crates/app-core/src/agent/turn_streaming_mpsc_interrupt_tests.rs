@@ -972,7 +972,9 @@ async fn user_cancel_during_bash_does_not_stall_in_reload_drain_and_closes_sibli
     drop(tx);
 
     let (out, mut rx) = mpsc::unbounded_channel();
-    let task = tokio::spawn(async move { agent.run_turn_streaming_mpsc(out).await.map(|_| agent) });
+    let task = tokio::spawn(crate::server::IN_A_RELOAD.scope(false, async move {
+        agent.run_turn_streaming_mpsc(out).await.map(|_| agent)
+    }));
     assert_eq!(recv_or_panic(&mut started, "first bash start").await, "one");
 
     shutdown.fire();
