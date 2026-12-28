@@ -140,14 +140,22 @@ fn set(key: &str, value: &str) -> Result<()> {
 fn check(json: bool) -> Result<()> {
     let path = Config::path().map(|path| path.display().to_string());
     let failure = Config::check_strict().err().map(|error| format!("{error:#}"));
+    let notes = if failure.is_none() {
+        Config::settings_without_effect()?
+    } else {
+        Vec::new()
+    };
     if json {
-        let report = serde_json::json!({ "ok": failure.is_none(), "path": path, "error": failure });
+        let report = serde_json::json!({ "ok": failure.is_none(), "path": path, "error": failure, "notes": notes });
         println!("{}", serde_json::to_string_pretty(&report)?);
     } else if let Some(error) = &failure {
         println!("invalid");
         eprintln!("{error}");
     } else {
         println!("ok\t{}", path.as_deref().unwrap_or("(no config file)"));
+        for note in &notes {
+            println!("note\t{note}");
+        }
     }
     if failure.is_some() {
         crate::logging::exit(1);

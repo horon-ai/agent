@@ -20,7 +20,7 @@ pub enum AmbientSubcommand {
 }
 
 pub async fn run_ambient_command(cmd: AmbientSubcommand) -> Result<()> {
-    if crate::transport::is_socket_path(&server::debug_socket_path()) {
+    if answers_debug_commands().await {
         let debug_cmd = match cmd {
             AmbientSubcommand::Status => "ambient:status",
             AmbientSubcommand::Log => "ambient:log",
@@ -39,6 +39,14 @@ pub async fn run_ambient_command(cmd: AmbientSubcommand) -> Result<()> {
     Ok(())
 }
 
+/// Whether a server is up and takes commands over its debug socket.
+///
+/// The socket file alone does not tell: a server creates it also when the
+/// setting is off and then refuses every command, and a killed one leaves it.
+async fn answers_debug_commands() -> bool {
+    server::debug_control_allowed() && server::connect_socket(&server::debug_socket_path()).await.is_ok()
+}
+
 /// The saved state says nothing about a running loop or attached sessions, so
 /// those two read `null` instead of a `false` and a `0` nobody measured.
 fn saved_status(status: &str) -> Result<String> {
@@ -49,8 +57,13 @@ fn saved_status(status: &str) -> Result<String> {
 }
 
 fn needs_server(action: &str) -> String {
+    let lasting = if action == "stop" {
+        " To end ambient mode for good, set `enabled = false` under [ambient]: a running server follows it before its next cycle."
+    } else {
+        ""
+    };
     format!(
-        "`horon ambient {action}` has to reach the running server. Set `debug_socket = true` under [display] in config.toml, restart the server with `horon server stop`, then try again."
+        "`horon ambient {action}` has to reach the running server. Set `debug_socket = true` under [display] in config.toml, restart the server with `horon server stop`, then try again.{lasting}"
     )
 }
 

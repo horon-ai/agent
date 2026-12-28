@@ -10,7 +10,8 @@ use tokio::sync::OnceCell;
 /// warm for short bursts, but do not pin it through long quiet periods.
 const EMBEDDING_IDLE_UNLOAD_DEFAULT_SECS: u64 = 60;
 
-pub(crate) fn debug_control_allowed() -> bool {
+/// Whether a server of this home answers commands on its debug socket.
+pub fn debug_control_allowed() -> bool {
     // Check config file setting
     if crate::config::config().display.debug_socket {
         return true;

@@ -626,9 +626,10 @@ use self::socket::{signal_ready_fd, socket_has_live_listener};
 pub use self::util::ServerIdentity;
 pub(crate) use self::util::server_has_newer_binary;
 use self::util::{
-    debug_control_allowed, embedding_idle_unload_secs, git_common_dir_for, reload_exec_target,
-    startup_headless_recovery_test_delay, swarm_id_for_dir, swarm_id_for_session,
+    embedding_idle_unload_secs, git_common_dir_for, reload_exec_target, startup_headless_recovery_test_delay,
+    swarm_id_for_dir, swarm_id_for_session,
 };
+pub use util::debug_control_allowed;
 
 mod file_activity;
 use self::file_activity::file_activity_scope_label;

@@ -51,6 +51,29 @@ fn ambient_session_stamp() -> String {
     )
 }
 
+/// The model of `[ambient]`, at its `provider` when it names one. A provider
+/// alone means that profile's default model.
+fn configured_model(config: &crate::config::Config) -> anyhow::Result<Option<String>> {
+    let set = |value: &Option<String>| {
+        let value = value.as_deref().map(str::trim)?;
+        (!value.is_empty()).then(|| value.to_string())
+    };
+    let ambient = &config.ambient;
+    let Some(provider) = set(&ambient.provider) else {
+        return Ok(set(&ambient.model));
+    };
+    let profile = config.providers.get(&provider);
+    let model = set(&ambient.model).or_else(|| set(&profile?.default_model));
+    let Some(model) = model else {
+        anyhow::bail!("[ambient] provider = \"{provider}\" has no default model: set `model` under [ambient] too");
+    };
+    let known = profile.is_some()
+        || crate::provider_catalog::openai_compatible_profile_by_id(&provider).is_some()
+        || matches!(provider.as_str(), "openai" | "openai-api" | "openai-oauth");
+    anyhow::ensure!(known, "[ambient] provider = \"{provider}\" names no provider profile");
+    Ok(Some(format!("{provider}:{model}")))
+}
+
 /// Re-read enabled on each loop iteration, without overriding an explicit stop.
 /// Config edits take effect on the next wake, not on the config cache's cadence.
 fn ambient_allowed(status: &AmbientStatus) -> bool {
@@ -388,7 +411,7 @@ impl AmbientRunnerHandle {
                 child.provider_key = parent.provider_key.clone();
                 child.route_api_method = parent.route_api_method.clone();
                 child.model = parent
-                    .effective_agent_model("ambient", crate::config::Config::load().ambient.model)
+                    .effective_agent_model("ambient", configured_model(&crate::config::Config::load())?)
                     .filter(|model| model != "inherit")
                     .or_else(|| parent.model.clone());
                 child.agent_model_overrides = parent.agent_model_overrides.clone();
@@ -722,11 +745,15 @@ impl AmbientRunnerHandle {
                     // cycles must not initialize or backfill an embedding model.
                 }
                 Err(e) => {
-                    logging::error(&format!("Ambient cycle failed: {}", e));
+                    let failure = format!("Ambient cycle failed: {e:#}");
+                    logging::error(&failure);
                     scheduler.on_rate_limit_hit();
 
                     let mut s = self.inner.state.write().await;
                     s.status = AmbientStatus::Idle;
+                    // Shown by `horon ambient status`, which else looks as if
+                    // no cycle had ever been due.
+                    s.last_summary = Some(failure);
                     let _ = s.save();
                 }
             }
@@ -822,6 +849,13 @@ impl AmbientRunnerHandle {
 
         let mut agent = Agent::new(cycle_provider.clone(), registry);
         agent.set_debug(true);
+        // A cycle that cannot use the chosen model must not run on another one,
+        // which may cost far more.
+        if let Some(model) = configured_model(&crate::config::Config::load())?.filter(|model| model != "inherit") {
+            agent
+                .set_model(&model)
+                .map_err(|error| error.context(format!("[ambient] cannot use the model {model}")))?;
+        }
         agent.set_system_prompt(&system_prompt);
         let ambient_session_id = agent.session_id().to_string();
         ambient_tools::register_ambient_session(ambient_session_id.clone());

@@ -799,27 +799,21 @@ immune_turns = 3
 # pre_request_timeout_ms = 5000
 
 [ambient]
-# Ambient mode: background agent that maintains your codebase
+# Ambient mode: background agent that maintains your codebase. Its cycles use
+# the configured provider and cost what any other session costs.
 # Enable ambient mode (default: false)
 enabled = false
-# Provider override (default: auto-select based on available credentials)
-# provider = "claude"
-# Model override (default: provider's strongest)
-# model = "claude-sonnet-4-20250514"
-# Allow API key usage (default: false, only OAuth to avoid surprise costs)
-allow_api_keys = false
-# Daily token budget when using API keys (optional)
-# api_daily_budget = 100000
+# Model of a cycle (default: the model of a new session). A cycle that cannot
+# use it does not run.
+# model = "a-cheaper-model"
+# Provider profile the model belongs to (default: the current one)
+# provider = "my-profile"
 # Minimum interval between cycles in minutes
 min_interval_minutes = 5
 # Maximum interval between cycles in minutes
 max_interval_minutes = 120
 # Pause ambient when user has active session
 pause_on_active_session = true
-# Enable proactive work (new features, refactoring) vs garden-only (lint, format, deps)
-proactive_work = true
-# Branch prefix for proactive work
-work_branch_prefix = "ambient/"
 # Seconds an unattended run waits for a permission decision before it applies
 # approval_timeout_secs (default: 1800)
 # approval_timeout_secs = 1800

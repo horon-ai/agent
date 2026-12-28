@@ -1144,13 +1144,13 @@ where
 pub struct AmbientConfig {
     /// Enable ambient mode (default: false)
     pub enabled: bool,
-    /// Provider override (default: auto-select)
+    /// Profile the cycle's model belongs to (default: the current one)
     pub provider: Option<String>,
-    /// Model override (default: provider's strongest)
+    /// Model of a cycle (default: the model of a new session)
     pub model: Option<String>,
-    /// Allow API key usage (default: false, only OAuth)
+    /// Read by nothing; kept so that older files still load
     pub allow_api_keys: bool,
-    /// Daily token budget when using API keys
+    /// Read by nothing; kept so that older files still load
     pub api_daily_budget: Option<u64>,
     /// Minimum interval between cycles in minutes (default: 5)
     pub min_interval_minutes: u32,
@@ -1158,9 +1158,9 @@ pub struct AmbientConfig {
     pub max_interval_minutes: u32,
     /// Pause ambient when user has active session (default: true)
     pub pause_on_active_session: bool,
-    /// Enable proactive work vs garden-only (default: true)
+    /// Read by nothing; kept so that older files still load
     pub proactive_work: bool,
-    /// Proactive work branch prefix (default: "ambient/")
+    /// Read by nothing; kept so that older files still load
     pub work_branch_prefix: String,
     /// How long an unattended run waits for a human decision on a permission
     /// request before it applies `approval_default_on_timeout`, in seconds

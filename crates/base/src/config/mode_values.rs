@@ -109,6 +109,42 @@ pub(super) fn unknown(document: &toml::Value) -> Vec<String> {
     found
 }
 
+/// Settings the loader accepts and no code reads, with what to know instead.
+const WITHOUT_EFFECT: &[(&str, &str, &str)] = &[
+    (
+        "ambient",
+        "allow_api_keys",
+        "ambient mode uses the configured provider, API keys included",
+    ),
+    ("ambient", "api_daily_budget", "ambient mode has no token budget"),
+    ("ambient", "proactive_work", "the agent decides what a cycle works on"),
+    ("ambient", "work_branch_prefix", "the agent names its branches itself"),
+    (
+        "provider",
+        "anthropic_cache_ttl_1h",
+        "the prompt cache lifetime is fixed",
+    ),
+    ("provider", "gemini_force_oauth", "Gemini takes an API key only"),
+    ("provider", "gemini_project", "Gemini takes an API key only"),
+    (
+        "provider",
+        "openai_native_compaction_threshold_tokens",
+        "set threshold_tokens under [compaction]",
+    ),
+];
+
+/// The settings in `document` that change nothing.
+///
+/// They stay valid, because a file written by an older version holds them. But
+/// a guard such as `allow_api_keys = false` must not look like one.
+pub(super) fn without_effect(document: &toml::Value) -> Vec<String> {
+    WITHOUT_EFFECT
+        .iter()
+        .filter(|(table, key, _)| document.get(table).and_then(|table| table.get(key)).is_some())
+        .map(|(table, key, instead)| format!("{table}.{key} has no effect: {instead}"))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     /// Every setting here is one the loader reads without complaint.
@@ -116,6 +152,7 @@ mod tests {
     fn a_value_nobody_knows_is_named_and_the_shipped_file_is_clean() {
         let shipped: toml::Value = toml::from_str(&crate::config::Config::default_config_file_contents()).unwrap();
         assert_eq!(super::unknown(&shipped), Vec::<String>::new());
+        assert_eq!(super::without_effect(&shipped), Vec::<String>::new());
 
         for (table, key, _, choices) in super::MODES {
             let text = format!("[{table}]\n{key} = \"nonsense\"");
@@ -126,6 +163,8 @@ mod tests {
             );
             toml::from_str::<crate::config::Config>(&text).expect("the loader accepts it");
         }
+        let guard = toml::from_str("[ambient]\nenabled = true\nallow_api_keys = false").unwrap();
+        assert_eq!(super::without_effect(&guard).len(), 1);
         let rule = "[[stream_rules]]\nrepeat = \"sometimes\"";
         assert!(super::unknown(&toml::from_str(rule).unwrap())[0].starts_with("stream_rules[0].repeat"));
     }

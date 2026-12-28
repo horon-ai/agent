@@ -1,4 +1,4 @@
-use super::AmbientRunnerHandle;
+use super::{AmbientRunnerHandle, configured_model};
 use crate::ambient::{Priority, ScheduleTarget, ScheduledItem};
 use crate::message::{Message, StreamEvent, ToolDefinition};
 use crate::provider::{EventStream, Provider};
@@ -72,4 +72,25 @@ impl Provider for StreamingTestProvider {
     fn fork(&self) -> Arc<dyn Provider> {
         Arc::new(self.clone())
     }
+}
+
+#[test]
+fn a_cycle_runs_on_the_model_the_config_names_or_not_at_all() {
+    let mut config = crate::config::Config::default();
+    let cheap = crate::config::NamedProviderConfig {
+        default_model: Some("small".to_string()),
+        ..Default::default()
+    };
+    config.providers.insert("cheap".to_string(), cheap);
+    let mut model = |provider: Option<&str>, model: Option<&str>| {
+        config.ambient.provider = provider.map(str::to_string);
+        config.ambient.model = model.map(str::to_string);
+        configured_model(&config).map_err(|error| error.to_string())
+    };
+    assert_eq!(model(None, None), Ok(None));
+    assert_eq!(model(None, Some("other")), Ok(Some("other".to_string())));
+    assert_eq!(model(Some("cheap"), None), Ok(Some("cheap:small".to_string())));
+    assert_eq!(model(Some("cheap"), Some("tiny")), Ok(Some("cheap:tiny".to_string())));
+    let refused = model(Some("chaep"), Some("tiny")).expect_err("a misspelled profile");
+    assert!(refused.contains("chaep"), "{refused}");
 }

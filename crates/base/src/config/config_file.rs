@@ -83,6 +83,13 @@ impl Config {
         Ok(config)
     }
 
+    /// Settings in the config file that change nothing, each with what to know
+    /// instead. For a file [`Self::check_strict`] accepted.
+    pub fn settings_without_effect() -> anyhow::Result<Vec<String>> {
+        let layer = Self::load_file_layer()?;
+        Ok(layer.map_or_else(Vec::new, |(_, document)| super::mode_values::without_effect(&document)))
+    }
+
     fn validate_default_provider(config: &Self) -> anyhow::Result<()> {
         let Some(name) = config
             .provider
