@@ -49,3 +49,28 @@ fn a_request_counts_for_the_model_that_served_it() {
     assert_eq!(live.0.input, Some(1210));
     assert_eq!(split(&live.2), [(Some("a"), Some(10), 1), (Some("b"), Some(1200), 2)]);
 }
+
+#[test]
+fn a_request_outside_every_conversation_is_counted() {
+    let home = std::env::temp_dir().join(format!("horon-side-usage-{}", std::process::id()));
+    std::fs::create_dir_all(&home).unwrap();
+    let line = |at: &str, input: u64| {
+        json!({"at": at, "provider": "p", "model": "m", "input_tokens": input, "output_tokens": 5,
+            "cache_read_input_tokens": null, "cache_creation_input_tokens": null})
+        .to_string()
+    };
+    let lines = [
+        line("2026-12-01T10:00:00Z", 100),
+        line("2026-12-02T00:00:00Z", 30),
+        line("2026-12-02T23:59:59Z", 12),
+        line("2026-12-02T23:59:59Z", 7)[..40].to_string(),
+    ];
+    std::fs::write(horon_agent_base::side_usage::path(&home), lines.join("\n")).unwrap();
+    let report = local::local_usage(&home, Some("2026-12-02"), None).unwrap();
+    std::fs::remove_dir_all(&home).unwrap();
+    assert_eq!(
+        serde_json::to_value(&report.rows).unwrap(),
+        json!([{"date": "2026-12-02", "provider": "p", "model": "m", "input": 42, "output": 10,
+            "cache_read_input": null, "cache_creation_input": null, "requests": 2}])
+    );
+}

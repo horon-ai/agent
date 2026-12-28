@@ -2369,6 +2369,10 @@ impl BridgeState {
                     None => vec![],
                 }
             }
+            "compaction" => crate::background_progress::compaction_notice(event, &session(self))
+                .map(ServerFrame::event)
+                .into_iter()
+                .collect(),
             "effective_settings" => return effective_settings::reply(self, event),
             "runtime_state" => {
                 let id = event["id"].as_u64().unwrap_or(0);

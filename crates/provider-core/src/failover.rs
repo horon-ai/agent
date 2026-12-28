@@ -198,7 +198,7 @@ pub fn provider_cannot_serve(message: &str) -> bool {
     let server_failed = ["overloaded", "service unavailable"]
         .iter()
         .any(|needle| lower.contains(needle))
-        || ["500", "502", "503", "504"]
+        || ["500", "502", "503", "504", "529"]
             .iter()
             .any(|code| contains_independent_status_code(&lower, code));
     server_failed && classify_model_fallback_error_message(message)
@@ -246,7 +246,7 @@ pub fn classify_model_fallback_error_message(message: &str) -> bool {
     .any(|needle| lower.contains(needle));
 
     model_availability
-        || ["429", "500", "502", "503", "504"]
+        || ["429", "500", "502", "503", "504", "529"]
             .iter()
             .any(|code| contains_independent_status_code(&lower, code))
 }

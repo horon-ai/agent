@@ -108,6 +108,7 @@ pub mod session_metrics;
 pub mod session_prefix;
 pub mod session_processes;
 pub mod session_scope;
+pub mod side_usage;
 pub mod sidecar;
 pub mod skill;
 pub mod skill_install;

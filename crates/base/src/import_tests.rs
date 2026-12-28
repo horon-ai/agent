@@ -231,3 +231,52 @@ fn test_reimporting_claude_session_preserves_horon_agent_continuation() {
         .any(|block| matches!(block, ContentBlock::Text { text, .. } if text == "horon-agent-only follow up"));
     assert!(preserved, "the horon-agent-only follow up message must be preserved");
 }
+
+#[test]
+fn a_codex_transcript_keeps_what_its_tools_did() {
+    let _guard = crate::storage::lock_test_env();
+    let temp = tempfile::tempdir().unwrap();
+    let _home = EnvVarGuard::set_path("HORON_HOME", temp.path());
+    let path = temp.path().join("rollout.jsonl");
+    let item = |payload: serde_json::Value| serde_json::json!({"timestamp": "2026-01-02T03:04:05Z", "type": "response_item", "payload": payload});
+    let lines = [
+        serde_json::json!({"type": "session_meta", "payload": {"id": "codex-1", "cwd": "/work"}}),
+        item(
+            serde_json::json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Fix it"}]}),
+        ),
+        item(
+            serde_json::json!({"type": "function_call", "name": "exec_command", "arguments": "{\"cmd\":\"ls\"}", "call_id": "c1"}),
+        ),
+        item(
+            serde_json::json!({"type": "function_call_output", "call_id": "c1", "output": "{\"output\":\"no such file\",\"metadata\":{\"exit_code\":2}}"}),
+        ),
+        item(
+            serde_json::json!({"type": "custom_tool_call", "name": "apply_patch", "input": "*** Begin Patch", "call_id": "c2"}),
+        ),
+        item(serde_json::json!({"type": "custom_tool_call_output", "call_id": "c2", "output": "Success. M a.rs"})),
+        item(serde_json::json!({"type": "reasoning", "summary": [], "encrypted_content": "x_call\""})),
+        item(
+            serde_json::json!({"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "Fixed"}]}),
+        ),
+    ];
+    std::fs::write(&path, lines.map(|line| line.to_string()).join("\n")).unwrap();
+    let session = import_codex_session_from_path(&path, None).unwrap();
+    let texts: Vec<String> = session
+        .history_messages()
+        .unwrap()
+        .iter()
+        .map(|message| imported_message_text(&message.content, false).0)
+        .collect();
+    assert_eq!(
+        texts,
+        [
+            "Fix it",
+            "[Imported tool call: exec_command]\n{\"cmd\":\"ls\"}",
+            "[Imported tool error: c1]\nno such file",
+            "[Imported tool call: apply_patch]\n\"*** Begin Patch\"",
+            "[Imported tool result: c2]\nSuccess. M a.rs",
+            "Fixed",
+        ]
+    );
+    assert_eq!(session.title.as_deref(), Some("Fix it"));
+}

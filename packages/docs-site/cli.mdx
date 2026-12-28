@@ -119,7 +119,7 @@ and a session a running daemon has open is refused. An id with nothing stored pr
 | `horon completions bash\|zsh\|fish` | Prints a shell completion script for `horon` on stdout. |
 | `horon changelog [VERSION] [--json]` | Show release notes for a version without updating (read-only). |
 | `horon usage [--json]` | Usage limits for connected providers. |
-| `horon stats [--from YYYY-MM-DD] [--through YYYY-MM-DD] [--json]` | Report stored local token usage by UTC date, provider and model. |
+| `horon stats [--from YYYY-MM-DD] [--through YYYY-MM-DD] [--json]` | Report stored local token usage by UTC date, provider and model. Requests outside a conversation count too: summaries, titles, memory and judges. |
 | `horon tokens [TEXT \| --file PATH]` | Estimate tokens in UTF-8 text locally without calling a provider (`alias: toks`). |
 | `horon api-credentials issue\|rotate\|revoke\|list` | Manage bearer tokens accepted by `api-bridge --api-bind`. |
 | `horon package install\|list\|verify\|disable\|remove` | Install and manage user-installed extension and plugin packages (`verify` checks all published catalog records against recorded hashes and takes no `<id>`). |

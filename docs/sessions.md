@@ -28,7 +28,7 @@ A session whose stored records are damaged is left out of `horon --resume` and `
 
 `horon --continue` opens your own conversations and the forks of them. It leaves out a session that an agent started, such as a reviewer or a worker; open one with `horon --resume <id>`.
 
-An imported transcript is text only. It runs on your provider: the other agent's model is kept only when the active profile lists it, and `-m` or `/model` picks another.
+An imported transcript is text only; commands and other tool calls stay in it as text, with their results. It runs on your provider: the other agent's model is kept only when the active profile lists it, and `-m` or `/model` picks another.
 
 ## Deleting
 
@@ -42,7 +42,7 @@ An imported transcript is text only. It runs on your provider: the other agent's
 ## What a resumed session contains
 
 - The full stored history, including tool calls and results.
-- Older parts that compaction summarized: the model sees the summary; the original stays readable through `read history://current`.
+- Older parts that compaction summarized: the model sees the summary; the original stays readable through `read history://current`. When this happens on its own during a conversation, `horon-tui` says so in one line, with the size before and after. When there is no time for a summary, the oldest messages are left out instead, and the line says that.
 - Undo history does not survive a restart ([editing.md](editing.md)).
 - The session keeps its provider profile and model; `/model` changes them.
 

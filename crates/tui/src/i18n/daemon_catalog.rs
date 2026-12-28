@@ -31,6 +31,51 @@ pub fn label<'a>(lang: Language, key: &str, reported: &'a str) -> Cow<'a, str> {
     }
 }
 
+/// A notice of the daemon, in the client's language when it is one known here.
+pub fn notice(lang: Language, text: &str) -> String {
+    const SUMMARIZED: &str = "Summarized the earlier conversation to make room";
+    const LEFT_OUT: &str = "Left out the oldest messages to make room, without a summary";
+    let (summarized, sizes) = match (text.strip_prefix(SUMMARIZED), text.strip_prefix(LEFT_OUT)) {
+        (Some(sizes), _) => (true, sizes),
+        (_, Some(sizes)) => (false, sizes),
+        _ => return text.to_string(),
+    };
+    let ([said, left_out], about, tokens) = match lang {
+        Language::En => return text.to_string(),
+        Language::Ko => (
+            [
+                "자리를 만들려고 앞의 대화를 요약했습니다",
+                "자리를 만들려고 가장 오래된 메시지를 요약 없이 뺐습니다",
+            ],
+            "약 ",
+            " 토큰",
+        ),
+        Language::Jp => (
+            [
+                "空きを作るため、前の会話を要約しました",
+                "空きを作るため、最も古いメッセージを要約せずに外しました",
+            ],
+            "約 ",
+            " トークン",
+        ),
+        Language::Zh => (
+            ["为腾出空间，已总结之前的对话", "为腾出空间，已移出最早的消息，未作总结"],
+            "约 ",
+            " 个 token",
+        ),
+        Language::Es => (
+            [
+                "Se resumió la conversación anterior para hacer sitio",
+                "Se quitaron los mensajes más antiguos para hacer sitio, sin resumirlos",
+            ],
+            "unos ",
+            " tokens",
+        ),
+    };
+    let said = if summarized { said } else { left_out };
+    format!("{said}{}", sizes.replace("about ", about).replace(" tokens", tokens))
+}
+
 fn own(lang: Language, key: &str) -> Option<&'static str> {
     let [ko, jp, zh, es] = match key {
         "language" => ["답변 언어", "回答の言語", "回复语言", "Idioma de respuesta"],
@@ -134,6 +179,20 @@ mod tests {
         assert_eq!(
             label(Language::En, "mnemopi.scoping", "Mnemopi scoping"),
             "Mnemopi scoping"
+        );
+        assert_eq!(
+            notice(
+                Language::Ko,
+                "Summarized the earlier conversation to make room (about 170k → 40k tokens)"
+            ),
+            "자리를 만들려고 앞의 대화를 요약했습니다 (약 170k → 40k 토큰)"
+        );
+        assert_eq!(
+            notice(
+                Language::Es,
+                "Left out the oldest messages to make room, without a summary"
+            ),
+            "Se quitaron los mensajes más antiguos para hacer sitio, sin resumirlos"
         );
         // A newer daemon may report one the client has never heard of.
         assert_eq!(ko("tools.brand_new", "Brand new"), "Brand new");

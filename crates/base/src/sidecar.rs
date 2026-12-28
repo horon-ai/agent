@@ -263,10 +263,11 @@ impl Sidecar {
             .provider
             .as_ref()
             .context("No active provider registered for sidecar; memory features require a logged-in provider")?;
-        let (text, _usage) = provider
+        let (text, usage) = provider
             .complete_simple_with_usage(user_message, system)
             .await
             .context("Sidecar completion via active provider failed")?;
+        crate::side_usage::record(provider.as_ref(), &usage);
         Ok(text)
     }
 

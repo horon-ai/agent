@@ -232,16 +232,20 @@ async fn a_streamed_turn_goes_on_after_the_server_refused_its_length() {
     let (events, mut received) = mpsc::unbounded_channel();
     agent.run_turn_streaming_mpsc(events).await.expect("the turn goes on");
 
-    let (mut recovered, mut window, mut answer) = (false, None, String::new());
+    let (mut compactions, mut window, mut answer) = (Vec::new(), None, String::new());
     while let Ok(event) = received.try_recv() {
         match event {
-            ServerEvent::Compaction { trigger, .. } => recovered |= trigger == "auto_recovery",
+            ServerEvent::Compaction { trigger, .. } => compactions.push(trigger),
             ServerEvent::ModelChanged { context_window, .. } => window = context_window,
             ServerEvent::TextDelta { text, .. } => answer.push_str(&text),
             _ => {}
         }
     }
-    assert!(recovered, "the clients hear that older messages made room");
+    assert_eq!(
+        compactions,
+        ["auto_recovery", "hard_compact"],
+        "the clients hear that older messages made room"
+    );
     assert_eq!(window, Some(SMALLER_WINDOW as u64), "and which window is left");
     assert_eq!(answer, "went on");
 }

@@ -910,7 +910,9 @@ impl App {
                     // the current model message continue streaming below.
                     match crate::report::Report::from_child(text) {
                         Some(report) => self.transcript.push_live_report(report),
-                        None => self.transcript.push_live_notice(text.clone()),
+                        None => self
+                            .transcript
+                            .push_live_notice(crate::i18n::daemon_catalog::notice(self.language, text)),
                     }
                 }
             }

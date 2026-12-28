@@ -61,6 +61,29 @@ pub(crate) fn report_notice(event: &serde_json::Value, attached: &str) -> Option
     background_output(attached, text)
 }
 
+/// Say that the daemon summarized the older part of the conversation: from here
+/// on the model has the summary in its place. When there was no time or model for
+/// a summary, the oldest messages only leave the model's context. The daemon also
+/// sends `auto_recovery` before it repeats a refused request, with no figures; what
+/// it did about old messages follows as an event of its own.
+pub(crate) fn compaction_notice(event: &serde_json::Value, attached: &str) -> Option<ApiEvent> {
+    let trigger = event["trigger"].as_str().unwrap_or("");
+    if trigger == "auto_recovery" {
+        return None;
+    }
+    let tokens = |field: &str| event[field].as_u64().map(|tokens| tokens.div_ceil(1000));
+    let sizes = match (tokens("pre_tokens"), tokens("post_tokens")) {
+        (Some(before), Some(after)) if after < before => format!(" (about {before}k → {after}k tokens)"),
+        _ => String::new(),
+    };
+    let done = if matches!(trigger, "hard_compact" | "lossy_emergency") {
+        "Left out the oldest messages to make room, without a summary"
+    } else {
+        "Summarized the earlier conversation to make room"
+    };
+    background_output(attached, &format!("{done}{sizes}"))
+}
+
 fn background_output(owner: &str, text: &str) -> Option<ApiEvent> {
     Some(ApiEvent::BackgroundOutput {
         session_id: owner.to_owned(),

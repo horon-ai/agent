@@ -1,11 +1,11 @@
 //! Automatic recovery for model turns that fail transiently.
 //!
-//! The runtime already retries a single provider request (429/5xx/network
-//! errors with backoff). When those attempts are exhausted the whole turn ends
-//! with [`ApiEvent::Error`]. Interactive clients then have to decide whether to
-//! resume the work or leave it for the user. This module is that decision,
-//! shared so every SDK client (HoronAgent Desktop, the TUI, embedders) behaves the
-//! same way.
+//! The runtime sends a rate-limited request again after the wait the provider
+//! names. After any other failed request, such as a 5xx answer or a dropped
+//! connection, the whole turn ends with [`ApiEvent::Error`]. A client then has
+//! to decide whether to resume the work or leave it for the user, as `horon-tui`
+//! does with `/retry`. This module is that decision for a client that resumes on
+//! its own.
 //!
 //! [`TurnRetry`] is a small I/O-free state machine. Feed it every event of one
 //! session with [`TurnRetry::observe`]. When it returns

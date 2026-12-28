@@ -1032,3 +1032,26 @@ fn files_are_found_before_the_first_prompt_and_by_whole_letters() {
         "{read:?}"
     );
 }
+
+#[test]
+fn a_compaction_is_told_with_what_it_freed() {
+    let said = |event: serde_json::Value| {
+        let frames = state_with_session().legacy_event_to_api(&event);
+        match frames.into_iter().next().map(|frame| frame.event) {
+            Some(ApiEvent::BackgroundOutput { text, .. }) => text,
+            other => panic!("expected a notice, got {other:?}"),
+        }
+    };
+    assert_eq!(
+        said(json!({"type": "compaction", "trigger": "background", "pre_tokens": 169_500, "post_tokens": 40_000})),
+        "Summarized the earlier conversation to make room (about 170k → 40k tokens)"
+    );
+    assert_eq!(
+        said(json!({"type": "compaction", "trigger": "openai_native"})),
+        "Summarized the earlier conversation to make room"
+    );
+    assert_eq!(
+        said(json!({"type": "compaction", "trigger": "hard_compact", "pre_tokens": 199_000, "post_tokens": 30_000})),
+        "Left out the oldest messages to make room, without a summary (about 199k → 30k tokens)"
+    );
+}

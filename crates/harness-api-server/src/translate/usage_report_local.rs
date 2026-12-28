@@ -2,6 +2,7 @@ use super::{LocalSession, StoredUsage, Sum, enumerate_local_sessions, read_canon
 use horon_agent_time::Timestamp;
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap};
+use std::io::BufRead;
 use std::path::Path;
 use std::rc::Rc;
 
@@ -127,6 +128,7 @@ pub fn local_usage(home: &Path, from: Option<&str>, through: Option<&str>) -> an
             }
         }
     }
+    read_side_requests(home, &mut groups);
     let mut day_cache: HashMap<i64, Option<String>> = HashMap::new();
     let mut ordered: BTreeMap<Group, Sum> = BTreeMap::new();
     for (draft, sum) in groups.rows {
@@ -162,4 +164,33 @@ pub fn local_usage(home: &Path, from: Option<&str>, through: Option<&str>) -> an
         rows,
         estimated_cost: None,
     })
+}
+
+/// Count the requests no conversation holds, one line each. A line cut short by
+/// a stopped process is skipped.
+fn read_side_requests(home: &Path, groups: &mut Groups) {
+    let Ok(file) = std::fs::File::open(horon_agent_base::side_usage::path(home)) else {
+        return;
+    };
+    for line in std::io::BufReader::new(file).lines() {
+        let Ok(line) = line else { return };
+        let Ok(request) = serde_json::from_str::<SideRequest>(&line) else {
+            continue;
+        };
+        let draft = GroupDraft {
+            day: parse_day_index(Some(&request.at)),
+            provider: Some(request.provider.into()),
+            model: Some(request.model.into()),
+        };
+        groups.record_draft(draft, &request.usage);
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct SideRequest {
+    at: String,
+    provider: String,
+    model: String,
+    #[serde(flatten)]
+    usage: StoredUsage,
 }

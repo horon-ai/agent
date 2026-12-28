@@ -64,10 +64,11 @@ impl ProviderHandoff {
 #[async_trait]
 impl HandoffCompleter for ProviderHandoff {
     async fn complete(&self, request: CompletionRequest) -> Result<String> {
-        let (text, _usage) = self
+        let (text, usage) = self
             .provider
             .complete_simple_with_usage(request.prompt(), request.system_or_default())
             .await?;
+        crate::side_usage::record(self.provider.as_ref(), &usage);
         if text.trim().is_empty() {
             return Err(HandoffError::Provider {
                 detail: "the handoff completion returned no text".to_string(),
