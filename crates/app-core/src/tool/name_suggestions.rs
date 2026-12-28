@@ -2,6 +2,42 @@ use super::{McpConnection, Registry, Tool, ToolRejected};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+/// The tool that does what `requested` does in another agent, and how to call
+/// it. For names whose arguments do not carry over; the others are aliases in
+/// `resolve_tool_name`. A hint names that one tool only: the session may hide
+/// the rest.
+fn counterpart(requested: &str) -> Option<(&'static str, &'static str)> {
+    let plain: String = requested
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .map(|letter| letter.to_ascii_lowercase())
+        .collect();
+    Some(match plain.as_str() {
+        "glob" | "filesearch" | "findfiles" | "globfilesearch" => (
+            "agentgrep",
+            "To find files by name, use agentgrep with mode \"find\" and `glob`.",
+        ),
+        "codebasesearch" | "semanticsearch" => (
+            "agentgrep",
+            "To find code by what it does, use agentgrep with mode \"locate\" and `query`.",
+        ),
+        "bashoutput" | "taskoutput" | "agentoutput" | "getterminaloutput" => (
+            "wait",
+            "To read what a background task printed, use wait with action \"output\" and `task_id`.",
+        ),
+        "killshell" | "killbash" | "taskstop" => (
+            "wait",
+            "To stop a background task, use wait with action \"cancel\" and `task_id`.",
+        ),
+        "updateplan" => ("todo", "Use todo with `todos`, each with `content` and `status`."),
+        "exitplanmode" | "enterplanmode" => (
+            "ask",
+            "There is no plan mode; say the plan, or use ask to settle a choice.",
+        ),
+        _ => return None,
+    })
+}
+
 impl Registry {
     /// Error for a name outside the session's allow-list. A name that no active
     /// tool has is answered with the tools the session does have, because "not
@@ -68,11 +104,10 @@ impl Registry {
         let names: Vec<&str> = available.iter().map(String::as_str).collect();
         let suggestions = Self::closest_tool_names(requested, &names);
         let mut msg = format!("Unknown tool: {requested}.");
-        if !suggestions.is_empty() {
+        if let Some((_, how)) = counterpart(requested).filter(|(tool, _)| names.contains(tool)) {
+            msg.push_str(&format!(" {how}"));
+        } else if !suggestions.is_empty() {
             msg.push_str(&format!(" Did you mean: {}?", suggestions.join(", ")));
-        }
-        if requested.eq_ignore_ascii_case("glob") && names.contains(&"agentgrep") {
-            msg.push_str(" To find files by name, use agentgrep with mode \"find\" and `glob`.");
         }
         if names.is_empty() {
             msg.push_str(" Available tools: none.");

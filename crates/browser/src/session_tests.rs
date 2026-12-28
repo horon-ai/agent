@@ -438,3 +438,19 @@ async fn a_program_that_is_no_browser_is_reported_with_its_words() {
     let said = why(started.await.map(|_| ()));
     assert!(said.contains("ended") || said.contains("did not start"), "{said}");
 }
+
+#[test]
+fn a_value_that_lost_its_content_is_told_from_one_that_says_something() {
+    for lost in [json!({}), json!([{}, {}]), json!({"0": {}, "1": {}})] {
+        assert!(super::without_content(&lost), "{lost}");
+    }
+    for said in [
+        json!([]),
+        json!({"a": 1}),
+        json!([{}, 2]),
+        json!({"a": null}),
+        json!(""),
+    ] {
+        assert!(!super::without_content(&said), "{said}");
+    }
+}

@@ -2,6 +2,68 @@ use super::*;
 
 pub(super) const MAX_GREP_CONTEXT_LINES: usize = 20;
 
+/// `input` with the options of the `Grep` tool other agents have (`-n`, `-i`,
+/// `-C`, `output_mode`) under the names they have here.
+///
+/// That tool always reads its pattern as a regex, so one of these options makes
+/// the search a regex unless the call says otherwise. What has no counterpart
+/// (`multiline: true`) stays, to be refused by name.
+pub(super) fn settle_grep_options(mut input: Value) -> Value {
+    const OPTIONS: [&str; 7] = ["-n", "-i", "-A", "-B", "-C", "output_mode", "head_limit"];
+    let Some(sent) = input.as_object_mut() else {
+        return input;
+    };
+    if !OPTIONS.iter().any(|option| sent.contains_key(*option)) {
+        return input;
+    }
+    sent.remove("-n");
+    let regex = sent.entry("regex").or_insert(json!(true)) == &json!(true);
+    if sent.remove("-i") == Some(json!(true)) {
+        for name in ["query", "pattern"] {
+            if let Some(Value::String(query)) = sent.get_mut(name) {
+                *query = if regex {
+                    format!("(?i){query}")
+                } else {
+                    format!("(?i){}", regex::escape(query))
+                };
+            }
+        }
+        sent.insert("regex".to_string(), json!(true));
+    }
+    if let Some(around) = sent.remove("-C") {
+        sent.entry("before").or_insert_with(|| around.clone());
+        sent.entry("after").or_insert(around);
+    }
+    for (option, name) in [("-B", "before"), ("-A", "after")] {
+        if let Some(lines) = sent.remove(option) {
+            sent.insert(name.to_string(), lines);
+        }
+    }
+    match sent.get("output_mode").and_then(Value::as_str) {
+        Some("files_with_matches") => {
+            sent.remove("output_mode");
+            sent.entry("paths_only").or_insert(json!(true));
+        }
+        // Every answer opens with the count.
+        Some("content" | "count") => {
+            sent.remove("output_mode");
+        }
+        _ => {}
+    }
+    // There, 0 asks for everything.
+    if let Some(limit) = sent.remove("head_limit")
+        && limit != json!(0)
+    {
+        sent.entry("max_regions").or_insert(limit);
+    }
+    for (option, without) in [("offset", json!(0)), ("multiline", json!(false))] {
+        if sent.get(option) == Some(&without) {
+            sent.remove(option);
+        }
+    }
+    input
+}
+
 struct ResolvedSearchScope {
     root: Option<String>,
     /// The file to search when the request names one instead of a folder.
@@ -98,6 +160,21 @@ pub(super) fn regex_fallback(query: &str) -> (String, bool, Option<String>) {
     }
 
     (query.to_string(), false, Some(note(query, &reason, "literally")))
+}
+
+/// Whether text that is nowhere to be found was probably meant as a regex.
+///
+/// Only for what code seldom spells out: `foo.rs` or `call(x)` stay text.
+pub(super) fn reads_as_regex(query: &str) -> bool {
+    let marks = [
+        "|", ".*", ".+", "\\b", "\\s", "\\w", "\\d", "\\.", "\\(", "\\[", "\\{", "[^", "[a-", "[A-", "[0-", "(?",
+    ];
+    (query.starts_with('^') || query.ends_with('$') || marks.iter().any(|mark| query.contains(mark)))
+        && regex::Regex::new(query).is_ok_and(|pattern| !pattern.is_match(""))
+}
+
+pub(super) fn literal_note(query: &str) -> String {
+    format!("[The text '{query}' is nowhere; searched it as a regex, which takes `regex: true`]")
 }
 
 fn note(query: &str, error: &str, how: &str) -> String {

@@ -163,6 +163,17 @@ async fn unknown_tool_guidance_respects_hidden_tools_empty_profiles_and_mcp_boun
         glob_err.contains("Unknown tool: glob.") && glob_err.contains("use agentgrep with mode \"find\""),
         "{glob_err}"
     );
+    let names: Vec<String> = ["bash", "ls", "wait"].map(String::from).to_vec();
+    let killed = registry.unknown_tool_error("KillShell", &names).to_string();
+    assert!(
+        killed.contains("use wait with action \"cancel\"") && !killed.contains("Did you mean"),
+        "{killed}"
+    );
+    let without = registry.unknown_tool_error("KillShell", &names[..2]).to_string();
+    assert!(
+        !without.contains("use wait"),
+        "names no tool this session lacks: {without}"
+    );
 
     let replace_err = registry
         .execute("str_replace_editor", json!({}), context(session))

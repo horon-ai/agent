@@ -494,6 +494,10 @@ impl Browser {
                 .unwrap_or("null")
                 .to_string(),
             Value::String(said) => said.clone(),
+            value if without_content(value) => format!(
+                "{value}\nIt is empty, or holds what has no JSON form: an element, a Map, a Set. \
+                 For those return text: `element.outerHTML`, `element.innerText` or `[...map]`."
+            ),
             value => serde_json::to_string_pretty(value)?,
         })
     }
@@ -962,6 +966,16 @@ impl Listener for Link {
         shared.pending.clear();
         drop(shared);
         self.changed.send_replace(());
+    }
+}
+
+/// Whether `value` is `{}`, or a list or object of nothing else: what elements
+/// and lists of elements turn into.
+fn without_content(value: &Value) -> bool {
+    match value {
+        Value::Object(parts) => parts.values().all(without_content),
+        Value::Array(items) => !items.is_empty() && items.iter().all(without_content),
+        _ => false,
     }
 }
 

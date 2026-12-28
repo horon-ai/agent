@@ -247,3 +247,64 @@ async fn ast_edit_handles_korean_paths_and_rejects_duplicate_paths_and_fifos() {
         Some((r"C:\repo\src\", "*.rs"))
     );
 }
+
+#[test]
+fn the_grep_options_of_another_agent_are_understood() {
+    let settled = super::args::settle_grep_options;
+    assert_eq!(
+        settled(
+            json!({"pattern": "a|b", "output_mode": "files_with_matches", "-n": true, "-i": true, "head_limit": 5})
+        ),
+        json!({"pattern": "(?i)a|b", "regex": true, "paths_only": true, "max_regions": 5})
+    );
+    assert_eq!(
+        settled(json!({"pattern": "a.b", "regex": false, "-i": true, "-C": 2, "-A": 1})),
+        json!({"pattern": "(?i)a\\.b", "regex": true, "before": 2, "after": 1})
+    );
+    let own = json!({"query": "a|b", "before": 1});
+    assert_eq!(
+        settled(own.clone()),
+        own,
+        "a call in this tool's own words stays literal"
+    );
+    assert_eq!(
+        settled(json!({"pattern": "a", "-n": true, "multiline": true}))["multiline"],
+        json!(true)
+    );
+}
+
+#[test]
+fn only_what_reads_as_a_pattern_is_searched_as_one() {
+    for pattern in ["foo|bar", "fn .*main", r"\bword\b", "^use ", r"call\(", "[a-z]+_id"] {
+        assert!(super::args::reads_as_regex(pattern), "{pattern}");
+    }
+    // Text, a pattern that matches everywhere, and one that does not compile.
+    for text in ["foo.rs", "call(x)", "vec[0]", "a || b", ".*", "|", "(a|b"] {
+        assert!(!super::args::reads_as_regex(text), "{text}");
+    }
+}
+
+#[tokio::test]
+async fn text_that_is_nowhere_and_reads_as_a_pattern_is_searched_as_one() {
+    let temp = tempfile::tempdir().unwrap();
+    fs::write(temp.path().join("a.txt"), "one Foo\ntwo bar\n").unwrap();
+    fs::write(temp.path().join("b.txt"), "the text x|y itself\nx\n").unwrap();
+    let search = async |query: &str| {
+        let ctx = test_ctx(temp.path());
+        AgentGrepTool::new()
+            .execute(json!({"query": query}), ctx)
+            .await
+            .unwrap()
+            .output
+    };
+    let output = search("Foo|bar").await;
+    assert!(
+        output.contains("matches: 2 in 1 files") && output.contains("`regex: true`"),
+        "{output}"
+    );
+    let output = search("x|y").await;
+    assert!(
+        output.contains("matches: 1 in 1 files") && !output.contains("regex"),
+        "{output}"
+    );
+}

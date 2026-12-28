@@ -9,8 +9,8 @@
 use serde_json::{Map, Value};
 
 /// Names that mean one thing in the tools a model has seen.
-const SAME: [&[&str]; 10] = [
-    &["path", "filepath", "file", "filename"],
+const SAME: [&[&str]; 11] = [
+    &["path", "filepath", "file", "filename", "absolutepath", "dirpath"],
     &["oldstring", "oldstr", "oldtext"],
     &["newstring", "newstr", "newtext"],
     &["command", "cmd"],
@@ -20,17 +20,22 @@ const SAME: [&[&str]; 10] = [
     &["runinbackground", "isbackground"],
     &["task", "prompt"],
     &["agent", "subagenttype", "agenttype"],
+    &["multi", "multiselect"],
 ];
 
 /// Arguments that mean what they say even where a tool can do without them.
 const CLEAR: [&str; 6] = ["oldstring", "newstring", "cwd", "intent", "agent", "runinbackground"];
+
+/// Names that no other mistake looks like, so that they stand for an argument
+/// the tool can do without as well.
+const PLAIN_SENT: [&str; 3] = ["absolutepath", "dirpath", "multiselect"];
 
 /// `input` with each such argument under the name `schema` gives it, and what
 /// changed. `None` when nothing did.
 ///
 /// An argument is renamed only when the schema does not know it and the one it
 /// stands for is not there too. Beyond spelling (`filePath`), that one must be
-/// required or [`CLEAR`]: an unknown argument beside an optional one may be a
+/// required or [`CLEAR`], or the name sent one of [`PLAIN_SENT`]: an unknown argument beside an optional one may be a
 /// mistake of another kind.
 pub(super) fn settle(schema: &Value, input: &Value) -> Option<(Value, Vec<String>)> {
     let listed = one_of_many(schema, input);
@@ -149,7 +154,8 @@ fn meant<'a>(
     let mut missing = properties.keys().map(String::as_str).filter(|name| {
         let wanted = plain(name);
         let same = group.is_some_and(|group| group.contains(&wanted.as_str()));
-        !object.contains_key(*name) && (wanted == sent || same && (required(name) || CLEAR.contains(&wanted.as_str())))
+        let sure = required(name) || CLEAR.contains(&wanted.as_str()) || PLAIN_SENT.contains(&sent.as_str());
+        !object.contains_key(*name) && (wanted == sent || same && sure)
     });
     if let Some(name) = missing.next() {
         return missing.next().is_none().then_some(name);
@@ -247,6 +253,36 @@ mod tests {
         assert_eq!(
             settle(&json!({"type": "object"}), &json!({"description": "ticket body"})),
             None
+        );
+    }
+
+    #[test]
+    fn a_path_under_another_spelling_is_understood() {
+        let schema = json!({"type": "object", "properties": {"file_path": {}, "limit": {}}, "required": ["file_path"]});
+        assert_eq!(
+            settle(&schema, &json!({"absolute_path": "/a.rs"})).map(|(input, _)| input),
+            Some(json!({"file_path": "/a.rs"}))
+        );
+        let folder = json!({"type": "object", "properties": {"path": {}, "ignore": {}}});
+        let settled = |input| settle(&folder, &input).map(|(input, _)| input);
+        assert_eq!(settled(json!({"dir_path": "src"})), Some(json!({"path": "src"})));
+        assert_eq!(
+            settled(json!({"file": "src"})),
+            None,
+            "may be a mistake of another kind"
+        );
+    }
+
+    #[test]
+    fn a_question_of_another_agent_may_take_several_answers() {
+        let schema = json!({"properties": {"questions": {"items": {"properties": {"question": {}, "multi": {}}}}}});
+        assert_eq!(
+            settle(
+                &schema,
+                &json!({"questions": [{"question": "Which?", "multiSelect": true}]})
+            )
+            .map(|(input, _)| input),
+            Some(json!({"questions": [{"question": "Which?", "multi": true}]}))
         );
     }
 

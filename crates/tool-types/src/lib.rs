@@ -207,9 +207,9 @@ pub fn resolve_tool_name(name: &str) -> &str {
         "list_dir" | "list_directory" | "list_files" | "LS" => "ls",
         "WebFetch" | "web_fetch" => "webfetch",
         "WebSearch" | "websearch" => "web_search",
-        "read_file" => "read",
+        "read_file" | "view_file" | "view" => "read",
         "file_read" => "read",
-        "write_file" => "write",
+        "write_file" | "create_file" | "write_to_file" => "write",
         "file_write" => "write",
         "edit_file" => "edit",
         "file_edit" => "edit",
@@ -244,6 +244,7 @@ pub fn resolve_tool_name(name: &str) -> &str {
         "Grep" => "agentgrep",
         "Agent" => "task",
         "ScheduleWakeup" => "schedule",
+        "AskUserQuestion" | "ask_user" => "ask",
         other => other,
     }
 }
@@ -275,5 +276,6 @@ mod tests {
         assert_eq!(resolve_tool_name("exec_command"), "bash");
         assert_eq!(resolve_tool_name("list_files"), "ls");
         assert_eq!(resolve_tool_name("grep_search"), "agentgrep");
+        assert_eq!(resolve_tool_name("AskUserQuestion"), "ask");
     }
 }

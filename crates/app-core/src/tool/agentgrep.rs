@@ -274,6 +274,7 @@ impl Tool for AgentGrepTool {
 
     async fn execute(&self, input: Value, ctx: ToolContext) -> Result<ToolOutput> {
         super::path_policy::enforce("agentgrep", &input, &ctx)?;
+        let input = args::settle_grep_options(input);
         let params: AgentGrepInput = serde_json::from_value(input)?;
         let display_name = summarize_background_search(&params);
         let session_id = ctx.session_id.clone();
@@ -480,10 +481,17 @@ fn execute_linked_agentgrep(
     }
     match params.mode.as_str() {
         "grep" => {
-            let (args, regex_note) = build_grep_args_with_note(params, ctx)?;
+            let (mut args, mut regex_note) = build_grep_args_with_note(params, ctx)?;
             let root = resolve_search_root(ctx, args.path.as_deref())?;
             let skip_restricted = args.file.is_none();
-            let mut result = run_grep_filtered(&root, &args, &|path| walk_path_allowed(path, ctx, skip_restricted))?;
+            let allowed = |path: &Path| walk_path_allowed(path, ctx, skip_restricted);
+            let mut result = run_grep_filtered(&root, &args, &allowed)?;
+            // "0 matches" for `foo|bar` reads as neither being there.
+            if result.total_matches == 0 && !args.regex && args::reads_as_regex(&args.query) {
+                args.regex = true;
+                result = run_grep_filtered(&root, &args, &allowed)?;
+                regex_note = Some(args::literal_note(&args.query));
+            }
             let shown = ShownPaths::new(&root, ctx);
             for file in &mut result.files {
                 shown.apply(&mut file.path);
