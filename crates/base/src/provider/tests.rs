@@ -488,6 +488,7 @@ context_window = 128000
 id = "effort-low"
 reasoning_effort = "low"
 context_window = 8192
+input = ["text"]
 
 [[providers.effort.models]]
 id = "effort-none"
@@ -500,6 +501,7 @@ id = "effort-none"
             .execution_provider()
             .expect("the effort profile must install its runtime");
         assert_eq!(runtime.context_window(), 128_000);
+        assert!(runtime.supports_image_input());
         assert_eq!(
             runtime.reasoning_effort().as_deref(),
             Some("high"),
@@ -532,6 +534,10 @@ id = "effort-none"
             .set_model("effort-low")
             .expect("the profile declares its other model");
         assert_eq!(runtime.fork().context_window(), 8_192);
+        assert!(
+            !runtime.supports_image_input(),
+            "a model declared with text input gets no images"
+        );
         assert_eq!(
             runtime.reasoning_effort().as_deref(),
             Some("low"),

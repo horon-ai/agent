@@ -421,16 +421,20 @@ fn build_named_runtime(
             .map(|seconds| Duration::from_secs(seconds.get().into())),
         request_slots: request_slots(profile_name, profile.max_in_flight_requests),
     })?;
-    Ok(runtime.with_model_context_windows(
-        profile
-            .models
-            .iter()
-            .filter_map(|model| {
-                let limit = model.context_window.filter(|limit| *limit > 0)?;
-                Some((model.id.trim().to_owned(), limit))
-            })
-            .collect(),
-    ))
+    let declares_no_images = |input: &[String]| !input.is_empty() && !input.iter().any(|kind| kind.trim() == "image");
+    let text_only = profile.models.iter().filter(|model| declares_no_images(&model.input));
+    Ok(runtime
+        .with_text_only_models(text_only.map(|model| model.id.trim().to_owned()))
+        .with_model_context_windows(
+            profile
+                .models
+                .iter()
+                .filter_map(|model| {
+                    let limit = model.context_window.filter(|limit| *limit > 0)?;
+                    Some((model.id.trim().to_owned(), limit))
+                })
+                .collect(),
+        ))
 }
 
 /// The wire a supported `NamedProviderType` speaks, or `None` for a type this

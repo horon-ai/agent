@@ -81,6 +81,45 @@ fn a_compaction_over_a_message_revised_later_still_lets_every_save_commit() -> R
 }
 
 #[test]
+fn a_second_summary_of_the_same_messages_still_lets_every_save_commit() -> Result<()> {
+    let _lock = tests::lock_env();
+    let (_home_dir, home_path) = canonical_tempdir("horon-agent-compaction-again-")?;
+    let _home = tests::EnvVarGuard::set("HORON_HOME", &home_path);
+    let mut session = Session::create_with_id("summarized_twice".into(), None, None);
+    session.provider_key = Some("openai".into());
+    session.model = Some("test-model".into());
+    session.route_api_method = Some("openai-api".into());
+    for message in ["one", "two", "three", "four"] {
+        session.add_message(Role::User, text(message));
+    }
+    session.save()?;
+    session.compaction = Some(summary(2));
+    session.save()?;
+
+    // A model that still refuses the prompt gets a shorter summary of the same
+    // messages, or of fewer of them.
+    for (covered, message) in [(2, "five"), (1, "six")] {
+        session.compaction = Some(StoredCompactionState {
+            summary_text: format!("shorter, before {message}"),
+            ..summary(covered)
+        });
+        session.add_message(Role::User, text(message));
+        session.save()?;
+    }
+
+    let loaded = Session::load(&session.id)?;
+    let history: Vec<String> = loaded.history_messages()?.iter().map(|m| m.content_preview()).collect();
+    assert_eq!(history, ["one", "two", "three", "four", "five", "six"]);
+    assert!(
+        loaded
+            .compaction
+            .as_ref()
+            .is_some_and(StoredCompactionState::has_summary)
+    );
+    Ok(())
+}
+
+#[test]
 fn a_compacted_session_keeps_every_message_on_the_way_to_another_machine_and_back() -> Result<()> {
     let _lock = tests::lock_env();
     let (_here_dir, here) = canonical_tempdir("horon-agent-transfer-here-")?;

@@ -18,6 +18,7 @@ pub mod transport;
 
 mod session_uuid;
 mod stream_timeout;
+mod text_only;
 mod think_tags;
 mod thinking_replay;
 mod wire_tools;
@@ -129,6 +130,7 @@ pub struct OpenAiCompatibleProvider {
     anthropic_state: Arc<AnthropicState>,
     reasoning_replay: Arc<reasoning_replay::ReasoningReplay>,
     learned_windows: Arc<learned_window::LearnedWindows>,
+    text_only_models: Arc<text_only::TextOnlyModels>,
 
     profile_id: Option<String>,
     display_name: String,
@@ -200,6 +202,7 @@ impl OpenAiCompatibleProvider {
             anthropic_state: Arc::default(),
             reasoning_replay: Arc::default(),
             learned_windows: Arc::default(),
+            text_only_models: Arc::default(),
 
             profile_id: None,
             display_name,
@@ -313,6 +316,12 @@ impl OpenAiCompatibleProvider {
     /// Context limits are scoped to the profile, even for identical model IDs.
     pub fn with_model_context_windows(mut self, windows: BTreeMap<String, usize>) -> Self {
         self.model_context_windows = windows;
+        self
+    }
+
+    /// Models whose profile entry declares no image input.
+    pub fn with_text_only_models(mut self, models: impl IntoIterator<Item = String>) -> Self {
+        self.text_only_models = Arc::new(models.into_iter().collect());
         self
     }
 
@@ -431,6 +440,7 @@ impl OpenAiCompatibleProvider {
         // exactly the bytes it sent before receipts existed.
         let session_id = context.and_then(|c| c.session_id.as_deref());
         let model = self.model();
+        let messages = &*self.text_only_models.readable(&model, messages);
         let wire_tools = self.wire_tools(tools, &model);
         let mut tools_text: Option<&serde_json::value::RawValue> = None;
         let mut body = match self.wire {
@@ -660,6 +670,15 @@ impl OpenAiCompatibleProvider {
             {
                 horon_agent_logging::warn(&self.sanitize(format!(
                     "{label} provider at {endpoint} refused earlier thinking blocks; retrying without them"
+                )));
+                continue;
+            }
+            if self
+                .text_only_models
+                .learn(status.as_u16(), &error_body, &self.model(), messages)
+            {
+                horon_agent_logging::warn(&self.sanitize(format!(
+                    "{label} provider at {endpoint} takes no images for this model; retrying with a note in their place"
                 )));
                 continue;
             }
@@ -1041,7 +1060,7 @@ impl Provider for OpenAiCompatibleProvider {
     }
 
     fn supports_image_input(&self) -> bool {
-        true
+        !self.text_only_models.contains(&self.model())
     }
 
     fn fork(&self) -> Arc<dyn Provider> {
@@ -1073,6 +1092,7 @@ impl OpenAiCompatibleProvider {
             anthropic_state: Arc::clone(&self.anthropic_state),
             reasoning_replay: Arc::clone(&self.reasoning_replay),
             learned_windows: Arc::clone(&self.learned_windows),
+            text_only_models: Arc::clone(&self.text_only_models),
 
             profile_id: self.profile_id.clone(),
             display_name: self.display_name.clone(),
