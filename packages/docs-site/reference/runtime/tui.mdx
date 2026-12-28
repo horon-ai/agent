@@ -560,7 +560,7 @@ The panel grows by a preview pane for the selected row: a rule line and up to ei
 
 The model list has the model in force marked `(current)` and the selected row carrying the input line's own marker (`❯` in the Unicode preset). Typing filters the list, `enter` picks the row and `esc` closes it. Its preview names the model and the provider, says whether the row is the model in force, and says what `enter` does. Picking sends the switch to the daemon, and the status line changes only when the daemon confirms it with the session's identity, so a refused switch leaves the old model showing.
 
-`/model <name>` switches without the list.
+`/model <name>` switches without the list. A name that neither the harness nor the provider lists is set all the same, and the notice says so and names the closest listed one.
 
 Use `/modelpreset` to list names, `/modelpreset preview <name>` to inspect the choices, `/modelpreset apply <name>` to apply them to the current session, and `off`, `save <name>`, `delete <name>` or `default <name|off>` to manage them. The [model preset settings](/reference/provider/model#session-model-presets) define how to write a preset. If a turn is running, retry the command after it ends.
 

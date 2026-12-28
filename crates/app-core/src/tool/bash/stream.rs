@@ -28,6 +28,10 @@ const COLLECTED_OUTPUT_TAIL_BYTES: usize = 1024 * 1024;
 /// How often collected bytes are flushed to the editor.
 pub(super) const OUTPUT_DELTA_INTERVAL: Duration = Duration::from_millis(100);
 
+/// How often a line without its end is looked at. A question that waits for an
+/// answer is such a line.
+const UNFINISHED_LINE_INTERVAL: Duration = Duration::from_millis(500);
+
 /// The most bytes one `tool_output_delta` carries. A larger burst becomes
 /// several events in order rather than one oversized frame.
 const OUTPUT_DELTA_MAX_BYTES: usize = 32 * 1024;
@@ -108,6 +112,11 @@ impl<R: tokio::io::AsyncRead + Unpin> OutputLines<R> {
         }
     }
 
+    /// What the command wrote after its last complete line.
+    fn unfinished(&self) -> &[u8] {
+        &self.line
+    }
+
     /// The next line without its terminator, or `None` at the end of the
     /// output. Safe to use as a `tokio::select!` branch.
     pub(super) async fn next_line(&mut self) -> std::io::Result<Option<String>> {
@@ -140,7 +149,7 @@ pub(super) struct CapturedOutput {
 /// watching.
 pub(super) async fn collect_output<R>(
     reader: Option<R>,
-    progress: std::sync::Arc<PromotedCommandProgress>,
+    command: std::sync::Arc<PromotedCommand>,
     mut stream: Option<OutputStream>,
 ) -> CapturedOutput
 where
@@ -156,14 +165,17 @@ where
     // printed, so the tick flushes the idle tail of the interval.
     let mut interval = tokio::time::interval(OUTPUT_DELTA_INTERVAL);
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut unfinished = tokio::time::interval(UNFINISHED_LINE_INTERVAL);
+    unfinished.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         tokio::select! {
             line = lines.next_line() => match line {
                 Ok(Some(line)) => {
                     if let Ok(Some(update)) = parse_progress_line(&line) {
-                        progress.record(update).await;
+                        command.record(update).await;
                     }
                     out.push_line(&line);
+                    command.print(&line);
                     if let Some(stream) = stream.as_mut() {
                         stream.push(line.as_bytes());
                         stream.push(b"\n");
@@ -171,6 +183,7 @@ where
                 }
                 _ => break,
             },
+            _ = unfinished.tick() => command.print_unfinished(lines.unfinished()),
             _ = interval.tick(), if stream.is_some() => {
                 if let Some(stream) = stream.as_mut() {
                     stream.flush();

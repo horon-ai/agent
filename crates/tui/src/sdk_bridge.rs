@@ -28,6 +28,7 @@ mod daemon_settings;
 mod export;
 mod jobs;
 mod messages;
+mod models;
 mod notes;
 mod package_commands;
 mod reconnect;
@@ -769,28 +770,7 @@ fn take_command(commands: &Receiver<Command>, flowing: bool) -> CommandPoll {
 fn serve(client: &HoronAgentClient, session_id: &str, command: Command) -> Result<Option<Incoming>, Error> {
     match command {
         Command::Models => {
-            // Opening the list is the request to see what the endpoint offers
-            // now: a profile that reads its live `/models` catalog only on an
-            // explicit refresh would otherwise list just its configured models.
-            // The refresh answers with the catalog it built, which is merged
-            // into the list so a model the endpoint just reported is offered at
-            // once. A daemon that cannot refresh, or an endpoint that did not
-            // answer, still lists the catalog it has.
-            let refreshed: Vec<String> = match client.runtime_command(
-                session_id,
-                horon_agent_sdk::api::RuntimeCommand::RefreshModelList,
-                Vec::new(),
-            ) {
-                Ok(output) => runtime::refreshed_models(&output.data),
-                Err(_) => Vec::new(),
-            };
-            let (mut models, current) = client.list_models(session_id)?;
-            for model in refreshed {
-                if !models.contains(&model) {
-                    models.push(model);
-                }
-            }
-            Ok(Some(Incoming::Models { models, current }))
+            models::list(client, session_id).map(|(models, current)| Some(Incoming::Models { models, current }))
         }
         Command::Tools => client.list_tools(session_id).map(|tools| Some(Incoming::Tools(tools))),
         Command::CheckSessions(sessions) => Ok(Some(notes::sessions_checked(client, &sessions))),
@@ -880,9 +860,7 @@ fn serve(client: &HoronAgentClient, session_id: &str, command: Command) -> Resul
 fn apply(client: &HoronAgentClient, session_id: &str, command: Command) -> Result<Option<Incoming>, Error> {
     match command {
         Command::Text(text, images) => client.send_message(session_id, &text, images, None).map(|_| None),
-        Command::Model(name) => client
-            .set_model(session_id, &name)
-            .map(|()| Some(Incoming::ModelSet(name))),
+        Command::Model(name) => models::set(client, session_id, name).map(Some),
         Command::Context(crate::commands::ContextCommand::Clear) => {
             client.clear(session_id).map(|()| Some(Incoming::ContextCleared))
         }

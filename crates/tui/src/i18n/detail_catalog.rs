@@ -54,6 +54,8 @@ pub enum DetailKey {
     ArtifactRefusalNotADirectory,
     ArtifactRefusalStore,
     BridgeModelSet,
+    BridgeModelUnlisted,
+    BridgeModelClosest,
     BridgeContextCleared,
     BridgeCompacted,
     BridgeCompactNothing,
@@ -452,6 +454,22 @@ pub fn lookup(lang: Language, key: DetailKey) -> Option<&'static str> {
         (L::Jp, K::BridgeModelSet) => "モデルを {name} に設定しました",
         (L::Zh, K::BridgeModelSet) => "已将模型切换为 {name}",
         (L::Es, K::BridgeModelSet) => "modelo cambiado a {name}",
+
+        (L::En, K::BridgeModelUnlisted) => "The provider does not list this name, so requests may fail.",
+        (L::Ko, K::BridgeModelUnlisted) => "제공자의 모델 목록에 없는 이름이라 요청이 실패할 수 있습니다.",
+        (L::Jp, K::BridgeModelUnlisted) => {
+            "プロバイダーのモデル一覧にない名前のため、リクエストが失敗する可能性があります。"
+        }
+        (L::Zh, K::BridgeModelUnlisted) => "提供方的模型列表中没有这个名称，请求可能会失败。",
+        (L::Es, K::BridgeModelUnlisted) => {
+            "El proveedor no incluye este nombre en su lista, así que las solicitudes pueden fallar."
+        }
+
+        (L::En, K::BridgeModelClosest) => "The closest one is {name}.",
+        (L::Ko, K::BridgeModelClosest) => "가장 비슷한 이름은 {name}입니다.",
+        (L::Jp, K::BridgeModelClosest) => "最も近い名前は {name} です。",
+        (L::Zh, K::BridgeModelClosest) => "最接近的名称是 {name}。",
+        (L::Es, K::BridgeModelClosest) => "El más parecido es {name}.",
 
         (L::En, K::BridgeContextCleared) => "model context cleared; previous conversation remains in saved history",
         (L::Ko, K::BridgeContextCleared) => "모델 컨텍스트를 비웠습니다. 이전 대화는 저장된 기록에 그대로 남습니다",

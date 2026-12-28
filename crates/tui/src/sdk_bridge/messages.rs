@@ -261,8 +261,12 @@ pub enum Incoming {
     },
     /// Output from a command, drawn as information rather than a warning.
     Info(String),
-    /// `/model` switched the session to `name`.
-    ModelSet(String),
+    /// `/model` switched the session to `name`. `unlisted` is set when no list
+    /// has that name, with the closest one that is listed.
+    ModelSet {
+        name: String,
+        unlisted: Option<Option<String>>,
+    },
     /// `/clear-context` cleared the model context.
     ContextCleared,
     /// `/compact` finished with one structured handoff outcome.

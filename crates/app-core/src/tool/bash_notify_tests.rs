@@ -98,3 +98,41 @@ async fn a_match_reaches_the_owner_while_the_job_runs() {
 
     cancel_job(session, &task_id).await;
 }
+
+#[tokio::test]
+async fn a_command_that_goes_on_shows_what_it_printed_and_keeps_adding_to_it() {
+    let input = json!({
+        "command": "echo first; printf 'Name? '; sleep 2; echo; echo second; exec sleep 60",
+        "timeout": 1200,
+    });
+    let result = BashTool::new()
+        .execute(input, notify_ctx("live-output"))
+        .await
+        .expect("promoted");
+    assert!(
+        result.output.ends_with("Last output so far:\nfirst\nName?"),
+        "{}",
+        result.output
+    );
+
+    let manager = crate::background::global();
+    let task_id = result.metadata.expect("metadata")["task_id"]
+        .as_str()
+        .expect("id")
+        .to_string();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    loop {
+        let output = manager.output(&task_id).await.expect("output file");
+        if output == "first\nName? \nsecond\n" {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the running task shows {output:?}"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    let status = manager.status(&task_id).await.expect("status");
+    assert_eq!(status.status, BackgroundTaskStatus::Running);
+    manager.cancel(&task_id).await.expect("cancel");
+}

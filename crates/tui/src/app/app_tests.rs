@@ -798,7 +798,10 @@ fn side_flag_boundary_settings_narrow_tabs_and_command_notices_localize_in_korea
     app.submit("/session pin");
     app.submit("/rename");
     for msg in [
-        crate::sdk_bridge::Incoming::ModelSet("mock-strong".to_string()),
+        crate::sdk_bridge::Incoming::ModelSet {
+            name: "mock-strong".to_string(),
+            unlisted: None,
+        },
         crate::sdk_bridge::Incoming::ContextCleared,
         crate::sdk_bridge::Incoming::Compacted(horon_agent_sdk::HandoffCompaction::NothingToCover),
         crate::sdk_bridge::Incoming::Compacted(horon_agent_sdk::HandoffCompaction::Committed { covered: 10 }),

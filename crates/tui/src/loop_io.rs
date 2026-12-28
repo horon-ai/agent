@@ -115,10 +115,19 @@ pub(crate) fn drain_events(app: &mut App) -> Redraw {
                 app.transcript.push_notice(message);
                 app.scroll.hold_newest();
             }
-            Incoming::ModelSet(name) => {
-                app.transcript.push_notice(
-                    crate::i18n::detail(app.language, crate::i18n::DetailKey::BridgeModelSet).replace("{name}", &name),
-                );
+            Incoming::ModelSet { name, unlisted } => {
+                use crate::i18n::{DetailKey, detail};
+                let mut notice = detail(app.language, DetailKey::BridgeModelSet).replace("{name}", &name);
+                if let Some(closest) = unlisted {
+                    notice.push('\n');
+                    notice.push_str(detail(app.language, DetailKey::BridgeModelUnlisted));
+                    if let Some(closest) = closest {
+                        notice.push(' ');
+                        notice
+                            .push_str(&detail(app.language, DetailKey::BridgeModelClosest).replace("{name}", &closest));
+                    }
+                }
+                app.transcript.push_notice(notice);
                 app.scroll.hold_newest();
             }
             Incoming::ContextCleared => app.note_context_cleared(),

@@ -21,9 +21,11 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 mod background_label;
 mod direnv;
 mod foreground_worker;
+mod live_output;
 mod login_state;
 mod notify;
 mod shell_command;
+use live_output::PromotedCommand;
 pub(super) use shell_command::set_child_environment;
 use shell_command::{build_detached_shell_wrapper, build_shell_command, configure_background_command_stdio};
 mod stream;
@@ -499,46 +501,6 @@ async fn apply_progress_update(task_id: &str, update: ProgressLineUpdate) {
         ProgressLineUpdate::Progress(progress) => manager.update_progress(task_id, progress).await,
         ProgressLineUpdate::Checkpoint(progress) => manager.update_checkpoint(task_id, progress).await,
     };
-}
-
-/// Progress state for a foreground command that may be promoted to a
-/// background task if it exceeds the foreground timeout.
-///
-/// Before promotion there is no task to attach progress to, so only the most
-/// recent update is kept. When the command is promoted, `attach_task` flushes
-/// that pending update so the task row starts at the real percentage instead
-/// of 0%, and later updates stream directly to the background manager.
-#[derive(Default)]
-struct PromotedCommandProgress {
-    task_id: std::sync::OnceLock<String>,
-    pending: std::sync::Mutex<Option<ProgressLineUpdate>>,
-}
-
-impl PromotedCommandProgress {
-    async fn record(&self, update: ProgressLineUpdate) {
-        let direct = {
-            let mut pending = self.pending.lock().expect("progress mutex poisoned");
-            if self.task_id.get().is_none() {
-                *pending = Some(update);
-                None
-            } else {
-                Some(update)
-            }
-        };
-        if let Some(update) = direct
-            && let Some(task_id) = self.task_id.get()
-        {
-            apply_progress_update(task_id, update).await;
-        }
-    }
-
-    async fn attach_task(&self, task_id: &str) {
-        let _ = self.task_id.set(task_id.to_string());
-        let pending = self.pending.lock().expect("progress mutex poisoned").take();
-        if let Some(update) = pending {
-            apply_progress_update(task_id, update).await;
-        }
-    }
 }
 
 /// Tail a detached background task's output file and translate progress lines
@@ -1672,11 +1634,14 @@ impl BashTool {
         let (pty_handle, pipe_note) = match plan {
             bash_pty::PtyPlan::Pipe { note } => {
                 command.stdout(Stdio::piped()).stderr(Stdio::piped());
-                if has_stdin_channel {
-                    command.stdin(Stdio::piped());
-                } else if bridged {
-                    command.stdin(Stdio::null());
-                }
+                // Never this process's own input: a server started from a terminal
+                // still has it open, and a command that reads would take the keys
+                // the user types into the client.
+                command.stdin(if has_stdin_channel {
+                    Stdio::piped()
+                } else {
+                    Stdio::null()
+                });
                 (None, note)
             }
             bash_pty::PtyPlan::Terminal(mut handle) => {
@@ -1723,7 +1688,7 @@ impl BashTool {
         let output_command = params.command.clone();
         // Track progress parsed from output so a timeout promotion starts the
         // background task at the real percentage instead of 0%.
-        let promoted_progress = std::sync::Arc::new(PromotedCommandProgress::default());
+        let promoted_progress = std::sync::Arc::new(PromotedCommand::default());
         let stdout_progress = std::sync::Arc::clone(&promoted_progress);
         let stderr_progress = std::sync::Arc::clone(&promoted_progress);
         // Asked once, here: a session no v2 connection owns gets `None`, which
@@ -1915,10 +1880,15 @@ impl BashTool {
                     finalized,
                     None,
                 );
-                // Route progress parsed from the still-running command's output
-                // to the new background task, including any update seen before
-                // promotion, so the task row shows real progress from the start.
-                promoted_progress.attach_task(&info.task_id).await;
+                // Nobody can type into a terminal that only this call has.
+                let waits_for_keys = has_terminal
+                    && horon_agent_platform::term::process_tree_stdin_state(child_pid)
+                        == horon_agent_platform::term::StdinState::Reading;
+                // Route output and progress of the still-running command to the
+                // new background task, including what was seen before promotion,
+                // so the task row shows real progress from the start and its
+                // output can be read while it runs.
+                let so_far = promoted_progress.attach_task(&info.task_id, &info.output_file).await;
                 let timeout_ms = timeout.duration.unwrap_or_default().as_millis() as u64;
 
                 let output = format!(
@@ -1930,7 +1900,7 @@ impl BashTool {
                      The command is still running; do not rerun it unless you intentionally want a second copy.\n\
                      Use `wait` with action=\"wait\" and task_id=\"{}\" to wait for completion or the next progress checkpoint.\n\
                      Use `wait` with action=\"output\" and task_id=\"{}\" to inspect output.\n\
-                     If you expected it to finish quickly and it did not, the `timeout` parameter is in MILLISECONDS; pass a larger value or omit it.{}{}",
+                     If you expected it to finish quickly and it did not, the `timeout` parameter is in MILLISECONDS; pass a larger value or omit it.{}{}{}",
                     timeout_ms as f64 / 1000.0,
                     info.task_id,
                     display_name,
@@ -1940,6 +1910,7 @@ impl BashTool {
                     info.task_id,
                     pipe_note.map(|note| format!("\n\n{note}")).unwrap_or_default(),
                     timeout_clamp_note(timeout.clamped_from),
+                    live_output::so_far_note(so_far, waits_for_keys),
                 );
 
                 Ok(ToolOutput::new(output).with_title(title).with_metadata(json!({
@@ -2075,7 +2046,7 @@ impl BashTool {
                      Status file: {}\n\n\
                      The command is still running; do not rerun it unless you intentionally want a second copy.\n\
                      Use `wait` with action=\"wait\" and task_id=\"{}\" to wait for completion or the next progress checkpoint.\n\
-                     Use `wait` with action=\"output\" and task_id=\"{}\" to inspect output.{}",
+                     Use `wait` with action=\"output\" and task_id=\"{}\" to inspect output.{}{}",
                     timeout_ms as f64 / 1000.0,
                     info.task_id,
                     display_name,
@@ -2085,6 +2056,7 @@ impl BashTool {
                     info.task_id,
                     info.task_id,
                     timeout_clamp_note(timeout.clamped_from),
+                    live_output::so_far_note(output_tail(&info.output_file).await, false),
                 );
                 return Ok(ToolOutput::new(output)
                     .with_title(params.intent.clone().unwrap_or_else(|| params.command.clone()))
