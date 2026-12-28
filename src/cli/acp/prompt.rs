@@ -6,6 +6,7 @@
 //! crates/protocol/src/wire/events.rs `TurnStopped`) and `ProviderGuardrail`
 //! name the cause; `Interrupted` or any recorded cancel means `cancelled`.
 
+use super::tern::run::{Ran, Turn};
 use super::*;
 use crate::protocol::TurnStopReason;
 use crate::server::foreground_state::{OUTPUT_LIMIT_STOPS, REFUSAL_STOPS};
@@ -430,13 +431,33 @@ impl AcpRuntime {
         cancel: &CancelSignal,
     ) -> Result<()> {
         let mut guard = PromptRunGuard::new(&session);
-        if inbound_a2ui.is_none()
-            && let Some(command) = parse_acp_slash_command(&text)
-        {
-            let response = match command {
-                Ok(command) => self.run_session_command(&session, command).await,
-                Err(err) => Err(err),
-            };
+        let mut turn = Turn::default();
+        let mut reply = None;
+        if inbound_a2ui.is_none() {
+            if let Some(command) = self.tern_command(&session, &text).await {
+                let ran = tokio::select! {
+                    ran = self.run_tern_command(&session, command) => ran,
+                    () = cancel.recorded() => {
+                        guard.release();
+                        return self
+                            .write_result(rpc_id, prompt_response("cancelled", &TurnUsage::default()))
+                            .await;
+                    }
+                };
+                match ran {
+                    Ran::Reply(text) => reply = Some(Ok(text)),
+                    Ran::Turn(asked) => turn = asked,
+                }
+            } else if let Some(command) = parse_acp_slash_command(&text) {
+                reply = Some(match command {
+                    Ok(command) => self.run_session_command(&session, command).await,
+                    Err(err) => Err(err),
+                });
+            } else {
+                turn = Turn::message(text);
+            }
+        }
+        if let Some(response) = reply {
             guard.release();
             let response = response?;
             self.write_notification(
@@ -473,12 +494,12 @@ impl AcpRuntime {
             },
             None => Request::Message {
                 id: prompt_id,
-                content: text,
+                content: turn.content,
                 images,
-                system_reminder: None,
+                system_reminder: turn.system_reminder,
                 active_skill: None,
                 no_reply: false,
-                expected_run_id: None,
+                expected_run_id: turn.expected_run_id,
             },
         };
         let mut events = match session.foreground_request(Some(prompt_id), &message).await {

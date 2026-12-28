@@ -26,6 +26,7 @@ pub use session_catalog::SessionKey;
 pub use ui_catalog::UiKey;
 
 use horon_agent_tool_types::i18n::resolve_with_fallback;
+use horon_agent_tool_types::slash::describe;
 
 use crate::commands::Group;
 use crate::settings::{Provenance, layers::FileLayerKind};
@@ -208,12 +209,12 @@ pub fn help_group(lang: Language, group: Group) -> &'static str {
 
 /// Localized one-line description for a built-in slash command.
 pub fn local_command_desc(lang: Language, name: &str) -> &'static str {
-    resolve_with_fallback(lang, |candidate| help_catalog::lookup_local(candidate, name))
+    resolve_with_fallback(lang, |candidate| describe::lookup_local(candidate, name))
 }
 
 /// Localized one-line description for a harness runtime command.
 pub fn harness_command_desc(lang: Language, name: &str) -> &'static str {
-    resolve_with_fallback(lang, |candidate| help_catalog::lookup_harness(candidate, name))
+    resolve_with_fallback(lang, |candidate| describe::lookup_harness(candidate, name))
 }
 
 /// Localized one-line description for a keybinding action id in `/keys`.

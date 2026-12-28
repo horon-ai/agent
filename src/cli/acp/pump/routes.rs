@@ -61,14 +61,18 @@ pub(super) fn reply_id(event: &ServerEvent) -> Option<u64> {
     match event {
         ServerEvent::Ack { id }
         | ServerEvent::BackgroundWorkList { id, .. }
+        | ServerEvent::CompactResult { id, .. }
         | ServerEvent::ContextMessageAdded { id }
         | ServerEvent::Done { id }
         | ServerEvent::Error { id, .. }
         | ServerEvent::ModelChanged { id, .. }
         | ServerEvent::ReasoningEffortChanged { id, .. }
         | ServerEvent::RuntimeCommandResult { id, .. }
+        | ServerEvent::RuntimeState { id, .. }
+        | ServerEvent::SplitResponse { id, .. }
         | ServerEvent::State { id, .. }
         | ServerEvent::ToolCallCancelResult { id, .. }
+        | ServerEvent::Tools { id, .. }
         | ServerEvent::UserMessageInserted { id, .. } => Some(*id),
         ServerEvent::History(history) => Some(history.id),
         _ => None,

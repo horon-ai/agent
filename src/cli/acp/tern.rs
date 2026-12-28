@@ -13,11 +13,14 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 mod live;
+pub(super) mod menu;
+pub(super) mod run;
 #[cfg(test)]
 mod runtime_tests;
 mod spend;
 #[cfg(test)]
 mod tests;
+mod text;
 use live::TernLive;
 use spend::SpendTracker;
 pub(super) use spend::TokenCounts;
@@ -57,6 +60,26 @@ pub(super) fn adapt_prompt_response(response: &mut Value) {
     obj.insert("usage".to_owned(), usage);
 }
 
+/// The effort levels a session offers. A provider that names none for its model
+/// still takes the common ladder, which is what the terminal client lists.
+fn efforts(state: &super::SessionUiState) -> Vec<&'static str> {
+    let known = super::available_efforts(state);
+    if known.is_empty() {
+        horon_agent_tool_types::slash::EFFORT_LEVELS.to_vec()
+    } else {
+        known
+    }
+}
+
+/// The rows of Tern's `/` menu for a session in `state`.
+pub(super) fn available_commands(state: &super::SessionUiState, commands: &menu::SessionCommands) -> Vec<Value> {
+    let values = menu::Values {
+        models: &state.available_models,
+        efforts: &efforts(state),
+    };
+    menu::rows(crate::config::config().effective_language(), commands, &values)
+}
+
 #[derive(Clone, Debug)]
 struct TrackedCall {
     original: String,
@@ -70,6 +93,8 @@ pub(super) struct TernSessionState {
     calls: HashMap<String, TrackedCall>,
     live: TernLive,
     spend: SpendTracker,
+    /// The commands only this session has, for the `/` menu.
+    pub(super) commands: menu::SessionCommands,
 }
 
 impl TernSessionState {
@@ -78,6 +103,7 @@ impl TernSessionState {
             calls: HashMap::new(),
             live: TernLive::new(session_id, home.clone()),
             spend: SpendTracker::new(home),
+            commands: menu::SessionCommands::default(),
         }
     }
 

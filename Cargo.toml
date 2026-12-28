@@ -140,6 +140,10 @@ horon-agent-build-meta = { path = "crates/build-meta" }
 horon-agent-app-core = { path = "crates/app-core", default-features = false }
 horon-agent-platform = { path = "crates/platform" }
 
+# The slash command catalog Tern's `/` menu lists, shared with `horon-tui`.
+horon-agent-harness-api = { path = "crates/harness-api" }
+horon-agent-tool-types = { path = "crates/tool-types" }
+
 # The harness API bridge ships inside the released binary as `horon-agent
 # api-bridge`. SDK users must not need a Rust toolchain to reach the API:
 # requiring `cargo run -p horon-agent-harness-api-server` made the TypeScript SDK
@@ -316,7 +320,6 @@ opt-level = 3
 [dev-dependencies]
 async-stream = "0.3"
 tokio-stream = "0.1"
-horon-agent-harness-api = { path = "crates/harness-api" }
 # Used by tests/context_window_matrix.rs to assert the shared context-window
 # resolution invariants directly, without going through a live provider.
 horon-agent-provider-core = { path = "crates/provider-core" }

@@ -44,7 +44,6 @@ use std::time::{Duration, Instant, SystemTime};
 
 use horon_agent_sdk::RuntimeCommand;
 
-mod parse;
 mod skill_addresses;
 
 pub(crate) mod shell;
@@ -59,7 +58,8 @@ mod shell_tests;
 #[cfg(test)]
 mod tests;
 
-pub use parse::{ParsedCommand, fallback_description, substitute};
+pub use horon_agent_tool_types::slash::file::{ParsedCommand, fallback_description, substitute};
+use horon_agent_tool_types::slash::{BUILTIN_NAMES as LOCAL_NAMES, file as command_file};
 
 /// Changes to the model context of the current session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -742,7 +742,7 @@ impl Registry {
         if let Some((_, command)) = server_commands().iter().find(|(name, _)| name == word) {
             return Invocation::Server {
                 command: *command,
-                arguments: parse::server_arguments(*command, arguments),
+                arguments: command.split_arguments(arguments),
             };
         }
         // A skill also answers to its bare name, but only where no built-in,
@@ -891,7 +891,7 @@ impl Registry {
                     continue;
                 }
             };
-            let parsed = parse::parse(&text);
+            let parsed = command_file::parse(&text);
             commands.push(FileCommand {
                 name,
                 description: match parsed.description {
@@ -932,96 +932,6 @@ impl Default for Registry {
     }
 }
 
-/// The built-in names, for completion and `/help`.
-const LOCAL_NAMES: &[&str] = &[
-    "archived",
-    "artifact",
-    "clear",
-    "clear-context",
-    "commit",
-    "compact",
-    "copy",
-    "diff",
-    "effort",
-    "exit",
-    "export",
-    "fork",
-    "help",
-    "jobs",
-    "keys",
-    "language",
-    "links",
-    "live",
-    "mcp",
-    "model",
-    "new",
-    "note",
-    "pin",
-    "queue",
-    "quit",
-    "record",
-    "rename",
-    "replay",
-    "resume",
-    "retry",
-    "session",
-    "settings",
-    "side",
-    "skills",
-    "stats",
-    "swarm",
-    "switch",
-    "timezone",
-    "todo",
-    "tools",
-    "unpin",
-    "update",
-    "voice",
-];
-
-/// Every runtime command, in declaration order.
-const SERVER_VARIANTS: &[RuntimeCommand] = &[
-    RuntimeCommand::Skills,
-    RuntimeCommand::Context,
-    RuntimeCommand::Info,
-    RuntimeCommand::Memory,
-    RuntimeCommand::Swarm,
-    RuntimeCommand::Agents,
-    RuntimeCommand::ModelPreset,
-    RuntimeCommand::SubagentModel,
-    RuntimeCommand::Trim,
-    RuntimeCommand::Autoreview,
-    RuntimeCommand::Autojudge,
-    RuntimeCommand::Transport,
-    RuntimeCommand::Fast,
-    RuntimeCommand::Overnight,
-    RuntimeCommand::Productivity,
-    RuntimeCommand::Initiatives,
-    RuntimeCommand::RefreshModelList,
-    RuntimeCommand::Continue,
-    RuntimeCommand::ResumeAll,
-    RuntimeCommand::Remote,
-    RuntimeCommand::ServerReload,
-    RuntimeCommand::Review,
-    RuntimeCommand::Judge,
-    RuntimeCommand::Subagent,
-    RuntimeCommand::Auth,
-    RuntimeCommand::Logout,
-    RuntimeCommand::Plan,
-    RuntimeCommand::Observations,
-    RuntimeCommand::Goal,
-    RuntimeCommand::Advisor,
-    RuntimeCommand::Dirs,
-    RuntimeCommand::Mcp,
-    RuntimeCommand::Resources,
-    RuntimeCommand::Irc,
-    RuntimeCommand::Language,
-    RuntimeCommand::Timezone,
-    RuntimeCommand::Subagents,
-    RuntimeCommand::Persona,
-    RuntimeCommand::Loop,
-];
-
 /// Every runtime command under the name the protocol serialises it to.
 struct ServerCatalog {
     names: Vec<(String, RuntimeCommand)>,
@@ -1035,10 +945,10 @@ struct ServerCatalog {
 fn server_catalog() -> &'static ServerCatalog {
     static CATALOG: LazyLock<ServerCatalog> = LazyLock::new(|| {
         let mut catalog = ServerCatalog {
-            names: Vec::with_capacity(SERVER_VARIANTS.len()),
+            names: Vec::with_capacity(RuntimeCommand::LISTED.len()),
             warnings: Vec::new(),
         };
-        for command in SERVER_VARIANTS {
+        for command in RuntimeCommand::LISTED {
             // The built-in `/skills`, `/mcp` and `/swarm` own those names, so
             // the harness's own commands are not offered beside them: a listing
             // with the same name twice would name one command and run another.

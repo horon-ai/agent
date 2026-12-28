@@ -86,6 +86,28 @@ fn store_paths() -> Result<store::SessionPaths> {
     Ok(store::SessionPaths::new(home.join("sessions")))
 }
 
+/// Id, title and last change of the sessions saved in `cwd`, newest first,
+/// without `current`.
+pub(super) fn saved_sessions(
+    rows: Vec<ListRow>,
+    cwd: Option<&Path>,
+    archived: bool,
+    current: &str,
+) -> Vec<(String, Option<String>, String)> {
+    let mut rows: Vec<ListRow> = rows
+        .into_iter()
+        .filter(|row| row.archived == archived && row.session_id != current)
+        .filter(|row| cwd.is_none_or(|cwd| row.listed_cwd().map(Path::new) == Some(cwd)))
+        .collect();
+    rows.sort_by_key(|row| std::cmp::Reverse(row.activity_ms()));
+    rows.into_iter()
+        .map(|row| {
+            let updated = row.updated_at_rfc3339();
+            (row.session_id, row.title, updated)
+        })
+        .collect()
+}
+
 /// Every catalog row. One unreadable session drops out instead of failing
 /// the whole listing, as the recent-session picker does.
 pub(super) fn catalog_rows() -> Result<Vec<ListRow>> {

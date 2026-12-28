@@ -158,6 +158,16 @@ Neovim과 VS Code의 ACP 플러그인도 같은 두 값(command, args)을 받는
 
 슬래시 명령은 `/model`, `/models`, `/effort` 세 가지다. 문장 맨 앞에 공백을 하나 두면 명령으로 해석하지 않고 모델에 그대로 보낸다.
 
+이름을 `tern`으로 알린 클라이언트에는 터미널 클라이언트가 보여 주는 명령 전체(`crates/tool-types/src/slash`)를 보낸다. 목록은 `src/cli/acp/tern/menu.rs`가 만들고 `src/cli/acp/tern/run.rs`가 실행한다.
+
+- 설명은 Nerd Font 글리프로 시작하고, Tern이 이를 아이콘으로 그린다.
+- 값이 정해진 명령은 `switch <model>`, `effort high`처럼 값마다 한 줄씩 모든 명령 뒤에 덧붙인다.
+- Tern의 필터 없는 메뉴는 50줄까지라서 `/commands`가 전체 목록을 양식 하나로 연다.
+- 필요한 값 없이 보낸 명령은 `elicitation/create`로 값을 묻는다. `elicitation.form`이 없으면 이름만 보낸 명령의 답을 그대로 준다.
+- 스킬, 패키지 명령, 명령 파일은 데몬이 목록을 준 뒤 두 번째 `available_commands_update`로 더해진다.
+- `/settings`나 `/keys`처럼 터미널 화면이 필요한 명령은 그 세션을 터미널 클라이언트로 여는 명령줄을 답한다.
+- Tern은 자기 이름(`/model`, `/agents`, `/copy`, `/new` 등)을 직접 처리하므로 Horon의 `/agents`는 `/agent_models`로 나온다.
+
 계획(`plan`)은 `todo` 도구가 있어야 나온다. 기본 설정에서는 `horon acp`가 `acp` 프로필로 데몬을 띄운 경우에만 이 도구가 있다. 데스크톱이나 `serve`가 먼저 띄운 데몬은 `core` 프로필이라 계획 업데이트가 나오지 않는다.
 
 ### acp 도구 프로필

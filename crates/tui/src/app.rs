@@ -35,7 +35,6 @@ pub(crate) use self::opening::Opening;
 pub(crate) use self::settings::PreviewChange;
 
 mod action;
-mod argument_values;
 mod blocks;
 mod commands;
 mod copy;

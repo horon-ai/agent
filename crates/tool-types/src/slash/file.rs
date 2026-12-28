@@ -1,3 +1,5 @@
+//! Markdown command files: `$HORON_HOME/commands` and `.horon/commands`.
+//!
 //! Reading a command file, and the substitution applied when it runs.
 //!
 //! The block between two `---` lines is not YAML. Only `key: value` lines are
@@ -10,34 +12,6 @@
 //! string and `$1`…`$9` are the whitespace-split words; a placeholder with no
 //! value becomes empty. Argument text is never scanned again, so an argument
 //! that contains a dollar sign cannot inject a placeholder.
-
-use horon_agent_sdk::RuntimeCommand;
-
-/// The words after a harness command.
-///
-/// `/loop` and `/overnight` end in a text for the model, which the harness puts
-/// together again with single spaces. Line breaks and wider gaps stay in front
-/// of the word they precede, so that a list or code in it keeps its lines.
-pub(super) fn server_arguments(command: RuntimeCommand, text: &str) -> Vec<String> {
-    let mut words: Vec<String> = Vec::new();
-    let mut rest = text.trim();
-    let has_text = matches!(command, RuntimeCommand::Loop | RuntimeCommand::Overnight);
-    while !rest.is_empty() {
-        let start = rest.len() - rest.trim_start().len();
-        let end = rest[start..]
-            .find(char::is_whitespace)
-            .map_or(rest.len(), |at| start + at);
-        // The harness adds one space itself.
-        let gap = if has_text {
-            usize::from(rest.starts_with(' '))
-        } else {
-            start
-        };
-        words.push(rest[gap..end].to_string());
-        rest = &rest[end..];
-    }
-    words
-}
 
 /// A command file after its frontmatter has been separated from its body.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -123,7 +97,7 @@ pub fn fallback_description(body: &str) -> String {
 /// spaces for command descriptions and argument hints shown in `/help` and
 /// completion menus.
 fn sanitize_single_line(raw: &str) -> String {
-    let stripped = crate::look::strip_ansi_escapes(raw);
+    let stripped = crate::ansi::strip_ansi_escapes(raw);
     let mut out = String::with_capacity(stripped.len());
     let mut pending_space = false;
     for ch in stripped.chars() {

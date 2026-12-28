@@ -188,7 +188,7 @@ fn commands_sanitize_ansi_metadata_and_reject_control_char_names() {
 
 #[test]
 fn a_text_for_the_model_keeps_its_lines() {
-    let words = |command, text: &str| parse::server_arguments(command, text);
+    let words = |command: RuntimeCommand, text: &str| command.split_arguments(text);
     assert_eq!(words(RuntimeCommand::Dirs, " add  /a\n/b "), ["add", "/a", "/b"]);
     assert_eq!(words(RuntimeCommand::Loop, "stop"), ["stop"]);
     let mission = "8h Fix these:\n- one\n\n    code  x";
@@ -200,7 +200,7 @@ fn a_text_for_the_model_keeps_its_lines() {
 
 #[test]
 fn a_command_file_with_a_byte_order_mark_keeps_its_description() {
-    let command = parse::parse("\u{feff}---\r\ndescription: Cuts --- and keeps\r\n---\r\nSay $1");
+    let command = command_file::parse("\u{feff}---\r\ndescription: Cuts --- and keeps\r\n---\r\nSay $1");
     assert_eq!(command.description.as_deref(), Some("Cuts --- and keeps"));
     assert_eq!(command.body, "Say $1");
 }

@@ -12,7 +12,7 @@ use crate::i18n::{self, DetailKey, Language};
 use crate::overlays::picker::{Kind, Picker, Row};
 
 /// The levels the client offers, from the least reasoning to the most.
-pub(super) const LADDER: [&str; 7] = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
+pub(super) use horon_agent_tool_types::slash::EFFORT_LEVELS as LADDER;
 
 /// The ladder as one line, for the refusal.
 fn ladder_text() -> String {

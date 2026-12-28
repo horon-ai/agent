@@ -19,7 +19,19 @@ A new chat shows the [Horon](https://horon.ai) wordmark and the running version.
 | Horon: Open terminal | `tern plain horon` or `TERN_TSP=0 horon` | Run the Horon terminal client with its normal keys and terminal I/O |
 | Shell command | `horon run 'Summarize the repository'` | Run once and keep the CLI exit status |
 
-Use `horon --resume ID`, `horon --model MODEL` and `horon --add-dir PATH` in a new integrated shell. For an explicit launch with more chat options use `tern acp horon --mode ask-commands --model MODEL`. Tern handles chat rendering, file attachments, permission cards, cancellation and reconnecting to saved sessions. Horon's [ACP adapter](../docs-site/reference/protocol/acp.mdx) runs over standard input and output. Choose a model or effort in chat with `/model`, `/models` or `/effort`. The adapter uses the configured Horon provider, `[acp]` tool profile and `[tools] approval_mode`. Set `approval_mode = "write"` under `[tools]` to ask before running commands or writing files. The plugin never grants permissions. Interrupt a running turn with Esc. After closing a chat use the session list to reopen it.
+Use `horon --resume ID`, `horon --model MODEL` and `horon --add-dir PATH` in a new integrated shell. For an explicit launch with more chat options use `tern acp horon --mode ask-commands --model MODEL`. Tern handles chat rendering, file attachments, permission cards, cancellation and reconnecting to saved sessions. Horon's [ACP adapter](../docs-site/reference/protocol/acp.mdx) runs over standard input and output. Type `/` for the [commands](#commands). The adapter uses the configured Horon provider, `[acp]` tool profile and `[tools] approval_mode`. Set `approval_mode = "write"` under `[tools]` to ask before running commands or writing files. The plugin never grants permissions. Interrupt a running turn with Esc. After closing a chat use the session list to reopen it.
+
+## Commands
+
+`/` lists Horon's commands, each with its own icon. Type part of a name to narrow the list, or send `/commands` to pick from all of them.
+
+- `/switch`, `/effort` and other commands with fixed values list every value under the name. Pick a row, then press Enter again to send it.
+- Send the bare name to choose the value in a form instead.
+- Your skills, command files and installed packages' commands are listed too.
+- `/settings`, `/keys`, `/voice` and other terminal screens answer with the command that opens this session in the terminal.
+- `/agent_models` is Horon's own `/agents`. Tern uses that name for running subagents.
+
+Tern's own commands, such as `/model` and `/new`, have icons in the full list and Tern's slash once you narrow it.
 
 ## What appears in chat
 

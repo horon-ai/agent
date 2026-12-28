@@ -19,7 +19,19 @@ tern plugin install ./packages/tern-plugin
 | Horon: Open terminal | `tern plain horon` 또는 `TERN_TSP=0 horon` | Horon의 터미널 화면과 단축키를 사용합니다. |
 | 셸 명령 | `horon run '저장소를 요약해 줘'` | 한 번 실행하고 종료 코드를 반환합니다. |
 
-새 셸에서는 `horon --resume ID`, `horon --model MODEL`, `horon --add-dir PATH`를 사용할 수 있습니다. 모드까지 지정하려면 `tern acp horon --mode ask-commands --model MODEL`을 실행합니다. Tern이 채팅 화면과 파일 첨부, 승인 요청, 중단, 저장한 세션 복원을 담당합니다. Horon은 [ACP 연결 프로그램](../docs-site/ko/reference/protocol/acp.mdx)으로 표준 입출력을 주고받습니다. 채팅에서 `/model`, `/models`, `/effort`로 모델과 추론 수준을 조정합니다. Horon에 설정한 제공자와 `[acp]` 도구 목록, `[tools] approval_mode`가 적용됩니다. 명령 실행과 파일 쓰기 전에 묻도록 하려면 `[tools]` 아래에 `approval_mode = "write"`를 지정합니다. 플러그인은 자동으로 승인하지 않습니다. 실행 중인 응답은 Esc로 중단합니다. 닫은 채팅은 세션 목록에서 다시 엽니다.
+새 셸에서는 `horon --resume ID`, `horon --model MODEL`, `horon --add-dir PATH`를 사용할 수 있습니다. 모드까지 지정하려면 `tern acp horon --mode ask-commands --model MODEL`을 실행합니다. Tern이 채팅 화면과 파일 첨부, 승인 요청, 중단, 저장한 세션 복원을 담당합니다. Horon은 [ACP 연결 프로그램](../docs-site/ko/reference/protocol/acp.mdx)으로 표준 입출력을 주고받습니다. `/`를 입력하면 [명령](#명령) 목록이 나옵니다. Horon에 설정한 제공자와 `[acp]` 도구 목록, `[tools] approval_mode`가 적용됩니다. 명령 실행과 파일 쓰기 전에 묻도록 하려면 `[tools]` 아래에 `approval_mode = "write"`를 지정합니다. 플러그인은 자동으로 승인하지 않습니다. 실행 중인 응답은 Esc로 중단합니다. 닫은 채팅은 세션 목록에서 다시 엽니다.
+
+## 명령
+
+`/`를 입력하면 Horon의 명령이 저마다 다른 아이콘과 함께 나옵니다. 이름 일부를 입력해 목록을 좁히거나 `/commands`를 보내 전체 목록에서 고릅니다.
+
+- `/switch`, `/effort`처럼 값이 정해진 명령은 이름 아래에 모든 값이 나옵니다. 줄을 고른 뒤 Enter를 한 번 더 누르면 실행합니다.
+- 이름만 보내면 선택 창에서 값을 고릅니다.
+- 스킬, 명령 파일, 설치한 패키지의 명령도 함께 나옵니다.
+- `/settings`, `/keys`, `/voice`처럼 터미널 화면이 필요한 명령은 이 세션을 터미널에서 여는 명령줄을 알려 줍니다.
+- `/agent_models`는 Horon의 `/agents`입니다. Tern이 `/agents`를 실행 중인 하위 에이전트 목록에 씁니다.
+
+`/model`, `/new` 같은 Tern 자체 명령은 전체 목록에서 아이콘이 나오고, 목록을 좁히면 Tern의 기본 빗금으로 보입니다.
 
 ## 화면에 표시되는 항목
 

@@ -2,7 +2,7 @@
 
 `horon` on a terminal opens `horon-tui`, a client of the daemon. Closing it, or closing its terminal window, leaves the daemon, the session and every other open client running.
 
-In a fresh Tern pane with the Horon plugin installed, `horon` and `horon-tui` open native chat. Use `tern plain horon` or `TERN_TSP=0 horon-tui` for the terminal controls below.
+In a fresh Tern pane with the Horon plugin installed, `horon` and `horon-tui` open native chat. Use `tern plain horon` or `TERN_TSP=0 horon-tui` for the terminal controls below. In native chat `/` lists the same commands with their values, and `/commands` opens all of them as one list.
 
 ## User files
 

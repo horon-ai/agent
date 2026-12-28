@@ -1690,6 +1690,7 @@ dependencies = [
  "horon-agent-provider-core",
  "horon-agent-sdk",
  "horon-agent-time",
+ "horon-agent-tool-types",
  "jsonschema",
  "libc",
  "rustls",

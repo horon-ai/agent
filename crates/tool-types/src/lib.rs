@@ -1,6 +1,8 @@
 pub mod a2ui;
+pub mod ansi;
 pub mod i18n;
 pub mod language;
+pub mod slash;
 mod verdict;
 
 pub use horon_agent_time::{

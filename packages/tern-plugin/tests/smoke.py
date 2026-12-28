@@ -220,6 +220,28 @@ def smoke(root, env, server):
         version = run('horon', '--version').split()[1].lstrip('v')
         until(lambda: version in capture().splitlines(), 'running Horon version')
         print('welcome:', capture()[-350:], flush=True)
+        # The whole catalog is listed, with values and a glyph Tern draws as an icon.
+        def rows():
+            tree = json.loads(ctl('tree', '.sf-overlay .sf-item'))
+            return [node['text'] for node in tree.get('nodes', [])]
+
+        def menu(text, *names):
+            run('tern', 'send', pane, 'text', text)
+            until(lambda: all(any(row.startswith(name) for row in rows()) for name in names), text + ' menu')
+
+        menu('/', 'commands', 'switch', 'effort', 'plan')
+        assert '.sf-t-icon' in ctl('boxes', '.sf-overlay .sf-item-detail .sf-t-icon')
+        menu('switch', 'switch test-a', 'switch test-b')
+        run('tern', 'send', pane, 'text', ' test-a')
+        run('tern', 'send', pane, 'keys', 'Enter')
+        expect('Switched model to')
+        menu('/effort', *('effort ' + level for level in ('none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max')))
+        run('tern', 'send', pane, 'keys', 'Enter')
+        until(lambda: '"minimal"' in ctl('tree') and '"xhigh"' in ctl('tree'), 'effort picker')
+        run('tern', 'send', pane, 'keys', 'Escape')
+        send('/switch test-b')
+        until(lambda: capture().count('Switched model to') == 2, 'model restored')
+        print('slash menu: commands, values and picker', flush=True)
         send('allow-test')
         expect('allowed.txt')
         assert not (root / 'allowed.txt').exists()

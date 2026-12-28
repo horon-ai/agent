@@ -193,13 +193,27 @@ impl AcpRuntime {
         self.handle_set_config_option(message).await
     }
 
-    /// v1 only: a v2 setup response carries the commands itself (IS-12).
-    async fn write_available_commands(&self, session_id: &str) -> Result<()> {
-        let commands = acp_available_commands();
+    /// The commands this client is told about. Tern's menu is the only place
+    /// the whole catalog is listed; every other client keeps the short list.
+    async fn session_commands(&self, session: &DaemonSession) -> Vec<Value> {
+        if !self.is_tern_client() {
+            return acp_available_commands();
+        }
+        let state = session.ui_state.lock().await.clone();
+        tern::available_commands(&state, &session.tern_state.lock().await.commands)
+    }
+
+    /// List the commands again. A v2 setup response carries the first list
+    /// itself (IS-12).
+    async fn write_available_commands(&self, session: &DaemonSession) -> Result<()> {
+        let mut commands = self.session_commands(session).await;
+        if self.spoken_version() == Some(AcpVersion::V2) {
+            commands = v2::shapes::available_commands(&commands);
+        }
         self.write_notification(
             "session/update",
             json!({
-                "sessionId": session_id,
+                "sessionId": session.session_id,
                 "update": {
                     "sessionUpdate": "available_commands_update",
                     "availableCommands": commands,
@@ -207,6 +221,26 @@ impl AcpRuntime {
             }),
         )
         .await
+    }
+
+    /// List the commands of a session that was just set up. The ones the daemon
+    /// has to name (skills, package commands) follow in a second update, so the
+    /// menu is there at once.
+    async fn announce_commands(&self, session: &DaemonSession) -> Result<()> {
+        self.write_available_commands(session).await?;
+        if !self.is_tern_client() {
+            return Ok(());
+        }
+        self.load_session_commands(session).await;
+        self.write_available_commands(session).await
+    }
+
+    /// What `text` asks this adapter to run for a Tern session, if anything.
+    async fn tern_command(&self, session: &DaemonSession, text: &str) -> Option<tern::menu::TernCommand> {
+        if !self.is_tern_client() {
+            return None;
+        }
+        tern::menu::resolve(text, &session.tern_state.lock().await.commands)
     }
 
     async fn run_session_command(&self, session: &DaemonSession, command: AcpSlashCommand) -> Result<String> {

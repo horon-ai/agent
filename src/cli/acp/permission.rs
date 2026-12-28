@@ -586,6 +586,23 @@ impl AcpSideChannel {
         if let Err(err) = self.peer.write_value(notification).await {
             crate::logging::warn(&format!("ACP: failed to write config_option_update: {err:#}"));
         }
+        // The menu lists the models too.
+        let state = self.ui_state.lock().await.clone();
+        let mut commands = tern::available_commands(&state, &self.tern_state.lock().await.commands);
+        if self.user_actions.is_some() {
+            commands = v2::shapes::available_commands(&commands);
+        }
+        let notification = json!({
+            "jsonrpc": "2.0",
+            "method": "session/update",
+            "params": {
+                "sessionId": self.session_id,
+                "update": { "sessionUpdate": "available_commands_update", "availableCommands": commands },
+            }
+        });
+        if let Err(err) = self.peer.write_value(notification).await {
+            crate::logging::warn(&format!("ACP: failed to write available_commands_update: {err:#}"));
+        }
     }
 
     async fn model_changed(&self, model: String, provider_name: Option<String>) {

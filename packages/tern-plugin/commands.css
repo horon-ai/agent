@@ -1,0 +1,116 @@
+/* An icon for every row of the `/` menu. Horon puts a glyph first in each
+   command's description, and Tern draws a glyph as an icon span. These rules
+   move that span into the slot where Tern draws one slash for every command. */
+.sf-layer[data-app='horon'] .sf-overlay[data-role='omp.autocomplete'] .sf-item:has(> .sf-item-detail .sf-t-icon) {
+    position: relative;
+}
+.sf-layer[data-app='horon'] .sf-overlay[data-role='omp.autocomplete'] .sf-item:has(> .sf-item-detail .sf-t-icon) > .sf-item-ic .ico {
+    visibility: hidden;
+}
+/* The span is placed against the row, so the detail may not clip it. */
+.sf-layer[data-app='horon'] .sf-overlay[data-role='omp.autocomplete'] .sf-item > .sf-item-detail:has(.sf-t-icon) {
+    position: static;
+    overflow: visible;
+}
+.sf-layer[data-app='horon'] .sf-overlay[data-role='omp.autocomplete'] .sf-item > .sf-item-detail .sf-t-icon {
+    position: absolute;
+    left: 8px;
+    top: 0;
+    width: 21px;
+    height: 100%;
+    margin: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 15px;
+    color: var(--t3);
+}
+.sf-layer[data-app='horon'] .sf-overlay[data-role='omp.autocomplete'] .sf-item.sel > .sf-item-detail .sf-t-icon {
+    color: var(--t1);
+}
+
+/* Tern lists its own commands first and gives them no glyph. A row carries no
+   name a rule could match, only its place, so these apply when exactly 13 rows
+   have none: the whole menu, in Tern's order. A narrowed menu keeps the slash. */
+.sf-layer[data-app='horon'] .sf-overlay[data-role='omp.autocomplete'] .sf-item:nth-child(1 of :not(:has(.sf-t-icon))):nth-last-child(13 of :not(:has(.sf-t-icon))) > .sf-item-ic .ico,
+.sf-layer[data-app='horon'] .sf-overlay[data-role='omp.autocomplete'] .sf-item:nth-child(2 of :not(:has(.sf-t-icon))):nth-last-child(12 of :not(:has(.sf-t-icon))) > .sf-item-ic .ico,
+.sf-layer[data-app='horon'] .sf-overlay[data-role='omp.autocomplete'] .sf-item:nth-child(3 of :not(:has(.sf-t-icon))):nth-last-child(11 of :not(:has(.sf-t-icon))) > .sf-item-ic .ico,
+.sf-layer[data-app='horon'] .sf-overlay[data-role='omp.autocomplete'] .sf-item:nth-child(4 of :not(:has(.sf-t-icon))):nth-last-child(10 of :not(:has(.sf-t-icon))) > .sf-item-ic .ico,
+.sf-layer[data-app='horon'] .sf-overlay[data-role='omp.autocomplete'] .sf-item:nth-child(5 of :not(:has(.sf-t-icon))):nth-last-child(9 of :not(:has(.sf-t-icon))) > .sf-item-ic .ico,
+.sf-layer[data-app='horon'] .sf-overlay[data-role='omp.autocomplete'] .sf-item:nth-child(6 of :not(:has(.sf-t-icon))):nth-last-child(8 of :not(:has(.sf-t-icon))) > .sf-item-ic .ico,
+.sf-layer[data-app='horon'] .sf-overlay[data-role='omp.autocomplete'] .sf-item:nth-child(7 of :not(:has(.sf-t-icon))):nth-last-child(7 of :not(:has(.sf-t-icon))) > .sf-item-ic .ico,
+.sf-layer[data-app='horon'] .sf-overlay[data-role='omp.autocomplete'] .sf-item:nth-child(8 of :not(:has(.sf-t-icon))):nth-last-child(6 of :not(:has(.sf-t-icon))) > .sf-item-ic .ico,
+.sf-layer[data-app='horon'] .sf-overlay[data-role='omp.autocomplete'] .sf-item:nth-child(9 of :not(:has(.sf-t-icon))):nth-last-child(5 of :not(:has(.sf-t-icon))) > .sf-item-ic .ico,
+.sf-layer[data-app='horon'] .sf-overlay[data-role='omp.autocomplete'] .sf-item:nth-child(10 of :not(:has(.sf-t-icon))):nth-last-child(4 of :not(:has(.sf-t-icon))) > .sf-item-ic .ico,
+.sf-layer[data-app='horon'] .sf-overlay[data-role='omp.autocomplete'] .sf-item:nth-child(11 of :not(:has(.sf-t-icon))):nth-last-child(3 of :not(:has(.sf-t-icon))) > .sf-item-ic .ico,
+.sf-layer[data-app='horon'] .sf-overlay[data-role='omp.autocomplete'] .sf-item:nth-child(12 of :not(:has(.sf-t-icon))):nth-last-child(2 of :not(:has(.sf-t-icon))) > .sf-item-ic .ico,
+.sf-layer[data-app='horon'] .sf-overlay[data-role='omp.autocomplete'] .sf-item:nth-child(13 of :not(:has(.sf-t-icon))):nth-last-child(1 of :not(:has(.sf-t-icon))) > .sf-item-ic .ico {
+    display: none;
+}
+.sf-layer[data-app='horon'] .sf-overlay[data-role='omp.autocomplete'] .sf-item:nth-child(1 of :not(:has(.sf-t-icon))):nth-last-child(13 of :not(:has(.sf-t-icon))) > .sf-item-ic::before,
+.sf-layer[data-app='horon'] .sf-overlay[data-role='omp.autocomplete'] .sf-item:nth-child(2 of :not(:has(.sf-t-icon))):nth-last-child(12 of :not(:has(.sf-t-icon))) > .sf-item-ic::before,
+.sf-layer[data-app='horon'] .sf-overlay[data-role='omp.autocomplete'] .sf-item:nth-child(3 of :not(:has(.sf-t-icon))):nth-last-child(11 of :not(:has(.sf-t-icon))) > .sf-item-ic::before,
+.sf-layer[data-app='horon'] .sf-overlay[data-role='omp.autocomplete'] .sf-item:nth-child(4 of :not(:has(.sf-t-icon))):nth-last-child(10 of :not(:has(.sf-t-icon))) > .sf-item-ic::before,
+.sf-layer[data-app='horon'] .sf-overlay[data-role='omp.autocomplete'] .sf-item:nth-child(5 of :not(:has(.sf-t-icon))):nth-last-child(9 of :not(:has(.sf-t-icon))) > .sf-item-ic::before,
+.sf-layer[data-app='horon'] .sf-overlay[data-role='omp.autocomplete'] .sf-item:nth-child(6 of :not(:has(.sf-t-icon))):nth-last-child(8 of :not(:has(.sf-t-icon))) > .sf-item-ic::before,
+.sf-layer[data-app='horon'] .sf-overlay[data-role='omp.autocomplete'] .sf-item:nth-child(7 of :not(:has(.sf-t-icon))):nth-last-child(7 of :not(:has(.sf-t-icon))) > .sf-item-ic::before,
+.sf-layer[data-app='horon'] .sf-overlay[data-role='omp.autocomplete'] .sf-item:nth-child(8 of :not(:has(.sf-t-icon))):nth-last-child(6 of :not(:has(.sf-t-icon))) > .sf-item-ic::before,
+.sf-layer[data-app='horon'] .sf-overlay[data-role='omp.autocomplete'] .sf-item:nth-child(9 of :not(:has(.sf-t-icon))):nth-last-child(5 of :not(:has(.sf-t-icon))) > .sf-item-ic::before,
+.sf-layer[data-app='horon'] .sf-overlay[data-role='omp.autocomplete'] .sf-item:nth-child(10 of :not(:has(.sf-t-icon))):nth-last-child(4 of :not(:has(.sf-t-icon))) > .sf-item-ic::before,
+.sf-layer[data-app='horon'] .sf-overlay[data-role='omp.autocomplete'] .sf-item:nth-child(11 of :not(:has(.sf-t-icon))):nth-last-child(3 of :not(:has(.sf-t-icon))) > .sf-item-ic::before,
+.sf-layer[data-app='horon'] .sf-overlay[data-role='omp.autocomplete'] .sf-item:nth-child(12 of :not(:has(.sf-t-icon))):nth-last-child(2 of :not(:has(.sf-t-icon))) > .sf-item-ic::before,
+.sf-layer[data-app='horon'] .sf-overlay[data-role='omp.autocomplete'] .sf-item:nth-child(13 of :not(:has(.sf-t-icon))):nth-last-child(1 of :not(:has(.sf-t-icon))) > .sf-item-ic::before {
+    font: 15px/1 'Ioskeley Mono Term', monospace;
+}
+/* agent */
+.sf-layer[data-app='horon'] .sf-overlay[data-role='omp.autocomplete'] .sf-item:nth-child(1 of :not(:has(.sf-t-icon))):nth-last-child(13 of :not(:has(.sf-t-icon))) > .sf-item-ic::before {
+    content: '\f0ec';
+}
+/* model */
+.sf-layer[data-app='horon'] .sf-overlay[data-role='omp.autocomplete'] .sf-item:nth-child(2 of :not(:has(.sf-t-icon))):nth-last-child(12 of :not(:has(.sf-t-icon))) > .sf-item-ic::before {
+    content: '\ec19';
+}
+/* mode */
+.sf-layer[data-app='horon'] .sf-overlay[data-role='omp.autocomplete'] .sf-item:nth-child(3 of :not(:has(.sf-t-icon))):nth-last-child(11 of :not(:has(.sf-t-icon))) > .sf-item-ic::before {
+    content: '\f132';
+}
+/* config */
+.sf-layer[data-app='horon'] .sf-overlay[data-role='omp.autocomplete'] .sf-item:nth-child(4 of :not(:has(.sf-t-icon))):nth-last-child(10 of :not(:has(.sf-t-icon))) > .sf-item-ic::before {
+    content: '\f1de';
+}
+/* sessions */
+.sf-layer[data-app='horon'] .sf-overlay[data-role='omp.autocomplete'] .sf-item:nth-child(5 of :not(:has(.sf-t-icon))):nth-last-child(9 of :not(:has(.sf-t-icon))) > .sf-item-ic::before {
+    content: '\f02da';
+}
+/* new */
+.sf-layer[data-app='horon'] .sf-overlay[data-role='omp.autocomplete'] .sf-item:nth-child(6 of :not(:has(.sf-t-icon))):nth-last-child(8 of :not(:has(.sf-t-icon))) > .sf-item-ic::before {
+    content: '\f055';
+}
+/* rewind */
+.sf-layer[data-app='horon'] .sf-overlay[data-role='omp.autocomplete'] .sf-item:nth-child(7 of :not(:has(.sf-t-icon))):nth-last-child(7 of :not(:has(.sf-t-icon))) > .sf-item-ic::before {
+    content: '\f0e2';
+}
+/* agents */
+.sf-layer[data-app='horon'] .sf-overlay[data-role='omp.autocomplete'] .sf-item:nth-child(8 of :not(:has(.sf-t-icon))):nth-last-child(6 of :not(:has(.sf-t-icon))) > .sf-item-ic::before {
+    content: '\f0c0';
+}
+/* copy */
+.sf-layer[data-app='horon'] .sf-overlay[data-role='omp.autocomplete'] .sf-item:nth-child(9 of :not(:has(.sf-t-icon))):nth-last-child(5 of :not(:has(.sf-t-icon))) > .sf-item-ic::before {
+    content: '\f0c5';
+}
+/* log */
+.sf-layer[data-app='horon'] .sf-overlay[data-role='omp.autocomplete'] .sf-item:nth-child(10 of :not(:has(.sf-t-icon))):nth-last-child(4 of :not(:has(.sf-t-icon))) > .sf-item-ic::before {
+    content: '\f0ea';
+}
+/* help */
+.sf-layer[data-app='horon'] .sf-overlay[data-role='omp.autocomplete'] .sf-item:nth-child(11 of :not(:has(.sf-t-icon))):nth-last-child(3 of :not(:has(.sf-t-icon))) > .sf-item-ic::before {
+    content: '\f059';
+}
+/* quit */
+.sf-layer[data-app='horon'] .sf-overlay[data-role='omp.autocomplete'] .sf-item:nth-child(12 of :not(:has(.sf-t-icon))):nth-last-child(2 of :not(:has(.sf-t-icon))) > .sf-item-ic::before {
+    content: '\f011';
+}
+/* exit */
+.sf-layer[data-app='horon'] .sf-overlay[data-role='omp.autocomplete'] .sf-item:nth-child(13 of :not(:has(.sf-t-icon))):nth-last-child(1 of :not(:has(.sf-t-icon))) > .sf-item-ic::before {
+    content: '\f011';
+}

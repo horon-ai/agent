@@ -180,7 +180,7 @@ impl App {
                 // Another spelling of a word joins the list only once something
                 // is typed, so `/memory en` finds `enable` while the bare list
                 // stays the usage line.
-                let Some(words) = super::argument_values::subcommands(other) else {
+                let Some(words) = horon_agent_tool_types::slash::words::subcommands(other) else {
                     return false;
                 };
                 let aliases = !typed.is_empty();

@@ -155,6 +155,20 @@ pub fn path(session_id: &str, id: u64) -> Result<PathBuf> {
     anyhow::bail!("Artifact {id} not found for this session")
 }
 
+/// The id, tool and size of every artifact `session_id` keeps, oldest first.
+pub fn saved(session_id: &str) -> Result<Vec<(u64, String, u64)>> {
+    let mut saved: Vec<_> = list(&session_dir(session_id)?)
+        .into_iter()
+        .map(|artifact| {
+            let name = artifact.path.file_stem().unwrap_or_default().to_string_lossy();
+            let tool = name.split_once('.').map_or("", |(_, tool)| tool).to_owned();
+            (artifact.id, tool, artifact.size)
+        })
+        .collect();
+    saved.sort_unstable();
+    Ok(saved)
+}
+
 /// Return `text` inline when it fits `inline_budget`; otherwise keep the head
 /// and tail inline and point at the full saved artifact.
 pub fn spill(session_id: &str, tool: &str, text: &str, inline_budget: usize) -> String {

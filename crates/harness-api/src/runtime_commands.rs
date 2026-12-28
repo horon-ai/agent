@@ -109,6 +109,78 @@ pub enum RuntimeCommand {
     Loop,
 }
 
+impl RuntimeCommand {
+    /// Every command a client lists by name, in declaration order. The package
+    /// commands are left out: they carry an installed package's own names.
+    pub const LISTED: &[Self] = &[
+        Self::Skills,
+        Self::Context,
+        Self::Info,
+        Self::Memory,
+        Self::Swarm,
+        Self::Agents,
+        Self::ModelPreset,
+        Self::SubagentModel,
+        Self::Trim,
+        Self::Autoreview,
+        Self::Autojudge,
+        Self::Transport,
+        Self::Fast,
+        Self::Overnight,
+        Self::Productivity,
+        Self::Initiatives,
+        Self::RefreshModelList,
+        Self::Continue,
+        Self::ResumeAll,
+        Self::Remote,
+        Self::ServerReload,
+        Self::Review,
+        Self::Judge,
+        Self::Subagent,
+        Self::Auth,
+        Self::Logout,
+        Self::Plan,
+        Self::Observations,
+        Self::Goal,
+        Self::Advisor,
+        Self::Dirs,
+        Self::Mcp,
+        Self::Resources,
+        Self::Irc,
+        Self::Language,
+        Self::Timezone,
+        Self::Subagents,
+        Self::Persona,
+        Self::Loop,
+    ];
+
+    /// The words typed after this command.
+    ///
+    /// `/loop` and `/overnight` end in a text for the model, which the harness puts
+    /// together again with single spaces. Line breaks and wider gaps stay in front
+    /// of the word they precede, so that a list or code in it keeps its lines.
+    pub fn split_arguments(self, text: &str) -> Vec<String> {
+        let mut words: Vec<String> = Vec::new();
+        let mut rest = text.trim();
+        let has_text = matches!(self, Self::Loop | Self::Overnight);
+        while !rest.is_empty() {
+            let start = rest.len() - rest.trim_start().len();
+            let end = rest[start..]
+                .find(char::is_whitespace)
+                .map_or(rest.len(), |at| start + at);
+            // The harness adds one space itself.
+            let gap = if has_text {
+                usize::from(rest.starts_with(' '))
+            } else {
+                start
+            };
+            words.push(rest[gap..end].to_string());
+            rest = &rest[end..];
+        }
+        words
+    }
+}
+
 /// How one package command runs.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
