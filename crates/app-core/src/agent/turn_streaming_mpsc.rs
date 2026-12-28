@@ -179,6 +179,7 @@ impl Agent {
             if self.is_graceful_shutdown() {
                 break;
             }
+            self.admit_token_budget()?;
             crate::spend_cap::admit()?;
             if let Some(budget) = &mut self.swarm_budget {
                 budget.charge_request();

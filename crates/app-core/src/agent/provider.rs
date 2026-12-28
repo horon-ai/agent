@@ -2,6 +2,26 @@ mod model_preset;
 
 use super::*;
 
+/// Error returned when a session's configured token budget is exhausted before
+/// starting another model request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TokenBudgetExceeded {
+    pub spent: u64,
+    pub limit: u64,
+}
+
+impl std::fmt::Display for TokenBudgetExceeded {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "token budget of {} reached ({} tokens spent); no new model request was sent",
+            self.limit, self.spent
+        )
+    }
+}
+
+impl std::error::Error for TokenBudgetExceeded {}
+
 impl Agent {
     pub(super) fn capture_compaction_route(&mut self) {
         if self.session.route_api_method.is_some() {
@@ -145,10 +165,38 @@ impl Agent {
         )
     }
 
+    /// Cap the total tokens (input, output, cache read and write) this agent
+    /// may spend before refusing further model requests.
+    pub(crate) fn set_token_budget(&mut self, max_tokens: Option<u64>) {
+        self.token_budget = max_tokens;
+    }
+
+    /// Cumulative tokens reported across every class for this session.
+    pub(crate) fn spent_tokens(&self) -> u64 {
+        let totals = self.token_usage_totals();
+        totals
+            .input_tokens
+            .saturating_add(totals.output_tokens)
+            .saturating_add(totals.cache_read_input_tokens)
+            .saturating_add(totals.cache_creation_input_tokens)
+    }
+
+    /// Refuse the next model request when this agent's token budget is spent.
+    pub(super) fn admit_token_budget(&self) -> Result<()> {
+        if let Some(limit) = self.token_budget {
+            let spent = self.spent_tokens();
+            if spent >= limit {
+                return Err(anyhow::Error::new(TokenBudgetExceeded { spent, limit }));
+            }
+        }
+        Ok(())
+    }
+
     /// Prepare the next model request: clear the status detail and refuse the
-    /// request once the run's spend ceiling is reached.
+    /// request once the run's spend or token ceiling is reached.
     pub(super) fn begin_request(&mut self) -> Result<()> {
         self.last_status_detail = None;
+        self.admit_token_budget()?;
         crate::spend_cap::admit()
     }
 

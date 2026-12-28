@@ -66,6 +66,12 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::{Mutex, RwLock, broadcast, mpsc};
 
 type SessionAgents = Arc<RwLock<HashMap<String, Arc<Mutex<Agent>>>>>;
+type ProcessingDoneEvent = (
+    u64,
+    Result<()>,
+    Option<String>,
+    Option<super::autoreview::AutoreviewRequest>,
+);
 const RELOAD_STARTING_GUARD_MAX_AGE: Duration = Duration::from_secs(30);
 const REQUEST_HANDLER_STALL_THRESHOLDS_MS: [u64; 3] = [2_000, 10_000, 60_000];
 
@@ -583,7 +589,7 @@ pub(super) async fn handle_client(
 
     // Per-client state
     let mut client_is_processing = false;
-    let (processing_done_tx, mut processing_done_rx) = mpsc::unbounded_channel::<(u64, Result<()>, Option<String>)>();
+    let (processing_done_tx, mut processing_done_rx) = mpsc::unbounded_channel::<ProcessingDoneEvent>();
     let mut processing_task: Option<tokio::task::JoinHandle<()>> = None;
     let mut rewind_summary_cancel: Option<PendingRewindCancel> = None;
     let mut processing_message_id: Option<u64> = None;
@@ -857,7 +863,7 @@ pub(super) async fn handle_client(
             // must find the turn closed, not meet "Already processing a
             // message". At most one per turn, so it cannot starve client I/O.
             done = processing_done_rx.recv() => {
-                if let Some((done_id, result, completion_report)) = done {
+                if let Some((done_id, result, completion_report, autoreview_request)) = done {
                     if Some(done_id) != processing_message_id {
                         let note = format!(
                             "Done event id={} doesn't match processing_message_id={:?}, dropping",
@@ -890,6 +896,7 @@ pub(super) async fn handle_client(
                         }
                     }
 
+                    let succeeded = result.is_ok();
                     let done_session = processing_session_id.take();
                     record_processing_completion(
                         done_session.as_deref(), result, completion_report,
@@ -901,6 +908,25 @@ pub(super) async fn handle_client(
                             event_tx: &swarm_event_tx,
                         },
                     ).await;
+                    if succeeded && let Some(autoreview_request) = autoreview_request {
+                        super::autoreview::maybe_spawn(
+                            autoreview_request,
+                            super::autoreview::AutoreviewRuntime {
+                                sessions: Arc::clone(&sessions),
+                                global_session_id: Arc::clone(&global_session_id),
+                                provider_template: Arc::clone(&provider_template),
+                                swarm_members: Arc::clone(&swarm_members),
+                                swarms_by_id: Arc::clone(&swarms_by_id),
+                                swarm_coordinators: Arc::clone(&swarm_coordinators),
+                                swarm_plans: Arc::clone(&swarm_plans),
+                                event_history: Arc::clone(&event_history),
+                                event_counter: Arc::clone(&event_counter),
+                                swarm_event_tx: swarm_event_tx.clone(),
+                                mcp_pool: Arc::clone(&mcp_pool),
+                                soft_interrupt_queues: Arc::clone(&soft_interrupt_queues),
+                            },
+                        );
+                    }
                 } else {
                     break;
                 }
@@ -3450,8 +3476,9 @@ pub(super) async fn handle_client(
                 client_session_id
             ));
             let _ = handle.await;
-            while let Ok((done_id, result, report)) = processing_done_rx.try_recv() {
+            while let Ok((done_id, result, report, autoreview_request)) = processing_done_rx.try_recv() {
                 if Some(done_id) == processing_message_id {
+                    let succeeded = result.is_ok();
                     record_processing_completion(
                         processing_session_id.as_deref(),
                         result,
@@ -3465,6 +3492,25 @@ pub(super) async fn handle_client(
                         },
                     )
                     .await;
+                    if succeeded && let Some(autoreview_request) = autoreview_request {
+                        super::autoreview::maybe_spawn(
+                            autoreview_request,
+                            super::autoreview::AutoreviewRuntime {
+                                sessions: Arc::clone(&sessions),
+                                global_session_id: Arc::clone(&global_session_id),
+                                provider_template: Arc::clone(&provider_template),
+                                swarm_members: Arc::clone(&swarm_members),
+                                swarms_by_id: Arc::clone(&swarms_by_id),
+                                swarm_coordinators: Arc::clone(&swarm_coordinators),
+                                swarm_plans: Arc::clone(&swarm_plans),
+                                event_history: Arc::clone(&event_history),
+                                event_counter: Arc::clone(&event_counter),
+                                swarm_event_tx: swarm_event_tx.clone(),
+                                mcp_pool: Arc::clone(&mcp_pool),
+                                soft_interrupt_queues: Arc::clone(&soft_interrupt_queues),
+                            },
+                        );
+                    }
                 }
             }
             client_is_processing = false;
@@ -3664,7 +3710,7 @@ async fn start_processing_message(
     state: &mut ProcessingState<'_>,
     agent: &Arc<Mutex<Agent>>,
     client_event_tx: &mpsc::UnboundedSender<ServerEvent>,
-    processing_done_tx: &mpsc::UnboundedSender<(u64, Result<()>, Option<String>)>,
+    processing_done_tx: &mpsc::UnboundedSender<ProcessingDoneEvent>,
     client_terminal_env: Vec<(String, String)>,
     swarm: &SwarmStatusRefs<'_>,
 ) {
@@ -3843,7 +3889,7 @@ async fn start_processing_message(
             Ok(TurnBegin::Withdrawn) => return,
             Ok(TurnBegin::Rejected(message)) => {
                 // The report first, as for a turn that ran (see below).
-                let _ = done_tx.send((id, Ok(()), None));
+                let _ = done_tx.send((id, Ok(()), None, None));
                 let _ = rejection_tx.send(ServerEvent::Error {
                     id,
                     message,
@@ -3876,9 +3922,12 @@ async fn start_processing_message(
                 id, error
             )),
         }
-        let completion_report = match (result.is_ok(), start_message_index) {
-            (true, Some(start_message_index)) => agent.latest_assistant_text_after(start_message_index),
-            _ => None,
+        let (completion_report, autoreview_request) = match (result.is_ok(), start_message_index) {
+            (true, Some(start_message_index)) => (
+                agent.latest_assistant_text_after(start_message_index),
+                super::autoreview::detect_after_turn(&agent, start_message_index),
+            ),
+            _ => (None, None),
         };
         // Keep the terminal event on the same ordered fanout channel as the
         // stream. Sending it later from the owning client's event loop could
@@ -3915,7 +3964,7 @@ async fn start_processing_message(
         // turn's task still waits for the agent this task keeps until the idle
         // state is out (close), so its `running` cannot precede this turn's
         // idle.
-        let _ = done_tx.send((id, result, completion_report));
+        let _ = done_tx.send((id, result, completion_report, autoreview_request));
         let _ = tx.send(terminal_event);
         foreground.close(agent).await;
     }));

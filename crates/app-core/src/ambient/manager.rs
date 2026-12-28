@@ -30,17 +30,33 @@ impl AmbientManager {
         config().ambient.enabled
     }
 
+    /// Earliest due time among ambient-targeted queue items.
+    pub fn next_ambient_due(&self) -> Option<Timestamp> {
+        self.queue
+            .items()
+            .iter()
+            .filter(|item| !item.target.is_direct_delivery())
+            .map(|item| item.scheduled_for)
+            .min()
+    }
+
+    /// Whether at least one ambient-targeted queue item is due at `now`.
+    pub fn has_ready_ambient_item(&self, now: Timestamp) -> bool {
+        self.next_ambient_due().is_some_and(|due| due <= now)
+    }
+
     /// Check whether it's time to run a cycle based on current state and queue.
     pub fn should_run(&self) -> bool {
         if !Self::is_enabled() {
             return false;
         }
 
+        let now = Timestamp::now();
         match &self.state.status {
             AmbientStatus::Disabled | AmbientStatus::Paused { .. } => false,
             AmbientStatus::Running { .. } => false, // already running
             AmbientStatus::Idle => true,
-            AmbientStatus::Scheduled { next_wake } => Timestamp::now() >= *next_wake,
+            AmbientStatus::Scheduled { next_wake } => now >= *next_wake || self.has_ready_ambient_item(now),
         }
     }
 
@@ -59,6 +75,12 @@ impl AmbientManager {
     /// Remove and return all ready scheduled items.
     pub fn take_ready_items(&mut self) -> Vec<ScheduledItem> {
         self.queue.pop_ready()
+    }
+
+    /// Remove and return only ready items targeted at ambient cycles, leaving
+    /// direct-delivery reminders and future ambient items intact.
+    pub fn take_ready_ambient_items(&mut self) -> Vec<ScheduledItem> {
+        self.queue.take_ready_ambient_items()
     }
 
     /// Remove and return only ready items targeted at direct delivery into a

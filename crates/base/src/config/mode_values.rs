@@ -116,14 +116,8 @@ const WITHOUT_EFFECT: &[(&str, &str, &str)] = &[
         "allow_api_keys",
         "ambient mode uses the configured provider, API keys included",
     ),
-    ("ambient", "api_daily_budget", "ambient mode has no token budget"),
     ("ambient", "proactive_work", "the agent decides what a cycle works on"),
     ("ambient", "work_branch_prefix", "the agent names its branches itself"),
-    (
-        "autoreview",
-        "enabled",
-        "no review starts by itself yet; /review starts one",
-    ),
     (
         "provider",
         "anthropic_cache_ttl_1h",
@@ -170,6 +164,8 @@ mod tests {
         }
         let guard = toml::from_str("[ambient]\nenabled = true\nallow_api_keys = false").unwrap();
         assert_eq!(super::without_effect(&guard).len(), 1);
+        let active = toml::from_str("[ambient]\napi_daily_budget = 50000\n[autoreview]\nenabled = true").unwrap();
+        assert_eq!(super::without_effect(&active), Vec::<String>::new());
         let rule = "[[stream_rules]]\nrepeat = \"sometimes\"";
         assert!(super::unknown(&toml::from_str(rule).unwrap())[0].starts_with("stream_rules[0].repeat"));
     }

@@ -752,10 +752,9 @@ impl Default for HooksConfig {
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct AutoReviewConfig {
-    /// The stored choice for automatic reviews (default: false). No review
-    /// starts by itself yet; `/review` starts one.
+    /// Start an automatic review after turns that edit files (default: false).
     pub enabled: bool,
-    /// The model `/review` runs its reviewer session on.
+    /// The model `/review` and automatic reviews run their reviewer session on.
     pub model: Option<String>,
 }
 
@@ -1151,7 +1150,7 @@ pub struct AmbientConfig {
     pub model: Option<String>,
     /// Read by nothing; kept so that older files still load
     pub allow_api_keys: bool,
-    /// Read by nothing; kept so that older files still load
+    /// Rolling 24-hour token spending limit for ambient cycles (unset: unlimited)
     pub api_daily_budget: Option<u64>,
     /// Minimum interval between cycles in minutes (default: 5)
     pub min_interval_minutes: u32,

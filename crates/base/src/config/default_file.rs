@@ -808,6 +808,8 @@ enabled = false
 # model = "a-cheaper-model"
 # Provider profile the model belongs to (default: the current one)
 # provider = "my-profile"
+# Rolling 24-hour token spending limit for ambient cycles (unset: no limit)
+# api_daily_budget = 200000
 # Minimum interval between cycles in minutes
 min_interval_minutes = 5
 # Maximum interval between cycles in minutes

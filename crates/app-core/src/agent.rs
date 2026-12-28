@@ -95,6 +95,7 @@ mod utils;
 #[cfg(test)]
 mod verdict_store_tests;
 
+pub(crate) use self::provider::TokenBudgetExceeded;
 pub(crate) use self::resume_commit::{ResumeCommitFailed, resume_commit_owed};
 pub(crate) use self::turn_recovery_wiring::AutoContinuation;
 pub use usage::TokenUsage;
@@ -355,6 +356,7 @@ pub struct Agent {
     /// Shared state for turn progress, exit and recovery counters.
     turn_state: TurnState,
     swarm_budget: Option<swarm_budget::ChildBudget>,
+    token_budget: Option<u64>,
     /// Tool call ids observed in the current session transcript.
     tool_call_ids: HashSet<String>,
     /// Tool result ids observed in the current session transcript.
@@ -464,17 +466,11 @@ pub struct Agent {
     /// Automatic failover attempt budget for the current run chain.
     /// Persisted separately from the session journal so a restart cannot refund attempts.
     failover_budget: failover_budget::FailoverBudgetState,
-    /// One-shot override for the current turn's reasoning effort.
-    ///
-    /// Resolved at the start of every turn from [`Agent::armed_effort_keyword`]
-    /// and cleared at the next turn start, so an unarmed turn can never inherit
-    /// an override and the next turn returns to the configured effort.
+    /// Resolved at turn start from [`Agent::armed_effort_keyword`] and cleared
+    /// on the next turn so unarmed turns return to the configured effort.
     turn_effort_override: Option<String>,
-    /// Keyword armed by a user-authored turn entry point, consumed at turn start.
-    ///
-    /// `arm_effort_keywords` only stores what the scanner found; the ladder
-    /// resolution (available rungs, pinned effort, movement rules) happens at
-    /// turn start so it reads the state that is current for that turn.
+    /// Keyword armed by a user-authored turn entry point, consumed at turn start
+    /// against the live ladder state for that turn.
     armed_effort_keyword: Option<magic_keywords::EffortKeyword>,
     /// True when the effort was explicitly pinned (`SetReasoningEffort`), so
     /// keyword overrides cannot lower it below the pinned value.
@@ -666,6 +662,7 @@ impl Agent {
             loop_guard: loop_guard::LoopGuard::new(),
             turn_state: TurnState::new(),
             swarm_budget: None,
+            token_budget: None,
             tool_call_ids: HashSet::new(),
             tool_result_ids: HashSet::new(),
             tool_output_scan_index: 0,

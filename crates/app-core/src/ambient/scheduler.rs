@@ -23,6 +23,9 @@ const SAVE_INTERVAL: usize = 10;
 /// Records older than this are pruned on save.
 const PRUNE_AGE_HOURS: i64 = 24;
 
+/// Rolling window over which `[ambient] api_daily_budget` is enforced.
+pub const DAILY_BUDGET_WINDOW: Duration = Duration::from_secs(PRUNE_AGE_HOURS as u64 * 60 * 60);
+
 pub struct UsageLog {
     records: Vec<UsageRecord>,
     path: PathBuf,
@@ -32,7 +35,11 @@ pub struct UsageLog {
 impl UsageLog {
     /// Load (or create) the usage log from the default path.
     pub fn load() -> Self {
-        let path = Self::default_path();
+        Self::load_from(Self::default_path())
+    }
+
+    /// Load (or create) the usage log from an explicit file path.
+    pub fn load_from(path: PathBuf) -> Self {
         let records: Vec<UsageRecord> = if path.exists() {
             storage::read_json(&path).unwrap_or_default()
         } else {
@@ -43,6 +50,26 @@ impl UsageLog {
             path,
             unsaved_count: 0,
         }
+    }
+
+    /// Refresh from disk so spending recorded by another cycle or handle is visible.
+    pub fn reload(&mut self) {
+        self.records = if self.path.exists() {
+            match storage::read_json(&self.path) {
+                Ok(records) => records,
+                Err(err) => {
+                    crate::logging::warn(&format!(
+                        "Failed to read ambient usage log '{}': {}",
+                        self.path.display(),
+                        err
+                    ));
+                    Vec::new()
+                }
+            }
+        } else {
+            Vec::new()
+        };
+        self.unsaved_count = 0;
     }
 
     fn default_path() -> PathBuf {
@@ -67,6 +94,13 @@ impl UsageLog {
         }
     }
 
+    /// Add a record and persist immediately so a restart cannot refund spent tokens.
+    pub fn record_and_save(&mut self, record: UsageRecord) -> anyhow::Result<()> {
+        self.records.push(record);
+        self.unsaved_count += 1;
+        self.save()
+    }
+
     /// Rolling average of *user* token usage per minute over `window`.
     pub fn user_rate_per_minute(&self, window: Duration) -> f32 {
         self.rate_per_minute(UsageSource::User, window)
@@ -77,14 +111,58 @@ impl UsageLog {
         self.rate_per_minute(UsageSource::Ambient, window)
     }
 
-    /// Total tokens for a given source within a window.
-    pub fn total_tokens_in_window(&self, source: &UsageSource, window: Duration) -> u64 {
-        let cutoff = Timestamp::now() - ChronoDuration::try_from(window).unwrap_or_default();
+    /// Total tokens for a given source within `window` ending at `now`.
+    pub fn total_tokens_in_window_at(&self, source: &UsageSource, now: Timestamp, window: Duration) -> u64 {
+        let delta = ChronoDuration::try_from(window).unwrap_or(ChronoDuration::ZERO);
+        let cutoff = now - delta;
         self.records
             .iter()
             .filter(|r| r.source == *source && r.timestamp >= cutoff)
-            .map(|r| r.total_tokens())
-            .sum()
+            .fold(0u64, |acc, r| acc.saturating_add(r.total_tokens()))
+    }
+
+    /// Total tokens for a given source within a window.
+    pub fn total_tokens_in_window(&self, source: &UsageSource, window: Duration) -> u64 {
+        self.total_tokens_in_window_at(source, Timestamp::now(), window)
+    }
+
+    /// Ambient tokens spent in the rolling 24-hour window ending at `now`.
+    pub fn ambient_tokens_last_24h_at(&self, now: Timestamp) -> u64 {
+        self.total_tokens_in_window_at(&UsageSource::Ambient, now, DAILY_BUDGET_WINDOW)
+    }
+
+    /// Remaining ambient tokens under `daily_budget` at `now`.
+    pub fn remaining_daily_budget_at(&self, now: Timestamp, daily_budget: u64) -> u64 {
+        daily_budget.saturating_sub(self.ambient_tokens_last_24h_at(now))
+    }
+
+    /// Earliest time after `now` when rolling 24-hour ambient usage drops below
+    /// `daily_budget`. Returns `None` when budget is already available or when
+    /// `daily_budget == 0` (which cannot recover by waiting).
+    pub fn next_daily_budget_reset_at(&self, now: Timestamp, daily_budget: u64) -> Option<Timestamp> {
+        if daily_budget == 0 {
+            return None;
+        }
+        let window = ChronoDuration::hours(PRUNE_AGE_HOURS);
+        let cutoff = now - window;
+        let mut active: Vec<(Timestamp, u64)> = self
+            .records
+            .iter()
+            .filter(|r| r.source == UsageSource::Ambient && r.timestamp >= cutoff)
+            .map(|r| (r.timestamp, r.total_tokens()))
+            .collect();
+        let mut total = active.iter().fold(0u64, |acc, (_, tokens)| acc.saturating_add(*tokens));
+        if total < daily_budget {
+            return None;
+        }
+        active.sort_by_key(|(ts, _)| *ts);
+        for (ts, tokens) in active {
+            total = total.saturating_sub(tokens);
+            if total < daily_budget {
+                return Some(ts + window);
+            }
+        }
+        None
     }
 
     /// Average tokens per ambient cycle (last N cycles).

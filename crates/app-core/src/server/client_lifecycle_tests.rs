@@ -386,7 +386,7 @@ async fn client_initiated_turn_fans_out_stream_and_terminal_events_to_live_attac
         }
     }
 
-    let (done_id, result, _) = tokio::time::timeout(Duration::from_secs(2), processing_done_rx.recv())
+    let (done_id, result, _, _) = tokio::time::timeout(Duration::from_secs(2), processing_done_rx.recv())
         .await
         .expect("processing should complete promptly")
         .expect("processing completion channel should remain open");

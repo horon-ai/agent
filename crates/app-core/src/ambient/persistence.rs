@@ -156,6 +156,32 @@ impl ScheduledQueue {
         ready_direct
     }
 
+    /// Remove and return ready items targeted at ambient cycles, leaving future
+    /// ambient items and all direct-delivery items intact.
+    pub fn take_ready_ambient_items(&mut self) -> Vec<ScheduledItem> {
+        let now = Timestamp::now();
+        let mut ready_ambient = Vec::new();
+        let mut remaining = Vec::with_capacity(self.items.len());
+
+        for item in self.items.drain(..) {
+            if item.scheduled_for <= now && !item.target.is_direct_delivery() {
+                ready_ambient.push(item);
+            } else {
+                remaining.push(item);
+            }
+        }
+
+        self.items = remaining;
+
+        if !ready_ambient.is_empty()
+            && let Err(err) = self.save()
+        {
+            crate::logging::warn(&format!("Failed to save ambient queue after draining due items: {err}"));
+        }
+
+        ready_ambient
+    }
+
     pub fn peek_next(&self) -> Option<&ScheduledItem> {
         self.items.iter().min_by_key(|i| i.scheduled_for)
     }
