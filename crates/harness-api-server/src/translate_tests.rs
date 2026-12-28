@@ -956,3 +956,30 @@ fn create_session_refuses_a_directory_it_cannot_work_in() {
     std::fs::remove_dir_all(&root).unwrap();
     assert!(matches!(&accepted[0], Outbound::Legacy(subscribe) if subscribe["type"] == "subscribe"));
 }
+
+#[test]
+fn unsolicited_history_push_translates_to_history_event() {
+    let mut state = state_with_session();
+    let frames = state.legacy_event_to_api(&json!({
+        "type": "history",
+        "id": 0,
+        "session_id": "s1",
+        "messages": [
+            {"role": "user", "content": "keep-1"},
+            {"role": "assistant", "content": "keep-2"}
+        ],
+        "images": []
+    }));
+    assert_eq!(frames.len(), 1);
+    assert_eq!(frames[0].reply_to, None);
+    match &frames[0].event {
+        ApiEvent::History {
+            session_id, messages, ..
+        } => {
+            assert_eq!(session_id, "s1");
+            let contents: Vec<&str> = messages.iter().map(|m| m.content.as_str()).collect();
+            assert_eq!(contents, vec!["keep-1", "keep-2"]);
+        }
+        other => panic!("expected ApiEvent::History push, got {other:?}"),
+    }
+}

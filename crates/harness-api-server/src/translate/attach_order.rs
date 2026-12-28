@@ -54,7 +54,7 @@ impl BridgeState {
             }
             now = Some(event);
         } else if let Some(held) = &mut self.held_for_attach
-            && TURN_EVENTS.contains(&kind)
+            && (TURN_EVENTS.contains(&kind) || (kind == "history" && id == Some(0)))
             && !id.is_some_and(|id| {
                 self.pending_control_done_ids.contains(&id)
                     || self.pending_simple.iter().any(|(pending, ..)| *pending == id)

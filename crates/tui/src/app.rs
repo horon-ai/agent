@@ -1084,6 +1084,13 @@ impl App {
             } => {
                 self.apply_a2ui_envelope(session_id, tool_call_id, *sequence, envelope, fallback_text.as_deref());
             }
+            ApiEvent::History {
+                session_id, messages, ..
+            } => {
+                if self.session_id.as_deref() == Some(session_id.as_str()) {
+                    self.apply_live_history_refresh(messages.clone());
+                }
+            }
             _ => {}
         }
         self.record_new_assistants();

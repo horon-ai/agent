@@ -16,6 +16,9 @@ use super::client_lifecycle_tool_move::move_tool_to_background;
 use super::client_lightweight_control::{
     LightweightControlContext, handle_lightweight_control_request, parse_swarm_spawn_mode,
 };
+use super::client_rewind::{
+    RewindRequestContext, cancel_pending_rewind_summary, handle_rewind, handle_rewind_undo,
+};
 use super::client_session::{handle_clear_session, handle_reload, handle_resume_session, handle_subscribe};
 use super::client_state::{handle_get_history, handle_get_model_catalog, handle_get_state};
 use super::client_writer::{undecodable_request, write_direct_event};
@@ -580,6 +583,7 @@ pub(super) async fn handle_client(
     let mut client_is_processing = false;
     let (processing_done_tx, mut processing_done_rx) = mpsc::unbounded_channel::<(u64, Result<()>, Option<String>)>();
     let mut processing_task: Option<tokio::task::JoinHandle<()>> = None;
+    let mut rewind_summary_cancel: Option<Arc<AtomicBool>> = None;
     let mut processing_message_id: Option<u64> = None;
     let mut processing_session_id: Option<String> = None;
     // Set by a turn task once it holds the agent; reset whenever one is
@@ -1084,6 +1088,9 @@ pub(super) async fn handle_client(
                 stop_turn,
                 request_decoded_at.elapsed().as_millis()
             ));
+            if matches!(&request, Request::Cancel { .. }) {
+                cancel_pending_rewind_summary(&mut rewind_summary_cancel);
+            }
             if !stop_turn {
                 // Nothing to stop: the run the caller named is not the one
                 // running. The Ack above is the whole reply, so the successor
@@ -1339,6 +1346,7 @@ pub(super) async fn handle_client(
                 expected_run_id,
             } => {
                 prepared_disconnect = false;
+                cancel_pending_rewind_summary(&mut rewind_summary_cancel);
                 if no_reply {
                     append_context_message(
                         id,
@@ -1607,129 +1615,66 @@ pub(super) async fn handle_client(
             }
 
             Request::Rewind { id, message_index, summarize } => {
-                if client_is_processing {
-                    let _ = client_event_tx.send(ServerEvent::Error {
-                        id,
-                        message: "Cannot rewind while a turn is processing.".to_string(),
-                        retry_after_secs: None,
-                    });
-                    continue;
-                }
-
-                let rewind_result = {
-                    let mut agent_guard = agent.lock().await;
-                    agent_guard.rewind_to_message_with_summary(message_index, summarize)
-                };
-
-                match rewind_result {
-                    Ok(removed) => {
-                        crate::logging::info(&format!(
-                            "Rewound session {} to message {} (removed {})",
-                            client_session_id, message_index, removed
-                        ));
-                        if handle_get_history(
-                            id,
-                            &client_session_id,
-                            client_is_processing,
-                            &agent,
-                            &provider,
-                            &sessions,
-                            &client_connections,
-                            &client_count,
-                            &writer,
-                            &server_name,
-                            &server_icon,
-                            None,
-                            HistoryIds::for_connection(
-                                acp_v2.load(Ordering::Acquire),
-                                history_message_ids.load(Ordering::Acquire),
-                            ),
-                        )
-                        .await
-                        .is_err()
-                        {
-                            break;
-                        }
-                        // The truncated History replaces the client transcript
-                        // (dropping the inline plan graph); re-send the plan so
-                        // the diagram comes back.
-                        send_swarm_plan_to_session(
-                            &client_session_id,
-                            &swarm_members,
-                            &swarm_plans,
-                        )
-                        .await;
-                    }
-                    Err(message) => {
-                        let _ = client_event_tx.send(ServerEvent::Error {
-                            id,
-                            message: message.to_string(),
-                            retry_after_secs: None,
-                        });
-                    }
+                if !handle_rewind(
+                    id,
+                    message_index,
+                    summarize,
+                    &mut rewind_summary_cancel,
+                    RewindRequestContext {
+                        client_session_id: &client_session_id,
+                        client_connection_id: &client_connection_id,
+                        client_is_processing,
+                        agent: &agent,
+                        provider: &provider,
+                        sessions: &sessions,
+                        client_connections: &client_connections,
+                        client_count: &client_count,
+                        writer: &writer,
+                        swarm_members: &swarm_members,
+                        swarm_plans: &swarm_plans,
+                        client_event_tx: &client_event_tx,
+                        server_name: &server_name,
+                        server_icon: &server_icon,
+                        history_ids: HistoryIds::for_connection(
+                            acp_v2.load(Ordering::Acquire),
+                            history_message_ids.load(Ordering::Acquire),
+                        ),
+                    },
+                )
+                .await
+                {
+                    break;
                 }
             }
 
             Request::RewindUndo { id } => {
-                if client_is_processing {
-                    let _ = client_event_tx.send(ServerEvent::Error {
-                        id,
-                        message: "Cannot undo rewind while a turn is processing.".to_string(),
-                        retry_after_secs: None,
-                    });
-                    continue;
-                }
-
-                let undo_result = {
-                    let mut agent_guard = agent.lock().await;
-                    agent_guard.undo_rewind()
-                };
-
-                match undo_result {
-                    Ok(restored) => {
-                        crate::logging::info(&format!(
-                            "Undid rewind for session {} (restored {})",
-                            client_session_id, restored
-                        ));
-                        if handle_get_history(
-                            id,
-                            &client_session_id,
-                            client_is_processing,
-                            &agent,
-                            &provider,
-                            &sessions,
-                            &client_connections,
-                            &client_count,
-                            &writer,
-                            &server_name,
-                            &server_icon,
-                            None,
-                            HistoryIds::for_connection(
-                                acp_v2.load(Ordering::Acquire),
-                                history_message_ids.load(Ordering::Acquire),
-                            ),
-                        )
-                        .await
-                        .is_err()
-                        {
-                            break;
-                        }
-                        // Same as rewind: restore the inline plan graph after
-                        // the transcript replacement.
-                        send_swarm_plan_to_session(
-                            &client_session_id,
-                            &swarm_members,
-                            &swarm_plans,
-                        )
-                        .await;
-                    }
-                    Err(message) => {
-                        let _ = client_event_tx.send(ServerEvent::Error {
-                            id,
-                            message,
-                            retry_after_secs: None,
-                        });
-                    }
+                if !handle_rewind_undo(
+                    id,
+                    &mut rewind_summary_cancel,
+                    RewindRequestContext {
+                        client_session_id: &client_session_id,
+                        client_connection_id: &client_connection_id,
+                        client_is_processing,
+                        agent: &agent,
+                        provider: &provider,
+                        sessions: &sessions,
+                        client_connections: &client_connections,
+                        client_count: &client_count,
+                        writer: &writer,
+                        swarm_members: &swarm_members,
+                        swarm_plans: &swarm_plans,
+                        client_event_tx: &client_event_tx,
+                        server_name: &server_name,
+                        server_icon: &server_icon,
+                        history_ids: HistoryIds::for_connection(
+                            acp_v2.load(Ordering::Acquire),
+                            history_message_ids.load(Ordering::Acquire),
+                        ),
+                    },
+                )
+                .await
+                {
+                    break;
                 }
             }
 
@@ -3400,6 +3345,7 @@ pub(super) async fn handle_client(
     }.await;
 
     drop(_sdk_connection_guard);
+    cancel_pending_rewind_summary(&mut rewind_summary_cancel);
 
     // Everything this connection installed for its session goes with the
     // socket, on every exit path: the idle path below returns before the

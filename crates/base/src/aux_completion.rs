@@ -182,6 +182,11 @@ impl CompletionRequest {
 /// subset before it is returned.
 pub async fn complete(request: CompletionRequest) -> Result<String> {
     let sidecar = sidecar_for_current_session()?;
+    complete_with_sidecar(&sidecar, request).await
+}
+
+/// Run one auxiliary completion against a pre-built [`Sidecar`].
+pub async fn complete_with_sidecar(sidecar: &Sidecar, request: CompletionRequest) -> Result<String> {
     let text = sidecar
         .complete(request.system_or_default(), request.prompt())
         .await

@@ -481,4 +481,55 @@ mod tests {
             "Korean failure screen reverted to English:\n{screen}"
         );
     }
+
+    #[test]
+    fn live_history_event_rewinds_transcript_and_preserves_draft_and_queue() {
+        let mut app = test_app();
+        app.session_id = Some("s-rewind".into());
+        app.transcript.push_user("keep user");
+        app.transcript.text_delta(None, "keep assistant");
+        app.transcript.text_done();
+        app.transcript.push_user("folded dead end");
+        app.transcript.text_delta(None, "folded answer");
+        app.transcript.text_done();
+        app.pending_turn = true;
+        app.input.set_text("unsent draft");
+        app.submit("=> queued next");
+        assert_eq!(app.queue.len(), 1);
+
+        let msg = |role: &str, content: &str| horon_agent_sdk::HistoryMessage {
+            role: role.into(),
+            content: content.into(),
+            answer: None,
+            tool: None,
+            message_id: None,
+            response_stats: None,
+        };
+        app.apply_event(&ApiEvent::History {
+            session_id: "s-rewind".into(),
+            messages: vec![msg("user", "keep user"), msg("assistant", "keep assistant")],
+            images: Vec::new(),
+        });
+        app.apply_event(&ApiEvent::TurnDone {
+            session_id: "s-rewind".into(),
+            pending_soft_interrupts: None,
+            message_pending: false,
+        });
+
+        let texts: Vec<String> = app
+            .transcript
+            .items()
+            .iter()
+            .map(|item| format!("{item:?}"))
+            .collect();
+        let joined = texts.join("\n");
+        assert!(joined.contains("keep user") && joined.contains("keep assistant"), "{joined}");
+        assert!(
+            !joined.contains("folded dead end") && !joined.contains("folded answer"),
+            "folded messages must vanish immediately on live History push:\n{joined}"
+        );
+        assert_eq!(app.input.text(), "unsent draft");
+        assert_eq!(app.queue.len(), 1);
+        assert!(!app.pending_turn);
+    }
 }

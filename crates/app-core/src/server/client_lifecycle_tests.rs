@@ -1063,6 +1063,8 @@ mod acp_tool_cancel;
 mod acp_v2_events;
 #[path = "client_lifecycle_tests/lightweight_comm.rs"]
 mod lightweight_comm;
+#[path = "client_lifecycle_tests/rewind.rs"]
+mod rewind;
 #[path = "client_lifecycle_tests/session_delete.rs"]
 mod session_delete;
 #[path = "client_lifecycle_tests/system_prompt.rs"]

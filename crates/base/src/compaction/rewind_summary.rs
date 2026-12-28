@@ -80,6 +80,17 @@ impl RewindSummaryCompleter for AuxCompletion {
     }
 }
 
+/// A [`RewindSummaryCompleter`] pinned to one session's [`crate::sidecar::Sidecar`].
+#[derive(Clone)]
+pub struct SidecarCompleter(pub crate::sidecar::Sidecar);
+
+#[async_trait]
+impl RewindSummaryCompleter for SidecarCompleter {
+    async fn complete(&self, request: CompletionRequest) -> Result<String> {
+        aux_completion::complete_with_sidecar(&self.0, request).await
+    }
+}
+
 /// Why a rewind summary was not produced.
 #[derive(Debug)]
 pub enum RewindSummaryError {

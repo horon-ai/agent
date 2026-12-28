@@ -18,7 +18,9 @@
 //! along with every other message the rewind discarded.
 
 use super::*;
-use crate::compaction::rewind_summary::{RewindSummaryCompleter, RewindSummaryError, generate_rewind_summary};
+use crate::compaction::rewind_summary::{
+    RewindSummaryCompleter, RewindSummaryError, SidecarCompleter, generate_rewind_summary,
+};
 use std::sync::atomic::AtomicBool;
 
 /// What one requested rewind did about the branch summary.
@@ -48,6 +50,28 @@ pub(crate) struct RewindSummaryAttempt {
     pub outcome: RewindSummaryOutcome,
 }
 
+/// State handed from the synchronous rewind phase to an async summary task so
+/// the server never holds the agent mutex across network I/O.
+pub(crate) struct PendingRewindSummary {
+    pub(crate) discarded: Vec<Message>,
+    pub(crate) max_tokens: u32,
+    pub(crate) rewound_head: Option<String>,
+    completer: SidecarCompleter,
+}
+
+impl PendingRewindSummary {
+    /// Generate the branch summary asynchronously without holding the agent lock.
+    pub(crate) async fn generate(&self, cancel: &AtomicBool) -> Result<String, RewindSummaryError> {
+        generate_rewind_summary(&self.discarded, self.max_tokens, &self.completer, cancel).await
+    }
+}
+
+/// Immediate result of [`Agent::prepare_rewind_with_summary`].
+pub(crate) struct PreparedRewind {
+    pub(crate) removed: usize,
+    pub(crate) pending_summary: Option<PendingRewindSummary>,
+}
+
 /// Where the summary goes: opening tag, body, closing tag.
 const SUMMARY_PREFIX: &str = "<system-reminder>\nThe branch that was just rewound away is summarised below. \
 This is background for the work ahead, not a request.\n\n";
@@ -60,6 +84,107 @@ The work after it is replaced by the report below, which is background for the w
 than a request.\n\n";
 
 impl Agent {
+    /// Rewind immediately and return any branch-summary work to run off the
+    /// agent lock, so concurrent clients, heartbeats, and cancels never stall.
+    pub(crate) fn prepare_rewind_with_summary(&mut self, message_index: usize, summarize: bool) -> Result<PreparedRewind> {
+        let compaction = crate::config::config().compaction.clone();
+        if !summarize || !compaction.rewind_summary {
+            let removed = self.rewind_to_message(message_index).map_err(anyhow::Error::msg)?;
+            return Ok(PreparedRewind {
+                removed,
+                pending_summary: None,
+            });
+        }
+        let discarded = self.discarded_branch(message_index)?;
+        let removed = self.rewind_to_message(message_index).map_err(anyhow::Error::msg)?;
+        if discarded.is_empty() {
+            return Ok(PreparedRewind {
+                removed,
+                pending_summary: None,
+            });
+        }
+        let rewound_head = self.session.selected_event_head();
+        let sidecar = crate::sidecar::Sidecar::for_session_with_provider(&self.session, self.provider.fork());
+        Ok(PreparedRewind {
+            removed,
+            pending_summary: Some(PendingRewindSummary {
+                discarded,
+                max_tokens: crate::compaction::rewind_summary::clamp_max_tokens(compaction.rewind_summary_tokens),
+                rewound_head,
+                completer: SidecarCompleter(sidecar),
+            }),
+        })
+    }
+
+    /// Apply the completed branch summary if the session is still at the head
+    /// left by [`Self::prepare_rewind_with_summary`].
+    pub(crate) fn finish_rewind_summary(
+        &mut self,
+        expected_head: Option<&str>,
+        generated: Result<String, RewindSummaryError>,
+    ) -> RewindSummaryOutcome {
+        if self.session.selected_event_head().as_deref() != expected_head {
+            return RewindSummaryOutcome::Cancelled;
+        }
+        let outcome = match generated {
+            Ok(report) => self.append_rewind_summary(&report),
+            Err(RewindSummaryError::NothingToSummarize) => RewindSummaryOutcome::NothingToSummarize,
+            Err(RewindSummaryError::Cancelled) => RewindSummaryOutcome::Cancelled,
+            Err(RewindSummaryError::Provider { detail }) => RewindSummaryOutcome::ProviderError(detail),
+        };
+        self.record_rewind_summary_outcome(&outcome);
+        outcome
+    }
+
+    /// Build an unsolicited `ServerEvent::History` snapshot (`id = 0`) reflecting
+    /// the current session transcript so live attached clients resync immediately.
+    pub(crate) fn live_history_snapshot_event(&self) -> ServerEvent {
+        let (rendered_messages, images) = crate::session::render_messages_and_images(&self.session);
+        let active = self.session.active_context();
+        let messages: Vec<crate::protocol::HistoryMessage> = rendered_messages
+            .into_iter()
+            .map(|msg| crate::server::foreground_state::history_message(msg, active, true))
+            .collect();
+        let totals = self.session.token_usage_totals();
+        let total_tokens = (totals.messages_with_token_usage > 0).then_some((totals.input_tokens, totals.output_tokens));
+        let token_usage_totals = (totals.messages_with_token_usage > 0).then_some(totals);
+        ServerEvent::History(Box::new(crate::protocol::SessionHistory {
+            id: 0,
+            session_id: self.session.id.clone(),
+            messages,
+            images,
+            provider_name: Some(self.provider_name()),
+            provider_model: Some(self.provider_model()),
+            subagent_model: self.session.subagent_model.clone(),
+            agent_model_overrides: self.session.agent_model_overrides.clone(),
+            autoreview_enabled: self.session.autoreview_enabled,
+            autojudge_enabled: self.session.autojudge_enabled,
+            available_models: Vec::new(),
+            available_model_routes: Vec::new(),
+            mcp_servers: Vec::new(),
+            skills: Vec::new(),
+            total_tokens,
+            token_usage_totals,
+            all_sessions: Vec::new(),
+            client_count: None,
+            server_version: None,
+            server_name: None,
+            server_icon: None,
+            server_has_update: None,
+            was_interrupted: None,
+            reload_recovery: None,
+            connection_type: self.last_connection_type.clone(),
+            status_detail: self.last_status_detail.clone(),
+            upstream_provider: self.last_upstream_provider.clone(),
+            resolved_credential: self.active_resolved_credential(),
+            reasoning_effort: self.provider.reasoning_effort(),
+            service_tier: self.provider.service_tier(),
+            compaction_mode: crate::config::config().compaction.mode.clone(),
+            activity: None,
+            acp_protocol_version: None,
+        }))
+    }
+
     /// Rewind to a 1-based visible message index, optionally summarising the
     /// branch the rewind discards.
     ///
@@ -225,15 +350,21 @@ impl Agent {
     /// marker is the last record and the retained report cannot orphan a tool
     /// result. A failed or cancelled turn clears the request instead, because
     /// the work it described never happened.
-    pub(super) fn apply_pending_checkpoint_rewind(&mut self) {
+    ///
+    /// Returns `true` when a checkpoint rewind mutated the visible transcript
+    /// so live streaming clients can be pushed a refreshed `History` snapshot.
+    pub(super) fn apply_pending_checkpoint_rewind(&mut self) -> bool {
         let session_id = self.session.id.clone();
         let Some(request) = crate::tool::checkpoint::take_pending(&session_id) else {
-            return;
+            return false;
         };
         match request {
-            crate::tool::checkpoint::Pending::Checkpoint => self.commit_checkpoint_marker(&session_id),
+            crate::tool::checkpoint::Pending::Checkpoint => {
+                self.commit_checkpoint_marker(&session_id);
+                false
+            }
             crate::tool::checkpoint::Pending::Rewind { report } => {
-                self.apply_checkpoint_rewind(&session_id, &report);
+                self.apply_checkpoint_rewind(&session_id, &report)
             }
         }
     }
@@ -276,42 +407,48 @@ impl Agent {
     }
 
     /// Cut the transcript back to the newest active checkpoint and keep the
-    /// model's report.
-    fn apply_checkpoint_rewind(&mut self, session_id: &str, report: &str) {
+    /// model's report. Returns `true` when the rewind succeeded.
+    fn apply_checkpoint_rewind(&mut self, session_id: &str, report: &str) -> bool {
         let snapshot = match self.session.history_snapshot() {
             Ok(snapshot) => snapshot,
             Err(error) => {
                 logging::warn(&format!("Could not rewind session {session_id}: {error}"));
-                return;
+                return false;
             }
         };
         let stored = match snapshot.history_messages() {
             Ok(stored) => stored,
             Err(error) => {
                 logging::warn(&format!("Could not rewind session {session_id}: {error}"));
-                return;
+                return false;
             }
         };
         let Some(marker) = crate::tool::checkpoint::newest_marker_index(&stored) else {
             logging::warn(&format!(
                 "[checkpoint] session {session_id} queued a rewind with no active checkpoint; dropping it"
             ));
-            return;
+            return false;
         };
         let target = crate::tool::checkpoint::messages_before(&snapshot, marker);
         if target == 0 {
             logging::warn(&format!(
                 "[checkpoint] session {session_id} has nothing before its checkpoint to rewind to"
             ));
-            return;
+            return false;
         }
         match self.rewind_to_message_with_report(target, report) {
-            Ok(removed) => logging::info(&format!(
-                "[checkpoint] session {session_id} rewound to its checkpoint, removing {removed} message(s)"
-            )),
-            Err(error) => logging::warn(&format!(
-                "Could not rewind session {session_id} to its checkpoint: {error}"
-            )),
+            Ok(removed) => {
+                logging::info(&format!(
+                    "[checkpoint] session {session_id} rewound to its checkpoint, removing {removed} message(s)"
+                ));
+                true
+            }
+            Err(error) => {
+                logging::warn(&format!(
+                    "Could not rewind session {session_id} to its checkpoint: {error}"
+                ));
+                false
+            }
         }
     }
 }

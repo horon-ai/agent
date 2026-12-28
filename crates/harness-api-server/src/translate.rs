@@ -2133,9 +2133,10 @@ impl BridgeState {
                 if let Some(api_id) = self.take_simple(id, SimpleKind::HistoryEdit) {
                     return vec![ServerFrame::reply(api_id, ApiEvent::Ok)];
                 }
-                let Some(api_id) = self.take_simple(id, SimpleKind::History) else {
+                let api_id = self.take_simple(id, SimpleKind::History);
+                if api_id.is_none() && id != 0 {
                     return vec![];
-                };
+                }
                 let mut messages: Vec<HistoryMessage> = event["messages"]
                     .as_array()
                     .map(|messages| messages.iter().map(history_message).collect())
@@ -2149,10 +2150,25 @@ impl BridgeState {
                     }
                 }
                 let images = serde_json::from_value(event["images"].clone()).unwrap_or_default();
+                let history_session = event["session_id"]
+                    .as_str()
+                    .filter(|sid| !sid.is_empty())
+                    .map(str::to_string)
+                    .unwrap_or_else(|| session(self));
+                let Some(api_id) = api_id else {
+                    // Unsolicited daemon push (id == 0), e.g. after a model-triggered
+                    // checkpoint rewind or peer rewind: deliver as an async event so live
+                    // clients resync their transcript immediately.
+                    return vec![ServerFrame::event(ApiEvent::History {
+                        session_id: history_session,
+                        messages,
+                        images,
+                    })];
+                };
                 let mut frames = vec![ServerFrame::reply(
                     api_id,
                     ApiEvent::History {
-                        session_id: session(self),
+                        session_id: history_session,
                         messages,
                         images,
                     },

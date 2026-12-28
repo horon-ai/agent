@@ -41,6 +41,7 @@ impl Agent {
             .swarm_budget
             .as_mut()
             .and_then(super::swarm_budget::ChildBudget::deadline);
+        let post_turn_events = event_tx.clone();
         let (outcome, expired_events) = if let Some(deadline) = deadline {
             let cancel = self.graceful_shutdown.clone();
             let turn = AssertUnwindSafe(self.run_turn_streaming_mpsc_inner(event_tx.clone(), in_flight.as_mut()))
@@ -62,8 +63,12 @@ impl Agent {
                 } else {
                     result
                 };
-                self.settle_soft_interrupt_turn(&mut in_flight, result.is_ok() && !self.is_graceful_shutdown())
+                let rewound = self
+                    .settle_soft_interrupt_turn(&mut in_flight, result.is_ok() && !self.is_graceful_shutdown())
                     .await;
+                if rewound {
+                    let _ = post_turn_events.send(self.live_history_snapshot_event());
+                }
                 self.settle_streaming_turn_outcome(result.is_err());
                 result
             }

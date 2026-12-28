@@ -675,9 +675,55 @@ impl App {
         self.subagents.reset();
         self.transcript.clear();
 
-        let history_empty = session.history.is_empty();
+        let history_empty = self.populate_transcript_from_history(session.history);
+        // The notes are read before the notice below, so anything the file
+        // said about itself is drawn before the line naming the session. A
+        // note belongs to a session id, so the ones drawn from here on are
+        // this session's, never the one just left.
+        self.load_notes();
+        if history_empty && !started {
+            self.transcript.push_notice(crate::i18n::screen(
+                self.language,
+                crate::i18n::ScreenKey::NoticeSessionEmpty,
+            ));
+        }
+        let session_notice_key = if started {
+            crate::i18n::ScreenKey::NoticeSessionStarted
+        } else {
+            crate::i18n::ScreenKey::NoticeSessionResumed
+        };
+        self.transcript
+            .push_notice(crate::i18n::screen(self.language, session_notice_key).replace("{id}", &session_id));
+        // Said after the redraw, which clears the conversation: the messages
+        // steered into the session left behind are still that session's.
+        if left_waiting > 0 {
+            self.transcript.push_notice(
+                crate::i18n::screen(self.language, crate::i18n::ScreenKey::NoticeSessionLeftWaiting)
+                    .replace("{n}", &left_waiting.to_string()),
+            );
+        }
+        if running {
+            self.transcript.begin_turn();
+        }
+    }
+
+    /// Replace the visible transcript in place from an unsolicited `History`
+    /// snapshot (e.g. after a mid-turn checkpoint rewind or peer rewind) while
+    /// preserving the draft editor, queued follow-ups, and session state.
+    pub(super) fn apply_live_history_refresh(&mut self, history: Vec<horon_agent_sdk::HistoryMessage>) {
+        self.transcript.clear();
+        self.populate_transcript_from_history(history);
+        self.load_notes();
+        for message in &self.queue {
+            self.transcript.push_queued(message.display.clone());
+        }
+        self.scroll = Scroll::new();
+    }
+
+    fn populate_transcript_from_history(&mut self, history: Vec<horon_agent_sdk::HistoryMessage>) -> bool {
+        let history_empty = history.is_empty();
         let mut seen_tool_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
-        for (index, message) in session.history.into_iter().enumerate() {
+        for (index, message) in history.into_iter().enumerate() {
             match message.role.as_str() {
                 "user" => {
                     if let Some(cleaned) = crate::sdk_bridge::strip_user_system_reminders(&message.content) {
@@ -732,35 +778,7 @@ impl App {
                 _ => {}
             }
         }
-        // The notes are read before the notice below, so anything the file
-        // said about itself is drawn before the line naming the session. A
-        // note belongs to a session id, so the ones drawn from here on are
-        // this session's, never the one just left.
-        self.load_notes();
-        if history_empty && !started {
-            self.transcript.push_notice(crate::i18n::screen(
-                self.language,
-                crate::i18n::ScreenKey::NoticeSessionEmpty,
-            ));
-        }
-        let session_notice_key = if started {
-            crate::i18n::ScreenKey::NoticeSessionStarted
-        } else {
-            crate::i18n::ScreenKey::NoticeSessionResumed
-        };
-        self.transcript
-            .push_notice(crate::i18n::screen(self.language, session_notice_key).replace("{id}", &session_id));
-        // Said after the redraw, which clears the conversation: the messages
-        // steered into the session left behind are still that session's.
-        if left_waiting > 0 {
-            self.transcript.push_notice(
-                crate::i18n::screen(self.language, crate::i18n::ScreenKey::NoticeSessionLeftWaiting)
-                    .replace("{n}", &left_waiting.to_string()),
-            );
-        }
-        if running {
-            self.transcript.begin_turn();
-        }
+        history_empty
     }
 
     /// Point the client at the directory the attached session works in.

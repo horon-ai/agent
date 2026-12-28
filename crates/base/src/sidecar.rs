@@ -116,11 +116,23 @@ impl Sidecar {
     }
 
     pub fn for_session(session: &crate::session::Session) -> Self {
+        let Some(provider) = sidecar_provider_fork() else {
+            return Self::unavailable();
+        };
+        Self::for_session_with_provider(session, provider)
+    }
+
+    /// Build a sidecar for `session` directly on `provider`, without relying on
+    /// the global active provider slot or a thread-local session id.
+    pub fn for_session_with_provider(
+        session: &crate::session::Session,
+        provider: Arc<dyn crate::provider::Provider>,
+    ) -> Self {
+        if provider.unavailable_reason().is_some() {
+            return Self::unavailable();
+        }
         let model = session.effective_agent_model("memory", crate::config::Config::load().agents.memory_model);
         if model.as_deref() == Some("inherit") {
-            let Some(provider) = sidecar_provider_fork() else {
-                return Self::unavailable();
-            };
             if let Some(model) = session.model.as_deref()
                 && let Err(error) = provider.restore_model(model)
             {
@@ -130,7 +142,10 @@ impl Sidecar {
             }
             return Self::provider_backed(provider);
         }
-        Self::with_configured_model(model)
+        if let Some(model) = model.as_deref() {
+            Self::select_model(&provider, model);
+        }
+        Self::provider_backed(provider)
     }
 
     /// A sidecar on the active provider, with an optional model selection applied to

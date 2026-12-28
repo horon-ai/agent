@@ -411,7 +411,11 @@ impl Agent {
     /// here: the transcript is final, and a later turn can no longer land it on
     /// a transcript the model never saw. A turn that failed or was cancelled
     /// drops the request instead of carrying it into an unrelated turn.
-    pub(super) async fn settle_soft_interrupt_turn(&mut self, in_flight: &mut Option<InFlightGuard>, committed: bool) {
+    pub(super) async fn settle_soft_interrupt_turn(
+        &mut self,
+        in_flight: &mut Option<InFlightGuard>,
+        committed: bool,
+    ) -> bool {
         // An input counts as carried only once the conversation that carries it is
         // durable; its own row would otherwise outlive the message.
         let committed = committed && self.confirm_conversation();
@@ -429,8 +433,9 @@ impl Agent {
             // The model's own checkpoint/rewind applies before any rollover:
             // both are model-visible history edits, and the rollover boundary
             // must be computed against the transcript that survives them.
-            self.apply_pending_checkpoint_rewind();
+            let rewound = self.apply_pending_checkpoint_rewind();
             self.apply_pending_context_rollover();
+            rewound
         } else {
             crate::tool::new_context::clear_rollover(&self.session.id);
             // The work a queued checkpoint or rewind describes was abandoned
@@ -439,6 +444,7 @@ impl Agent {
             // A turn that fell back and then failed must not leave the session
             // running on a fallback model.
             self.restore_model_fallback();
+            false
         }
     }
 

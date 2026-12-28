@@ -461,7 +461,8 @@ impl Agent {
         self.current_turn_system_reminder = None;
         match outcome {
             Ok(result) => {
-                self.settle_soft_interrupt_turn(&mut in_flight, result.is_ok() && !self.is_graceful_shutdown())
+                let _ = self
+                    .settle_soft_interrupt_turn(&mut in_flight, result.is_ok() && !self.is_graceful_shutdown())
                     .await;
                 self.settle_turn_outcome(result.is_err());
                 // The run id and cause are captured from the turn that just
@@ -478,7 +479,7 @@ impl Agent {
                 // so the caller still observes the panic it caused. The run is
                 // left open on purpose: recovery reports it as
                 // `interrupted_unknown`, never as completion.
-                self.settle_soft_interrupt_turn(&mut in_flight, false).await;
+                let _ = self.settle_soft_interrupt_turn(&mut in_flight, false).await;
                 std::panic::resume_unwind(payload);
             }
         }
