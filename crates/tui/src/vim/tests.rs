@@ -132,6 +132,50 @@ fn text_objects_find_their_ends() {
         ("one two |three", "daw", "one tw|o"),
         ("one t|wo three", "diw", "one | three"),
         ("|no brackets", "di(", "|no brackets"),
+        ("|call a(b) c", "di(", "call a(|) c"),
+        ("say |\"a b\"", "da\"", "sa|y"),
+    ]);
+}
+
+#[test]
+fn a_count_takes_as_many_text_objects() {
+    check(&[
+        ("|one two three", "2daw", "|three"),
+        ("|one two three", "d2iw", "|two three"),
+        ("|one two three", "c3iwx⎋", "|x three"),
+        ("one |two three", "2daw", "on|e"),
+        ("f(g(|x), b)", "d2i(", "f(|)"),
+        ("|a b c d", "daw2.", "|d"),
+    ]);
+}
+
+#[test]
+fn an_object_typed_again_makes_the_selection_larger() {
+    check(&[
+        ("|one two three", "vawawd", "|three"),
+        ("|one two three", "viwiwiwd", "| three"),
+        ("f(g(|xy), b)", "vi(i(d", "f(|)"),
+        ("f(g(|xy), b)", "va(a(d", "|f"),
+    ]);
+}
+
+#[test]
+fn a_block_on_lines_of_its_own_keeps_its_bracket_lines() {
+    check(&[
+        ("fn a() {\n    |x\n    y\n}\nz", "ci{b⎋", "fn a() {\n|b\n}\nz"),
+        ("fn a() {\n    |x\n  }", "di{", "fn a() {\n  |}"),
+        ("fn a() {\n    |x\n}", "vi{d", "fn a() {\n|}"),
+        ("[\n|1,\n]", "yi[jp", "[\n1,\n]\n|1,"),
+        ("{ |x }", "ci{y⎋", "{|y}"),
+    ]);
+}
+
+#[test]
+fn a_selection_is_shifted_and_joined_by_the_lines_it_touches() {
+    check(&[
+        ("a\n|\nb", "v>", "a\n|\nb"),
+        ("|a\n\nb", "vjJ", "|a\nb"),
+        ("a|b", "vJ", "a|b"),
     ]);
 }
 
@@ -172,6 +216,7 @@ fn undo_takes_back_one_command_or_one_stay_in_insert_mode() {
         ("|a b", "cwxy⎋u", "|a b"),
         ("|a", "oxy⎋u", "|a"),
         ("|a", "u", "|a"),
+        ("|ab", "Ac⎋u", "a|b"),
     ]);
 }
 
@@ -260,7 +305,9 @@ fn any_keys_keep_the_draft_whole_and_undoable() {
             assert!(text.iter().filter(|c| **c == chip).count() <= 1, "{typed:?}");
             if vim.mode != Mode::Insert {
                 let empty = line_start(text, caret) == line_end(text, caret);
-                assert!(empty || caret < line_end(text, caret), "{typed:?}");
+                // A selection may hold the break after its last line.
+                let on_break = vim.mode == Mode::Visual && caret < text.len();
+                assert!(empty || on_break || caret < line_end(text, caret), "{typed:?}");
             }
             if let Some((from, to)) = vim.selection(&input) {
                 assert!(from <= caret && to >= caret, "{typed:?}");

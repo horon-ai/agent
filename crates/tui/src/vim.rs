@@ -182,7 +182,8 @@ impl Vim {
     }
 
     /// Outside insert mode the caret stands on a character, not after the last
-    /// one. Anything that moves it without Vim is followed by this.
+    /// one; only a selection may reach the line break. Anything that moves it
+    /// without Vim is followed by this.
     pub fn settle(&mut self, input: &mut Input) {
         if !self.enabled || self.mode == Mode::Insert {
             return;
@@ -193,6 +194,10 @@ impl Vim {
             self.remember(before);
         }
         let caret = input.cursor();
+        let last = input.char_count();
+        if self.mode == Mode::Visual && caret < last {
+            return;
+        }
         if caret > line_start(input.chars(), caret) && caret == line_end(input.chars(), caret) {
             input.move_to(caret - 1);
         }
@@ -224,6 +229,7 @@ impl Vim {
             }
             self.pending.clear();
             self.mode = Mode::Normal;
+            self.settle(input);
             return Reply::Taken;
         }
         let plain = !key.modifiers.intersects(!KeyModifiers::SHIFT);
@@ -294,7 +300,11 @@ impl Vim {
                 }
             }
             Verb::Select(object) => {
-                if let Some((start, end)) = motion::object(input.chars(), input.cursor(), object)
+                let (text, caret, count) = (input.chars(), input.cursor(), command.count.unwrap_or(1));
+                let grown = (selecting && self.anchor < caret)
+                    .then(|| motion::wider(text, self.anchor, input.cluster_end(caret), object, count))
+                    .flatten();
+                if let Some((start, end)) = grown.or_else(|| motion::object(text, caret, object, count))
                     && end > start
                 {
                     self.anchor = start;
@@ -322,7 +332,7 @@ impl Vim {
 
     /// Run a command that may change the draft, and remember it for `u` and `.`.
     fn change(&mut self, command: Command, input: &mut Input) {
-        let before = Snapshot::of(input);
+        let mut before = Snapshot::of(input);
         let over = (self.mode != Mode::Normal).then(|| self.extent(input));
         let done = Change {
             command,
@@ -352,6 +362,10 @@ impl Vim {
             }
             Verb::Plain(key @ ('i' | 'a' | 'I' | 'A' | 'o' | 'O')) => {
                 open(key, input);
+                // `u` goes back to where the typing began, as in Vim.
+                if !matches!(key, 'o' | 'O') {
+                    before.caret = input.cursor();
+                }
                 true
             }
             Verb::Plain(key) => {
@@ -582,9 +596,22 @@ impl Vim {
             lines: false,
         };
         let reach = match target {
-            Target::Selection { lines } => return Some(self.selected(input, lines)),
+            // These work on lines, whatever part of them is selected.
+            Target::Selection { lines } => {
+                let lines = lines || matches!(operator, '<' | '>' | 'J');
+                return Some(self.selected(input, lines));
+            }
             Target::Object(object) => {
-                let (start, end) = motion::object(input.chars(), caret, object)?;
+                let (start, end) = motion::object(input.chars(), caret, object, count.unwrap_or(1))?;
+                let text = input.chars();
+                // A bracket on a line of its own leaves whole lines between.
+                if end > start && line_start(text, end) == end && start <= first_text(text, start) {
+                    return Some(Range {
+                        start: line_start(text, start),
+                        end: end - 1,
+                        lines: true,
+                    });
+                }
                 return Some(characters(start, end));
             }
             Target::Lines => {
@@ -664,6 +691,9 @@ impl Vim {
             '<' | '>' => shift(range, operator == '>', input),
             'J' => {
                 let breaks = input.chars()[start..end].iter().filter(|c| **c == '\n').count();
+                if breaks == 0 && end == input.char_count() {
+                    return;
+                }
                 input.move_to(start);
                 join(breaks.max(1), input);
             }

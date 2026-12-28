@@ -47,7 +47,7 @@ Open a regular terminal pane in Orca and run `horon`. If Orca supplies its pane 
 | `enter` during a turn | Steer: the message goes in now and the turn reads it after the running tool calls or when the model stops |
 | `ctrl+q`, `ctrl+enter`, or a draft starting with `=>` | Queue a follow-up for when the turn ends; a `=>` numbered list queues one message per item |
 | empty `enter` during a turn | Stop the turn and deliver the queued messages now |
-| `esc` | Stop the running turn, and with it the command it waits for; queued messages go back to the editor |
+| `esc` | Stop the running turn, and with it the command it waits for; queued messages go back to the editor. Without a turn, stop a running `!command` |
 | `alt+up` | Take the newest queued message back into the editor |
 | `ctrl+c` | Copy the mouse selection when there is one (in the `/session` panel, the panel's selection); otherwise cancel the turn, or leave when idle |
 | `ctrl+d` | Leave when the draft is empty |
@@ -80,7 +80,7 @@ Open a regular terminal pane in Orca and run `horon`. If Orca supplies its pane 
 | Leave insert mode; a second `esc` stops the running turn | `esc` |
 | Move | `h j k l`, `w b e W B E`, `0 ^ $`, `gg G`, `{ }`, `%`, `f F t T ; ,`, each with a count |
 | Change | `d c y < >` with a motion, a text object or doubled; `x X D C s S r J ~ p P` |
-| Text objects | `iw aw iW aW`, `i" a"` and the same for `'` and a backtick, `i( a(` and the same for `[ { <` |
+| Text objects | `iw aw iW aW`, `i" a"` and the same for `'` and a backtick, `i( a(` and the same for `[ { <`, each with a count (`2daw`, `d2i(`). Outside brackets the next pair is meant, `ci{` keeps bracket lines, and an object typed again grows a selection |
 | Select | `v`, `V`, `o` to switch ends |
 | Undo, redo, repeat | `u`, `ctrl+r`, `.` |
 | Earlier drafts | `k` on the first line, `j` on the last line, `/` to search them |
@@ -108,7 +108,7 @@ Open a regular terminal pane in Orca and run `horon`. If Orca supplies its pane 
 | Review and commit | `/diff [staged\|unstaged]`, `/commit <message>` |
 | Export | `/export <path>` (offline HTML; `~/` is your home directory) |
 | Skills, tools, MCP | `/skills`, `/tools`, `/mcp` |
-| Literal slash or local shell | `//text` sends literal `/text`; `!command` runs a local shell command and keeps output in the transcript; `!!command` runs locally without keeping output and stops after 10 s (neither `!` form is sent to the model or daemon) |
+| Literal slash or local shell | `//text` sends literal `/text`; `!command` runs a local shell command and keeps output in the transcript; `!!command` runs it without keeping the command or its output. `esc` stops a running one, and both forms stop after 10 s (neither `!` form is sent to the model or daemon) |
 | Language | `/language ui en` changes only the TUI; `/language reply ko` changes only generated replies; `/language status` checks both. |
 | Help | `/help [command]`, `/settings` |
 | Timezone | `/timezone [auto\|<IANA>\|status\|reset]` (alias `/tz`; bare opens the searchable picker; syncs with the daemon immediately) |

@@ -217,7 +217,9 @@ pub(crate) fn hint_chips(app: &App, running: bool, room: usize) -> Vec<Span<'sta
         chips.push((submit, i18n::screen(lang, ScreenKey::HintSend)));
     }
     chips.push(("/".to_string(), i18n::screen(lang, ScreenKey::TipCommands)));
-    if running && let Some(stop) = key(keys::ids::APP_INTERRUPT) {
+    if (running || app.local_shell)
+        && let Some(stop) = key(keys::ids::APP_INTERRUPT)
+    {
         chips.push((stop, i18n::screen(lang, ScreenKey::HintStop)));
     }
     loop {

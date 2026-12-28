@@ -260,51 +260,85 @@ fn opening(text: &[char], from: usize, open: char, close: char) -> Option<usize>
     None
 }
 
-/// The range `start..end` of a text object around `at`.
-pub(super) fn object(text: &[char], at: usize, object: Object) -> Option<(usize, usize)> {
+/// The range `start..end` of a text object around `at`, `count` of them wide.
+///
+/// Brackets count outwards. Outside any, the next pair is meant, as in Vim.
+pub(super) fn object(text: &[char], at: usize, object: Object, count: usize) -> Option<(usize, usize)> {
     match object.kind {
-        'w' | 'W' => Some(word_object(text, at, object.kind == 'W', object.around)),
+        'w' | 'W' => Some(word_object(text, at, object, count)),
         quote @ ('"' | '\'' | '`') => quoted(text, at, quote, object.around),
-        open => {
-            let (open, close) = PAIRS.into_iter().find(|pair| pair.0 == open)?;
-            let on = text.get(at).copied();
-            let start = if on == Some(open) {
+        kind => {
+            let (open, close) = PAIRS.into_iter().find(|pair| pair.0 == kind)?;
+            let mut start = if text.get(at) == Some(&open) {
                 at
             } else {
-                opening(text, at, open, close)?
+                opening(text, at, open, close).or_else(|| (at..text.len()).find(|index| text[*index] == open))?
             };
+            for _ in 1..count {
+                start = opening(text, start, open, close)?;
+            }
             let end = closing(text, start + 1, open, close)?;
             Some(if object.around {
                 (start, end + 1)
             } else {
-                (start + 1, end)
+                inside(text, start + 1, end, kind == '{')
             })
         }
     }
 }
 
-fn word_object(text: &[char], at: usize, big: bool, around: bool) -> (usize, usize) {
+/// What the brackets around `start..end` hold, without the breaks that put
+/// them on lines of their own, so `ci{` leaves both where they are.
+fn inside(text: &[char], start: usize, end: usize, indented: bool) -> (usize, usize) {
+    let first = start + usize::from(text.get(start) == Some(&'\n'));
+    let line = line_start(text, end);
+    let alone = line == end || (indented && first_text(text, line) == end);
+    let last = if alone && line > first { line } else { end };
+    if first < last { (first, last) } else { (start, end) }
+}
+
+/// The object that makes the selection `start..end` larger, for a text object
+/// typed again. Words go on after the selection, brackets around it.
+pub(super) fn wider(text: &[char], start: usize, end: usize, object: Object, count: usize) -> Option<(usize, usize)> {
+    match object.kind {
+        'w' | 'W' if end < line_end(text, end) => Some((start, word_object(text, end, object, count).1)),
+        'w' | 'W' | '"' | '\'' | '`' => None,
+        _ => (count..=text.len())
+            .map_while(|count| self::object(text, start, object, count))
+            .find(|(from, to)| *from <= start && end <= *to && (*from, *to) != (start, end)),
+    }
+}
+
+fn word_object(text: &[char], at: usize, Object { around, kind }: Object, count: usize) -> (usize, usize) {
+    let big = kind == 'W';
     let end = line_end(text, at);
     if at >= end {
         return (at, at);
     }
-    let (start, last) = (run_start(text, at, big), run_end(text, at, big) + 1);
-    if !around {
-        return (start, last);
-    }
     let blank = |index: usize| text[index].is_whitespace();
-    if blank(at) {
-        // The blanks and the word after them.
-        let last = if last < end { run_end(text, last, big) + 1 } else { last };
-        return (start, last);
+    let start = run_start(text, at, big);
+    // `iw` takes a word or the blanks between two, `aw` a word with the blanks
+    // after it, or the blanks the caret is on with the word after them.
+    let blanks_first = blank(at);
+    let mut last = start;
+    for _ in 0..count {
+        if last < end && (!around || blank(last) == blanks_first) {
+            last = run_end(text, last, big) + 1;
+        }
+        if around && last < end && blank(last) != blanks_first {
+            last = run_end(text, last, big) + 1;
+        }
     }
-    let after = (last..end).find(|index| !blank(*index)).unwrap_or(end);
-    if after > last {
-        return (start, after);
+    if around && !blanks_first && !blank(last - 1) {
+        return (blanks_before(text, start), last);
     }
-    let line = line_start(text, at);
-    let before = (line..start).rev().take_while(|index| blank(*index)).count();
-    (start - before, last)
+    (start, last)
+}
+
+/// Where the blanks right before `at` begin on its line.
+fn blanks_before(text: &[char], at: usize) -> usize {
+    let line = &text[line_start(text, at)..at];
+    at - line.iter().rev().take_while(|c| c.is_whitespace()).count()
 }
 
 /// The quoted text of the caret's line that holds it, or the next one.
@@ -322,6 +356,8 @@ fn quoted(text: &[char], at: usize, quote: char, around: bool) -> Option<(usize,
                         return Some((start + 1, index));
                     }
                     let blanks = text[index + 1..end].iter().take_while(|c| c.is_whitespace()).count();
+                    // Without blanks after it the ones before it go.
+                    let start = if blanks == 0 { blanks_before(text, start) } else { start };
                     return Some((start, index + 1 + blanks));
                 }
                 open = None;

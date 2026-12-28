@@ -122,3 +122,26 @@ fn local_shell_strips_ansi_escapes_without_parameter_garbage() {
         "expected clean ANSI-stripped output without [32m/[0m garbage: {after}"
     );
 }
+
+#[test]
+fn esc_stops_a_running_local_command() {
+    let _serial = serial();
+    let directory = tempfile::tempdir().expect("a working directory");
+    let mut app = app_in(directory.path());
+    let esc = crossterm::event::KeyEvent::new(crossterm::event::KeyCode::Esc, crossterm::event::KeyModifiers::NONE);
+    assert!(app.submit("!echo begun&& sleep 9").is_none());
+    shell::start_pending();
+    assert!(app.on_key(esc).is_none());
+    let started = Instant::now();
+    settle(&mut app);
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "the command was not stopped"
+    );
+    assert!(shown(&app).ends_with("local shell: stopped"), "{}", shown(&app));
+
+    // The next one is not stopped by the key pressed before.
+    assert!(app.submit("!echo again").is_none());
+    settle(&mut app);
+    assert!(shown(&app).ends_with("local shell: exit 0"), "{}", shown(&app));
+}

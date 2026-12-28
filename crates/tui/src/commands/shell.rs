@@ -12,7 +12,8 @@
 //! itself runs on a worker thread so the interface keeps drawing and reading
 //! keys while it runs, and the result is collected by the event loop on a later
 //! frame. One command runs at a time: a second submission while one is pending
-//! or running is refused rather than queued. A command still running when the
+//! or running is refused rather than queued, and `esc` stops the one that runs
+//! when no turn does. A command still running when the
 //! client leaves is stopped by the terminal restore path.
 //!
 //! Process control belongs to the platform adapter. This module builds the
@@ -25,7 +26,7 @@ use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{LazyLock, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -54,6 +55,9 @@ const MAX_READ_BYTES: u64 = 64 * 1024;
 /// Zero means nothing is running. The terminal's restore path stops this group
 /// so a client that leaves does not leave a shell behind.
 static ACTIVE_PID: AtomicU32 = AtomicU32::new(0);
+
+/// Whether the reader asked for the command in flight to end.
+static STOP: AtomicBool = AtomicBool::new(false);
 
 /// The number in the next output file's name.
 static NEXT_SCRATCH: AtomicU64 = AtomicU64::new(0);
@@ -115,7 +119,8 @@ impl Drop for Worker {
 /// What one command did, in the words the transcript shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Run {
-    /// `exit 0`, `exit 2`, `killed by signal 15 (SIGTERM)`, or the timeout line.
+    /// `exit 0`, `exit 2`, `killed by signal 15 (SIGTERM)`, `stopped`, or the
+    /// timeout line.
     pub status: String,
     /// Whether the command exited with status zero.
     pub ok: bool,
@@ -238,7 +243,9 @@ fn run(command: &str, cwd: &Path) -> Result<Run, ShellError> {
     let exited = loop {
         match child.try_wait() {
             Ok(Some(status)) => break Some(status),
-            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
+            Ok(None) if Instant::now() < deadline && !STOP.load(Ordering::SeqCst) => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
             Ok(None) => break None,
             Err(error) => {
                 process::kill_process_group(pid);
@@ -256,13 +263,17 @@ fn run(command: &str, cwd: &Path) -> Result<Run, ShellError> {
             // groups.
             process::kill_process_group(pid);
             active.disarm();
-            describe(Some(status), false)
+            describe(&status)
         }
         None => {
             process::terminate_process_group(pid, Duration::from_secs(1));
             drop(child.wait());
             active.disarm();
-            describe(None, true)
+            if STOP.load(Ordering::SeqCst) {
+                "stopped".to_string()
+            } else {
+                format!("stopped after {}s: the process tree was stopped", TIMEOUT.as_secs())
+            }
         }
     };
     let (output, truncated) = read_output(output_file)?;
@@ -355,14 +366,8 @@ impl Drop for Scratch {
 }
 
 /// What the transcript calls the command's end.
-fn describe(status: Option<std::process::ExitStatus>, timed_out: bool) -> String {
-    if timed_out {
-        return format!("stopped after {}s: the process tree was stopped", TIMEOUT.as_secs());
-    }
-    let Some(status) = status else {
-        return "finished without an exit status".to_string();
-    };
-    if let Some(signal) = process::exit_signal(&status) {
+fn describe(status: &std::process::ExitStatus) -> String {
+    if let Some(signal) = process::exit_signal(status) {
         return format!("killed by signal {signal} ({})", process::signal_name(signal));
     }
     match status.code() {
@@ -520,11 +525,22 @@ impl App {
             cwd,
             excluded,
         });
+        STOP.store(false, Ordering::SeqCst);
+        self.local_shell = true;
+    }
+
+    /// Stop the local command this client runs, if there is one. Its end is
+    /// drawn like any other.
+    pub(crate) fn stop_local_shell(&self) {
+        if self.local_shell {
+            STOP.store(true, Ordering::SeqCst);
+        }
     }
 
     /// Draw one finished local command.
     fn finish_local_shell(&mut self, excluded: bool, result: Result<Run, ShellError>) {
         let lang = self.language;
+        self.local_shell = false;
         match result {
             Ok(done) if excluded => {
                 let line = crate::i18n::screen(lang, crate::i18n::ScreenKey::LocalShellDoneExcluded)

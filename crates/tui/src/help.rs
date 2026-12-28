@@ -179,7 +179,8 @@ Local shell (runs in this terminal, in the client's working directory; never
 sent to the model, the session or the daemon):
   !command       run command and keep its output in the transcript
   !!command      run command without keeping the command or its output
-                 (exit status is still shown); a command is stopped after 10s
+                 (exit status is still shown); esc stops a command, and
+                 one that runs for 10s is stopped
 ";
 
 /// Rows the popup may show at once.

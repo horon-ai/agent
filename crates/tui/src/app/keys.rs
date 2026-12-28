@@ -428,6 +428,7 @@ impl App {
                 if self.pending_turn {
                     return self.interrupt_turn();
                 }
+                self.stop_local_shell();
                 return None;
             }
             Some(keys::ids::APP_FOLLOW_UP) => {
