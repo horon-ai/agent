@@ -406,11 +406,11 @@ async fn built_in_tools_reject_unknown_fields_and_empty_inputs() {
     let task_err = registry
         .execute(
             "task",
-            serde_json::json!({"tasks": [{"task": "check", "subagent_type": "explore"}]}),
+            serde_json::json!({"tasks": [{"task": "check", "priority": "high"}]}),
             ctx.clone(),
         )
         .await
-        .expect_err("task must reject unknown subagent_type field");
+        .expect_err("task must reject unknown priority field");
     assert!(task_err.to_string().contains("unknown field"), "{task_err}");
 
     let conv = conversation_search::ConversationSearchTool;

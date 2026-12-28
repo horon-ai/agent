@@ -18,7 +18,7 @@
 | --- | --- |
 | `command` | The shell command |
 | `cwd` | Directory for this call; later calls reuse it |
-| `timeout` | Milliseconds, default 120,000, max 600,000, `0` disables |
+| `timeout` | Milliseconds, default 120,000, max 600,000, `0` disables. A value from 1 to 999 is read as seconds |
 | `run_in_background` | Return at once; the task id is in the result |
 | `name` | 1–48 chars of `a-z0-9._-`. Naming always runs in the background and ignores `timeout`. `""` counts as omitted |
 | `ready` | For a named service: `log` regex and/or `port` to wait for, `timeout_secs` (default 30) |

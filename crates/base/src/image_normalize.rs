@@ -74,6 +74,17 @@ fn sniff_other_format(bytes: &[u8]) -> Option<&'static str> {
     None
 }
 
+/// Whether `head` starts a picture, in a format the model reads or not. SVG is
+/// text, and so may be what starts with the two letters of a BMP.
+pub fn is_picture(head: &[u8]) -> bool {
+    sniff_provider_media_type(head).is_some()
+        || match sniff_other_format(head) {
+            Some("SVG") | None => false,
+            Some("BMP") => head.contains(&0),
+            Some(_) => true,
+        }
+}
+
 /// An image ready to be attached to a provider request.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProviderImage {
@@ -199,4 +210,18 @@ fn reencode_png(data: &[u8], format: image::ImageFormat) -> image::ImageResult<V
     let mut out = std::io::Cursor::new(Vec::new());
     decode_with_limits(data, format)?.write_to(&mut out, image::ImageFormat::Png)?;
     Ok(out.into_inner())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_picture;
+
+    #[test]
+    fn a_picture_is_told_from_text_by_its_first_bytes() {
+        assert!(is_picture(b"\0\0\0\x18ftypheic\0\0\0\0"));
+        assert!(is_picture(b"II*\0\x08\0\0\0"));
+        assert!(is_picture(b"BM\x36\0\0\0"));
+        assert!(!is_picture(b"BMW is a car maker"));
+        assert!(!is_picture(b"<svg xmlns=\"http://www.w3.org/2000/svg\"/>"));
+    }
 }

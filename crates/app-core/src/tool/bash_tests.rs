@@ -111,7 +111,7 @@ async fn test_foreground_timeout_promotes_and_command_keeps_running() {
     // No stdin channel and Direct mode -> plain foreground path. The command runs
     // longer than the timeout, so it should be promoted to background and keep
     // running to completion rather than being killed at the timeout.
-    let input = json!({"command": "sleep 0.5; echo fg_promote_ok", "timeout": 100});
+    let input = json!({"command": "sleep 2; echo fg_promote_ok", "timeout": 1000});
     let ctx = make_ctx(None);
 
     let result = tool
@@ -167,6 +167,22 @@ async fn a_command_returns_when_its_shell_ends_and_its_helper_goes_on() {
     assert!(result.output.contains(&task_id), "{}", result.output);
     crate::background::global().cancel(&task_id).await.expect("cancelled");
     assert_ne!(finished(&task_id).await.status, BackgroundTaskStatus::Running);
+}
+
+#[test]
+fn a_timeout_under_a_second_is_read_as_seconds() {
+    let used = |asked| {
+        let timeout = resolve_bash_timeout(asked);
+        (timeout.duration.map(|duration| duration.as_secs()), timeout.note())
+    };
+    assert_eq!(used(None), (Some(120), String::new()));
+    assert_eq!(used(Some(0)), (None, String::new()));
+    assert_eq!(used(Some(5000)), (Some(5), String::new()));
+    let (seconds, note) = used(Some(60));
+    assert_eq!(seconds, Some(60));
+    assert!(note.contains("60 was read as seconds: 60000ms"), "{note}");
+    assert_eq!(used(Some(900)).0, Some(600));
+    assert!(used(Some(700_000)).1.contains("clamped to 600000ms"));
 }
 
 /// A server that a terminal client started shares that terminal, so a command
@@ -238,7 +254,7 @@ async fn test_background_command_respects_timeout() {
             json!({
                 "command": "sleep 5; echo should_not_print",
                 "run_in_background": true,
-                "timeout": 100,
+                "timeout": 1000,
                 "notify": false,
                 "wake": false,
             }),
@@ -265,7 +281,7 @@ async fn test_background_command_respects_timeout() {
         .output(&task_id)
         .await
         .expect("output should exist");
-    assert!(output.contains("timed out after 100ms"), "output was: {output}");
+    assert!(output.contains("timed out after 1000ms"), "output was: {output}");
     assert!(
         !output.contains("should_not_print"),
         "timed-out command should not complete normally: {output}"
@@ -854,7 +870,7 @@ mod bash_client_terminal {
         });
         let (ctx, _stdin_rx) = daemon_ctx(session);
         let result = BashTool::new()
-            .execute(json!({"command": "sleep 60", "timeout": 50}), ctx)
+            .execute(json!({"command": "sleep 60", "timeout": 1000}), ctx)
             .await
             .expect("timeout reports output after kill");
         assert!(result.output.contains("timed out"), "{}", result.output);

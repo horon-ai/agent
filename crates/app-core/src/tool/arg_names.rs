@@ -9,7 +9,7 @@
 use serde_json::{Map, Value};
 
 /// Names that mean one thing in the tools a model has seen.
-const SAME: [&[&str]; 7] = [
+const SAME: [&[&str]; 9] = [
     &["path", "filepath", "file", "filename"],
     &["oldstring", "oldstr", "oldtext"],
     &["newstring", "newstr", "newtext"],
@@ -17,10 +17,12 @@ const SAME: [&[&str]; 7] = [
     &["content", "contents", "filetext"],
     &["cwd", "workdir", "workingdirectory", "workingdir"],
     &["intent", "description"],
+    &["task", "prompt"],
+    &["agent", "subagenttype", "agenttype"],
 ];
 
 /// Arguments that mean what they say even where a tool can do without them.
-const CLEAR: [&str; 4] = ["oldstring", "newstring", "cwd", "intent"];
+const CLEAR: [&str; 5] = ["oldstring", "newstring", "cwd", "intent", "agent"];
 
 /// `input` with each such argument under the name `schema` gives it, and what
 /// changed. `None` when nothing did.
@@ -30,8 +32,13 @@ const CLEAR: [&str; 4] = ["oldstring", "newstring", "cwd", "intent"];
 /// required or [`CLEAR`]: an unknown argument beside an optional one may be a
 /// mistake of another kind.
 pub(super) fn settle(schema: &Value, input: &Value) -> Option<(Value, Vec<String>)> {
-    let mut settled = None;
+    let listed = one_of_many(schema, input);
+    let mut settled = listed.clone();
     let mut changes = Vec::new();
+    if settled.is_some() {
+        changes.push("put the one task in `tasks`".to_string());
+    }
+    let input = listed.as_ref().unwrap_or(input);
     walk(schema, input, &mut Vec::new(), &mut |at, from, to| {
         let root = settled.get_or_insert_with(|| input.clone());
         let place = at.iter().try_fold(root, |value, step| match step {
@@ -45,6 +52,37 @@ pub(super) fn settle(schema: &Value, input: &Value) -> Option<(Value, Vec<String
         }
     });
     settled.map(|settled| (settled, changes))
+}
+
+/// `{prompt, subagent_type}` as the only item of the `tasks` the tool takes:
+/// other agents hand out one task to a call.
+fn one_of_many(schema: &Value, input: &Value) -> Option<Value> {
+    let item = schema.pointer("/properties/tasks/items/properties")?.as_object()?;
+    let sent = input.as_object()?;
+    if sent.contains_key("tasks") || !item.contains_key("task") {
+        return None;
+    }
+    let part = |key: &str| {
+        let key = plain(key);
+        SAME.iter()
+            .find(|group| group.contains(&key.as_str()))
+            .and_then(|group| item.keys().find(|name| group.contains(&plain(name).as_str())))
+            .or_else(|| item.keys().find(|name| plain(name) == key))
+    };
+    if !sent
+        .iter()
+        .any(|(key, value)| value.is_string() && part(key).is_some_and(|name| name == "task"))
+    {
+        return None;
+    }
+    let (task, rest): (Map<_, _>, Map<_, _>) = sent.clone().into_iter().partition(|(key, _)| part(key).is_some());
+    let mut settled = rest;
+    // What the call is for, which every tool takes as `intent`.
+    if let Some(description) = settled.remove("description") {
+        settled.entry("intent").or_insert(description);
+    }
+    settled.insert("tasks".to_string(), Value::Array(vec![Value::Object(task)]));
+    Some(Value::Object(settled))
 }
 
 #[derive(Clone)]
@@ -209,6 +247,33 @@ mod tests {
             settle(&json!({"type": "object"}), &json!({"description": "ticket body"})),
             None
         );
+    }
+
+    #[test]
+    fn one_task_is_understood_where_a_list_is_taken() {
+        let schema = json!({
+            "type": "object",
+            "properties": {
+                "context": {},
+                "tasks": {"type": "array", "items": {
+                    "type": "object",
+                    "properties": {"agent": {}, "name": {}, "task": {}},
+                    "required": ["task"],
+                }},
+            },
+            "required": ["tasks"],
+        });
+        let settled = |input| settle(&schema, &input).map(|(input, _)| input);
+        assert_eq!(
+            settled(json!({"description": "look", "prompt": "find it", "subagent_type": "general"})),
+            Some(json!({"intent": "look", "tasks": [{"task": "find it", "agent": "general"}]}))
+        );
+        assert_eq!(
+            settled(json!({"tasks": [{"prompt": "find it"}]})),
+            Some(json!({"tasks": [{"task": "find it"}]}))
+        );
+        assert_eq!(settled(json!({"tasks": [{"task": "find it"}]})), None);
+        assert_eq!(settled(json!({"intent": "look"})), None);
     }
 
     #[test]
