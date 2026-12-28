@@ -155,6 +155,11 @@ pub(crate) fn observe_conversation(session_id: &str, messages: &[HistoryMessage]
     observation_for(session_id).replace_conversation(messages)
 }
 
+/// The newest rows of the conversation a client was last shown.
+pub(crate) fn conversation(session_id: &str) -> Arc<Vec<HistoryMessage>> {
+    Arc::clone(&observation_for(session_id).lock().value.messages)
+}
+
 fn event_label(event: &ServerEvent) -> &'static str {
     match event {
         ServerEvent::TextDelta { .. } => "text_delta",

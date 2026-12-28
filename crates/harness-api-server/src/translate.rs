@@ -2,6 +2,7 @@
 //! internal protocol. Kept side-effect free so it is trivially unit-testable.
 
 pub(crate) mod a2ui;
+mod attach_order;
 mod cancel_tail;
 mod cancellable_work;
 mod compact_handoff;
@@ -157,6 +158,8 @@ pub struct BridgeState {
     /// In-flight `create_session`/`attach_session` requests keyed by wire ids so
     /// concurrent calls on one connection correlate independently.
     pending_attaches: Vec<PendingAttach>,
+    /// Events of a running turn that wait for the attach reply.
+    held_for_attach: Option<Vec<Value>>,
     /// In-flight subscribe recovery history requests (`(subscribe_id, target_session)`).
     pending_recovery_histories: Vec<(u64, Option<String>)>,
     /// Legacy and API ids for an in-flight session fork.

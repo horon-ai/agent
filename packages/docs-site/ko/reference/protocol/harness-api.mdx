@@ -1059,6 +1059,7 @@ Rust SDK는 두 옵션을 `Hello`로 옮기고(`crates/agent-sdk/src/client.rs`)
 - 세션을 지목하는 요청은 `session_id`를 받는다. 없는 세션은 빈 결과가 아니라 `unknown_session`으로 답한다. "이 세션은 아무것도 쓰지 않았다"와 "그런 세션이 없다"는 다른 사실이기 때문이다.
 - 다른 클라이언트의 턴이 도는 동안 보낸 메시지는 그 턴을 기다린다. 앞선 턴의 끝은 `message_pending: true`가 붙은 `turn_done`으로 오고, 기다린 메시지의 턴은 그다음에 시작해 이 필드가 없는 `turn_done`으로 끝난다.
 - 연결 하나는 세션 하나에 붙는다. `create_session`과 `attach_session`은 연결을 옮기고, 옮기는 요청을 보낸 순간부터 이전 세션으로 보낸 요청은 `unknown_session`이다. 여러 세션을 동시에 돌리려면 세션마다 연결을 하나씩 쓴다.
+- 클라이언트는 턴이 도는 중에도 붙을 수 있다. `attached` 응답 뒤에 실행 중인 응답을 처음부터 평소의 `reasoning_delta`, `text_delta`, 도구 이벤트로 받고, 이어서 실시간 이벤트를 받는다. 그 응답 이전의 내용은 `get_history`에 있다. 턴의 이벤트는 응답보다 먼저 오지 않고, `turn_done`은 턴이 실제로 끝날 때 온다.
 - `session_id`는 6자 이상인 앞부분 일부도 받는다. 온전한 id가 항상 이기고, 연결이 이미 아는 id는 다시 해석하지 않는다. 여러 세션이 공유하는 앞부분은 `details.accepted_ids`에 최대 10개의 후보를 담고 `details.store_code`를 `ambiguous_session`으로 둔 `unknown_session`으로 답한다. 오류 코드 자체는 `unknown_session`으로 남아 이전 빌드의 클라이언트도 응답을 해석한다. 아무 세션도 해당하지 않는 앞부분은 그대로 `unknown_session`으로 답한다.
 
 ### usage_report

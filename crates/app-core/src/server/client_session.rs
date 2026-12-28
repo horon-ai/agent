@@ -473,7 +473,8 @@ pub(super) async fn apply_or_defer_desktop_response_capability(
 pub(super) async fn handle_subscribe(
     id: u64,
     subscribe_working_dir: Option<String>,
-    register_mcp_tools: bool,
+    // Whether no resume went before, which registers the tools and answers `id`.
+    first_attach: bool,
     client_session_id: &str,
     client_connection_id: &str,
     friendly_name: &Option<String>,
@@ -499,7 +500,7 @@ pub(super) async fn handle_subscribe(
             ("session_id", client_session_id.to_string()),
             ("client_connection_id", client_connection_id.to_string()),
             ("working_dir_set", subscribe_working_dir.is_some().to_string()),
-            ("register_mcp_tools", register_mcp_tools.to_string()),
+            ("register_mcp_tools", first_attach.to_string()),
             ("swarm_enabled", swarm_enabled.to_string()),
         ],
     );
@@ -661,7 +662,7 @@ pub(super) async fn handle_subscribe(
         }
     }
 
-    let mcp_register_ms = if register_mcp_tools {
+    let mcp_register_ms = if first_attach {
         let mcp_register_start = Instant::now();
         // Resolve project-local MCP config against the session working dir,
         // not the server process cwd (issue #420). Prefer the subscribe
@@ -761,7 +762,9 @@ pub(super) async fn handle_subscribe(
     let _ = client_event_tx.send(ServerEvent::SessionId {
         session_id: client_session_id.to_string(),
     });
-    let _ = client_event_tx.send(ServerEvent::Done { id });
+    if first_attach {
+        let _ = client_event_tx.send(ServerEvent::Done { id });
+    }
     prewarm_idle_agent(agent);
 }
 
@@ -1412,13 +1415,8 @@ pub(super) async fn handle_resume_session(
             }
         }
 
-        register_session_event_sender(
-            swarm_members,
-            &session_id,
-            client_connection_id,
-            client_event_tx.clone(),
-        )
-        .await;
+        // The history goes straight to the socket, so live events wait for it.
+        let live_events = super::live_response::hold(swarm_members, &session_id, client_connection_id).await;
 
         *client_session_id = session_id.clone();
 
@@ -1439,6 +1437,7 @@ pub(super) async fn handle_resume_session(
             ids,
         )
         .await?;
+        live_events.release(client_event_tx).await;
         let history_ms = history_start.elapsed().as_millis();
         let to_history_ms = resume_start.elapsed().as_millis();
         // A restore may still owe its own commit while this connection attaches to

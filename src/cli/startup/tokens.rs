@@ -51,7 +51,12 @@ fn report(text: &str, model: Option<&str>, mut out: impl Write) -> Result<()> {
     } else {
         (TokenFamily::O200k, "o200k fallback estimate")
     };
-    let count = estimate_tokens_for_family(text, family);
+    // The estimator never answers zero, so that a request part is never free.
+    let count = if text.is_empty() {
+        0
+    } else {
+        estimate_tokens_for_family(text, family)
+    };
     if let Some(model) = model {
         writeln!(out, "{count} tokens ({label}, model {model:?})")?;
     } else {
@@ -72,6 +77,14 @@ mod tests {
             String::from_utf8(output)?,
             "4 tokens (o200k estimate, model \"gpt-4o\")\n"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn no_text_has_no_tokens() -> Result<()> {
+        let mut output = Vec::new();
+        report("", None, &mut output)?;
+        assert!(output.starts_with(b"0 tokens "));
         Ok(())
     }
 

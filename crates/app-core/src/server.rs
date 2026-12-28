@@ -65,6 +65,7 @@ pub mod hosted_tenant;
 mod idle_hibernation;
 pub(crate) mod irc;
 mod lifecycle;
+mod live_response;
 mod live_turn;
 /// The package command listing and dispatch the daemon's runtime-command path
 /// reaches through its `RuntimeCommand` dispatch; integration tests drive the

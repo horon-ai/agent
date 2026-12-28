@@ -768,6 +768,16 @@ pub(super) async fn register_session_event_sender(
     event_tx: mpsc::UnboundedSender<ServerEvent>,
 ) {
     let mut members = swarm_members.write().await;
+    register_event_sender_in(&mut members, session_id, connection_id, event_tx);
+}
+
+/// [`register_session_event_sender`] for a caller that holds the member lock.
+pub(super) fn register_event_sender_in(
+    members: &mut HashMap<String, SwarmMember>,
+    session_id: &str,
+    connection_id: &str,
+    event_tx: mpsc::UnboundedSender<ServerEvent>,
+) {
     if let Some(member) = members.get_mut(session_id) {
         member.event_tx = event_tx.clone();
         member.event_txs.insert(connection_id.to_string(), event_tx);
@@ -817,6 +827,7 @@ pub(super) async fn fanout_session_event(
         let Some(member) = members.get_mut(session_id) else {
             return 0;
         };
+        super::live_response::record(session_id, &event);
 
         member.event_txs.retain(|_, tx| !tx.is_closed());
 

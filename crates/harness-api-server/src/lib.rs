@@ -769,38 +769,40 @@ where
                                 continue;
                             }
                         };
-                        // Only a few replies read persisted session files. Streaming
-                        // deltas are pure translation, and routing each one through
-                        // block_in_place handed the worker core to a fresh blocking
-                        // thread per event: a busy session grew the bridge to 69 idle
-                        // threads, each pinning its own allocator arena.
-                        let frames = if translate::legacy_event_may_block(&event) {
-                            tokio::task::block_in_place(|| state.legacy_event_to_api(&event))
-                        } else {
-                            state.legacy_event_to_api(&event)
-                        };
-                        daemon.observe(&event, state.session_id.is_some());
-                        // The daemon stamps every event it writes with the
-                        // observation owner's sequence. It travels with the
-                        // frames this event produced, so a client can order
-                        // live events against the snapshot it was given.
-                        let seq = event["seq"].as_u64();
-                        drop(event);
-                        for frame in frames {
-                            if frame.event.required_capability().is_some_and(|cap| {
-                                OPT_IN_EVENT_CAPABILITIES.contains(&cap) && !event_capabilities.contains(&Some(cap))
-                            }) {
-                                continue;
-                            }
-                            if matches!(
-                                frame.event,
-                                ApiEvent::Snapshot { .. } | ApiEvent::SnapshotMarker { .. }
-                            ) {
-                                send_snapshot_frame!('translate, frame);
-                            } else if frame.reply_to.is_some() {
-                                send_frame!('translate, frame);
+                        for event in state.in_attach_order(event) {
+                            // Only a few replies read persisted session files. Streaming
+                            // deltas are pure translation, and routing each one through
+                            // block_in_place handed the worker core to a fresh blocking
+                            // thread per event: a busy session grew the bridge to 69 idle
+                            // threads, each pinning its own allocator arena.
+                            let frames = if translate::legacy_event_may_block(&event) {
+                                tokio::task::block_in_place(|| state.legacy_event_to_api(&event))
                             } else {
-                                send_stream_frame!('translate, frame, seq);
+                                state.legacy_event_to_api(&event)
+                            };
+                            daemon.observe(&event, state.session_id.is_some());
+                            // The daemon stamps every event it writes with the
+                            // observation owner's sequence. It travels with the
+                            // frames this event produced, so a client can order
+                            // live events against the snapshot it was given.
+                            let seq = event["seq"].as_u64();
+                            drop(event);
+                            for frame in frames {
+                                if frame.event.required_capability().is_some_and(|cap| {
+                                    OPT_IN_EVENT_CAPABILITIES.contains(&cap) && !event_capabilities.contains(&Some(cap))
+                                }) {
+                                    continue;
+                                }
+                                if matches!(
+                                    frame.event,
+                                    ApiEvent::Snapshot { .. } | ApiEvent::SnapshotMarker { .. }
+                                ) {
+                                    send_snapshot_frame!('translate, frame);
+                                } else if frame.reply_to.is_some() {
+                                    send_frame!('translate, frame);
+                                } else {
+                                    send_stream_frame!('translate, frame, seq);
+                                }
                             }
                         }
                         if large {
