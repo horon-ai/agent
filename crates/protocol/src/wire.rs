@@ -81,6 +81,10 @@ pub struct AcpSubscribeOptions {
     /// Forward redacted child answers to the ACP connection driving this turn.
     #[serde(default, skip_serializing_if = "is_false")]
     pub task_transcript: bool,
+    /// Forward each child's tool calls, results and end as well. Implies
+    /// `task_transcript`.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub task_events: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub additional_dirs: Vec<String>,
     /// ACP protocol version this connection negotiated. Absent means the

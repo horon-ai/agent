@@ -526,12 +526,10 @@ impl AcpRuntime {
     }
 
     /// True when this process should run native Rust Tern card & live-event
-    /// presentation directly (Tern client without an external `acp.py` proxy
-    /// requesting `taskTranscript`).
+    /// presentation directly ([`tern::presents_natively`]).
     pub(super) fn native_tern_presentation(&self) -> bool {
         let connection = self.lock_connection();
-        tern::is_tern_client_info(connection.client_info.as_ref())
-            && !tern::client_requested_task_transcript(&connection.client_capabilities)
+        tern::presents_natively(connection.client_info.as_ref(), &connection.client_capabilities)
     }
 
     async fn on_request(&self, id: Value, method: String, params: Value) -> Result<()> {
@@ -828,6 +826,7 @@ impl AcpRuntime {
         a2ui::attach_initialize_a2ui_capability(&mut result, out_capabilities_key, a2ui_capabilities.as_ref());
         let client_info = params.get(info_key).cloned();
         let is_tern = tern::is_tern_client_info(client_info.as_ref());
+        tern::attach_initialize_capability(&mut result, out_capabilities_key, client_info.as_ref(), &capabilities);
         {
             let mut connection = self.lock_connection();
             connection.initialized = true;

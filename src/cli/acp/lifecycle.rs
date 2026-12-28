@@ -287,6 +287,7 @@ pub(super) fn acp_subscribe_options(client_capabilities: &Value, additional_dirs
         },
         permission_requests: true,
         task_transcript: false,
+        task_events: false,
         additional_dirs,
         protocol_version: None,
     }
@@ -389,6 +390,7 @@ impl AcpRuntime {
         let mut acp = acp_subscribe_options(&capabilities, setup.additional_dirs.clone());
         acp.task_transcript = (self.profile.is_extended() && tern::client_requested_task_transcript(&capabilities))
             || self.native_tern_presentation();
+        acp.task_events = self.native_tern_presentation();
         let mut request = subscribe_request(
             id,
             Some(&setup.cwd),
@@ -418,6 +420,7 @@ impl AcpRuntime {
             },
             permission_requests: options.permission_requests,
             task_transcript: options.task_transcript,
+            task_events: options.task_events,
             additional_dirs: options.additional_dirs,
             protocol_version: Some(ACP_V2_PROTOCOL_VERSION as u32),
         }

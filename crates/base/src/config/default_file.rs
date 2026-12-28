@@ -473,7 +473,8 @@ path = ""
 # extended/full additionally emit ignorable _horon_agent/* extension notifications.
 profile = "standard"
 # Tool profile requested when `horon-agent acp` starts the daemon itself.
-# Existing daemons keep their current server-wide tool config.
+# Existing daemons keep their current server-wide tool config. While this is
+# "acp", Tern gets the [tools] profile, as the terminal does.
 tool_profile = "acp"
 # Answer ACP protocol version 2 to an editor that asks for it. False answers
 # every client exactly as version 1 does.

@@ -2025,7 +2025,11 @@ pub(super) async fn handle_client(
                         &client_connection_id,
                         client_event_tx.clone(),
                         options.protocol_version,
-                        options.task_transcript,
+                        match (options.task_events, options.task_transcript) {
+                            (true, _) => crate::tool::acp_session::Detail::Tools,
+                            (false, true) => crate::tool::acp_session::Detail::Text,
+                            (false, false) => crate::tool::acp_session::Detail::None,
+                        },
                     );
                     acp_installation = Some((client_session_id.clone(), token));
                     if crate::tool::client_bridge::serves_client_methods(&options.client_capabilities) {

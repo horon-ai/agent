@@ -274,7 +274,7 @@ mod tests {
         let parent_id = parent.session_id().to_string();
 
         let (tx, mut rx) = mpsc::unbounded_channel();
-        let acp_token = acp_session::install_with_version(&parent_id, "conn-tern", tx, None, true);
+        let acp_token = acp_session::install_with_version(&parent_id, "conn-tern", tx, None, acp_session::Detail::Text);
         let parent_turn = acp_session::claim_turn(&parent_id, Some("conn-tern"));
 
         let out = registry

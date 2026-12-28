@@ -233,7 +233,7 @@ pub(super) fn format_resource_block(resource: &Value) -> String {
 
 /// Opaque prefix of the turn's message ids. The daemon request id restarts
 /// with every daemon connection, so the clock keeps ids unique across reloads.
-fn turn_token(prompt_id: u64) -> String {
+pub(super) fn turn_token(prompt_id: u64) -> String {
     let millis = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_millis());

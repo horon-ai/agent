@@ -5,6 +5,7 @@
 //! session stream, or the side channel. Nothing here touches a socket or a
 //! route, so each rule can be read on its own.
 
+use super::v2::cancel::CancelRegistry;
 use crate::protocol::{ServerEvent, TurnStopReason};
 
 /// Events that wait on the client and therefore each run in their own task.
@@ -44,6 +45,21 @@ pub(super) fn is_side_event(event: &ServerEvent) -> bool {
             | ServerEvent::BatchProgress { .. }
             | ServerEvent::SidePaneImages { .. }
     ) || is_background_notice(event)
+}
+
+/// What a turn no prompt waits for still has to show, for a client that follows
+/// such turns.
+pub(in crate::cli::acp) fn is_idle_turn_event(event: &ServerEvent) -> bool {
+    is_turn_content(event)
+        || matches!(
+            event,
+            ServerEvent::MessageEnd { .. } | ServerEvent::TurnStopped { .. } | ServerEvent::RetryRollback { .. }
+        )
+}
+
+/// News of a child or a background job, which outlives the turn it began in.
+pub(super) fn is_child_news(event: &ServerEvent) -> bool {
+    is_background_notice(event) || matches!(event, ServerEvent::SwarmStatus { .. })
 }
 
 pub(in crate::cli::acp) fn is_background_notice(event: &ServerEvent) -> bool {
@@ -126,4 +142,24 @@ pub(super) fn is_turn_content(event: &ServerEvent) -> bool {
 /// with the side channel, which owns the selector update.
 pub(super) fn belongs_to_v2_stream(event: &ServerEvent) -> bool {
     !matches!(event, ServerEvent::ModelChanged { .. })
+}
+
+/// Move the connection's advertised cancellable calls with `event`.
+///
+/// The mapper writes the update that advertises `capabilities.cancel` for a
+/// call at its `ToolExec`, and a final update for it at its `ToolDone` or
+/// `ToolCancelled`, so the registry follows the same events. A turn reporting
+/// its end clears the rest: nothing of a finished turn is cancellable.
+pub(super) fn track_cancelable(cancelable: &CancelRegistry, event: &ServerEvent) {
+    match event {
+        ServerEvent::ToolExec { id, .. } => cancelable.advertise(id),
+        ServerEvent::ToolDone { id, .. } | ServerEvent::ToolCancelled { id } => cancelable.withdraw(id),
+        ServerEvent::ForegroundState {
+            running: true, run_id, ..
+        } => cancelable.run_started(run_id),
+        ServerEvent::ForegroundState {
+            running: false, run_id, ..
+        } => cancelable.run_ended(run_id),
+        _ => {}
+    }
 }

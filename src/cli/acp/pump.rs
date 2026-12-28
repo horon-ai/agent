@@ -8,8 +8,8 @@
 
 use super::*;
 use crate::protocol::TurnStopReason;
-pub(super) use routes::is_background_notice;
 use routes::*;
+pub(super) use routes::{is_background_notice, is_idle_turn_event};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Mutex as StdMutex;
@@ -278,6 +278,8 @@ struct Routes {
     /// event no waiter or foreground claims goes here instead of being
     /// dropped, whoever started the turn.
     v2_stream: Option<EventTx>,
+    /// The side channel also takes the turns no prompt started (Tern on v1).
+    follows_idle_turns: bool,
     /// Signals that the release of a turn's tail is over, so a waiting prompt
     /// may start its own turn.
     tail_done: Arc<tokio::sync::Notify>,
@@ -744,6 +746,11 @@ impl DaemonSession {
             .unwrap_or_else(std::sync::PoisonError::into_inner) = handler;
     }
 
+    /// Hand the turns no prompt started to the side channel.
+    pub(super) fn follow_idle_turns(&self) {
+        lock_routes(&self.routes).follows_idle_turns = true;
+    }
+
     pub(super) fn requester(&self) -> DaemonRequester {
         DaemonRequester {
             link: Arc::clone(&self.link),
@@ -987,7 +994,9 @@ fn route_event(
             }
         }
     }
-    if routes.drain_stale(&event) {
+    // Children end after the cancelled turn that started them, inside its tail.
+    let child_news = routes.follows_idle_turns && is_child_news(&event);
+    if !child_news && routes.drain_stale(&event) {
         return;
     }
     if let Some((_, foreground)) = &routes.foreground {
@@ -1013,8 +1022,9 @@ fn route_event(
             }
         }
     }
+    let idle_turn = routes.follows_idle_turns && is_idle_turn_event(&event);
     drop(routes);
-    if is_side_event(&event) {
+    if idle_turn || is_side_event(&event) {
         let _ = side.send(event);
     }
 }
@@ -1024,26 +1034,6 @@ fn unrouted(routed: Routed) -> ServerEvent {
     match routed {
         Routed::Daemon(event) => *event,
         Routed::Local(_) => unreachable!("the pump only routes daemon events"),
-    }
-}
-
-/// Move the connection's advertised cancellable calls with `event`.
-///
-/// The mapper writes the update that advertises `capabilities.cancel` for a
-/// call at its `ToolExec`, and a final update for it at its `ToolDone` or
-/// `ToolCancelled`, so the registry follows the same events. A turn reporting
-/// its end clears the rest: nothing of a finished turn is cancellable.
-fn track_cancelable(cancelable: &v2::cancel::CancelRegistry, event: &ServerEvent) {
-    match event {
-        ServerEvent::ToolExec { id, .. } => cancelable.advertise(id),
-        ServerEvent::ToolDone { id, .. } | ServerEvent::ToolCancelled { id } => cancelable.withdraw(id),
-        ServerEvent::ForegroundState {
-            running: true, run_id, ..
-        } => cancelable.run_started(run_id),
-        ServerEvent::ForegroundState {
-            running: false, run_id, ..
-        } => cancelable.run_ended(run_id),
-        _ => {}
     }
 }
 

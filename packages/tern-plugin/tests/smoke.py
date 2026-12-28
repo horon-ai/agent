@@ -25,8 +25,11 @@ class Provider(BaseHTTPRequestHandler):
             self.wfile.write(json.dumps({'data': [{'b64_json': self.server.picture}]}).encode())
             return
         messages = request['messages']
-        prompt = next((str(m['content']) for m in reversed(messages) if m['role'] == 'user'
-                       and '-test' in str(m['content'])), '')
+        asked = next((i for i in reversed(range(len(messages))) if messages[i]['role'] == 'user'
+                      and '-test' in str(messages[i]['content'])), None)
+        prompt = '' if asked is None else str(messages[asked]['content'])
+        # News of a finished child can follow the result, so the last message does not tell.
+        answered = asked is not None and any(m['role'] == 'tool' for m in messages[asked:])
         if 'wait-test' in prompt:
             self.server.waiting.set()
             self.server.release.wait(30)
@@ -38,9 +41,12 @@ class Provider(BaseHTTPRequestHandler):
             self.wfile.write(b'{"error":{"message":"provider-rejected"}}')
             return
         name = 'allowed.txt' if 'allow-test' in prompt else 'denied.txt'
-        call = ('allow-test' in prompt or 'deny-test' in prompt) and messages[-1]['role'] != 'tool'
+        call = ('allow-test' in prompt or 'deny-test' in prompt) and not answered
         cases = {
             'child-test': [('task', {'blocking': True, 'tasks': [{'name': 'Reader', 'task': 'inspect sample.rs'}]})],
+            'crew-test': [('task', {'tasks': [{'name': 'Scout', 'task': 'scout-test'},
+                                              {'name': 'Lost', 'task': 'fault-test'}]})],
+            'scout-test': [('read', {'file_path': 'sample.rs'})],
             'image-test': [('generate_image', {'prompt': 'blue square'})],
             'cards-test': [('read', {'file_path': 'sample.rs', 'start_line': 2, 'end_line': 3}),
                            ('agentgrep', {'query': 'example_token', 'path': 'sample.rs'})],
@@ -50,7 +56,7 @@ class Provider(BaseHTTPRequestHandler):
                                               'priority': 'high', 'confidence': 'validated'}]})],
         }
         tools = next((items for key, items in cases.items() if key in prompt), None)
-        if tools and messages[-1]['role'] != 'tool':
+        if tools and not answered:
             call = True
             delta = {'role': 'assistant', 'tool_calls': [
                 {'index': index, 'id': 'call_' + tool, 'type': 'function',
@@ -62,7 +68,7 @@ class Provider(BaseHTTPRequestHandler):
             delta = {'role': 'assistant', 'tool_calls': [{'index': 0, 'id': 'call_' + name,
                      'type': 'function', 'function': {'name': 'bash', 'arguments': json.dumps(args)}}]}
         else:
-            label = next((key for key in ('allow', 'deny', 'after', 'terminal', 'ask', 'cards', 'edit', 'plan', 'child', 'image')
+            label = next((key for key in ('allow', 'deny', 'after', 'terminal', 'ask', 'cards', 'edit', 'plan', 'child', 'crew', 'scout', 'image')
                           if key + '-test' in prompt), 'verified')
             delta = {'role': 'assistant', 'content': label + '-reply ' + request['model']}
         self.send_response(200)
@@ -125,6 +131,9 @@ roles.image = "test-image"
 id = "test-a"
 [[providers.local-test.models]]
 id = "test-b"
+[acp]
+profile = "standard"
+tool_profile = "acp"
 [tools]
 approval_mode = "write"
 ''')
@@ -262,6 +271,12 @@ def smoke(root, env, server):
         until(lambda: 'inspect sample.rs' in capture() and 'verified-reply test-b' in capture(), 'child answer')
         ctl('key', 'Escape')
         expect('child-reply test-b')
+        send('crew-test')
+        choose('Allow once', 'task')
+        expect('Scout finished')
+        expect('scout-reply test-b')
+        expect('Lost failed')
+        until(lambda: capture().count('crew-reply test-b') > 1, 'answer to the finished children')
         send('image-test')
         choose('Allow once', 'generate_image')
         expect('image-reply test-b')

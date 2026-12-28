@@ -14,8 +14,17 @@
 //! survives across turns, plus the current *live* streaming text segment.
 //! Tool executions are interleaved as `⚙ name · summary` markers, updated in
 //! place with a duration or error state on completion.
+//!
+//! An editor that watches the coordinator gets the worker's tool calls instead,
+//! through the [`ChildFeed`] kept here as well.
 
+use super::Agent;
+use crate::protocol::ServerEvent;
+use crate::tool::child_feed::ChildFeed;
+use anyhow::Result;
 use std::collections::VecDeque;
+use std::sync::{Arc, Mutex, PoisonError};
+use tokio::sync::mpsc;
 
 /// Max committed lines retained (matches the gallery viewport budget).
 const MAX_LINES: usize = 14;
@@ -36,6 +45,55 @@ pub(crate) struct InlineTailBuffer {
     /// Whether the last committed line is an in-flight tool marker that
     /// [`Self::finish_tool`] should update in place.
     pending_tool_marker: bool,
+    /// Shows this worker to the editor that watches its parent.
+    child_feed: Option<Arc<Mutex<ChildFeed>>>,
+}
+
+impl Agent {
+    /// Run the turn, letting the feed of a watched swarm worker see its events
+    /// before they go on to `event_tx`.
+    pub(super) async fn run_watched_turn(&mut self, event_tx: mpsc::UnboundedSender<ServerEvent>) -> Result<()> {
+        let Some(feed) = self.inline_tail.child_feed.clone() else {
+            return self.run_turn_streaming_mpsc(event_tx).await;
+        };
+        let feed = || feed.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut listening = true;
+        let mut forward = |event| {
+            feed().observe(&event);
+            listening = listening && event_tx.send(event).is_ok();
+        };
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let result = {
+            let mut turn = std::pin::pin!(self.run_turn_streaming_mpsc(tx));
+            loop {
+                tokio::select! {
+                    biased;
+                    Some(event) = rx.recv() => forward(event),
+                    result = &mut turn => break result,
+                }
+            }
+        };
+        while let Ok(event) = rx.try_recv() {
+            forward(event);
+        }
+        feed().flush();
+        // A tool moved to the background can outlive the turn with a sender.
+        if !rx.is_closed() {
+            tokio::spawn(async move {
+                while let Some(event) = rx.recv().await {
+                    if event_tx.send(event).is_err() {
+                        break;
+                    }
+                }
+            });
+        }
+        result
+    }
+
+    /// Show this swarm worker, started by `parent`, to the editor watching it.
+    pub(crate) fn set_child_feed(&mut self, feed: Option<ChildFeed>) {
+        self.inline_tail.child_feed = feed.map(|feed| Arc::new(Mutex::new(feed)));
+    }
 }
 
 impl InlineTailBuffer {

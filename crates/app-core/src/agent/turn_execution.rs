@@ -211,7 +211,7 @@ impl Agent {
             let user_content = (stored_as_user && !user_message.trim().is_empty()).then(|| user_message.to_string());
             report.started(&event_tx, &self.session.id, run.run_id(), user_content);
         }
-        let result = self.run_turn_streaming_mpsc(event_tx).await;
+        let result = self.run_watched_turn(event_tx).await;
         self.current_turn_system_reminder = None;
         self.fire_turn_end_hook(&result, turn_started_at, start_message_index);
         if result.is_ok() {

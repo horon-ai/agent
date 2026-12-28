@@ -39,8 +39,10 @@ The Python bridge interprets Horon's ACP events as they arrive. It adapts only t
 
 ## Progress and usage
 
-- Click a child above the composer or select it from `/agents` to see its assignment, tool progress and answers. Esc returns to the parent. New daemons send completed lines after redaction. Older ones may only report progress and the final answer. Detached work shows the preview supplied by the daemon.
-- The bridge requests `extended` events. An explicit `[acp] profile` or environment setting takes priority. On Python 3.11+, unless `[acp] tool_profile` is set, the plugin asks a new daemon for the terminal tool profile. An existing daemon keeps its tools and explicit restrictions such as `minimal` still apply.
+- Click a child above the composer or select it from `/agents` to see its assignment, tool calls with their results, and answers. Its card names the command or file it is on. Esc returns to the parent. Swarm workers show the same way, including workers a worker starts.
+- A background child leaves a line in the chat when it finishes, fails or stops, and Horon's own reply to that result follows it.
+- Child tool input, results and answers are redacted and shortened before they reach Tern. A daemon older than the plugin may only report tool names and the final answer.
+- The bridge requests `extended` events. An explicit `[acp] profile` or environment setting takes priority. On Python 3.11+, unless `[acp] tool_profile` names a profile other than the generated `acp`, the plugin asks a new daemon for the terminal tool profile, which includes `task`. An existing daemon keeps its tools and explicit restrictions such as `minimal` still apply.
 - With a Magpie profile the bridge reads today's matching session records and provider quota windows. Choose **Edit widgets** in the palette to add Horon usage. Accounts remain separate. To show Magpie limits for another profile, set `HORON_TERN_QUOTA_PROVIDER` to the provider ID.
 - For other models, matching local Horon catalog rates provide an estimated USD cost for this connection. This can differ from the invoice. Missing usage or prices leave the cost blank.
 

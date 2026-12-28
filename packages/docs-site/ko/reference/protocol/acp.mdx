@@ -361,6 +361,17 @@ protocol_v2 = true     # false면 모든 클라이언트에 v1로만 답한다
 
 v1 편집기는 `extended`나 `full`에서 `clientCapabilities._meta["horon-agent"].taskTranscript = true`로 하위 작업의 응답을 요청할 수 있다. 부모 대화를 시작한 연결만 `notification` 이벤트를 받는다. `notification_type.scope = "task_transcript"`이고 `tldr`는 작업 식별자다. 데몬은 한 줄이 완성되면 민감한 값을 가리고 전송한다. 내부 추론과 메모리 전용 작업, 구조화된 결과를 요구하는 작업은 보내지 않는다.
 
+### Tern의 하위 작업 표시
+
+이름이 `tern`인 v1, v2 클라이언트에는 어댑터가 프로필과 관계없이 `task` 하위 작업과 swarm 워커를 직접 표시한다. 다른 클라이언트는 이 프레임을 받지 않는다.
+
+- `subagent_spawned`와 `subagent_state_update`(`completed`, `failed`, `cancelled`)는 부모 세션으로 간다. 하위 작업의 `tool_call`, `tool_call_update`, `agent_message_chunk`는 세션 id `<부모>/task/<작업>`으로 간다. 호출 제목은 명령이나 파일이다.
+- 데몬은 `subscribe`에 `task_events`가 있을 때 하위 작업의 호출을 보낸다. scope가 `task_event`인 `notification` 이벤트에 담으며, 민감한 값을 가리고 호출마다 입력은 8,192자, 출력은 16,384자로 자른다. 메모리 전용 세션은 보내지 않는다. 이 이벤트가 없으면 어댑터는 도구 이름만 있는 진행 알림으로 표시한다.
+- 백그라운드 하위 작업이 끝나면 클라이언트가 `session.notices`를 알린 경우 `notice`를 더한다.
+- v1에서 프롬프트 사이에 데몬이 스스로 시작한 턴의 글과 도구 호출도 일반 업데이트로 전달한다. 끝난 하위 작업에 대한 답변이 그 예다.
+- 래퍼가 `taskTranscript`와 함께 `_meta["horon-agent"].nativePresentation = true`를 보내면 이 표시를 모두 어댑터에 맡긴다. `initialize` 응답은 에이전트 capability에 같은 플래그를 담는다. 플래그가 없으면 이전 빌드이므로 래퍼가 직접 그린다.
+- `[acp] tool_profile`이 자동 생성된 `config.toml`의 값인 `acp`이면 Tern은 터미널의 `[tools] profile`을 받는다. `--tool-profile`, `HORON_AGENT_ACP_TOOL_PROFILE`, 파일에 적은 다른 값은 그대로 적용한다.
+
 ## 알려진 한계
 
 - v1 연결은 `logout`을 지원하지 않는다. v2 연결의 `auth/logout`은 [연결 단위 `auth/logout`](#연결-단위-auth/logout)을 본다.
