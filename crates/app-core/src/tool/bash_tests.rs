@@ -423,6 +423,7 @@ mod bash_client_terminal {
     struct Behaviour {
         fail_create: bool,
         never_exit: bool,
+        cancel_wait: bool,
     }
 
     fn terminal_ctx(session: &str, working_dir: &Path) -> ToolContext {
@@ -657,6 +658,10 @@ mod bash_client_terminal {
                     // A client that never exits leaves this request unanswered on
                     // purpose, which is what the tool's own deadline must bound.
                     "terminal/wait_for_exit" if behaviour.never_exit => continue,
+                    "terminal/wait_for_exit" if behaviour.cancel_wait => Err(ClientRpcError {
+                        code: -32800,
+                        message: "request cancelled".to_string(),
+                    }),
                     "terminal/wait_for_exit" => match terminal_id.as_deref().and_then(|id| terminals.get_mut(id)) {
                         Some(terminal) => Ok(terminal.wait().await),
                         None => Err(unknown_terminal()),
@@ -737,6 +742,86 @@ mod bash_client_terminal {
         assert!(
             stdin_rx.try_recv().is_err(),
             "delegation must not ask the daemon side for stdin"
+        );
+        harness.finish();
+    }
+
+    #[tokio::test]
+    async fn cancelled_wait_kills_client_terminal_before_releasing() {
+        let session = "bash-client-terminal-cancel-wait";
+        let mut harness = TerminalHarness::new(session, terminal_caps());
+        harness.start_fake_client(Behaviour {
+            cancel_wait: true,
+            ..Behaviour::default()
+        });
+        let (ctx, _stdin_rx) = daemon_ctx(session);
+        let error = BashTool::new()
+            .execute(json!({"command": "sleep 60"}), ctx)
+            .await
+            .expect_err("cancelled wait_for_exit must fail the bash call");
+        assert!(error.to_string().contains("exit"), "{error:#}");
+        assert_eq!(
+            harness.method_names(),
+            "terminal/create, terminal/wait_for_exit, terminal/kill, terminal/release"
+        );
+        harness.finish();
+    }
+
+    #[tokio::test]
+    async fn dropped_client_terminal_call_kills_before_releasing() {
+        let session = "bash-client-terminal-dropped";
+        let mut harness = TerminalHarness::new(session, terminal_caps());
+        harness.start_fake_client(Behaviour {
+            never_exit: true,
+            ..Behaviour::default()
+        });
+        let (ctx, _stdin_rx) = daemon_ctx(session);
+        let call = tokio::spawn(async move { BashTool::new().execute(json!({"command": "sleep 60"}), ctx).await });
+
+        let wait_deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !harness.methods().iter().any(|m| m == "terminal/wait_for_exit") {
+            assert!(
+                std::time::Instant::now() < wait_deadline,
+                "terminal/wait_for_exit never sent: {:?}",
+                harness.methods()
+            );
+            harness.recorded.notified().await;
+        }
+        call.abort();
+
+        let release_deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !harness.methods().iter().any(|m| m == "terminal/release") {
+            assert!(
+                std::time::Instant::now() < release_deadline,
+                "terminal/release never sent after drop: {:?}",
+                harness.methods()
+            );
+            drop(tokio::time::timeout(std::time::Duration::from_millis(50), harness.recorded.notified()).await);
+        }
+        assert_eq!(
+            harness.method_names(),
+            "terminal/create, terminal/wait_for_exit, terminal/kill, terminal/release"
+        );
+        harness.finish();
+    }
+
+    #[tokio::test]
+    async fn timed_out_client_terminal_kills_once_before_output_and_release() {
+        let session = "bash-client-terminal-timeout";
+        let mut harness = TerminalHarness::new(session, terminal_caps());
+        harness.start_fake_client(Behaviour {
+            never_exit: true,
+            ..Behaviour::default()
+        });
+        let (ctx, _stdin_rx) = daemon_ctx(session);
+        let result = BashTool::new()
+            .execute(json!({"command": "sleep 60", "timeout": 50}), ctx)
+            .await
+            .expect("timeout reports output after kill");
+        assert!(result.output.contains("timed out"), "{}", result.output);
+        assert_eq!(
+            harness.method_names(),
+            "terminal/create, terminal/wait_for_exit, terminal/kill, terminal/output, terminal/release"
         );
         harness.finish();
     }

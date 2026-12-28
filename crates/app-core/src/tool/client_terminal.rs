@@ -94,9 +94,9 @@ pub(super) async fn run(
     terminal_id: String,
     request: &TerminalRequest<'_>,
 ) -> Result<TerminalOutcome> {
-    let release = ReleaseOnDrop::arm(Arc::clone(&bridge), terminal_id.clone());
-    let outcome = wait_and_collect(&bridge, &terminal_id, request).await;
-    release.release().await;
+    let mut release = ReleaseOnDrop::arm(Arc::clone(&bridge), terminal_id.clone());
+    let outcome = wait_and_collect(&bridge, &terminal_id, request, &mut release).await;
+    release.finish().await;
     outcome
 }
 
@@ -104,6 +104,7 @@ async fn wait_and_collect(
     bridge: &ClientBridge,
     terminal_id: &str,
     request: &TerminalRequest<'_>,
+    release: &mut ReleaseOnDrop,
 ) -> Result<TerminalOutcome> {
     // The answer deadline is longer than the command's so that the command's own
     // deadline below is what decides a timeout; a client answering a moment
@@ -121,6 +122,7 @@ async fn wait_and_collect(
 
     match waited {
         Ok(Ok(value)) => {
+            release.mark_stopped();
             let exit = ExitStatus::from_value(&value);
             collect(bridge, terminal_id, Some(exit), None).await
         }
@@ -128,14 +130,18 @@ async fn wait_and_collect(
         Err(_) => {
             // Outlived the deadline: kill first, then read what it managed to
             // print, so the model sees why it hung instead of only that it did.
-            let _ = bridge
+            if let Err(error) = bridge
                 .call(
                     "terminal/kill",
                     json!({"terminalId": terminal_id}),
                     None,
                     CONTROL_TIMEOUT,
                 )
-                .await;
+                .await
+            {
+                crate::logging::debug(&format!("[bash] ACP client terminal/kill on timeout failed: {error:#}"));
+            }
+            release.mark_stopped();
             match collect(bridge, terminal_id, None, Some(request.timeout_ms)).await {
                 Ok(outcome) => Ok(outcome),
                 Err(error) => {
@@ -204,10 +210,13 @@ impl ExitStatus {
 }
 
 /// Hands the terminal back exactly once: inline on the normal path, from a
-/// detached task when the future is dropped by a cancelled turn.
+/// detached task when the future is dropped by a cancelled turn. When the
+/// command has not yet exited or been killed, `terminal/kill` precedes
+/// `terminal/release` so strict ACP clients never release a running terminal.
 struct ReleaseOnDrop {
     bridge: Arc<ClientBridge>,
     terminal_id: String,
+    needs_kill: bool,
     armed: bool,
 }
 
@@ -216,21 +225,18 @@ impl ReleaseOnDrop {
         Self {
             bridge,
             terminal_id,
+            needs_kill: true,
             armed: true,
         }
     }
 
-    async fn release(mut self) {
+    fn mark_stopped(&mut self) {
+        self.needs_kill = false;
+    }
+
+    async fn finish(mut self) {
         self.armed = false;
-        let _ = self
-            .bridge
-            .call(
-                "terminal/release",
-                json!({"terminalId": self.terminal_id}),
-                None,
-                CONTROL_TIMEOUT,
-            )
-            .await;
+        cleanup_terminal(&self.bridge, &self.terminal_id, self.needs_kill).await;
     }
 }
 
@@ -246,15 +252,37 @@ impl Drop for ReleaseOnDrop {
         };
         let bridge = Arc::clone(&self.bridge);
         let terminal_id = std::mem::take(&mut self.terminal_id);
+        let needs_kill = self.needs_kill;
         handle.spawn(async move {
-            let _ = bridge
-                .call(
-                    "terminal/release",
-                    json!({"terminalId": terminal_id}),
-                    None,
-                    CONTROL_TIMEOUT,
-                )
-                .await;
+            cleanup_terminal(&bridge, &terminal_id, needs_kill).await;
         });
+    }
+}
+
+async fn cleanup_terminal(bridge: &ClientBridge, terminal_id: &str, kill_first: bool) {
+    if kill_first
+        && let Err(error) = bridge
+            .call(
+                "terminal/kill",
+                json!({"terminalId": terminal_id}),
+                None,
+                CONTROL_TIMEOUT,
+            )
+            .await
+    {
+        crate::logging::debug(&format!(
+            "[bash] ACP client terminal/kill before release failed: {error:#}"
+        ));
+    }
+    if let Err(error) = bridge
+        .call(
+            "terminal/release",
+            json!({"terminalId": terminal_id}),
+            None,
+            CONTROL_TIMEOUT,
+        )
+        .await
+    {
+        crate::logging::debug(&format!("[bash] ACP client terminal/release failed: {error:#}"));
     }
 }
