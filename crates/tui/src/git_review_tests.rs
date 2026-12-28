@@ -293,9 +293,16 @@ fn diff_and_commit_handle_korean_filenames_symlinks_deleted_dirs_submodules_and_
     git(fixture.path(), &["commit", "-q", "-m", "한글 초기 커밋"]);
 
     let sub_src = tempfile::tempdir().expect("submodule source");
+    let sub_hooks = fixture._hooks.path().to_str().expect("utf8 hooks path");
     git(sub_src.path(), &["init", "-q", "-b", "main"]);
-    git(sub_src.path(), &["config", "user.name", "git review test"]);
-    git(sub_src.path(), &["config", "user.email", "git-review@example.invalid"]);
+    for (k, v) in [
+        ("user.name", "git review test"),
+        ("user.email", "git-review@example.invalid"),
+        ("commit.gpgsign", "false"),
+        ("core.hooksPath", sub_hooks),
+    ] {
+        git(sub_src.path(), &["config", k, v]);
+    }
     write(sub_src.path(), "sub.txt", "v1\n");
     git(sub_src.path(), &["add", "sub.txt"]);
     git(sub_src.path(), &["commit", "-q", "-m", "sub v1"]);
@@ -317,9 +324,18 @@ fn diff_and_commit_handle_korean_filenames_symlinks_deleted_dirs_submodules_and_
     std::fs::remove_dir_all(fixture.path().join("한글폴더")).expect("delete tracked dir");
     git(fixture.path(), &["add", "-A", "한글폴더"]);
 
-    write(&fixture.path().join("서브모듈"), "sub.txt", "v2\n");
-    git(&fixture.path().join("서브모듈"), &["add", "sub.txt"]);
-    git(&fixture.path().join("서브모듈"), &["commit", "-q", "-m", "sub v2"]);
+    let sub_dir = fixture.path().join("서브모듈");
+    for (k, v) in [
+        ("user.name", "git review test"),
+        ("user.email", "git-review@example.invalid"),
+        ("commit.gpgsign", "false"),
+        ("core.hooksPath", sub_hooks),
+    ] {
+        git(&sub_dir, &["config", k, v]);
+    }
+    write(&sub_dir, "sub.txt", "v2\n");
+    git(&sub_dir, &["add", "sub.txt"]);
+    git(&sub_dir, &["commit", "-q", "-m", "sub v2"]);
 
     write(fixture.path(), "추적안됨_한글.txt", "임시\n");
 
