@@ -617,7 +617,12 @@
       "unwrap_or_default": 0
     },
     "crates/app-core/src/tool/webfetch.rs": {
-      "dot_ok": 3,
+      "dot_ok": 1,
+      "let_underscore": 0,
+      "unwrap_or_default": 0
+    },
+    "crates/app-core/src/tool/webfetch/html.rs": {
+      "dot_ok": 2,
       "let_underscore": 0,
       "unwrap_or_default": 0
     },

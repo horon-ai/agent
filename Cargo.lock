@@ -1731,6 +1731,7 @@ dependencies = [
  "async-stream",
  "async-trait",
  "base64 0.22.1",
+ "encoding_rs",
  "fancy-regex 0.20.0",
  "flate2",
  "futures",

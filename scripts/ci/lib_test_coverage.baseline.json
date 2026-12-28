@@ -90,8 +90,6 @@
       "tool::skill::tests",
       "tool::submit_plan::tests",
       "tool::todo::tests",
-      "tool::webfetch::tests",
-      "tool::websearch::tests",
       "turn_cancel_registry::tests",
       "update::release_asset::tests"
     ],

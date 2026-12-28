@@ -1,3 +1,5 @@
+pub(super) mod html;
+
 use super::{Tool, ToolContext, ToolEffects, ToolOutput, artifacts};
 use anyhow::{Context, Result};
 use async_trait::async_trait;
@@ -12,10 +14,8 @@ const MAX_SIZE: usize = 5 * 1024 * 1024; // 5MB
 /// Context budget for the text handed back to the model. Full pages routinely
 /// exceed 150 KB (~40k tokens); the rest is saved as an `artifact://`.
 const WEBFETCH_OUTPUT_BUDGET_BYTES: usize = 40_000;
-/// Links whose target exceeds this length are rendered as their anchor text
-/// only. Long URLs are typically encoded payloads (pre-filled editors, tracking
-/// parameters, data URIs) whose cost far exceeds their navigational value.
-const MAX_URL_CHARS: usize = 300;
+/// How much an error page may say about the error.
+const ERROR_BODY_CHARS: usize = 500;
 const DEFAULT_TIMEOUT: u64 = 30;
 const MAX_TIMEOUT: u64 = 120;
 
@@ -327,324 +327,157 @@ impl Tool for WebFetchTool {
         };
 
         let client = webfetch_http_client()?;
-        let (_final_url, response) = send_validated_get(client, initial_url, timeout, |url| {
+        let (final_url, response) = send_validated_get(client, initial_url.clone(), timeout, |url| {
             let url = url.clone();
             Box::pin(async move { validate_public_target(&url).await })
         })
         .await?;
+        let page = read_page(response, format).await?;
 
-        let status = response.status();
-        if !status.is_success() {
-            return Err(anyhow::anyhow!("HTTP error: {}", status));
-        }
-
-        // Check content length
-        if let Some(len) = response.content_length()
-            && len as usize > MAX_SIZE
-        {
-            return Err(anyhow::anyhow!(
-                "Response too large: {} bytes (max {} bytes)",
-                len,
-                MAX_SIZE
-            ));
-        }
-
-        let content_type = response
-            .headers()
-            .get("content-type")
-            .and_then(|v| v.to_str().ok())
-            .unwrap_or("")
-            .to_string();
-
-        let mut body_bytes = Vec::new();
-        let mut truncated = false;
-        let mut stream = response.bytes_stream();
-        while let Some(chunk) = stream.next().await {
-            let chunk = chunk?;
-            let remaining = MAX_SIZE.saturating_sub(body_bytes.len());
-            if chunk.len() > remaining {
-                body_bytes.extend_from_slice(&chunk[..remaining]);
-                truncated = true;
-                break;
-            }
-            body_bytes.extend_from_slice(&chunk);
-        }
-
-        let mut body = String::from_utf8_lossy(&body_bytes).into_owned();
-        if truncated {
-            body.push_str(&format!("...\n\n(truncated, showing first {} bytes)", MAX_SIZE));
-        }
-
-        let is_html = content_type.to_ascii_lowercase().contains("text/html");
-        // Format output
-        let output = match format {
-            "html" => body,
-            "text" => html_to_text(&body),
-            "markdown" => {
-                if is_html {
-                    html_to_markdown(&body)
-                } else {
-                    body
-                }
-            }
-            _ => unreachable!("format validated above"),
+        let full_len = page.len();
+        let output = artifacts::condense_for_context(&ctx.session_id, "webfetch", page, WEBFETCH_OUTPUT_BUDGET_BYTES);
+        // Links on the page start from where it was found.
+        let moved = if final_url == initial_url {
+            String::new()
+        } else {
+            format!(", now at {final_url}")
         };
 
-        let full_len = output.len();
-        let output = artifacts::condense_for_context(&ctx.session_id, "webfetch", output, WEBFETCH_OUTPUT_BUDGET_BYTES);
-
         Ok(ToolOutput::new(format!(
-            "Fetched {} ({} bytes)\n\n{}",
-            params.url, full_len, output
+            "Fetched {}{moved} ({full_len} bytes)\n\n{output}",
+            params.url
         )))
     }
 }
 
-mod html_regex {
-    use regex::Regex;
-    use std::sync::OnceLock;
-
-    fn compile_regex(pattern: &str, label: &str) -> Option<Regex> {
-        match Regex::new(pattern) {
-            Ok(regex) => Some(regex),
-            Err(err) => {
-                crate::logging::warn(&format!("webfetch: failed to compile static regex {label}: {}", err));
-                None
-            }
-        }
-    }
-
-    macro_rules! static_regex {
-        ($name:ident, $pat:expr_2021) => {
-            pub fn $name() -> Option<&'static Regex> {
-                static RE: OnceLock<Option<Regex>> = OnceLock::new();
-                RE.get_or_init(|| compile_regex($pat, stringify!($name))).as_ref()
-            }
-        };
-    }
-
-    static_regex!(script, r"(?is)<script[^>]*>.*?</script>");
-    static_regex!(style, r"(?is)<style[^>]*>.*?</style>");
-    // Match attribute values (which may themselves contain `>`) before falling
-    // back to bare `>`-terminated content, so tags carrying JSON payloads such as
-    // Parsoid's `data-mw` do not leak their contents into the output.
-    static_regex!(
-        tag,
-        r#"(?s)</?[A-Za-z!/][^\s/>]*(?:\s+[^\s=/>]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]*))?)*\s*/?>"#
-    );
-    static_regex!(whitespace, r"\n\s*\n\s*\n");
-    // Runs of empty markdown list items left behind after tag stripping.
-    static_regex!(empty_bullets, r"(?m)^[ \t]*-[ \t]*$\n?");
-
-    /// HTML elements whose content is non-prose by specification: navigation,
-    /// complementary/tangential content, interactive controls, and embedded
-    /// non-text resources. This is deliberately limited to elements whose *spec
-    /// definition* excludes primary content, so it generalizes across sites
-    /// rather than encoding any single site's markup.
-    ///
-    /// Notably excludes `<header>`, which commonly wraps the article `<h1>`,
-    /// byline, and publication date, and `<footer>`, which can carry
-    /// article-level attribution when nested inside `<article>`.
-    const CHROME_TAGS: [&str; 10] = [
-        "nav", "aside", "form", "noscript", "svg", "iframe", "template", "select", "dialog", "canvas",
-    ];
-
-    static CHROME: OnceLock<Vec<Regex>> = OnceLock::new();
-
-    pub fn chrome() -> &'static [Regex] {
-        CHROME.get_or_init(|| {
-            CHROME_TAGS
-                .iter()
-                .filter_map(|tag| compile_regex(&format!(r"(?is)<{tag}\b[^>]*>.*?</{tag}\s*>"), "chrome"))
-                .collect()
-        })
-    }
-    static_regex!(link, r#"(?i)<a[^>]*href=["']([^"']+)["'][^>]*>([^<]*)</a>"#);
-    static_regex!(strong, r"(?i)<(?:strong|b)>([^<]*)</(?:strong|b)>");
-    static_regex!(em, r"(?i)<(?:em|i)>([^<]*)</(?:em|i)>");
-    static_regex!(code, r"(?i)<code>([^<]*)</code>");
-    static_regex!(pre_code, r"(?is)<pre[^>]*><code[^>]*>(.+?)</code></pre>");
-    static_regex!(li, r"(?i)<li[^>]*>");
-    // HTML comments frequently contain build metadata, conditional markup, and
-    // commented-out blocks, none of which are rendered content.
-    static_regex!(comment, r"(?s)<!--.*?-->");
-
-    static H_OPEN: OnceLock<Option<[Regex; 6]>> = OnceLock::new();
-    static H_CLOSE: OnceLock<Option<[Regex; 6]>> = OnceLock::new();
-
-    pub fn h_open() -> Option<&'static [Regex; 6]> {
-        H_OPEN
-            .get_or_init(|| {
-                let mut compiled = Vec::with_capacity(6);
-                for i in 0..6 {
-                    let pattern = format!(r"(?i)<h{}[^>]*>", i + 1);
-                    compiled.push(compile_regex(&pattern, "heading open")?);
-                }
-                compiled.try_into().ok()
-            })
-            .as_ref()
-    }
-
-    pub fn h_close() -> Option<&'static [Regex; 6]> {
-        H_CLOSE
-            .get_or_init(|| {
-                let mut compiled = Vec::with_capacity(6);
-                for i in 0..6 {
-                    let pattern = format!(r"(?i)</h{}>", i + 1);
-                    compiled.push(compile_regex(&pattern, "heading close")?);
-                }
-                compiled.try_into().ok()
-            })
-            .as_ref()
-    }
-}
-
-fn html_to_text(html: &str) -> String {
-    let mut text = html.to_string();
-
-    let (Some(script), Some(style), Some(tag), Some(whitespace)) = (
-        html_regex::script(),
-        html_regex::style(),
-        html_regex::tag(),
-        html_regex::whitespace(),
-    ) else {
-        return html.trim().to_string();
-    };
-
-    text = script.replace_all(&text, "").to_string();
-    text = style.replace_all(&text, "").to_string();
-    if let Some(comment) = html_regex::comment() {
-        text = comment.replace_all(&text, "").to_string();
-    }
-    for re in html_regex::chrome() {
-        text = re.replace_all(&text, "").to_string();
-    }
-
-    text = text.replace("<br>", "\n");
-    text = text.replace("<br/>", "\n");
-    text = text.replace("<br />", "\n");
-    text = text.replace("</p>", "\n\n");
-    text = text.replace("</div>", "\n");
-    text = text.replace("</li>", "\n");
-    text = text.replace("</tr>", "\n");
-
-    text = tag.replace_all(&text, "").to_string();
-
-    text = text.replace("&nbsp;", " ");
-    text = text.replace("&lt;", "<");
-    text = text.replace("&gt;", ">");
-    text = text.replace("&amp;", "&");
-    text = text.replace("&quot;", "\"");
-    text = text.replace("&#39;", "'");
-
-    text = whitespace.replace_all(&text, "\n\n").to_string();
-
-    text.trim().to_string()
-}
-
-/// Render one anchor as markdown, dropping targets that cost more context than
-/// they convey.
-///
-/// Three general cases, none specific to any site:
-/// - Empty anchor text means the link is a bare icon or control. Emitting
-///   `[](url)` conveys nothing, so the whole link is dropped.
-/// - Overlong targets are encoded payloads rather than addresses; the anchor
-///   text is kept and the target dropped.
-/// - Pure in-page fragments (`#foo`) are navigation aids with no destination
-///   content, so the text is kept and the target dropped.
-fn render_link(href: &str, text: &str) -> String {
-    let text = text.trim();
-    if text.is_empty() {
-        return String::new();
-    }
-    let href = href.trim();
-    if href.is_empty() || href.starts_with('#') || href.chars().count() > MAX_URL_CHARS {
-        return text.to_string();
-    }
-    format!("[{text}]({href})")
-}
-
-fn html_to_markdown(html: &str) -> String {
-    let mut md = html.to_string();
-
-    let (
-        Some(script),
-        Some(style),
-        Some(link),
-        Some(strong),
-        Some(em),
-        Some(code),
-        Some(pre_code),
-        Some(li),
-        Some(tag),
-        Some(whitespace),
-    ) = (
-        html_regex::script(),
-        html_regex::style(),
-        html_regex::link(),
-        html_regex::strong(),
-        html_regex::em(),
-        html_regex::code(),
-        html_regex::pre_code(),
-        html_regex::li(),
-        html_regex::tag(),
-        html_regex::whitespace(),
-    )
-    else {
-        return html.trim().to_string();
-    };
-
-    md = script.replace_all(&md, "").to_string();
-    md = style.replace_all(&md, "").to_string();
-    if let Some(comment) = html_regex::comment() {
-        md = comment.replace_all(&md, "").to_string();
-    }
-    for re in html_regex::chrome() {
-        md = re.replace_all(&md, "").to_string();
-    }
-
-    if let (Some(h_open), Some(h_close)) = (html_regex::h_open(), html_regex::h_close()) {
-        for i in 0..6 {
-            let prefix = "#".repeat(i + 1);
-            md = h_open[i].replace_all(&md, &format!("\n{} ", prefix)).to_string();
-            md = h_close[i].replace_all(&md, "\n").to_string();
-        }
-    }
-
-    md = link
-        .replace_all(&md, |caps: &regex::Captures<'_>| {
-            render_link(
-                caps.get(1).map_or("", |m| m.as_str()),
-                caps.get(2).map_or("", |m| m.as_str()),
-            )
-        })
+/// The answer's text in `format`, or what is wrong with it.
+async fn read_page(response: reqwest::Response, format: &str) -> Result<String> {
+    let status = response.status();
+    let content_type = response
+        .headers()
+        .get("content-type")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
         .to_string();
-    md = strong.replace_all(&md, "**$1**").to_string();
-    md = em.replace_all(&md, "*$1*").to_string();
-    md = code.replace_all(&md, "`$1`").to_string();
-    md = pre_code.replace_all(&md, "\n```\n$1\n```\n").to_string();
-    md = li.replace_all(&md, "\n- ").to_string();
 
-    md = md.replace("<br>", "\n");
-    md = md.replace("<br/>", "\n");
-    md = md.replace("<br />", "\n");
-    md = md.replace("</p>", "\n\n");
-
-    md = tag.replace_all(&md, "").to_string();
-
-    md = md.replace("&nbsp;", " ");
-    md = md.replace("&lt;", "<");
-    md = md.replace("&gt;", ">");
-    md = md.replace("&amp;", "&");
-    md = md.replace("&quot;", "\"");
-    md = md.replace("&#39;", "'");
-
-    if let Some(empty_bullets) = html_regex::empty_bullets() {
-        md = empty_bullets.replace_all(&md, "").to_string();
+    if let Some(len) = response.content_length()
+        && status.is_success()
+        && len as usize > MAX_SIZE
+    {
+        return Err(anyhow::anyhow!(
+            "Response too large: {len} bytes (max {MAX_SIZE} bytes)"
+        ));
     }
-    md = whitespace.replace_all(&md, "\n\n").to_string();
 
-    md.trim().to_string()
+    let mut body_bytes = Vec::new();
+    let mut truncated = false;
+    let mut stream = response.bytes_stream();
+    while let Some(chunk) = stream.next().await {
+        let chunk = match chunk {
+            Ok(chunk) => chunk,
+            // The status is the news, whatever becomes of its page.
+            Err(_) if !status.is_success() => break,
+            Err(err) => return Err(err.into()),
+        };
+        let remaining = MAX_SIZE.saturating_sub(body_bytes.len());
+        if chunk.len() > remaining {
+            body_bytes.extend_from_slice(&chunk[..remaining]);
+            truncated = true;
+            break;
+        }
+        body_bytes.extend_from_slice(&chunk);
+    }
+
+    let binary = is_binary(&content_type, &body_bytes);
+    if !status.is_success() {
+        let said = if binary {
+            String::new()
+        } else {
+            page_text(&body_bytes, &content_type, "text")
+        };
+        let said = said.split_whitespace().collect::<Vec<_>>().join(" ");
+        let short = said.chars().take(ERROR_BODY_CHARS).collect::<String>();
+        let more = if short.len() < said.len() { "..." } else { "" };
+        let said = if said.is_empty() {
+            said
+        } else {
+            format!("\n{short}{more}")
+        };
+        return Err(anyhow::anyhow!("HTTP error: {status}{said}"));
+    }
+    if binary {
+        let kind = if content_type.is_empty() {
+            "a binary file"
+        } else {
+            &content_type
+        };
+        return Err(anyhow::anyhow!(
+            "This is {kind} ({} bytes), not text. Save it with `bash` (`curl -L -o FILE URL`); `read` opens images and PDFs.",
+            body_bytes.len()
+        ));
+    }
+
+    let mut page = page_text(&body_bytes, &content_type, format);
+    if page.is_empty() && !body_bytes.is_empty() {
+        page.push_str("(The page holds no text. It is probably drawn by a script: open it with the `browser` tool.)");
+    }
+    if truncated {
+        page.push_str(&format!("...\n\n(truncated, showing the first {MAX_SIZE} bytes)"));
+    }
+    Ok(page)
+}
+
+fn page_text(body: &[u8], content_type: &str, format: &str) -> String {
+    let text = decode_body(body, content_type);
+    match format {
+        "text" if is_html(content_type, &text) => html::render(&text, html::Style::Text),
+        "markdown" if is_html(content_type, &text) => html::render(&text, html::Style::Markdown),
+        _ => text,
+    }
+}
+
+/// The page's text in the encoding the server, or the page itself, names.
+fn decode_body(body: &[u8], content_type: &str) -> String {
+    let named = |text: &str| {
+        let at = text.to_ascii_lowercase().find("charset")?;
+        let label = text[at + "charset".len()..].trim_start().strip_prefix('=')?;
+        let label = label.trim_start_matches(|c: char| c.is_ascii_whitespace() || matches!(c, '"' | '\''));
+        let end = label.find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | ':' | '.')));
+        encoding_rs::Encoding::for_label(&label.as_bytes()[..end.unwrap_or(label.len())])
+    };
+    let head = String::from_utf8_lossy(&body[..body.len().min(1024)]);
+    let encoding = named(content_type)
+        .or_else(|| is_html(content_type, &head).then(|| named(&head)).flatten())
+        .unwrap_or(encoding_rs::UTF_8);
+    // A byte order mark wins over both.
+    encoding.decode(body).0.into_owned()
+}
+
+fn is_html(content_type: &str, head: &str) -> bool {
+    let content_type = content_type.to_ascii_lowercase();
+    if !content_type.is_empty() {
+        return content_type.contains("html");
+    }
+    let head = head.trim_start().to_ascii_lowercase();
+    head.starts_with("<!doctype html") || head.starts_with("<html")
+}
+
+/// Whether the answer is a file for a program, such as a picture or a PDF.
+fn is_binary(content_type: &str, body: &[u8]) -> bool {
+    let kind = content_type.to_ascii_lowercase();
+    let named = [
+        "image/",
+        "audio/",
+        "video/",
+        "font/",
+        "application/pdf",
+        "application/zip",
+    ]
+    .iter()
+    .any(|binary| kind.starts_with(binary));
+    // UTF-16 text is full of zero bytes, and says so.
+    let utf16 = kind.contains("utf-16") || body.starts_with(&[0xff, 0xfe]) || body.starts_with(&[0xfe, 0xff]);
+    (named && !kind.starts_with("image/svg")) || (!utf16 && body[..body.len().min(8192)].contains(&0))
 }
 
 #[cfg(test)]
@@ -775,6 +608,69 @@ mod tests {
         assert_eq!(secret_hits.load(Ordering::SeqCst), 0);
         redirect_task.abort();
         secret_task.abort();
+    }
+
+    /// What the tool says about an answer that a server on this machine gives.
+    async fn page(head: &str, body: &[u8], format: &str) -> Result<String> {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        let mut answer = format!(
+            "HTTP/1.1 {head}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        )
+        .into_bytes();
+        answer.extend_from_slice(body);
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = [0u8; 1024];
+            assert!(socket.read(&mut request).await.unwrap() > 0);
+            socket.write_all(&answer).await.unwrap();
+        });
+        let url = validate_url_syntax(&url).unwrap();
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let (_, response) = send_validated_get(&client, url, 5, |_| Box::pin(async { Ok(()) }))
+            .await
+            .unwrap();
+        let page = read_page(response, format).await;
+        server.await.unwrap();
+        page
+    }
+
+    #[tokio::test]
+    async fn an_answer_is_read_as_what_it_is() {
+        let korean = b"\xb0\xa1\xb3\xaa"; // EUC-KR
+        let named = page("200 OK\r\nContent-Type: text/html; charset=EUC-KR", korean, "markdown").await;
+        assert_eq!(named.unwrap(), "가나");
+        let meta = [b"<meta charset=\"euc-kr\"><p>".as_slice(), korean].concat();
+        assert_eq!(
+            page("200 OK\r\nContent-Type: text/html", &meta, "text").await.unwrap(),
+            "가나"
+        );
+        // Tags in a text that is no page are part of the text.
+        let json = br#"{"a": "<b>x</b> &amp;"}"#;
+        let same = page("200 OK\r\nContent-Type: application/json", json, "text").await;
+        assert_eq!(same.unwrap().as_bytes(), json);
+
+        let empty = page("200 OK\r\nContent-Type: text/html", b"<div id=root></div>", "markdown")
+            .await
+            .unwrap();
+        assert!(empty.contains("`browser`"), "{empty}");
+        let pdf = page("200 OK\r\nContent-Type: application/pdf", b"%PDF-1.7", "markdown")
+            .await
+            .unwrap_err();
+        assert!(pdf.to_string().contains("application/pdf (8 bytes)"), "{pdf}");
+        let missing = page(
+            "404 Not Found\r\nContent-Type: text/html",
+            b"<h1>No such\npackage</h1>",
+            "html",
+        )
+        .await;
+        assert_eq!(
+            missing.unwrap_err().to_string(),
+            "HTTP error: 404 Not Found\nNo such package"
+        );
     }
 
     #[tokio::test]

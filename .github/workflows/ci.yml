@@ -1774,6 +1774,15 @@ jobs:
             --timeout 300 --min-passed 1 \
             -- agent::edit_errors::tests:: --nocapture
 
+      - name: Verify how web pages are read
+        shell: bash
+        # Pages come from the tests or from a server on the runner itself.
+        run: |
+          python3 scripts/ci/run_lib_tests.py \
+            --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
+            --timeout 300 --min-passed 12 \
+            -- tool::webfetch:: tool::websearch:: --nocapture
+
       - name: Verify the debugger
         shell: bash
         # Against real debuggers: debugpy on every OS, and on Linux also the

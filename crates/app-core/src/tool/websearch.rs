@@ -830,16 +830,8 @@ fn decode_ddg_url(url: &str) -> String {
 }
 
 fn html_decode(s: &str) -> String {
-    s.replace("&nbsp;", " ")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&amp;", "&")
-        .replace("&quot;", "\"")
-        .replace("&#39;", "'")
-        .replace("&#x27;", "'")
-        .replace("&apos;", "'")
-        .trim()
-        .to_string()
+    let decoded = super::webfetch::html::decode_entities(s);
+    decoded.replace('\u{a0}', " ").trim().to_string()
 }
 
 /// Engines the local tool tries, in order. `native` is provider-side and never

@@ -71,6 +71,7 @@ regex = "1"
 # Interceptor rules need lookaround (e.g. `cat` followed by no redirection).
 fancy-regex = "0.20"
 urlencoding = "2"        # URL encoding for web search
+encoding_rs = "0.8"      # Pages that are not in UTF-8
 uuid = { version = "1", features = ["v4", "v5"] }
 horon-agent-ast = { path = "../ast" }
 

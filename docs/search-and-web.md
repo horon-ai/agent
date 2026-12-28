@@ -55,6 +55,11 @@ Once a server runs, it also checks every file the model changes below its root. 
 
 Downloads up to 5 MB and returns at most 40,000 bytes of text, with the full body in an `artifact://` address. Loopback and private addresses are refused.
 
+- `format`: `markdown` (default) keeps headings, lists, tables, code blocks and links, `text` drops the marks, `html` is the page as sent. Menus, side notes and form controls are left out of the first two.
+- JSON and other text comes back unchanged. Pages in other encodings, such as EUC-KR, are converted.
+- A picture, PDF or other binary file is refused: save it with `bash` and open it with `read`.
+- Scripts don't run. A page that is drawn by one needs `browser`.
+
 ## `browser`
 
 Opens pages in a real browser and shows them as text: Chrome, Chromium, Edge or Brave, whichever is installed. Horon installs none and starts it at the first `open`, with an empty profile that is deleted afterwards. Your own browser, its tabs and its logins are not touched.
