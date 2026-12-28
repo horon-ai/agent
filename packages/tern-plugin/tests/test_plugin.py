@@ -220,20 +220,57 @@ commands.terminal(cx)
 assert(opened.command == 'tern plain horon' and opened.cwd == '/folder with spaces')
 
 -- Horon's panes wear its icon, whatever started them. No other agent does.
-local function shown(line, command)
+local function shown(line, command, state)
     panes = {{pane = 7, running = if line then {line = line, ms = 1} else nil}}
-    blocks = {{pane = 7, command = command}}
+    blocks = if command then {{pane = 7, command = command, state = state or 'idle'}} else {}
     hooks.agent_state({pane = 7}, cx)
     return sheet:find("[data-pane='7']", 1, true) ~= nil
 end
-for _, line in {'horon', "'/a/bin/horon' --model x", 'hrn', 'tern acp horon', '/opt/tern plain horon',
-                'tern acp --resume horon:session_a'} do
+for _, line in {
+    'horon',
+    "'/Users/My Name/bin/horon' --model x",
+    'TERN_TSP=0 horon',
+    'HORON_MODEL=x env FOO=1 horon',
+    'command horon.exe',
+    'hrn.cmd',
+    'tern acp horon',
+    'tern.exe acp horon',
+    '/opt/tern plain horon',
+    'tern plain TERN_TSP=0 horon',
+    'tern acp --resume horon:session_a',
+    'tern acp --resume=horon:session_a',
+    'tern acp --typed=horon --add-dir /tmp/work',
+} do
     assert(shown(line), line)
     assert(shown(nil, line), line)
 end
-for _, line in {'vim horon', 'tern acp aider', 'tern run horon', 'horon-notes', ''} do
+for _, line in {
+    'vim horon',
+    'TERN_TSP=0 vim horon',
+    'tern acp aider',
+    'tern acp aider --add-dir /Users/alpox/dev/horon',
+    'tern acp claude --cwd ~/dev/horon',
+    'tern acp amp --prompt "compare with horon"',
+    'tern acp --typed=aider --add-dir ../horon',
+    'tern acp aider --prompt "horon: note"',
+    'tern plain vim ~/dev/horon',
+    'tern plain omp --add-dir horon',
+    'tern run horon',
+    'horon-notes',
+    '',
+} do
     assert(not shown(line), line)
 end
+-- An alias in pane.running falls back to an active Horon agent block, not an exited one.
+assert(shown('h', 'tern acp horon', 'working'))
+assert(not shown('vim notes', 'tern acp horon', 'exited'))
+-- Switching to another session keeps Horon panes from other sessions styled,
+-- and focus / session_ended hooks are registered to refresh on switch.
+assert(hooks.focus ~= nil and hooks.session_ended ~= nil)
+panes = {{pane = 2, running = {line = 'zsh', ms = 1}}}
+blocks = {{pane = 9, command = 'tern acp horon', state = 'idle'}}
+hooks.focus({pane = 2}, cx)
+assert(sheet:find("[data-pane='9']", 1, true) ~= nil and sheet:find("[data-pane='2']", 1, true) == nil)
 assert(shown('horon') and not shown(nil, nil) and sheet == '')
 ''')
             subprocess.run(['luau', script], check=True, timeout=5)
