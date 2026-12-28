@@ -206,7 +206,19 @@ where
     let runtime = match sdk_bridge::connect(connect_options(args.socket), args.session, working_dir) {
         Ok(runtime) => runtime,
         Err(error) => {
-            show_failure(&format!("could not start the harness bridge thread: {error}"));
+            let lang_setting = match reloader
+                .settings()
+                .text("language")
+                .map(horon_agent_tool_types::LanguageSetting::parse_strict)
+            {
+                Some(Ok(setting)) => setting,
+                Some(Err(_)) | None => horon_agent_tool_types::LanguageSetting::Auto,
+            };
+            let detected = horon_agent_sdk::api::detect_system_language();
+            show_failure(
+                &format!("could not start the harness bridge thread: {error}"),
+                lang_setting.resolve(detected),
+            );
             return 1;
         }
     };
@@ -376,7 +388,7 @@ fn run_interactive(
     if let Some(message) = app.take_connect_failure() {
         // An ordinary state, not a crash: the banner is drawn once, and the
         // sentence stays on stderr with a code a script can see.
-        show_failure(&message);
+        show_failure(&message, app.language);
         return 1;
     }
     // Back on the shell's own screen: leave the command that reopens this

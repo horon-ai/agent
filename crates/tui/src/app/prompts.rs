@@ -38,16 +38,24 @@ impl App {
         typing
     }
 
-    /// Drop non-failover `ask` prompts once the `ask` tool finishes (for
-    /// example because another attached client answered the question).
+    /// Drop the single oldest non-failover `ask` prompt once one `ask` tool
+    /// finishes (for example because another attached client answered it),
+    /// leaving any later queued `ask` prompts intact.
     pub(crate) fn dismiss_answered_asks(&mut self) {
-        if matches!(&self.prompt, Some(Prompt::Ask(ask)) if !ask.is_failover()) {
-            self.prompt = None;
+        if self.locally_answered_asks > 0 {
+            self.locally_answered_asks -= 1;
+            return;
         }
-        self.waiting_prompts
-            .retain(|prompt| !matches!(prompt, Prompt::Ask(ask) if !ask.is_failover()));
-        if self.prompt.is_none() {
-            self.prompt = self.waiting_prompts.pop_front();
+        if matches!(&self.prompt, Some(Prompt::Ask(ask)) if !ask.is_failover()) {
+            self.take_prompt();
+            return;
+        }
+        if let Some(index) = self
+            .waiting_prompts
+            .iter()
+            .position(|prompt| matches!(prompt, Prompt::Ask(ask) if !ask.is_failover()))
+        {
+            self.waiting_prompts.remove(index);
         }
     }
 
@@ -58,6 +66,7 @@ impl App {
     /// already stopped waiting. Approvals are different and are left alone —
     /// their request stays queued with its own deadline.
     pub(crate) fn withdraw_asks(&mut self, reason: &str) {
+        self.locally_answered_asks = 0;
         let mut withdrawn = 0;
         if matches!(self.prompt, Some(Prompt::Ask(_))) {
             self.prompt = None;
@@ -190,6 +199,7 @@ impl App {
     /// waiting call behind it, and answering it would be a claim about a run
     /// that no longer exists. The queue goes with it for the same reason.
     pub(crate) fn withdraw_prompts(&mut self, reason: &str) {
+        self.locally_answered_asks = 0;
         if self.prompt.is_none() && self.waiting_prompts.is_empty() {
             return;
         }

@@ -600,6 +600,7 @@ impl App {
         self.queue.clear();
         self.prompt = None;
         self.waiting_prompts.clear();
+        self.locally_answered_asks = 0;
         // A capture belongs to the session being left, and the consent was
         // given for that session: both go with it, so its audio cannot become
         // a draft in the session being attached.

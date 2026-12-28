@@ -129,22 +129,78 @@ impl App {
     /// active here so `Esc` cancels, typed text steers, and `=>` queues instead
     /// of colliding with the running turn.
     pub(super) fn note_remote_turn_for_event(&mut self, event: &horon_agent_sdk::api::ApiEvent) {
-        if matches!(
-            event,
-            horon_agent_sdk::api::ApiEvent::TextDelta { .. }
-                | horon_agent_sdk::api::ApiEvent::ReasoningDelta { .. }
-                | horon_agent_sdk::api::ApiEvent::ToolStart { .. }
-                | horon_agent_sdk::api::ApiEvent::ToolExec { .. }
-        ) && !self.pending_turn
-        {
+        let session_id = match event {
+            horon_agent_sdk::api::ApiEvent::TextDelta { session_id, .. }
+            | horon_agent_sdk::api::ApiEvent::ReasoningDelta { session_id, .. }
+            | horon_agent_sdk::api::ApiEvent::ToolStart { session_id, .. }
+            | horon_agent_sdk::api::ApiEvent::ToolExec { session_id, .. } => session_id.as_str(),
+            _ => return,
+        };
+        if self.session_id.as_deref().is_some_and(|current| current != session_id) {
+            return;
+        }
+        if !self.pending_turn {
             self.pending_turn = true;
             self.transcript.begin_turn();
             self.session_status = Some("generating".to_string());
         }
     }
 
+    /// Close a finished turn, keeping `pending_turn` active when `message_pending`
+    /// indicates a peer turn ended ahead of our own queued/in-flight message.
+    pub(super) fn apply_turn_done(&mut self, pending_soft_interrupts: Option<u32>, message_pending: bool) {
+        if message_pending {
+            self.transcript.text_done();
+            self.transcript.end_running_tools(false);
+            self.transcript.end_turn();
+            self.pending_turn = true;
+            self.session_status = Some("generating".to_string());
+            self.transcript.begin_turn();
+            return;
+        }
+        self.stopped_warning = None;
+        self.transcript.text_done();
+        self.transcript.end_running_tools(false);
+        self.pending_turn = false;
+        self.resend_held = false;
+        // TurnDone also closes interrupted and failed turns. Preserve
+        // the preceding TurnStopped so neither triggers a success alert.
+        self.outcome.get_or_insert(crate::progress::Outcome::Done);
+        self.session_status = Some("idle".to_string());
+        // An approval outlives the turn that asked for it: the request
+        // stays queued in the daemon (with its own deadline) and the
+        // recorded answer is what the model's retry reads, so dropping
+        // the prompt here would throw away the only way to answer it. A
+        // question does not: the `ask` tool stops waiting when the turn
+        // it belongs to ends.
+        self.withdraw_asks("the turn ended");
+        // Every steer of this client the turn did not settle is taken
+        // back now and sent again or returned to the editor, so none
+        // waits for an unrelated turn (`app::steering`).
+        let unread = self.sweep_steers();
+        // The turn ended before it reached everything the daemon was
+        // still holding for the session. The count is a number of queue
+        // items: a background result or another client's interrupt is
+        // one too. This client's own steers are being taken back, so
+        // only what is left beyond them earns the notice, which names
+        // neither a number nor a key — only that the next turn carries
+        // the rest.
+        if let Some(count) = pending_soft_interrupts
+            && usize::try_from(count).unwrap_or(usize::MAX) > unread
+        {
+            self.transcript
+                .push_notice("the turn ended before reading everything sent into it; the next turn carries the rest");
+        }
+        // Last, so the footer sits under everything the turn produced
+        // and is not pushed above a notice that arrives with the end.
+        self.transcript.end_turn();
+    }
+
     /// Apply a `SessionStatus` event from the daemon, aligning `pending_turn`.
     pub(super) fn apply_session_status_event(&mut self, session_id: &str, status: &str) {
+        if self.session_id.as_deref().is_some_and(|current| current != session_id) {
+            return;
+        }
         self.session_id = Some(session_id.to_string());
         // `cancelled` restates the turn that just stopped; the session itself
         // is idle, so the line must not keep saying `cancelled`.
@@ -249,6 +305,93 @@ mod tests {
             false,
         );
         assert!(app.pending_turn);
+
+        // Stale frames from another session must not overwrite session_id or flip pending_turn.
+        app.apply_event(&ApiEvent::SessionStatus {
+            session_id: "s-stale".into(),
+            status: "idle".into(),
+            pending_soft_interrupts: None,
+        });
+        assert_eq!(app.session_id.as_deref(), Some("s-running"));
+        assert!(app.pending_turn);
+
+        // Peer TurnDone with message_pending=true keeps pending_turn active so queued prompts wait for our own turn.
+        app.submit("=> 내턴뒤에실행");
+        assert_eq!(app.queue.len(), 1);
+        app.apply_event(&ApiEvent::TurnDone {
+            session_id: "s-running".into(),
+            pending_soft_interrupts: None,
+            message_pending: true,
+        });
+        assert!(app.pending_turn);
+        assert_eq!(app.take_queued(), None);
+
+        // Two queued asks: ToolDone("ask") dismisses only the oldest ask, preserving the second.
+        for ask_id in ["ask-a", "ask-b"] {
+            app.apply_event(&ApiEvent::AskRequested {
+                session_id: "s-running".into(),
+                ask_id: ask_id.into(),
+                questions: vec![horon_agent_tool_types::AskQuestion {
+                    id: Some("q1".into()),
+                    question: "선택".into(),
+                    header: None,
+                    options: vec![horon_agent_tool_types::AskOption {
+                        label: "가".into(),
+                        description: None,
+                    }],
+                    recommended: Some(0),
+                    multi: false,
+                }],
+            });
+        }
+        app.apply_event(&ApiEvent::ToolDone {
+            session_id: "s-running".into(),
+            call_id: "c-ask-a".into(),
+            name: "ask".into(),
+            output: "Answered".into(),
+            error: None,
+            verdict: None,
+        });
+        assert!(
+            matches!(&app.prompt, Some(crate::prompts::Prompt::Ask(ask)) if ask.ask_id == "ask-b"),
+            "second queued ask must remain open after first ask finishes"
+        );
+
+        // Answering ask-b locally while ask-c is queued behind it must not drop ask-c when ask-b's ToolDone arrives.
+        app.apply_event(&ApiEvent::AskRequested {
+            session_id: "s-running".into(),
+            ask_id: "ask-c".into(),
+            questions: vec![horon_agent_tool_types::AskQuestion {
+                id: Some("q1".into()),
+                question: "선택2".into(),
+                header: None,
+                options: vec![horon_agent_tool_types::AskOption {
+                    label: "나".into(),
+                    description: None,
+                }],
+                recommended: Some(0),
+                multi: false,
+            }],
+        });
+        assert!(matches!(
+            app.on_key(crossterm::event::KeyEvent::new(
+                crossterm::event::KeyCode::Char('1'),
+                crossterm::event::KeyModifiers::NONE,
+            )),
+            Some(Action::Ask { ref ask_id, .. }) if ask_id == "ask-b"
+        ));
+        app.apply_event(&ApiEvent::ToolDone {
+            session_id: "s-running".into(),
+            call_id: "c-ask-b".into(),
+            name: "ask".into(),
+            output: "Answered".into(),
+            error: None,
+            verdict: None,
+        });
+        assert!(
+            matches!(&app.prompt, Some(crate::prompts::Prompt::Ask(ask)) if ask.ask_id == "ask-c"),
+            "locally answered ask's ToolDone must not dismiss the next queued ask"
+        );
     }
 
     #[test]
@@ -304,6 +447,38 @@ mod tests {
             link_row.preview.len() >= 2 && link_row.preview[0].starts_with("https://ko.wikipedia.org/wiki/"),
             "links preview must include full URL before hint: {:?}",
             link_row.preview
+        );
+    }
+
+    #[test]
+    fn failure_screen_keeps_active_korean_language_when_drawn() {
+        use unicode_width::UnicodeWidthStr;
+
+        let mut app = App::failure("cannot reach the harness: connection refused");
+        app.language = horon_agent_tool_types::Language::Ko;
+        app.commands.set_language(app.language);
+        let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(60, 12)).expect("terminal");
+        terminal
+            .draw(|frame| crate::layout::render(frame, &mut app))
+            .expect("draw");
+        let buf = terminal.backend().buffer();
+        let screen: String = (0..12)
+            .map(|y| {
+                let mut line = String::new();
+                let mut x = 0u16;
+                while x < 60 {
+                    let sym = buf[(x, y)].symbol();
+                    line.push_str(sym);
+                    let w = UnicodeWidthStr::width(sym).max(1);
+                    x = x.saturating_add(u16::try_from(w).unwrap_or(1));
+                }
+                line
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            screen.contains("연결 끊김") && screen.contains("메시지를 보내 시작하세요"),
+            "Korean failure screen reverted to English:\n{screen}"
         );
     }
 }

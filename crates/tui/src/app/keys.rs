@@ -218,6 +218,7 @@ impl App {
                     let answered = self.take_prompt();
                     // A provider switch reports its own outcome.
                     if !matches!(answered, Some(Prompt::Ask(ask)) if ask.is_failover()) {
+                        self.locally_answered_asks = self.locally_answered_asks.saturating_add(1);
                         self.transcript.push_notice(ask_answer_line(covered, self.language));
                     }
                     return Some(Action::Ask { ask_id, answers });

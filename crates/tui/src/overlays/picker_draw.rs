@@ -138,18 +138,15 @@ pub fn draw(frame: &mut Frame<'_>, area: Rect, picker: &mut Picker, theme: &Them
     // drawn on the blank area.
     frame.render_widget(Clear, area);
     let rows = picker.visible_indices().len();
+    let panel_width = area.width.saturating_sub(4).min(78);
+    let body_width = usize::from(panel_width.saturating_sub(2 + PREVIEW_INDENT)).max(1);
     let empty_content = if rows == 0 {
-        let panel_width = area.width.saturating_sub(4).min(78);
-        let body_width = usize::from(panel_width.saturating_sub(2 + PREVIEW_INDENT));
-        Some(wrap_empty_lines(
-            empty_lines(picker, theme, &symbols, lang),
-            body_width.max(1),
-        ))
+        Some(wrap_empty_lines(empty_lines(picker, theme, &symbols, lang), body_width))
     } else {
         None
     };
     let layout_rows = empty_content.as_ref().map_or(rows, |lines| lines.len().max(1));
-    let (rect, preview) = panel_shape(area, layout_rows, wanted_preview(picker));
+    let (rect, preview) = panel_shape(area, layout_rows, wanted_preview(picker, body_width));
     frame.render_widget(Clear, rect);
     let hints = footer_hints(picker, lang);
     let inner = frame::draw(frame, rect, picker.title(), &hints, theme, &symbols);
@@ -318,13 +315,13 @@ fn empty_lines(
     if let Some(message) = picker.error() {
         let error_style = Style::default().fg(theme.core.error);
         let mut parts = message.lines();
-        let first = parts.next().unwrap_or("");
+        let first = sanitize_picker_line(parts.next().unwrap_or(""));
         let mut out = vec![Line::from(vec![
             Span::styled(format!("{} ", symbols.tool_error), error_style),
-            Span::styled(first.to_string(), error_style),
+            Span::styled(first, error_style),
         ])];
         for extra in parts {
-            out.push(Line::from(Span::styled(extra.to_string(), error_style)));
+            out.push(Line::from(Span::styled(sanitize_picker_line(extra), error_style)));
         }
         return out;
     }
@@ -356,20 +353,44 @@ fn empty_lines(
     out
 }
 
-/// The longest preview the visible rows carry, capped at what the pane shows.
+/// The longest wrapped preview the visible rows carry at `body_width`, capped
+/// at what the pane shows.
 ///
 /// The largest one, not the selected row's, sizes the panel: a pane that grew
 /// and shrank as the selection moved would make the list jump under the arrow
-/// keys.
-fn wanted_preview(picker: &Picker) -> usize {
+/// keys. Counting wrapped rows (rather than raw `preview.len()`) ensures narrow
+/// panes do not prematurely truncate wrapped URLs or hints when vertical room
+/// is available.
+fn wanted_preview(picker: &Picker, body_width: usize) -> usize {
+    let style = Style::default();
     picker
         .visible_indices()
         .iter()
         .filter_map(|index| picker.row_at(*index))
-        .map(|row| row.preview.len())
+        .map(|row| preview_wrapped_rows(row, body_width, style).len())
         .max()
         .unwrap_or(0)
         .min(PREVIEW_MAX)
+}
+
+fn preview_wrapped_rows(row: &Row, width: usize, style: Style) -> Vec<Line<'static>> {
+    let mut rows: Vec<Line<'static>> = Vec::new();
+    for line in &row.preview {
+        if line.contains('\n') {
+            for part in line.split('\n') {
+                rows.extend(wrap_line(
+                    &Line::from(Span::styled(sanitize_picker_line(part), style)),
+                    width,
+                ));
+            }
+        } else {
+            rows.extend(wrap_line(
+                &Line::from(Span::styled(sanitize_picker_line(line), style)),
+                width,
+            ));
+        }
+    }
+    rows
 }
 
 /// Strip terminal escape sequences and replace control characters on one picker
@@ -418,22 +439,7 @@ fn render_preview(frame: &mut Frame<'_>, area: Rect, picker: &Picker, theme: &Th
     );
     let style = Style::default().fg(theme.core.muted);
     let width = usize::from(body.width);
-    let mut rows: Vec<Line<'static>> = Vec::new();
-    for line in &row.preview {
-        if line.contains('\n') {
-            for part in line.split('\n') {
-                rows.extend(wrap_line(
-                    &Line::from(Span::styled(sanitize_picker_line(part), style)),
-                    width,
-                ));
-            }
-        } else {
-            rows.extend(wrap_line(
-                &Line::from(Span::styled(sanitize_picker_line(line), style)),
-                width,
-            ));
-        }
-    }
+    let mut rows = preview_wrapped_rows(row, width, style);
     // The body keeps more rows than the pane has only when the preview is
     // longer than the panel: the last kept row says so rather than stopping
     // mid-sentence as if that were the end.
@@ -525,20 +531,22 @@ fn row_line(
         ""
     };
     let current_width = UnicodeWidthStr::width(current);
+    let raw_label = sanitize_picker_line(&row.label);
+    let raw_detail = sanitize_picker_line(&row.detail);
     let available = usize::from(width).saturating_sub(lead_width);
     let name_room = available.saturating_sub(pinned_width + current_width);
-    let detail_width = UnicodeWidthStr::width(row.detail.as_str());
+    let detail_width = UnicodeWidthStr::width(raw_detail.as_str());
     let column = if detail_width > 0 && name_room > detail_width + COLUMN_GAP + MIN_LABEL {
         Some(detail_width + COLUMN_GAP)
     } else {
         None
     };
     let label_room = column.map_or(name_room, |column| name_room - column);
-    let label = look::truncate_text(&row.label, label_room, symbols.ellipsis);
+    let label = look::truncate_text(&raw_label, label_room, symbols.ellipsis);
     let label_width = UnicodeWidthStr::width(label.as_ref());
     // The emphasis is what makes a fuzzy hit legible: `mdl` and `model` both
     // land on `model`, and the underline says which characters the filter used.
-    let matched = (!filter.is_empty()).then(|| fuzzy::find(filter, &row.label)).flatten();
+    let matched = (!filter.is_empty()).then(|| fuzzy::find(filter, &raw_label)).flatten();
     let mut spans = Vec::with_capacity(8);
     if chosen {
         spans.push(Span::styled(symbols.rail, selected.fg(theme.core.accent)));
@@ -565,7 +573,7 @@ fn row_line(
         } else {
             Style::default().fg(theme.core.muted)
         };
-        spans.push(Span::styled(row.detail.clone(), detail));
+        spans.push(Span::styled(raw_detail, detail));
     } else if chosen {
         let pad = usize::from(width).saturating_sub(used);
         spans.push(Span::styled(wrap::padding(pad).content, base));
@@ -861,6 +869,62 @@ mod tests {
         assert!(
             tiny_joined.contains("esc로 닫기") || tiny_joined.contains("esc"),
             "tiny picker fallback lost esc hint:\n{tiny_joined}"
+        );
+
+        // Narrow 44x18 `/links` preview sizes to wrapped rows so both the full URL tail and open hint fit.
+        let long_url = "https://ko.wikipedia.org/wiki/%EB%8C%80%ED%95%9C%EB%AF%BC%EA%B5%AD_%EC%84%9C%EC%9A%B8";
+        let open_hint = "enter를 누르면 기본 브라우저에서 엽니다";
+        let mut links_picker = Picker::new(
+            Kind::Links,
+            "링크",
+            vec![Row::new(long_url, long_url).with_preview(vec![long_url.to_string(), open_hint.to_string()])],
+            "없음",
+        );
+        links_picker.set_language(Language::Ko);
+        let link_rows = render_visible(&mut links_picker, 44, 18);
+        let link_joined = link_rows.join("\n");
+        let preview_lines: Vec<String> = link_rows
+            .iter()
+            .skip_while(|row| !row.contains("│────"))
+            .skip(1)
+            .take_while(|row| !row.contains('╰'))
+            .map(|row| {
+                row.trim()
+                    .trim_start_matches('│')
+                    .trim_end_matches('│')
+                    .trim()
+                    .to_string()
+            })
+            .collect();
+        let preview_compact: String = preview_lines.concat();
+        assert!(
+            preview_compact.contains(long_url)
+                && preview_compact.contains("enter를 누르면 기본 브라우저에서엽니다")
+                && preview_lines.iter().all(|line| !line.contains('…')),
+            "narrow links preview must size to wrapped rows without truncating URL tail or hint:\n{link_joined}"
+        );
+
+        // Unsanitized ANSI/control escapes in row label, detail, and picker errors are stripped before drawing.
+        let mut ansi_picker = Picker::new(
+            Kind::Queue,
+            "대기",
+            vec![Row::new("\x1b[31m한글\x1b[0m제목\x07", "k1").with_detail("1/1\x1b[32m!\x1b[0m")],
+            "비어 있음",
+        );
+        let ansi_rows = render_visible(&mut ansi_picker, 44, 10).join("\n");
+        assert!(
+            ansi_rows.contains("한글제목")
+                && ansi_rows.contains("1/1!")
+                && !ansi_rows.contains("[31m")
+                && !ansi_rows.contains("[32m"),
+            "row label/detail leaked ANSI escapes:\n{ansi_rows}"
+        );
+        let mut ansi_err = Picker::loading(Kind::Models, "Models", "empty");
+        ansi_err.fail("\x1b[31m오류\x1b[0m\x07발생");
+        let ansi_err_rows = render_visible(&mut ansi_err, 44, 10).join("\n");
+        assert!(
+            ansi_err_rows.contains("오류 발생") && !ansi_err_rows.contains("[31m"),
+            "picker error leaked ANSI escapes:\n{ansi_err_rows}"
         );
     }
 }

@@ -114,6 +114,10 @@ pub struct App {
     /// decisions. They are kept rather than dropped over the one on screen:
     /// answering shows the next, and the count is drawn with the prompt.
     pub waiting_prompts: VecDeque<Prompt>,
+    /// Non-failover `ask` prompts answered locally whose `ToolDone("ask")`
+    /// event has not yet arrived, so `dismiss_answered_asks` does not pop a
+    /// different queued `ask` prompt when our own answer finishes.
+    pub(crate) locally_answered_asks: usize,
     /// A fatal or connection-level sentence drawn across the top.
     pub banner: Option<String>,
     /// Whether the bridge is dialling the server again; the banner then says so
@@ -477,6 +481,7 @@ impl App {
             prompt: None,
             typed_at: None,
             waiting_prompts: VecDeque::new(),
+            locally_answered_asks: 0,
             banner: None,
             reconnecting: false,
             cut_off: false,
@@ -815,45 +820,10 @@ impl App {
             }
             ApiEvent::TurnDone {
                 pending_soft_interrupts,
+                message_pending,
                 ..
             } => {
-                self.stopped_warning = None;
-                self.transcript.text_done();
-                self.transcript.end_running_tools(false);
-                self.pending_turn = false;
-                self.resend_held = false;
-                // TurnDone also closes interrupted and failed turns. Preserve
-                // the preceding TurnStopped so neither triggers a success alert.
-                self.outcome.get_or_insert(crate::progress::Outcome::Done);
-                self.session_status = Some("idle".to_string());
-                // An approval outlives the turn that asked for it: the request
-                // stays queued in the daemon (with its own deadline) and the
-                // recorded answer is what the model's retry reads, so dropping
-                // the prompt here would throw away the only way to answer it. A
-                // question does not: the `ask` tool stops waiting when the turn
-                // it belongs to ends.
-                self.withdraw_asks("the turn ended");
-                // Every steer of this client the turn did not settle is taken
-                // back now and sent again or returned to the editor, so none
-                // waits for an unrelated turn (`app::steering`).
-                let unread = self.sweep_steers();
-                // The turn ended before it reached everything the daemon was
-                // still holding for the session. The count is a number of queue
-                // items: a background result or another client's interrupt is
-                // one too. This client's own steers are being taken back, so
-                // only what is left beyond them earns the notice, which names
-                // neither a number nor a key — only that the next turn carries
-                // the rest.
-                if let Some(count) = *pending_soft_interrupts
-                    && usize::try_from(count).unwrap_or(usize::MAX) > unread
-                {
-                    self.transcript.push_notice(
-                        "the turn ended before reading everything sent into it; the next turn carries the rest",
-                    );
-                }
-                // Last, so the footer sits under everything the turn produced
-                // and is not pushed above a notice that arrives with the end.
-                self.transcript.end_turn();
+                self.apply_turn_done(*pending_soft_interrupts, *message_pending);
             }
             ApiEvent::TurnStopped { reason, message, .. } => {
                 // Nothing more arrives for the text the turn was writing.
