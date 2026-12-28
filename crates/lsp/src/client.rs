@@ -1061,8 +1061,16 @@ fn server_request_result(method: &str, params: Option<&Value>, server_name: &str
     }
 }
 
+/// The path without links, also for a file that isn't there: its folder is one
+/// the server may serve under the folder's real name.
 fn canonical(path: &Path) -> PathBuf {
-    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+    if let Ok(real) = std::fs::canonicalize(path) {
+        return real;
+    }
+    match (path.parent().map(std::fs::canonicalize), path.file_name()) {
+        (Some(Ok(folder)), Some(name)) => folder.join(name),
+        _ => path.to_path_buf(),
+    }
 }
 
 /// Remove and return the child process, if it has not already been taken.
