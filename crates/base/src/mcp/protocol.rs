@@ -520,7 +520,7 @@ impl McpServerConfig {
             && !self.command.trim().is_empty()
     }
 
-    fn explicit_remote_transport(&self) -> Option<RemoteTransport> {
+    pub(super) fn explicit_remote_transport(&self) -> Option<RemoteTransport> {
         match self.transport.as_deref()?.trim().to_ascii_lowercase().as_str() {
             "http" | "streamable-http" | "streamable_http" | "streamablehttp" => Some(RemoteTransport::StreamableHttp),
             "sse" => Some(RemoteTransport::LegacySse),
@@ -816,7 +816,7 @@ impl McpConfig {
         for file in files {
             horon_agent_perf_counters::record_mcp_config_read(file.bytes.len() as u64);
             let read = json::<Self>(&file.bytes);
-            let config = super::sources::keep(&root.join(file.relative), read);
+            let config = super::sources::keep_mcp(&root.join(file.relative), read);
             super::sources::merge_lower(&mut merged.servers, config.servers);
         }
         merged

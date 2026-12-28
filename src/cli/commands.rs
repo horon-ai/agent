@@ -863,7 +863,6 @@ pub(super) async fn wait_for_cold_cache_mcp_tools(registry: &crate::tool::Regist
     let cold_servers = cold_cache_mcp_servers();
     // What this run goes without, which nothing else would say.
     crate::unusable_files::warn_on_stderr(crate::unusable_files::Kind::Mcp);
-    crate::hooks::startable::warn_about_the_gate(&crate::config::config().hooks);
     if cold_servers.is_empty() {
         return;
     }

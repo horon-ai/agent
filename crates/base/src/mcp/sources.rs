@@ -167,15 +167,23 @@ fn project_entry<'a>(parsed: &'a Parsed, dir: &Path) -> Option<&'a Servers> {
     parsed.projects.get(real.to_string_lossy().as_ref())
 }
 
-/// One line per process naming the servers a switched-off source would add.
+/// One line per process naming the servers a switched-off source would add,
+/// without recording warnings in `unusable_files` for disabled external files.
 fn log_waiting_once(logged: &AtomicBool, switch: &str, files: &[(&str, Format)]) {
     if logged.swap(true, Ordering::Relaxed) {
         return;
     }
     for (relative, format) in files {
-        if let Some(parsed) = user_file(relative, *format)
-            && !parsed.servers.is_empty()
-        {
+        let Ok(path) = crate::storage::user_home_path(relative) else {
+            continue;
+        };
+        if !path.is_file() {
+            continue;
+        }
+        let Ok(parsed) = parse_raw(&path, *format) else {
+            continue;
+        };
+        if !parsed.servers.is_empty() {
             crate::logging::info(&format!(
                 "MCP: {} server(s) in ~/{relative} are not loaded; set [mcp] {switch} = true to use them",
                 parsed.servers.len()
@@ -260,40 +268,57 @@ fn cached(path: &Path, format: Format) -> Option<Arc<Parsed>> {
     Some(parsed)
 }
 
-fn parse(path: &Path, format: Format) -> Parsed {
-    #[cfg(test)]
-    PARSES.with(|parses| parses.set(parses.get() + 1));
-    let result = match format {
-        Format::Mcp => {
-            let read = McpConfig::load_from_file(path);
-            let incomplete = read.as_ref().map_or(None, incomplete_server);
-            let parsed = keep(
-                path,
-                read.map(|config| Parsed {
-                    servers: config.servers,
-                    projects: HashMap::new(),
-                }),
-            );
-            if let Some(why) = incomplete {
-                crate::unusable_files::note::<()>(crate::unusable_files::Kind::Mcp, path, &Err(why));
-            }
-            return parsed;
-        }
+fn parse_raw(path: &Path, format: Format) -> anyhow::Result<Parsed> {
+    match format {
+        Format::Mcp => McpConfig::load_from_file(path).map(|config| Parsed {
+            servers: config.servers,
+            projects: HashMap::new(),
+        }),
         Format::CodexToml => McpConfig::load_from_codex_toml(path).map(|config| Parsed {
             servers: config.servers,
             projects: HashMap::new(),
         }),
         Format::ClaudeJson => parse_claude_json(path),
-    };
-    keep(path, result)
+    }
 }
 
-/// An entry that says neither what to run nor where to connect. One of a type
-/// only another agent knows is not a mistake here.
+fn parse(path: &Path, format: Format) -> Parsed {
+    #[cfg(test)]
+    PARSES.with(|parses| parses.set(parses.get() + 1));
+    if format == Format::Mcp {
+        let config = keep_mcp(path, McpConfig::load_from_file(path));
+        return Parsed {
+            servers: config.servers,
+            projects: HashMap::new(),
+        };
+    }
+    keep(path, parse_raw(path, format))
+}
+
+/// Keep a parsed `mcp.json` file (user-level or project-local), recording both
+/// whole-file parse errors and incomplete entries in `unusable_files`.
+pub(super) fn keep_mcp(path: &Path, read: anyhow::Result<McpConfig>) -> McpConfig {
+    let incomplete = read.as_ref().map_or(None, incomplete_server);
+    let config = keep(path, read);
+    if let Some(why) = incomplete {
+        crate::unusable_files::note::<()>(crate::unusable_files::Kind::Mcp, path, &Err(why));
+    }
+    config
+}
+
+fn has_known_or_empty_transport(server: &McpServerConfig) -> bool {
+    let Some(kind) = server.transport.as_deref().map(str::trim).filter(|k| !k.is_empty()) else {
+        return true;
+    };
+    kind.eq_ignore_ascii_case("stdio") || server.explicit_remote_transport().is_some()
+}
+
+/// Entries with an empty or known transport that Horon cannot run (missing
+/// `command` for stdio, missing `url` for HTTP/SSE, or neither). Entries with
+/// an unknown transport type owned by another agent are skipped.
 fn incomplete_server(config: &McpConfig) -> Option<anyhow::Error> {
-    let blank = |text: &str| text.trim().is_empty();
     let mut names: Vec<&str> = (config.servers.iter())
-        .filter(|(_, server)| blank(&server.command) && server.url.as_deref().is_none_or(blank))
+        .filter(|(_, server)| has_known_or_empty_transport(server) && !server.is_runnable())
         .map(|(name, _)| name.as_str())
         .collect();
     names.sort_unstable();
@@ -370,10 +395,35 @@ mod unusable_tests {
 
         std::fs::write(
             &path,
-            r#"{"mcpServers":{"one":{"command":"true"},"two":{"comand":"x"}}}"#,
+            r#"{"mcpServers":{"one":{"command":"true"},"two":{"comand":"x"},"foreign":{"type":"sdk","name":"x"},"mismatch":{"type":"http","command":"npx"}}}"#,
         )
         .unwrap();
         assert!(parse(&path, Format::Mcp).servers.contains_key("one"));
-        assert!(named().expect("the entry is named").1.ends_with("for two"));
+        let note = named().expect("the entry is named").1;
+        assert!(
+            note.contains("two") && note.contains("mismatch") && !note.contains("foreign"),
+            "{note}"
+        );
+
+        // Project-local mcp.json files also record incomplete entries via keep_mcp.
+        let local_path = dir.path().join(".mcp.json");
+        let local_raw = r#"{"mcpServers":{"broken":{"comand":"npx"}}}"#;
+        let parsed = keep_mcp(&local_path, super::super::protocol::json(local_raw.as_bytes()));
+        assert!(parsed.servers.contains_key("broken"));
+        let local_note = list(Kind::Mcp)
+            .into_iter()
+            .find(|(file, _)| *file == local_path)
+            .expect("project-local incomplete server must be recorded")
+            .1;
+        assert!(local_note.contains("broken"), "{local_note}");
+
+        // Disabled external source probe must never pollute unusable_files.
+        let broken_ext = dir.path().join("broken_claude.json");
+        std::fs::write(&broken_ext, "{invalid").unwrap();
+        let _ = parse_raw(&broken_ext, Format::ClaudeJson);
+        assert!(
+            !list(Kind::Mcp).iter().any(|(file, _)| *file == broken_ext),
+            "unloaded external probe must not record unusable_files"
+        );
     }
 }

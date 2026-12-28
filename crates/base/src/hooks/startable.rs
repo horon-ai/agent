@@ -54,8 +54,16 @@ fn why_not(command: &str) -> Option<String> {
         Err(error) => return Some(format!("`{command}`: {error}")),
     };
     let named = parts.first()?;
+    if named.is_empty() {
+        return Some(format!("`{command}` has an empty program name"));
+    }
     let program = super::expand_home(named);
-    if Path::new(named).components().count() == 1 {
+    let is_bare_name = !named.contains(std::path::is_separator)
+        && matches!(
+            Path::new(named).components().collect::<Vec<_>>().as_slice(),
+            [std::path::Component::Normal(_)]
+        );
+    if is_bare_name {
         return find_on_path(named)
             .is_none()
             .then(|| format!("no program `{named}` on PATH"));
@@ -87,6 +95,14 @@ mod tests {
         assert!(missing[0].contains("does not exist") && missing[0].contains("every tool call is allowed"));
         assert!(notes("turn_end", "no-such-program-here -x")[0].ends_with("on PATH, so the hook does not run"));
         assert!(notes("pre_tool", "sh -c \"x")[0].contains("unterminated quote"));
+        assert!(notes("pre_tool", "''")[0].contains("empty program name"));
+        assert!(notes("pre_tool", "\"\" --flag")[0].contains("empty program name"));
+        assert!(notes("pre_tool", "/")[0].contains("is not executable"));
+        assert_eq!(
+            notes("pre_tool", "scripts/"),
+            [""; 0],
+            "relative path with trailing slash"
+        );
         assert_eq!(notes("pre_tool", ""), [""; 0]);
         assert_eq!(notes("pre_tool", "./scripts/gate"), [""; 0], "relative to the session");
         let runs = std::env::current_exe().unwrap();

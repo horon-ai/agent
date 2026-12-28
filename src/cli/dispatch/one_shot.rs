@@ -130,6 +130,8 @@ async fn run_inner(
         registry.register_mcp_tools(None, None, None).await;
         commands::wait_for_cold_cache_mcp_tools(&registry).await;
     }
+    // Hooks still run when MCP is disabled, so warn about an unstartable gate unconditionally.
+    crate::hooks::startable::warn_about_the_gate(&crate::config::config().hooks);
     if warn_cost.is_some() || max_cost.is_some() {
         crate::spend_cap::install(crate::spend_cap::Limits {
             warn_usd: warn_cost,
