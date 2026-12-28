@@ -48,11 +48,7 @@ pub(super) async fn plan(edit: &WorkspaceEdit, base: &Path) -> Result<Vec<Planne
     }
     let mut plans = Vec::with_capacity(edit.files.len());
     for FileEdit { path, edits } in &edit.files {
-        let resolved = if path.is_absolute() {
-            path.clone()
-        } else {
-            base.join(path)
-        };
+        let resolved = horon_agent_tool_core::resolve_path_against(Some(base), path);
         let display = resolved.display().to_string();
         let before = match crate::tool::file_write::read_regular_bytes(&resolved).await {
             Ok(bytes) => String::from_utf8(bytes)

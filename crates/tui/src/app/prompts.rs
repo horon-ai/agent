@@ -40,10 +40,14 @@ impl App {
 
     /// Whether `key` begins a message instead of answering the prompt.
     ///
-    /// A letter that no answer uses is the start of a word. Without this the
-    /// next letters would answer: the `a` of "make" allows a tool for good.
+    /// A printable character that no answer uses starts a draft (such as `m`
+    /// in "make", `/` in "/agents", or `@` in "@app.rs"). Without this the
+    /// next letters would answer: the `a` of "make" or "/agents" allows a tool
+    /// for good. Vim Normal/Visual mode is excluded so command keys do not
+    /// mutate the draft behind an open prompt.
     pub(crate) fn starts_typing(&mut self, key: &KeyEvent) -> bool {
-        let starts = matches!(key.code, KeyCode::Char(letter) if letter.is_alphabetic())
+        let starts = self.vim.is_inserting()
+            && matches!(key.code, KeyCode::Char(ch) if !ch.is_control() && !ch.is_whitespace())
             && super::opening::edits_draft(key)
             && self
                 .prompt

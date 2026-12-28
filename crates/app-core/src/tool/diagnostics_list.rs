@@ -146,7 +146,7 @@ pub fn handoff(reports: &[FileReport], selected: &[usize]) -> anyhow::Result<(Ve
 pub async fn collect(files: &[String], working_dir: &Path) -> Vec<FileReport> {
     let mut reports = Vec::with_capacity(files.len());
     for file in files {
-        let path = working_dir.join(file);
+        let path = horon_agent_tool_core::resolve_path_against(Some(working_dir), Path::new(file));
         let display = display(&path, working_dir);
         let (found, note) = match collect_one(&path, working_dir).await {
             Ok(found) => (found, None),

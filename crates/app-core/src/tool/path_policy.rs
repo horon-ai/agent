@@ -522,14 +522,7 @@ pub(crate) fn named_paths(tool: &str, input: &Value, working_dir: Option<&Path>)
 }
 
 fn resolve_against(path: &str, working_dir: Option<&Path>) -> PathBuf {
-    if Path::new(path).is_absolute() {
-        PathBuf::from(path)
-    } else {
-        match working_dir {
-            Some(base) => base.join(path),
-            None => PathBuf::from(path),
-        }
-    }
+    horon_agent_tool_core::resolve_path_against(working_dir, Path::new(path))
 }
 
 /// Paths a tool call names in its input, labelled by the input key they
@@ -1131,5 +1124,35 @@ mod path_policy_tests {
                 "apply_patch through dangling symlink to .env must trigger restricted_paths"
             );
         }
+    }
+
+    #[test]
+    fn resolve_path_strips_redundant_curdir_segments_without_collapsing_parents() {
+        let base = Path::new("/work");
+        let ctx = ToolContext {
+            session_id: "resolve-path-test".into(),
+            message_id: "m".into(),
+            tool_call_id: "c".into(),
+            working_dir: Some(base.to_path_buf()),
+            stdin_request_tx: None,
+            graceful_shutdown_signal: None,
+            execution_mode: crate::tool::ToolExecutionMode::Direct,
+        };
+        for (input, expected) in [
+            ("./a.txt", "/work/a.txt"),
+            ("././a.txt", "/work/a.txt"),
+            (".", "/work"),
+            ("./sub/./a.txt", "/work/sub/a.txt"),
+            ("sub/./a.txt", "/work/sub/a.txt"),
+            ("sub/.", "/work/sub"),
+            ("/work/./a.txt", "/work/a.txt"),
+            ("link/../a.txt", "/work/link/../a.txt"),
+            ("../a.txt", "/work/../a.txt"),
+        ] {
+            assert_eq!(ctx.resolve_path(Path::new(input)), PathBuf::from(expected), "{input}");
+            assert_eq!(resolve_against(input, Some(base)), PathBuf::from(expected), "{input}");
+        }
+        assert_eq!(resolve_against(".", None), PathBuf::from("."));
+        assert_eq!(resolve_against("", None), PathBuf::from(""));
     }
 }

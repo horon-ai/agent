@@ -338,9 +338,57 @@ impl Prompt {
         self.on_key_with(keys::default_bindings(), key)
     }
 
-    /// Whether `key` is one of the keys the prompt names.
+    /// Resolve `key` in `Scope::Prompt`, checking the raw event first so custom
+    /// Korean-letter bindings still match before falling back to the Latin key.
+    fn resolve_prompt_action(bindings: &Bindings, key: KeyEvent) -> Option<&'static str> {
+        if let Some(pressed) = Key::from_event(key)
+            && let Some(action) = bindings.resolve(Scope::Prompt, &pressed)
+        {
+            return Some(action);
+        }
+        let latin = Key::from_event(keys::hangul::latin(key))?;
+        bindings.resolve(Scope::Prompt, &latin)
+    }
+
+    /// Whether `key` actually answers this prompt variant.
     pub(crate) fn answers_to(&self, bindings: &Bindings, key: KeyEvent) -> bool {
-        Key::from_event(keys::hangul::latin(key)).is_some_and(|key| bindings.resolve(Scope::Prompt, &key).is_some())
+        let action = Self::resolve_prompt_action(bindings, key);
+        match self {
+            Self::Approval(_) => matches!(
+                action,
+                Some(
+                    keys::ids::PROMPT_ALLOW
+                        | keys::ids::PROMPT_ALLOW_ALWAYS
+                        | keys::ids::PROMPT_DENY
+                        | keys::ids::PROMPT_DISMISS
+                )
+            ),
+            Self::Ask(ask) => {
+                let question = ask.question();
+                let multi = question.is_some_and(|question| question.multi);
+                let optionless = question.is_some_and(|question| question.options.is_empty());
+                match action {
+                    Some(keys::ids::PROMPT_DISMISS) => ask.is_failover(),
+                    Some(keys::ids::PROMPT_CONFIRM) => multi || optionless,
+                    Some(_) => false,
+                    None => {
+                        let Some(pressed) = Key::from_event(keys::hangul::latin(key)) else {
+                            return false;
+                        };
+                        let Code::Char(character) = pressed.code else {
+                            return false;
+                        };
+                        if pressed.ctrl {
+                            return false;
+                        }
+                        let Some(index) = character.to_digit(10).and_then(|digit| digit.checked_sub(1)) else {
+                            return false;
+                        };
+                        question.is_some_and(|question| (index as usize) < question.options.len())
+                    }
+                }
+            }
+        }
     }
 
     /// Handle one keystroke through the given key map.
@@ -350,10 +398,11 @@ impl Prompt {
     /// matched literally rather than through the map: a question is answered by
     /// pressing its number, which must keep working whatever the user bound.
     pub fn on_key_with(&mut self, bindings: &Bindings, key: KeyEvent) -> Option<Response> {
+        let action = Self::resolve_prompt_action(bindings, key);
         let key = Key::from_event(keys::hangul::latin(key))?;
         match self {
             Self::Approval(approval) => {
-                let (approved, always) = match bindings.resolve(Scope::Prompt, &key) {
+                let (approved, always) = match action {
                     Some(keys::ids::PROMPT_ALLOW) => (true, false),
                     Some(keys::ids::PROMPT_ALLOW_ALWAYS) => (true, true),
                     // Dismissing a parked approval is a decision, not a pause:
@@ -373,7 +422,7 @@ impl Prompt {
                 let question = ask.question();
                 let multi = question.is_some_and(|question| question.multi);
                 let optionless = question.is_some_and(|question| question.options.is_empty());
-                match bindings.resolve(Scope::Prompt, &key) {
+                match action {
                     // An ask has no deny: the tool resolves its own deadline.
                     // Closing the prompt here would take away the only way to
                     // answer a question that is still waiting.

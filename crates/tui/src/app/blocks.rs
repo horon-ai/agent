@@ -46,6 +46,15 @@ impl App {
     /// Called before the keys are read and before a frame is drawn: both need
     /// the matches of the draft that is on screen, not of the one before it.
     pub fn sync_slash(&mut self) {
+        // Keep slash/mention popups hidden while a prompt card owns the keys so
+        // `Esc` never fights a visible popup and denies an approval by mistake.
+        if self.prompt.is_some() {
+            self.mention_index = None;
+            self.slash.clear_for(0);
+            self.slash.invalidate();
+            self.slash.dismiss();
+            return;
+        }
         let revision = self.input.revision();
         let cursor = self.input.cursor();
         let context = self.slash_context_stamp();

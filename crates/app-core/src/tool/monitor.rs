@@ -52,11 +52,12 @@ impl CommandPolicy for BashCommandPolicy {
     }
 
     fn working_dir(&self, requested: Option<&Path>, _session_id: &str) -> Option<PathBuf> {
-        match (requested, self.working_dir.as_deref()) {
-            (Some(path), Some(base)) if path.is_relative() => Some(base.join(path)),
-            (Some(path), _) => Some(path.to_path_buf()),
-            (None, Some(base)) => Some(base.to_path_buf()),
-            (None, None) => None,
+        match requested {
+            Some(path) => Some(horon_agent_tool_core::resolve_path_against(
+                self.working_dir.as_deref(),
+                path,
+            )),
+            None => self.working_dir.clone(),
         }
     }
 

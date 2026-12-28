@@ -113,12 +113,7 @@ pub(super) fn resolve(raw: &str, cwd: &Path) -> Result<Option<SqliteTarget>> {
 }
 
 fn absolute(raw: &str, cwd: &Path) -> PathBuf {
-    let candidate = Path::new(raw);
-    if candidate.is_absolute() {
-        candidate.to_path_buf()
-    } else {
-        cwd.join(candidate)
-    }
+    horon_agent_tool_core::resolve_path_against(Some(cwd), Path::new(raw))
 }
 
 /// Parses `limit=&offset=` from a query string, ignoring unknown keys.

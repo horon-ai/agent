@@ -172,6 +172,12 @@ impl Vim {
         self.enabled.then_some(self.mode != Mode::Insert)
     }
 
+    /// Whether plain character keys insert into the draft rather than running
+    /// Vim Normal/Visual commands.
+    pub(crate) fn is_inserting(&self) -> bool {
+        !self.enabled || self.mode == Mode::Insert
+    }
+
     /// The characters of the selection, for the frame to mark.
     pub fn selection(&self, input: &Input) -> Option<(usize, usize)> {
         matches!(self.mode, Mode::Visual | Mode::VisualLine).then(|| {

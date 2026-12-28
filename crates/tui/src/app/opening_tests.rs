@@ -99,6 +99,22 @@ fn leaving_does_not_wait_for_the_connection() {
         client.press(KeyCode::Char('d'), KeyModifiers::CONTROL),
         Some(Action::Quit)
     );
+
+    let mut korean = connecting();
+    korean.press(KeyCode::Enter, KeyModifiers::NONE);
+    assert_eq!(
+        korean.press(KeyCode::Char('ㅇ'), KeyModifiers::CONTROL),
+        Some(Action::Quit),
+        "ctrl+d reported as Korean ctrl+ㅇ also leaves while connecting"
+    );
+
+    let mut korean_cancel = connecting();
+    korean_cancel.press(KeyCode::Enter, KeyModifiers::NONE);
+    assert_eq!(
+        korean_cancel.press(KeyCode::Char('ㅊ'), KeyModifiers::CONTROL),
+        Some(Action::Quit),
+        "ctrl+c reported as Korean ctrl+ㅊ also leaves while connecting"
+    );
 }
 
 #[test]

@@ -134,18 +134,22 @@ impl ToolContext {
     }
 
     pub fn resolve_path(&self, path: &Path) -> PathBuf {
-        if path.is_absolute() {
-            path.to_path_buf()
-        } else if let Some(ref base) = self.working_dir {
-            match path.strip_prefix(".") {
-                Ok(rest) if rest.as_os_str().is_empty() => base.clone(),
-                Ok(rest) => base.join(rest),
-                Err(_) => base.join(path),
-            }
-        } else {
-            path.to_path_buf()
-        }
+        resolve_path_against(self.working_dir.as_deref(), path)
     }
+}
+
+/// Resolve `path` against `base` when relative, dropping redundant `.` segments
+/// (`./a.txt`, `./sub/./a.txt`, `/work/./a.txt`, `.`) without collapsing `..`,
+/// which could change symlink targets.
+pub fn resolve_path_against(base: Option<&Path>, path: &Path) -> PathBuf {
+    let joined = if path.is_absolute() {
+        path.to_path_buf()
+    } else if let Some(base) = base {
+        base.join(path)
+    } else {
+        path.to_path_buf()
+    };
+    joined.components().collect()
 }
 
 /// The parent call and the label [`ToolContext::for_subcall`] put together, or

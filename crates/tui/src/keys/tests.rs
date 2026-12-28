@@ -89,13 +89,82 @@ fn a_paste_does_not_answer_a_prompt() {
 /// "make it so" is a message, though it holds the `a` that allows for good.
 #[test]
 fn a_word_that_starts_with_no_answer_goes_to_the_draft() {
-    let mut app = app();
-    app.prompt = Some(Prompt::approval("r1".into(), "bash".into()));
+    let mut client = app();
+    client.prompt = Some(Prompt::approval("r1".into(), "bash".into()));
     for letter in "make it so".chars() {
-        assert_eq!(app.on_key(key(KeyCode::Char(letter))), None);
+        assert_eq!(client.on_key(key(KeyCode::Char(letter))), None);
     }
-    assert_eq!(app.input.text(), "make it so");
-    assert!(app.prompt.is_some());
+    assert_eq!(client.input.text(), "make it so");
+    assert!(client.prompt.is_some());
+
+    // Non-alphabetic starters (`/agents`, `@app.rs`, `"always"`, `1a`) also start
+    // typing without answering the approval, and slash popups stay hidden until
+    // the prompt closes.
+    for sample in ["/agents", "@app.rs", "\"always\"", "1a"] {
+        let mut client = app();
+        client.prompt = Some(Prompt::approval("r1".into(), "bash".into()));
+        for ch in sample.chars() {
+            assert_eq!(client.on_key(key(KeyCode::Char(ch))), None, "sample={sample}");
+        }
+        assert_eq!(client.input.text(), sample);
+        assert!(client.prompt.is_some(), "prompt must wait for sample={sample}");
+        assert!(!client.slash.is_open(), "slash popup must stay hidden under prompt");
+    }
+
+    // On an Ask prompt with options, `a`/`y`/`n` are not prompt answers so words
+    // starting with them go intact to the draft, while option digits still answer.
+    let ask_prompt = || {
+        Prompt::ask(
+            "ask1".into(),
+            vec![horon_agent_tool_types::AskQuestion {
+                id: Some("q1".into()),
+                header: None,
+                question: "Pick one".into(),
+                options: vec![
+                    horon_agent_tool_types::AskOption {
+                        label: "one".into(),
+                        description: None,
+                    },
+                    horon_agent_tool_types::AskOption {
+                        label: "two".into(),
+                        description: None,
+                    },
+                ],
+                multi: false,
+                recommended: None,
+            }],
+        )
+    };
+    for sample in ["actually use 2", "yes please", "no thanks"] {
+        let mut client = app();
+        client.prompt = Some(ask_prompt());
+        for ch in sample.chars() {
+            assert_eq!(client.on_key(key(KeyCode::Char(ch))), None, "ask sample={sample}");
+        }
+        assert_eq!(client.input.text(), sample);
+        assert!(client.prompt.is_some());
+    }
+    let mut client = app();
+    client.prompt = Some(ask_prompt());
+    assert!(matches!(
+        client.on_key(key(KeyCode::Char('2'))),
+        Some(Action::Ask { .. })
+    ));
+
+    // In Vim Normal mode, plain command keys (`x`, `d`) must not bypass an open
+    // approval and mutate the draft behind it.
+    let mut client = app();
+    client.vim.set_enabled(true);
+    for ch in "keep".chars() {
+        client.on_key(key(KeyCode::Char(ch)));
+    }
+    client.on_key(key(KeyCode::Esc));
+    assert_eq!(client.vim.block_caret(), Some(true));
+    client.prompt = Some(Prompt::approval("r1".into(), "bash".into()));
+    assert_eq!(client.on_key(key(KeyCode::Char('x'))), None);
+    assert_eq!(client.on_key(key(KeyCode::Char('d'))), None);
+    assert_eq!(client.input.text(), "keep");
+    assert!(client.prompt.is_some());
 }
 
 /// The same keys with the Korean input method on.
@@ -107,6 +176,24 @@ fn shortcuts_go_by_the_key_and_not_by_its_korean_letter() {
         app.on_key(key(KeyCode::Char('ㅛ'))),
         Some(Action::Approval {
             approved: true,
+            always: false,
+            ..
+        })
+    ));
+    app.prompt = Some(Prompt::approval("r2".into(), "bash".into()));
+    assert!(matches!(
+        app.on_key(key(KeyCode::Char('ㅁ'))),
+        Some(Action::Approval {
+            approved: true,
+            always: true,
+            ..
+        })
+    ));
+    app.prompt = Some(Prompt::approval("r3".into(), "bash".into()));
+    assert!(matches!(
+        app.on_key(key(KeyCode::Char('ㅜ'))),
+        Some(Action::Approval {
+            approved: false,
             always: false,
             ..
         })

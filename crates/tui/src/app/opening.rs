@@ -76,7 +76,8 @@ impl App {
     }
 
     fn leaves(&self, key: &KeyEvent) -> bool {
-        let bound = Key::from_event(*key).and_then(|pressed| self.bindings.resolve_editing(&pressed));
+        let bound = Key::from_event(keys::hangul::latin_chord(*key))
+            .and_then(|pressed| self.bindings.resolve_editing(&pressed));
         matches!(bound, Some(keys::ids::APP_QUIT | keys::ids::APP_CANCEL))
     }
 

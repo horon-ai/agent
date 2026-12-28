@@ -89,11 +89,12 @@ pub fn run_outline(root: &Path, args: &OutlineArgs) -> Result<OutlineResult> {
 
 fn resolve_outline_path(root: &Path, file: &str) -> PathBuf {
     let path = Path::new(file);
-    if path.is_absolute() {
+    let joined = if path.is_absolute() {
         path.to_path_buf()
     } else {
         root.join(path)
-    }
+    };
+    joined.components().collect()
 }
 
 /// Resolve a display-disambiguated path (one containing U+FFFD, optionally
