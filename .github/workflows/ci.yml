@@ -1782,7 +1782,7 @@ jobs:
         run: |
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
-            --timeout 300 --min-passed 12 \
+            --timeout 300 --min-passed 14 \
             -- tool::webfetch:: tool::websearch:: --nocapture
 
       - name: Verify the debugger

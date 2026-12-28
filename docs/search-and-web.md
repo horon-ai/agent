@@ -47,9 +47,10 @@ Once a server runs, it also checks every file the model changes below its root. 
 
 ## `web_search`
 
-- Engines: `duckduckgo`, `bing`, `searxng`, `custom` (`[websearch] custom`, an HTTP JSON endpoint). With no `engine` the configured order is tried.
+- Engines: `duckduckgo`, `bing`, `searxng`, `custom` (`[websearch] custom`, an HTTP JSON endpoint). With no `engine` the configured order is tried. Each gets 30 seconds.
 - `num_results` defaults to 8, at most 20. `bing_market` (or `HORON_AGENT_BING_MARKET`) picks the Bing market.
-- A zero-result answer names the engines tried; try another engine before concluding nothing exists.
+- An answer without results names the engines tried and what went wrong; try another engine before concluding nothing exists. Results that come from a fallback engine say so.
+- Titles are cut at 200 characters and snippets at 600. Read the page itself with `webfetch`.
 
 ## `webfetch`
 

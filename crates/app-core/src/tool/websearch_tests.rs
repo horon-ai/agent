@@ -130,3 +130,47 @@ async fn search_custom_clamps_zero_count_to_one() {
 }
 
 use super::*;
+
+#[test]
+fn results_keep_their_own_site_and_snippet() {
+    let block = |url: &str| format!(r#"<li class="b_algo"><h2><a href="{url}">T</a></h2></li>"#);
+    let bing = [block("https://www.climbing.com/gear"), block("https://www.bing.com/ad")].concat();
+    let urls = parse_bing_html_results(&bing, 8)
+        .into_iter()
+        .map(|found| found.url)
+        .collect::<Vec<_>>();
+    assert_eq!(urls, ["https://www.climbing.com/gear"]);
+
+    let ddg = r#"<a class="result__a" href="https://a.example/">A</a>
+        <a class="result__a" href="https://b.example/">B</a><a class="result__snippet" href="x">About B</a>"#;
+    let snippets = parse_ddg_results(ddg, 8)
+        .into_iter()
+        .map(|found| found.snippet)
+        .collect::<Vec<_>>();
+    assert_eq!(snippets, ["", "About B"]);
+
+    let json = r#"{"results":[{"title":null,"url":"https://a.example","content":null},{"title":"no address"}]}"#;
+    let found = parse_searxng_results(serde_json::from_str(json).unwrap(), 8);
+    assert_eq!((found.len(), found[0].title.as_str()), (1, "https://a.example"));
+}
+
+#[test]
+fn an_answer_names_the_engines_that_failed() {
+    let failed = || (WebSearchEngine::Searxng, Some(anyhow::anyhow!("status 500")));
+    let refused = nothing_found("q", &[failed()]).unwrap_err().to_string();
+    assert!(refused.contains("- searxng: status 500"), "{refused}");
+    let empty = nothing_found("q", &[failed(), (WebSearchEngine::Bing, None)]).unwrap();
+    assert!(empty.contains("- searxng: status 500\n- bing: no results"), "{empty}");
+
+    let long = SearchResult {
+        title: "Vec<T>".into(),
+        url: "https://a.example".into(),
+        snippet: "one\n<em>two</em> ".repeat(1000),
+    };
+    let shown = show_results("q", WebSearchEngine::Bing, &[long], &[failed()]);
+    assert!(shown.contains("(From bing, after:\n- searxng: status 500)"), "{shown}");
+    assert!(
+        shown.contains("1. **Vec<T>**") && shown.contains("one two one") && shown.len() < 900,
+        "{shown}"
+    );
+}
