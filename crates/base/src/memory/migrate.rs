@@ -254,6 +254,10 @@ pub(crate) fn import_file_with(
         }
     }
 
+    // Confirm the volume is still writable before returning a completion record,
+    // so a concurrent fence landing before trailing skipped entries still aborts.
+    super::export::fence::ensure_writable(root)?;
+
     let record = MigrationRecord {
         source: key,
         bytes: bytes.len() as u64,

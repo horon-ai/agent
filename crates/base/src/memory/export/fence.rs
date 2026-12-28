@@ -210,7 +210,7 @@ impl std::error::Error for WriteFencedError {}
 
 /// Whether `error` represents a write rejected by a volume write fence.
 pub(crate) fn is_fenced_error(error: &anyhow::Error) -> bool {
-    error.downcast_ref::<WriteFencedError>().is_some()
+    error.chain().any(|cause| cause.is::<WriteFencedError>())
 }
 
 /// Refuse a write on a fenced store, naming the checkpoint to resume from.
