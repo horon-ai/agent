@@ -371,10 +371,19 @@ async fn execute_replace(input: Value, ctx: ToolContext) -> Result<ToolOutput> {
     let (content, notebook) = super::notebook::open(&path, content);
 
     let tools = &crate::config::config().tools;
+    let touches_bom = edits.iter().any(|edit| edit.old_string.contains('\u{feff}'));
+    let (mark, editable) = if touches_bom {
+        ("", content.as_str())
+    } else {
+        super::file_write::split_byte_order_mark(&content)
+    };
     let evidence = tools
         .enforce_seen_line_guard
-        .then(|| EditEvidence::for_text(&ctx.session_id, &path, &content));
-    let (new_content, applied) = apply_edits(&content, &edits, &params.file_path, tools.edit_fuzzy, evidence)?;
+        .then(|| EditEvidence::for_text(&ctx.session_id, &path, editable));
+    let (mut new_content, applied) = apply_edits(editable, &edits, &params.file_path, tools.edit_fuzzy, evidence)?;
+    if !mark.is_empty() {
+        new_content.insert_str(0, mark);
+    }
 
     let file_content = super::notebook::file_content(notebook.as_ref(), &new_content)?;
     let wrote_to_client = super::client_fs::write_text(&path, &file_content, &ctx).await?;

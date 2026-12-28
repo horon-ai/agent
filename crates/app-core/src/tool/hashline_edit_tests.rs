@@ -255,3 +255,190 @@ async fn hashline_edit_keeps_crlf_line_ends() {
         assert_eq!(std::fs::read_to_string(&file).expect("read after edit"), expected);
     }
 }
+
+#[tokio::test]
+async fn hashline_edit_handles_bom_crlf_korean_blank_lines_and_last_line_delete() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    // UTF-8 BOM + CRLF + Korean without trailing newline: deleting the last line
+    // must keep the BOM and leave no orphaned bare `\r` at EOF.
+    let bom_crlf = "\u{feff}첫째줄\r\n둘째줄\r\n셋째줄";
+    let body = bom_crlf.strip_prefix('\u{feff}').expect("bom");
+    let file = seed(dir.path(), "korean_bom.txt", bom_crlf);
+
+    let out_of_order = vec![
+        HashlineOp {
+            kind: HashlineOpKind::Delete,
+            ..op(&anchor(body, 3), None, "")
+        },
+        op(&anchor(body, 1), None, "새첫줄\n추가줄"),
+    ];
+    EditTool::new()
+        .execute(
+            edit_input("korean_bom.txt", out_of_order),
+            context(dir.path(), "hashline-bom-korean", "c1"),
+        )
+        .await
+        .expect("out-of-order BOM+CRLF Korean edit");
+    assert_eq!(
+        std::fs::read_to_string(&file).expect("read bom crlf"),
+        "\u{feff}새첫줄\r\n추가줄\r\n둘째줄"
+    );
+
+    // LF file receiving CRLF new_text must not leak stray `\r`, and a single
+    // `"\n"` inserts one blank line instead of being dropped as empty.
+    let lf = "하나\n둘\n";
+    let lf_file = seed(dir.path(), "lf_korean.txt", lf);
+    let lf_ops = vec![
+        op(&anchor(lf, 1), None, "변경1\r\n변경2\r\n"),
+        HashlineOp {
+            kind: HashlineOpKind::InsertAfter,
+            ..op(&anchor(lf, 2), None, "\n")
+        },
+    ];
+    EditTool::new()
+        .execute(
+            edit_input("lf_korean.txt", lf_ops),
+            context(dir.path(), "hashline-lf-crlf-input", "c2"),
+        )
+        .await
+        .expect("LF file normalizes CRLF new_text and preserves single blank line");
+    assert_eq!(
+        std::fs::read_to_string(&lf_file).expect("read lf"),
+        "변경1\n변경2\n둘\n\n"
+    );
+
+    // Replace mode on line 1 of a UTF-8 BOM + CRLF Korean file preserves the BOM.
+    let replace_file = seed(dir.path(), "bom_replace.txt", "\u{feff}머리말\r\n본문\r\n");
+    EditTool::new()
+        .execute(
+            json!({
+                "file_path": "bom_replace.txt",
+                "old_string": "머리말\n본문",
+                "new_string": "새머리말\n새본문"
+            }),
+            context(dir.path(), "replace-bom-korean", "c3"),
+        )
+        .await
+        .expect("replace mode preserves BOM on line 1");
+    assert_eq!(
+        std::fs::read_to_string(&replace_file).expect("read replace bom"),
+        "\u{feff}새머리말\r\n새본문\r\n"
+    );
+}
+
+#[tokio::test]
+async fn hashline_edit_rebases_both_span_anchors_rejects_stale_end_overlap_and_overflow() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let original = "가나다\n라마바\n사아자\n차카타\n";
+    let file = seed(dir.path(), "shift.txt", original);
+    let start_a = anchor(original, 1);
+    let end_a = anchor(original, 3);
+
+    // Insert 2 lines at the top externally: line 1 ("가나다") moves to line 3,
+    // which equals the original end_anchor line number (3). Both start and end
+    // must rebase (3..=5), not collapse to 3..=3.
+    std::fs::write(&file, "머리1\n머리2\n가나다\n라마바\n사아자\n차카타\n").expect("external shift");
+    let output = EditTool::new()
+        .execute(
+            edit_input("shift.txt", vec![op(&start_a, Some(&end_a), "대체됨")]),
+            context(dir.path(), "hashline-rebase-both", "c1"),
+        )
+        .await
+        .expect("both start and end anchors rebase across shift");
+    assert_eq!(
+        std::fs::read_to_string(&file).expect("after rebased span"),
+        "머리1\n머리2\n대체됨\n차카타\n"
+    );
+    assert!(
+        output.output.contains("rebased to line 3") && output.output.contains("rebased to line 5"),
+        "expected both rebase notes: {}",
+        output.output
+    );
+
+    // Same line number with a wrong end_anchor tag must be rejected, never ignored.
+    let current = std::fs::read_to_string(&file).expect("current");
+    let valid_line2 = anchor(&current, 2);
+    let bogus_end_line2 = "2#ffff";
+    let stale_end = EditTool::new()
+        .execute(
+            edit_input("shift.txt", vec![op(&valid_line2, Some(bogus_end_line2), "x")]),
+            context(dir.path(), "hashline-stale-same-line-end", "c2"),
+        )
+        .await
+        .expect_err("stale end_anchor tag on same line must fail");
+    assert!(format!("{stale_end:#}").contains("stale"), "{stale_end:#}");
+
+    // Overlapping spans must refuse and leave the file untouched.
+    let overlap = EditTool::new()
+        .execute(
+            edit_input(
+                "shift.txt",
+                vec![
+                    op(&anchor(&current, 1), Some(&anchor(&current, 3)), "A"),
+                    op(&anchor(&current, 2), Some(&anchor(&current, 4)), "B"),
+                ],
+            ),
+            context(dir.path(), "hashline-overlap", "c3"),
+        )
+        .await
+        .expect_err("overlapping ops must fail");
+    assert!(format!("{overlap:#}").contains("spans overlap"), "{overlap:#}");
+
+    // Huge line number near usize::MAX must reject cleanly without overflow panic.
+    let overflow = EditTool::new()
+        .execute(
+            edit_input("shift.txt", vec![op(&format!("{}#0000", usize::MAX), None, "x")]),
+            context(dir.path(), "hashline-overflow", "c4"),
+        )
+        .await
+        .expect_err("out-of-range usize::MAX anchor must fail cleanly");
+    assert!(format!("{overflow:#}").contains("has 4 line(s)"), "{overflow:#}");
+    assert_eq!(std::fs::read_to_string(&file).expect("unchanged"), current);
+}
+
+#[tokio::test]
+async fn hashline_edit_refuses_fifo_and_dangling_symlink_move_destination() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let source = seed(dir.path(), "src.txt", "hello\n");
+
+    let fifo = dir.path().join("pipe.txt");
+    if std::process::Command::new("mkfifo")
+        .arg(&fifo)
+        .status()
+        .is_ok_and(|status| status.success())
+    {
+        let fifo_err = EditTool::new()
+            .execute(
+                json!({"file_path": "pipe.txt", "ops": [{"start_anchor": "1#0000", "new_text": "x"}]}),
+                context(dir.path(), "hashline-fifo", "c1"),
+            )
+            .await
+            .expect_err("FIFO edit must fail immediately");
+        assert!(
+            format!("{fifo_err:#}").contains("named pipe") || format!("{fifo_err:#}").contains("not a regular file"),
+            "{fifo_err:#}"
+        );
+    }
+
+    let missing_target = dir.path().join("never_create.txt");
+    let dangling = dir.path().join("dangling_dest.txt");
+    if std::process::Command::new("ln")
+        .args(["-s", missing_target.to_str().unwrap(), dangling.to_str().unwrap()])
+        .status()
+        .is_ok_and(|status| status.success())
+    {
+        let move_err = EditTool::new()
+            .execute(
+                json!({"file_path": "src.txt", "move_to": "dangling_dest.txt"}),
+                context(dir.path(), "hashline-dangling-dest", "c2"),
+            )
+            .await
+            .expect_err("dangling symlink move_to must be refused");
+        assert!(format!("{move_err:#}").contains("already exists"), "{move_err:#}");
+        assert!(
+            !missing_target.exists(),
+            "refused move_to must not create the dangling symlink target"
+        );
+        assert_eq!(std::fs::read_to_string(&source).expect("source intact"), "hello\n");
+    }
+}

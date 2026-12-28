@@ -106,6 +106,14 @@ pub(crate) async fn read_regular_text(path: &Path) -> io::Result<String> {
 
 /// The content of `path` as the undo journal records it.
 pub(crate) fn read(path: &Path) -> FileContent {
+    if let Ok(lmeta) = std::fs::symlink_metadata(path)
+        && lmeta.file_type().is_symlink()
+        && matches!(std::fs::metadata(path), Err(err) if err.kind() == io::ErrorKind::NotFound)
+    {
+        return FileContent::Unreadable {
+            reason: "dangling symbolic link".to_string(),
+        };
+    }
     if let Ok(meta) = std::fs::metadata(path)
         && !meta.is_file()
     {
@@ -148,6 +156,15 @@ fn put(path: &Path, content: &[u8], before: &FileContent) -> Result<()> {
 }
 
 fn open(path: &Path) -> io::Result<File> {
+    if let Ok(lmeta) = std::fs::symlink_metadata(path)
+        && lmeta.file_type().is_symlink()
+        && matches!(std::fs::metadata(path), Err(err) if err.kind() == io::ErrorKind::NotFound)
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("{} is a dangling symbolic link", path.display()),
+        ));
+    }
     if let Ok(meta) = std::fs::metadata(path)
         && !meta.is_file()
     {

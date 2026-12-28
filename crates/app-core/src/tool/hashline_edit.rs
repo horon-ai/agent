@@ -175,13 +175,18 @@ fn parse_anchor(raw: &str) -> Result<Anchor> {
     })
 }
 
-/// One trailing newline separates lines; it is not content.
+/// One trailing line ending separates lines; it is not content. Carriage
+/// returns from CRLF input are stripped because [`render`] writes the target
+/// file's own line endings.
 fn new_text_parts(new_text: &str) -> Vec<&str> {
-    let text = new_text.strip_suffix('\n').unwrap_or(new_text);
-    if text.is_empty() {
+    if new_text.is_empty() {
         return Vec::new();
     }
-    text.split('\n').collect()
+    let text = new_text.strip_suffix('\n').unwrap_or(new_text);
+    let text = text.strip_suffix('\r').unwrap_or(text);
+    text.split('\n')
+        .map(|part| part.strip_suffix('\r').unwrap_or(part))
+        .collect()
 }
 
 /// Re-anchors a stale anchor by searching within ±20 lines for its tag.
@@ -193,7 +198,7 @@ fn new_text_parts(new_text: &str) -> Vec<&str> {
 fn relocate(anchor: &Anchor, lines: &[&str]) -> Option<usize> {
     let line = anchor.line;
     let low = line.saturating_sub(20).max(1);
-    let high = (line + 20).min(lines.len());
+    let high = line.saturating_add(20).min(lines.len());
     let mut hit = None;
     for candidate in low..=high {
         if candidate == line {
@@ -270,26 +275,18 @@ fn resolve_ops<'a>(
             }
         };
         let single_line = matches!(op.kind, HashlineOpKind::InsertBefore | HashlineOpKind::InsertAfter);
-        let mut end = if single_line {
-            Anchor {
-                raw: start.raw.clone(),
-                line: start.line,
-                tag: start.tag,
-            }
+        let explicit_end = if single_line {
+            None
         } else {
             match op.end_anchor.as_deref() {
                 Some(raw) => match parse_anchor(raw) {
-                    Ok(anchor) => anchor,
+                    Ok(anchor) => Some(anchor),
                     Err(error) => {
                         failures.push(format!("{}{error}", label(index)));
                         continue;
                     }
                 },
-                None => Anchor {
-                    raw: start.raw.clone(),
-                    line: start.line,
-                    tag: start.tag,
-                },
+                None => None,
             }
         };
 
@@ -298,15 +295,24 @@ fn resolve_ops<'a>(
             failures.push(format!("{}{error}", label(index)));
             continue;
         }
-        if end.line != start.line
-            && let Err(error) = resolve_one_anchor(&mut end, lines, file_path, &mut notes)
-        {
-            failures.push(format!("{}{error}", label(index)));
-            continue;
-        }
-        if single_line {
-            end.line = start.line;
-        }
+        let mut end = match explicit_end {
+            Some(mut end) if end.raw != start.raw => {
+                if let Err(error) = resolve_one_anchor(&mut end, lines, file_path, &mut notes) {
+                    failures.push(format!("{}{error}", label(index)));
+                    continue;
+                }
+                end
+            }
+            Some(mut end) => {
+                end.line = start.line;
+                end
+            }
+            None => Anchor {
+                raw: start.raw.clone(),
+                line: start.line,
+                tag: start.tag,
+            },
+        };
 
         if start.line > end.line {
             failures.push(format!(
@@ -469,8 +475,12 @@ fn render(raw_parts: &[&str], ops: &[ResolvedOp<'_>], base_len: usize) -> String
     for &part in &raw_parts[cursor..] {
         push_part(part, false);
     }
-    // A line whose `\n` left with the lines after it keeps no `\r` of its own.
-    if crlf_file && raw_parts.last().is_some_and(|last| !last.ends_with('\r')) && out.ends_with('\r') {
+    // When a file has no trailing newline (`raw_parts` does not end with `""`),
+    // deleting its last line(s) can leave the preceding line's `\r` at EOF
+    // with no `\n` after it. Strip that orphaned carriage return.
+    let had_trailing_newline = raw_parts.last() == Some(&"");
+    let had_trailing_cr = raw_parts.last().is_some_and(|last| last.ends_with('\r'));
+    if !had_trailing_newline && !had_trailing_cr && out.ends_with('\r') {
         out.pop();
     }
     out
@@ -603,7 +613,7 @@ pub(super) async fn execute(input: Value, ctx: ToolContext) -> Result<ToolOutput
             if let Some(refusal) = super::generated_guard::refusal(&resolved, destination) {
                 anyhow::bail!(refusal);
             }
-            if resolved.exists() {
+            if resolved.symlink_metadata().is_ok() {
                 anyhow::bail!(
                     "`move_to` destination already exists: {destination}. Choose a new path; `hashline_edit` never overwrites a destination."
                 );

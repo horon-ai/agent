@@ -123,3 +123,33 @@ async fn non_regular_files_fail_immediately_without_blocking() {
     );
     assert_eq!(super::super::generated_guard::refusal(&fifo, "pipe.rs"), None);
 }
+
+#[tokio::test]
+async fn dangling_symlink_is_reported_unreadable_and_refused_on_replace() {
+    let root = tempfile::tempdir().expect("temp dir");
+    let missing = root.path().join("outside_target.txt");
+    let link = root.path().join("dangling.txt");
+    let linked = Command::new("ln")
+        .args(["-s", missing.to_str().unwrap(), link.to_str().unwrap()])
+        .status();
+    if !linked.is_ok_and(|status| status.success()) {
+        return;
+    }
+
+    assert!(
+        matches!(read(&link), FileContent::Unreadable { ref reason } if reason.contains("dangling")),
+        "read must not treat a dangling symlink as absent: {:?}",
+        read(&link)
+    );
+    let err = replace(&link, b"payload", None)
+        .await
+        .expect_err("replace must refuse a dangling symlink");
+    assert!(
+        format!("{err:#}").contains("dangling symbolic link"),
+        "unexpected error: {err:#}"
+    );
+    assert!(
+        !missing.exists(),
+        "replace must never create the target of a dangling symlink"
+    );
+}
