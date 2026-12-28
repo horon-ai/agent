@@ -13,6 +13,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { API_VERSION_MAJOR, API_VERSION_MINOR, KNOWN_EVENT_KINDS, KNOWN_REQUEST_KINDS } from "../dist/index.js";
+import { runtimeDir } from "../dist/sockets.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const rustCrate = path.resolve(here, "../../../../crates/harness-api/src");
@@ -69,6 +70,19 @@ test("protocol minor version matches the Rust constant", () => {
   const match = /API_VERSION_MINOR: u32 = (\d+)/.exec(source);
   assert.ok(match, "API_VERSION_MINOR not found");
   assert.equal(API_VERSION_MINOR, Number(match![1]));
+});
+
+test("the fallback directory is named by the effective user, like the daemon's", () => {
+  if (process.platform !== "linux") return;
+  const saved = { ...process.env };
+  try {
+    for (const key of ["HORON_AGENT_RUNTIME_DIR", "XDG_RUNTIME_DIR", "TMPDIR"]) delete process.env[key];
+    process.env.USER = "someone";
+    process.env.TEMP = "/elsewhere";
+    assert.equal(runtimeDir(), `/tmp/horon-agent-${process.geteuid?.()}`);
+  } finally {
+    process.env = saved;
+  }
 });
 
 test("socket path rules match the Rust resolver", async () => {

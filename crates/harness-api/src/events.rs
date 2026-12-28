@@ -377,6 +377,11 @@ pub enum ApiEvent {
         /// `tool_call_id`, which the client already holds, say it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         summary: Option<String>,
+        /// Protocol 1.34. Another client's turn asks while a message this
+        /// connection sent still waits, as in [`Self::TurnDone`]. Absent
+        /// otherwise.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        message_pending: bool,
     },
 
     /// An approval request reached a final decision. Clients acknowledge with

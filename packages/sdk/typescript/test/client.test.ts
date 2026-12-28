@@ -134,7 +134,10 @@ test("run() collects a full turn and auto-approves permissions", async () => {
           tool_name: "bash",
           description: "ls",
         });
-        send({ v: 1, ev: "approval_pending", session_id: s, request_id: "p2", action: "write" });
+        // Another client's turn runs first, and its question is not ours.
+        const pending = { v: 1, ev: "approval_pending", session_id: s, action: "write" };
+        send({ ...pending, request_id: "theirs", message_pending: true });
+        send({ ...pending, request_id: "p2" });
         send({ v: 1, ev: "text_delta", session_id: s, text: "hello " });
         send({ v: 1, ev: "text_delta", session_id: s, text: "world" });
         send({

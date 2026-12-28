@@ -1150,6 +1150,9 @@ export type ApiEvent =
       /** Protocol 1.34. What is asked, redacted and bounded. Absent when the
        *  arguments of `tool_call_id` already say it. */
       summary?: string;
+      /** Protocol 1.34. Another client's turn asks while a message this
+       *  connection sent still waits. */
+      message_pending?: boolean;
     }
   | {
       ev: "approval_resolved";

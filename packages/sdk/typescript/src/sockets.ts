@@ -17,13 +17,17 @@ export function runtimeDir(): string {
   if (process.platform === "darwin" && process.env.TMPDIR) {
     return process.env.TMPDIR;
   }
-  return path.join(os.tmpdir(), `horon-agent-${userDiscriminator()}`);
+  return path.join(sharedTempDir(), `horon-agent-${userDiscriminator()}`);
+}
+
+function sharedTempDir(): string {
+  // Rust reads `TMPDIR` alone here, Node also `TMP` and `TEMP`.
+  return process.platform === "linux" ? process.env.TMPDIR || "/tmp" : os.tmpdir();
 }
 
 function userDiscriminator(): string {
-  const raw =
-    process.platform === "win32" ? (process.env.USERNAME ?? process.env.USER) : (process.env.UID ?? process.env.USER);
-  return sanitize(raw ?? "user");
+  if (process.geteuid) return String(process.geteuid());
+  return sanitize(process.env.USERNAME ?? process.env.USER ?? "user");
 }
 
 function sanitize(raw: string): string {

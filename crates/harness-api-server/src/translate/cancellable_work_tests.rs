@@ -111,7 +111,7 @@ fn a_history_edit_is_answered_by_its_outcome_and_not_by_the_ack() {
             "ok",
         ),
     ] {
-        let out = state.api_request_to_legacy(&json!({"req": req, "id": id, "session_id": "s1"}));
+        let out = state.api_request_to_legacy(&json!({"req": req, "id": id, "session_id": "s1", "message_index": 1}));
         let legacy_id = legacy_out(&out)["id"].clone();
         let acked = state.legacy_event_to_api(&json!({"type": "ack", "id": legacy_id}));
         assert!(acked.is_empty(), "{req} answered on the ack: {acked:?}");

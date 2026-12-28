@@ -2096,9 +2096,13 @@ impl HoronAgentClient {
                     })
                 }
                 // The daemon asks with `ApprovalPending`; `PermissionRequest` is the older frame.
-                ApiEvent::PermissionRequest { request_id, .. } | ApiEvent::ApprovalPending { request_id, .. }
-                    if options.auto_approve =>
-                {
+                // With `message_pending` another client's turn asks, and that client answers.
+                ApiEvent::PermissionRequest { request_id, .. }
+                | ApiEvent::ApprovalPending {
+                    request_id,
+                    message_pending: false,
+                    ..
+                } if options.auto_approve => {
                     self.respond_to_permission(session_id, &request_id, PermissionDecision::Allow)?;
                 }
                 ApiEvent::TurnStopped { reason, message, .. } => {

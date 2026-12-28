@@ -129,6 +129,7 @@ fn refused_call(app: &mut App, command: &str, request: &str) {
         expires_at: None,
         tool_call_id: None,
         summary: None,
+        message_pending: false,
     });
 }
 
@@ -288,6 +289,7 @@ fn narrow_approval_paused_notice_wraps_korean_without_clipping() {
         action: "bash".to_string(),
         tool_call_id: None,
         summary: None,
+        message_pending: false,
         expires_at: None,
     });
     let mut terminal = Terminal::new(TestBackend::new(22, 6)).expect("test backend");

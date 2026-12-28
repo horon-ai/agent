@@ -18,6 +18,7 @@ fn approval_resolves_only_for_its_own_request() {
         expires_at: None,
         tool_call_id: None,
         summary: None,
+        message_pending: false,
     });
     app.apply_event(&ApiEvent::ApprovalResolved {
         session_id: "s1".into(),
@@ -223,6 +224,7 @@ fn status_words_and_approval_notices_follow_active_ui_language() {
         expires_at: None,
         tool_call_id: None,
         summary: None,
+        message_pending: false,
     });
     app.apply_event(&ApiEvent::ApprovalResolved {
         session_id: "s1".into(),

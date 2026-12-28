@@ -2691,6 +2691,7 @@ impl BridgeState {
                     expires_at: event["expires_at"].as_str().map(str::to_string),
                     tool_call_id: event["tool_call_id"].as_str().map(str::to_string),
                     summary: event["summary"].as_str().map(str::to_string),
+                    message_pending: self.a_peer_turn_runs_first(),
                 })]
             }
             "approval_resolved" => {
@@ -3680,6 +3681,7 @@ mod approval_failover_translate_tests {
                 expires_at: Some("2026-10-17T12:00:00Z".into()),
                 tool_call_id: Some("call-1".into()),
                 summary: Some("cargo test".into()),
+                message_pending: false,
             }
         );
 

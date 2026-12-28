@@ -34,6 +34,7 @@ fn a_parked_approval_is_refused_rather_than_granted() {
         expires_at: None,
         tool_call_id: None,
         summary: None,
+        message_pending: false,
     };
     let (effects, _) = observe(&pending, 7, "child", &mut preview);
     assert_eq!(effects[0], Effect::Deny("req-2".to_string()));

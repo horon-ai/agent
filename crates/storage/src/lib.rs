@@ -34,11 +34,13 @@ pub(crate) fn test_horon_agent_home_lock() -> std::sync::MutexGuard<'static, ()>
 ///
 /// Can be overridden with `$HORON_AGENT_RUNTIME_DIR`.
 pub fn runtime_dir() -> PathBuf {
-    if let Ok(dir) = std::env::var("HORON_AGENT_RUNTIME_DIR") {
-        return PathBuf::from(dir);
-    }
-    if let Ok(dir) = std::env::var("XDG_RUNTIME_DIR") {
-        return PathBuf::from(dir);
+    // Set but empty is unset: it would name the working directory.
+    for key in ["HORON_AGENT_RUNTIME_DIR", "XDG_RUNTIME_DIR"] {
+        if let Ok(dir) = std::env::var(key)
+            && !dir.is_empty()
+        {
+            return PathBuf::from(dir);
+        }
     }
     if let Some(dir) = horon_agent_platform::paths::user_runtime_dir() {
         return dir;

@@ -433,17 +433,18 @@ fn auto_approve_answers_a_parked_approval() {
                 },
                 writer,
             );
-            push(
-                ApiEvent::ApprovalPending {
-                    session_id,
-                    request_id: "req_1".to_string(),
-                    action: "bash".to_string(),
-                    expires_at: None,
-                    tool_call_id: None,
-                    summary: None,
-                },
-                writer,
-            );
+            let ask = |request_id: &str, message_pending: bool| ApiEvent::ApprovalPending {
+                session_id: session_id.clone(),
+                request_id: request_id.to_string(),
+                action: "bash".to_string(),
+                expires_at: None,
+                tool_call_id: None,
+                summary: None,
+                message_pending,
+            };
+            // Another client's turn runs first, and its question is not ours.
+            push(ask("theirs", true), writer);
+            push(ask("req_1", false), writer);
         }
         ApiRequest::PermissionResponse {
             session_id,

@@ -14,11 +14,13 @@ use std::path::PathBuf;
 
 /// Runtime directory holding the daemon and API sockets.
 pub fn runtime_dir() -> PathBuf {
-    if let Ok(dir) = std::env::var("HORON_AGENT_RUNTIME_DIR") {
-        return PathBuf::from(dir);
-    }
-    if let Ok(dir) = std::env::var("XDG_RUNTIME_DIR") {
-        return PathBuf::from(dir);
+    // Set but empty is unset: it would name the working directory.
+    for key in ["HORON_AGENT_RUNTIME_DIR", "XDG_RUNTIME_DIR"] {
+        if let Ok(dir) = std::env::var(key)
+            && !dir.is_empty()
+        {
+            return PathBuf::from(dir);
+        }
     }
     // macOS hands every session a private temporary directory; the other
     // systems share one and the discriminator below keeps users apart.

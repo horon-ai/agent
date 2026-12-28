@@ -97,8 +97,17 @@ pub(crate) struct PendingAttach {
 /// What is wrong with a request whose field has the wrong type or an unknown
 /// value. Read as JSON it would be dropped or forwarded, and the daemon's
 /// refusal names no request, so the caller would wait forever. A field left out
-/// keeps the handling each request has for it.
+/// keeps the handling each request has for it, except where that would drop
+/// messages or run a turn nobody asked for.
 pub(crate) fn malformed(request: &Value) -> Option<String> {
+    let needed = match request["req"].as_str() {
+        Some("rewind") => Some("message_index"),
+        Some("send_message" | "soft_interrupt") => Some("content"),
+        _ => None,
+    };
+    if let Some(needed) = needed.filter(|field| request[*field].is_null()) {
+        return Some(format!("missing field `{needed}`"));
+    }
     let error = horon_agent_harness_api::ApiRequest::deserialize(request).err()?;
     let message = error.to_string();
     (!message.starts_with("missing field")).then_some(message)

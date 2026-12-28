@@ -1,5 +1,5 @@
 use std::fmt;
-use std::io::{self, Write};
+use std::io::{self, IsTerminal as _, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
@@ -59,6 +59,7 @@ impl RunDeadlineExceeded {
             }
             writeln!(io::stdout().lock(), "{report}")
         } else {
+            end_open_line()?;
             writeln!(io::stderr().lock(), "{self}")
         }
     }
@@ -91,9 +92,18 @@ impl RunInterrupted {
             });
             writeln!(io::stdout().lock(), "{report}")
         } else {
+            end_open_line()?;
             writeln!(io::stderr().lock(), "{self}")
         }
     }
+}
+
+/// The answer that was cut off may not have ended its line.
+fn end_open_line() -> io::Result<()> {
+    if io::stdout().is_terminal() && io::stderr().is_terminal() {
+        writeln!(io::stdout().lock())?;
+    }
+    Ok(())
 }
 
 pub(super) async fn run_with_limits<T>(

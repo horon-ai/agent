@@ -42,7 +42,7 @@ impl Session {
             .position(|message| message.id == boundary_message_id)
             .with_context(|| {
                 format!(
-                    "boundary {boundary_message_id} is not in session {} at its selected head",
+                    "Invalid request: boundary {boundary_message_id} is not in session {} at its selected head",
                     parent.id
                 )
             })?;

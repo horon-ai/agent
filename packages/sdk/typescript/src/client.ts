@@ -2729,10 +2729,11 @@ export class HoronAgentClient extends EventEmitter {
           break;
         }
         // The daemon asks with `approval_pending`; `permission_request` is the
-        // older frame.
+        // older frame. With `message_pending` another client's turn asks, and
+        // that client answers.
         case "permission_request":
         case "approval_pending":
-          if (options.autoApprove) {
+          if (options.autoApprove && !("message_pending" in event && event.message_pending)) {
             await this.respondToPermission(sessionId, event.request_id, "allow");
           }
           break;

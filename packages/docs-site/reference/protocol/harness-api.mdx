@@ -1040,6 +1040,7 @@ Both flags default to `false` for each connection. Without an interactive questi
 | --- | --- | --- | --- |
 | `tool_call_id` | string | An older daemon | `call_id` of the call that waits: the gated call, or the `toolbox`, `codemode`, `batch` or `eval` call it runs inside |
 | `summary` | string | The arguments of `tool_call_id` say it | What is asked: the command, path or arguments of a call made inside another one, or the description `request_permission` was given |
+| `message_pending` | boolean | `false` | Another client's turn asks while a message this connection sent still waits. `run()` with automatic approval leaves the question to that client |
 
 Show `summary` when it is there and the arguments of `tool_call_id` otherwise, so two parallel calls of one tool are never mixed up. Secrets in `summary` are redacted, and one longer than 2,000 characters ends with the number of characters left out. Without `tool_call_id`, only the tool is known.
 

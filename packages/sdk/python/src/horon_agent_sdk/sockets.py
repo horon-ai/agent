@@ -22,16 +22,20 @@ def runtime_dir() -> str:
         return xdg
     if sys.platform == "darwin" and os.environ.get("TMPDIR"):
         return os.environ["TMPDIR"]
-    return os.path.join(tempfile.gettempdir(), f"horon-agent-{_user_discriminator()}")
+    return os.path.join(_shared_temp_dir(), f"horon-agent-{_user_discriminator()}")
+
+
+def _shared_temp_dir() -> str:
+    # Rust reads ``TMPDIR`` alone here, ``tempfile`` also ``TEMP`` and ``TMP``.
+    if sys.platform == "linux":
+        return os.environ.get("TMPDIR") or "/tmp"
+    return tempfile.gettempdir()
 
 
 def _user_discriminator() -> str:
-    raw = (
-        os.environ.get("USERNAME") or os.environ.get("USER")
-        if sys.platform == "win32"
-        else os.environ.get("UID") or os.environ.get("USER")
-    )
-    return _sanitize(raw or "user")
+    if sys.platform != "win32":
+        return str(os.geteuid())
+    return _sanitize(os.environ.get("USERNAME") or os.environ.get("USER") or "user")
 
 
 def _sanitize(raw: str) -> str:

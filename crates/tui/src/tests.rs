@@ -87,6 +87,7 @@ fn approval_pending_shows_prompt_and_resolves() {
         expires_at: None,
         tool_call_id: None,
         summary: None,
+        message_pending: false,
     });
     let screen = draw_to_string(&mut app);
     assert!(screen.contains("approval needed"), "prompt not drawn:\n{screen}");

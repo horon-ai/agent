@@ -3103,8 +3103,9 @@ class HoronAgentClient:
                     )
                 elif kind in ("permission_request", "approval_pending"):
                     # The daemon asks with `approval_pending`; `permission_request` is
-                    # the older frame.
-                    if auto_approve:
+                    # the older frame. With `message_pending` another client's turn
+                    # asks, and that client answers.
+                    if auto_approve and event.get("message_pending") is not True:
                         await self.respond_to_permission(session_id, str(event.get("request_id", "")), "allow")
                 elif kind == "turn_stopped":
                     result.stop_reason = event.get("reason")

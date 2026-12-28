@@ -43,6 +43,7 @@ fn approval_pending(request: &str, action: &str) -> ApiEvent {
         expires_at: None,
         tool_call_id: None,
         summary: None,
+        message_pending: false,
     }
 }
 
@@ -101,6 +102,7 @@ fn approval_for(request: &str, call: &str, summary: Option<&str>) -> ApiEvent {
         expires_at: None,
         tool_call_id: Some(call.to_string()),
         summary: summary.map(str::to_string),
+        message_pending: false,
     }
 }
 

@@ -8,8 +8,10 @@ check that catches an additive change nobody remembered to mirror.
 
 from __future__ import annotations
 
+import os
 import pathlib
 import re
+import sys
 from typing import get_args, get_type_hints
 
 import pytest
@@ -29,6 +31,7 @@ from horon_agent_sdk import (
     PackageInboxSkip,
     PackageSummary,
 )
+from horon_agent_sdk.sockets import runtime_dir
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[4]
 TS_PROTOCOL = REPO_ROOT / "packages/sdk/typescript/src/protocol.ts"
@@ -98,6 +101,17 @@ def test_socket_environment_keys_match_the_typescript_resolver() -> None:
         assert key in source, f"{key} missing from the TypeScript resolver"
         assert key in python_source, f"{key} missing from the Python resolver"
     assert "horon-agent-api.sock" in source and "horon-agent-api.sock" in python_source
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="other systems have a private directory")
+def test_the_fallback_directory_is_named_by_the_effective_user_like_the_daemon(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for key in ("HORON_AGENT_RUNTIME_DIR", "XDG_RUNTIME_DIR", "TMPDIR"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("USER", "someone")
+    monkeypatch.setenv("TEMP", "/elsewhere")
+    assert runtime_dir() == f"/tmp/horon-agent-{os.geteuid()}"
 
 
 @requires_typescript

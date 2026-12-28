@@ -27,6 +27,11 @@ impl BridgeState {
         self.observed_turn_active && self.pending_message_id.is_some_and(|own| own != id)
     }
 
+    /// Whether another client's turn runs while this connection's message waits.
+    pub(super) fn a_peer_turn_runs_first(&self) -> bool {
+        self.pending_message_id.is_some() && self.peer_turn == PeerTurn::Ahead
+    }
+
     /// Report the end of a turn that ran before this connection's message.
     pub(super) fn end_peer_turn(&mut self) -> Vec<ServerFrame> {
         let Some(session_id) = self.session_id.clone() else {
@@ -113,6 +118,19 @@ mod tests {
             events.extend([answer.clone(), json!({"type": "done", "id": id})]);
             assert_eq!(ends(&mut state, &events), [true, false], "{theirs:?}");
         }
+    }
+
+    #[test]
+    fn a_question_of_another_clients_turn_is_told_apart() {
+        let (mut state, _) = waiting();
+        let asked = json!({"type": "approval_pending", "request_id": "r1", "action": "bash"});
+        let marked = |state: &mut BridgeState| {
+            let frame = serde_json::to_value(&state.legacy_event_to_api(&asked)[0]).expect("a frame");
+            frame["message_pending"] == true
+        };
+        assert!(marked(&mut state));
+        state.legacy_event_to_api(&json!({"type": "done", "id": 0}));
+        assert!(!marked(&mut state), "our own turn asks now");
     }
 
     #[test]

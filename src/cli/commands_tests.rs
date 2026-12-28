@@ -63,7 +63,7 @@ async fn memory_cli_project_import_uses_explicit_directory_and_persists() {
         )
         .await
         .expect_err("FIFO memory import must be refused");
-        assert!(err.to_string().contains("not a regular file"), "{err}");
+        assert!(format!("{err:#}").contains("not a regular file"), "{err}");
     }
 }
 

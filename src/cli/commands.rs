@@ -67,6 +67,11 @@ pub enum MemorySubcommand {
     },
 }
 
+fn count_of_memories(count: usize) -> String {
+    let noun = if count == 1 { "memory" } else { "memories" };
+    format!("{count} {noun}")
+}
+
 pub async fn run_memory_command(cmd: MemorySubcommand) -> Result<()> {
     run_memory_command_for_dir(cmd, std::env::current_dir().ok()).await
 }
@@ -102,7 +107,7 @@ async fn run_memory_command_for_dir(cmd: MemorySubcommand, project_dir: Option<s
             if all_memories.is_empty() {
                 println!("No memories found.");
             } else {
-                println!("Found {} memories:\n", all_memories.len());
+                println!("Found {}:\n", count_of_memories(all_memories.len()));
                 for entry in &all_memories {
                     let tags_str = if entry.tags.is_empty() {
                         String::new()
@@ -132,8 +137,8 @@ async fn run_memory_command_for_dir(cmd: MemorySubcommand, project_dir: Option<s
                             println!("No memories found matching '{}'", query);
                         } else {
                             println!(
-                                "Found {} memories matching '{}' (Jev relevance):\n",
-                                results.len(),
+                                "Found {} matching '{}' (Jev relevance):\n",
+                                count_of_memories(results.len()),
                                 query
                             );
                             for (entry, score) in results {
@@ -166,7 +171,11 @@ async fn run_memory_command_for_dir(cmd: MemorySubcommand, project_dir: Option<s
                         if results.is_empty() {
                             println!("No memories found matching '{}'", query);
                         } else {
-                            println!("Found {} memories matching '{}' (keyword):\n", results.len(), query);
+                            println!(
+                                "Found {} matching '{}' (keyword):\n",
+                                count_of_memories(results.len()),
+                                query
+                            );
                             for entry in results {
                                 let tags_str = if entry.tags.is_empty() {
                                     String::new()
@@ -181,9 +190,7 @@ async fn run_memory_command_for_dir(cmd: MemorySubcommand, project_dir: Option<s
                             }
                         }
                     }
-                    Err(e) => {
-                        eprintln!("Search failed: {}", e);
-                    }
+                    Err(e) => return Err(e.context("Memory search failed")),
                 }
             }
         }
@@ -199,7 +206,7 @@ async fn run_memory_command_for_dir(cmd: MemorySubcommand, project_dir: Option<s
             }
 
             let count = write_redacted_memory_export(&mut all_memories, std::path::Path::new(&output))?;
-            println!("Exported {} memories to {}", count, output);
+            println!("Exported {} to {}", count_of_memories(count), output);
         }
 
         MemorySubcommand::Import {
@@ -246,34 +253,19 @@ async fn run_memory_command_for_dir(cmd: MemorySubcommand, project_dir: Option<s
                 imported += 1;
             }
 
-            println!("Imported {} memories ({} skipped)", imported, skipped);
+            println!("Imported {} ({} skipped)", count_of_memories(imported), skipped);
         }
 
         MemorySubcommand::Stats => {
-            let mut project_count = 0;
-            let mut global_count = 0;
+            let project = manager.load_project_graph()?;
+            let global = manager.load_global_graph()?;
             let mut total_tags = std::collections::HashSet::new();
-            let mut categories: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
-
-            if let Ok(graph) = manager.load_project_graph() {
-                project_count = graph.memory_count();
-                for entry in graph.all_memories() {
-                    for tag in &entry.tags {
-                        total_tags.insert(tag.clone());
-                    }
-                    *categories.entry(entry.category.to_string()).or_default() += 1;
-                }
+            let mut categories: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+            for entry in project.all_memories().chain(global.all_memories()) {
+                total_tags.extend(entry.tags.iter());
+                *categories.entry(entry.category.to_string()).or_default() += 1;
             }
-
-            if let Ok(graph) = manager.load_global_graph() {
-                global_count = graph.memory_count();
-                for entry in graph.all_memories() {
-                    for tag in &entry.tags {
-                        total_tags.insert(tag.clone());
-                    }
-                    *categories.entry(entry.category.to_string()).or_default() += 1;
-                }
-            }
+            let (project_count, global_count) = (project.memory_count(), global.memory_count());
 
             println!("Memory Statistics:");
             println!("  Project memories: {}", project_count);

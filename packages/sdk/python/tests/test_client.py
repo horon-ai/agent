@@ -117,7 +117,10 @@ async def test_run_collects_a_full_turn_and_auto_approves_permissions() -> None:
                     "description": "ls",
                 }
             )
-            send({"v": 1, "ev": "approval_pending", "session_id": s, "request_id": "p2", "action": "write"})
+            pending = {"v": 1, "ev": "approval_pending", "session_id": s, "action": "write"}
+            # Another client's turn runs first, and its question is not ours.
+            send({**pending, "request_id": "theirs", "message_pending": True})
+            send({**pending, "request_id": "p2"})
             send({"v": 1, "ev": "text_delta", "session_id": s, "text": "hello "})
             send({"v": 1, "ev": "text_delta", "session_id": s, "text": "world"})
             send({"v": 1, "ev": "tool_done", "session_id": s, "call_id": "c1", "name": "bash", "output": "ok"})
