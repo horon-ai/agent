@@ -500,14 +500,14 @@ impl MemoryManager {
 
         let mut ids = Vec::new();
         for memory in extracted {
-            let category: MemoryCategory = memory.category.parse().unwrap_or(MemoryCategory::Fact);
+            let category = MemoryCategory::from_extracted(&memory.category);
             let trust = match memory.trust.as_str() {
                 "high" => TrustLevel::High,
                 "medium" => TrustLevel::Medium,
                 _ => TrustLevel::Low,
             };
 
-            let entry = MemoryEntry::new(category, memory.content)
+            let entry = MemoryEntry::new(category, crate::message::redact_secrets(&memory.content))
                 .with_source(session_id)
                 .with_trust(trust);
 

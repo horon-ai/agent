@@ -175,40 +175,8 @@ pub async fn complete_tool_json_with_provider(
 
 /// Extract a JSON object/array from raw text or a fenced ```json block.
 pub fn extract_json_value(raw: &str) -> Result<Value> {
-    let trimmed = raw.trim();
-    if let Ok(val) = serde_json::from_str::<Value>(trimmed) {
-        return Ok(val);
-    }
-    if let Some(start) = trimmed.find("```json") {
-        let rest = &trimmed[start + "```json".len()..];
-        if let Some(end) = rest.find("```")
-            && let Ok(val) = serde_json::from_str::<Value>(rest[..end].trim())
-        {
-            return Ok(val);
-        }
-    }
-    if let Some(start) = trimmed.find("```") {
-        let rest = &trimmed[start + 3..];
-        let rest = rest.split_once('\n').map(|(_, tail)| tail).unwrap_or(rest);
-        if let Some(end) = rest.find("```")
-            && let Ok(val) = serde_json::from_str::<Value>(rest[..end].trim())
-        {
-            return Ok(val);
-        }
-    }
-    if let (Some(open), Some(close)) = (trimmed.find('{'), trimmed.rfind('}'))
-        && open < close
-        && let Ok(val) = serde_json::from_str::<Value>(&trimmed[open..=close])
-    {
-        return Ok(val);
-    }
-    if let (Some(open), Some(close)) = (trimmed.find('['), trimmed.rfind(']'))
-        && open < close
-        && let Ok(val) = serde_json::from_str::<Value>(&trimmed[open..=close])
-    {
-        return Ok(val);
-    }
-    Err(anyhow!("Could not locate valid JSON in model response"))
+    horon_agent_provider_core::reply_json::extract(raw)
+        .ok_or_else(|| anyhow!("Could not locate valid JSON in model response"))
 }
 
 /// Call a remote OpenAI-compatible `/chat/completions` endpoint (used by `mnemopi.llm_mode = "remote"`).
@@ -249,4 +217,25 @@ pub async fn complete_remote_openai_chat(
         .as_str()
         .map(ToString::to_string)
         .ok_or_else(|| anyhow!("Remote memory LLM response missing choices[0].message.content"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::extract_json_value;
+    use serde_json::json;
+
+    #[test]
+    fn json_is_found_in_a_fence_and_behind_a_sentence() {
+        let object = Some(json!({"a": [1]}));
+        for reply in [
+            "{\"a\": [1]}",
+            "```json\n{\"a\": [1]}\n```",
+            "Sure:\n```\n{\"a\": [1]}\n```\nDone.",
+            "The answer is {\"a\": [1]}.",
+        ] {
+            assert_eq!(extract_json_value(reply).ok(), object, "{reply}");
+        }
+        assert_eq!(extract_json_value("Ranked: [2, 1]").ok(), Some(json!([2, 1])));
+        assert!(extract_json_value("no JSON {here}").is_err());
+    }
 }

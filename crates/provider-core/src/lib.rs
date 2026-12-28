@@ -14,15 +14,12 @@ pub mod models;
 pub mod openai_schema;
 pub mod pricing;
 pub mod reasoning;
+pub mod reply_json;
 mod request_context;
 pub mod retry_after;
 pub mod selection;
 pub mod service_tier;
 pub mod transport;
-
-pub use horon_agent_usage_types::{ModelUsage, compare_model_usage};
-pub use request_context::ProviderRequestContext;
-pub use transport::is_transient_transport_error;
 
 pub use anthropic::{
     ANTHROPIC_OAUTH_BETA_HEADERS, ANTHROPIC_OAUTH_BETA_HEADERS_1M, AnthropicContextMode, AnthropicReasoningCaps,
@@ -42,6 +39,7 @@ pub use fallback_pick::{
     pick_next_fallback_route_with_options,
 };
 pub use fingerprint::{log_provider_canonical_input, stable_hash_json, stable_hash_str};
+pub use horon_agent_usage_types::{ModelUsage, compare_model_usage};
 pub use models::{
     ALL_CLAUDE_MODELS, ALL_OPENAI_MODELS, CHATGPT_WEB_MODEL, DEFAULT_CLAUDE_MODEL, DEFAULT_CONTEXT_LIMIT,
     DEFAULT_OPENAI_MODEL, ModelCapabilities, OPENAI_API_ONLY_PRO_MODELS, context_limit_for_model,
@@ -53,11 +51,13 @@ pub use reasoning::{
     DEEPSEEK_SELECTABLE_EFFORTS, OPENAI_SELECTABLE_EFFORTS, OPENROUTER_SELECTABLE_EFFORTS, canonical_reasoning_effort,
     inferred_reasoning_efforts,
 };
+pub use request_context::ProviderRequestContext;
 pub use selection::{
     ActiveProvider, ProviderAvailability, auto_default_provider, cli_provider_arg_for_session_key, dedupe_model_routes,
     explicit_model_provider_prefix, fallback_sequence, model_name_for_provider, parse_provider_hint,
     provider_from_model_key, provider_key, provider_label, strip_own_model_prefix,
 };
+pub use transport::is_transient_transport_error;
 
 use anyhow::Result;
 use async_trait::async_trait;

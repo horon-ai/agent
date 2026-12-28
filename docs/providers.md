@@ -131,6 +131,8 @@ Anthropic thinking blocks are signed over the system prompt, the tools and the m
 
 On Chat Completions, DeepSeek and Kimi models get the `reasoning_content` of their earlier answers back, because a thinking conversation that uses tools is refused without it. Other models get it once their endpoint asks for it, and an endpoint that refuses the field stops getting it.
 
+A `<think>…</think>` block at the start of a Chat Completions answer, as a local server without a reasoning parser sends it, counts as reasoning and not as part of the answer.
+
 ## Through magpie
 
 [magpie](https://usemagpie.ai) pools subscriptions and keys behind one local gateway. The Horon agent plugin puts Horon on magpie's Agents page. Type `github:horon-ai/magpie-horon-agent` into magpie's Plugins → "Have one in mind?", or:

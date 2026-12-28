@@ -17,6 +17,7 @@ pub mod transport;
 
 mod session_uuid;
 mod stream_timeout;
+mod think_tags;
 mod thinking_replay;
 mod wire_tools;
 

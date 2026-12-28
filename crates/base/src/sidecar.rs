@@ -255,59 +255,6 @@ impl Sidecar {
         Ok(text)
     }
 
-    /// Check if a memory is relevant to the current context
-    /// Returns (is_relevant, explanation)
-    pub async fn check_relevance(&self, memory_content: &str, current_context: &str) -> Result<(bool, String)> {
-        let system = r#"You are a memory relevance checker. Your job is to determine if a stored memory is relevant to the current context.
-
-Respond in this exact format:
-RELEVANT: yes/no
-REASON: <brief explanation>
-
-Be conservative - only say "yes" if the memory would actually be useful for the current task."#;
-
-        let prompt = format!(
-            "## Stored Memory\n{}\n\n## Current Context\n{}\n\nIs this memory relevant to the current context?",
-            memory_content, current_context
-        );
-
-        let response = self.complete(system, &prompt).await?;
-
-        // Parse response
-        let mut is_relevant = false;
-        for line in response.lines() {
-            let line = line.trim();
-            if line.len() >= 9 && line[..9].eq_ignore_ascii_case("relevant:") {
-                let value = line[9..].trim();
-                is_relevant = value.eq_ignore_ascii_case("yes") || value.starts_with("yes");
-                break;
-            }
-        }
-        let reason = response
-            .lines()
-            .find(|line| line.to_lowercase().starts_with("reason:"))
-            .map(|line| line.trim_start_matches(|c: char| !c.is_alphabetic()).trim())
-            .unwrap_or(&response)
-            .to_string();
-
-        Ok((is_relevant, reason))
-    }
-
-    /// Check if new information contradicts existing information
-    /// Returns true if the two statements are contradictory
-    pub async fn check_contradiction(&self, new_content: &str, existing_content: &str) -> Result<bool> {
-        let system = "You are a contradiction detector. Given two statements, determine if the new information directly contradicts the existing information. Reply with exactly YES or NO.";
-
-        let prompt = format!(
-            "## Existing Information\n{}\n\n## New Information\n{}\n\nDoes the new information contradict the existing information?",
-            existing_content, new_content
-        );
-
-        let response = self.complete(system, &prompt).await?;
-        let trimmed = response.trim().to_uppercase();
-        Ok(trimmed.starts_with("YES"))
-    }
-
     /// Extract memories from a session transcript
     pub async fn extract_memories(&self, transcript: &str) -> Result<Vec<ExtractedMemory>> {
         self.extract_memories_with_existing(transcript, &[]).await
@@ -364,25 +311,27 @@ Output ONLY the formatted lines, no other text. If no NEW memories worth extract
 
         let response = self.complete(&system, transcript).await?;
 
-        let memories = response
-            .lines()
-            .filter(|line| line.contains('|'))
-            .filter_map(|line| {
-                let parts: Vec<&str> = line.split('|').collect();
-                if parts.len() >= 3 {
-                    Some(ExtractedMemory {
-                        category: parts[0].trim().to_lowercase(),
-                        content: parts[1].trim().to_string(),
-                        trust: parts[2].trim().to_lowercase(),
-                    })
-                } else {
-                    None
-                }
-            })
-            .collect();
-
-        Ok(memories)
+        Ok(response.lines().filter_map(extracted_memory).collect())
     }
+}
+
+/// The memory on a `CATEGORY|CONTENT|TRUST` line, which a model may also write
+/// as a list item or as a row of a table. The content can hold `|` itself.
+fn extracted_memory(line: &str) -> Option<ExtractedMemory> {
+    let line = line.trim().trim_start_matches(['-', '*', '•', '|', ' ']);
+    let (category, rest) = line.split_once('|')?;
+    let (content, trust) = rest.trim_end_matches(['|', ' ']).rsplit_once('|')?;
+    let category = category.trim().trim_matches('*').to_lowercase();
+    let trust = trust.trim().trim_matches('*').to_lowercase();
+    // The header and the rule of a table are no memories.
+    if !matches!(trust.as_str(), "high" | "medium" | "low") || content.trim().is_empty() {
+        return None;
+    }
+    Some(ExtractedMemory {
+        category,
+        content: content.trim().to_string(),
+        trust,
+    })
 }
 
 impl Default for Sidecar {
@@ -397,4 +346,27 @@ pub struct ExtractedMemory {
     pub category: String,
     pub content: String,
     pub trust: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::extracted_memory;
+
+    #[test]
+    fn a_memory_line_keeps_its_pipes_and_table_rules_are_no_memories() {
+        let read = |line| extracted_memory(line).map(|memory| (memory.category, memory.content, memory.trust));
+        let expected = Some(("fact".into(), "Logs go through `a | b`".into(), "high".into()));
+        assert_eq!(read("fact|Logs go through `a | b`|high"), expected);
+        assert_eq!(read("- Fact | Logs go through `a | b` | HIGH"), expected);
+        assert_eq!(read("| fact | Logs go through `a | b` | high |"), expected);
+        for line in [
+            "| CATEGORY | CONTENT | TRUST |",
+            "|---|---|---|",
+            "fact||high",
+            "no pipes",
+            "a|b",
+        ] {
+            assert_eq!(read(line), None, "{line}");
+        }
+    }
 }

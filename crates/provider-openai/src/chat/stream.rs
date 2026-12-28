@@ -6,6 +6,7 @@
 //! text deltas, one keyed tool-call stream per call, token usage, and a single
 //! end of message.
 
+use crate::chat::think_tags::{Piece, ThinkTags};
 use crate::chat::transport::{redact_secret, snippet};
 use crate::stream::SseFrameBuffer;
 use crate::wire::tolerance::{MAX_PLAIN_BODY_BYTES, pair_surrogates};
@@ -52,6 +53,7 @@ pub struct ChatStreamState {
     text_open: bool,
     thinking_open: bool,
     thinking_started: Option<Instant>,
+    think_tags: ThinkTags,
     done: bool,
 }
 
@@ -143,12 +145,8 @@ fn handle_choice(
             .and_then(Value::as_str)
             .or_else(|| delta.get("reasoning").and_then(Value::as_str));
         if let Some(reasoning) = reasoning.filter(|text| !text.is_empty()) {
-            if !state.thinking_open {
-                state.thinking_open = true;
-                state.thinking_started = Some(Instant::now());
-                pending.push_back(StreamEvent::ThinkingStart);
-            }
-            pending.push_back(StreamEvent::ThinkingDelta(reasoning.to_string()));
+            state.think_tags.separate();
+            push_content(Piece::Reasoning(reasoning.to_string()), state, pending);
         }
 
         let text = delta
@@ -156,14 +154,15 @@ fn handle_choice(
             .and_then(delta_content_text)
             .or_else(|| delta.get("refusal").and_then(delta_content_text));
         if let Some(text) = text {
-            close_thinking(state, pending);
             state.answered = true;
-            state.text_open = true;
-            pending.push_back(StreamEvent::TextDelta(text));
+            for piece in state.think_tags.feed(text) {
+                push_content(piece, state, pending);
+            }
         }
 
         if let Some(calls) = delta.get("tool_calls").and_then(Value::as_array) {
             for call in calls {
+                finish_content(state, pending);
                 state.answered = true;
                 handle_tool_delta(call, state, pending);
             }
@@ -176,9 +175,35 @@ fn handle_choice(
         .filter(|reason| !reason.is_empty())
     {
         state.finish_reason = Some(reason.to_string());
+        finish_content(state, pending);
         close_thinking(state, pending);
         close_text(state, pending);
         close_tool_calls(state, pending, api_key);
+    }
+}
+
+fn push_content(piece: Piece, state: &mut ChatStreamState, pending: &mut VecDeque<StreamEvent>) {
+    match piece {
+        Piece::Reasoning(text) => {
+            if !state.thinking_open {
+                state.thinking_open = true;
+                state.thinking_started = Some(Instant::now());
+                pending.push_back(StreamEvent::ThinkingStart);
+            }
+            pending.push_back(StreamEvent::ThinkingDelta(text));
+        }
+        Piece::Text(text) => {
+            close_thinking(state, pending);
+            state.text_open = true;
+            pending.push_back(StreamEvent::TextDelta(text));
+        }
+    }
+}
+
+/// Emit what the content held back, now that something else follows it.
+fn finish_content(state: &mut ChatStreamState, pending: &mut VecDeque<StreamEvent>) {
+    if let Some(piece) = state.think_tags.finish() {
+        push_content(piece, state, pending);
     }
 }
 
@@ -322,6 +347,7 @@ fn finish_stream(state: &mut ChatStreamState, pending: &mut VecDeque<StreamEvent
         return;
     }
     state.done = true;
+    finish_content(state, pending);
     close_thinking(state, pending);
     close_text(state, pending);
     close_tool_calls(state, pending, api_key);
@@ -341,6 +367,7 @@ fn finish_at_eof(state: &mut ChatStreamState, pending: &mut VecDeque<StreamEvent
     }
     state.done = true;
     let truncated = state.finish_reason.is_none();
+    finish_content(state, pending);
     close_thinking(state, pending);
     close_text(state, pending);
     close_tool_calls(state, pending, api_key);

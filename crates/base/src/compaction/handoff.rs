@@ -87,6 +87,9 @@ const HANDOFF_PROMPT_FOOTER: &str = "\
 End of conversation. Write the handoff document now.
 ";
 
+/// How many headings make a document without a `Goal` one a handoff.
+const TRANSLATED_SECTIONS: usize = 3;
+
 /// A generated handoff document and where the verbatim tail begins.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HandoffDocument {
@@ -281,14 +284,20 @@ pub async fn generate_handoff_at_cutoff_with_aux(
 /// A boundary replaces the covered prefix in every later request, so an answer
 /// with no text, or one that never states the goal, would drop that prefix and
 /// leave the successor nothing to resume from. The heading is matched on its
-/// title alone: `# Goal`, `### goal` and `## Goal:` all count.
+/// title alone: `# Goal`, `## 1. Goals:` and `**Goal**` all count. A document with
+/// [`TRANSLATED_SECTIONS`] headings counts as well: a model that writes in the
+/// language of the conversation translates the titles too.
 fn validate_document(document: &str) -> Result<(), HandoffError> {
     if document.trim().is_empty() {
         return Err(HandoffError::InvalidDocument {
             reason: "the document is empty",
         });
     }
-    if !document.lines().any(is_goal_heading) {
+    let titles: Vec<&str> = document.lines().filter_map(heading_title).collect();
+    let states_goal = titles
+        .iter()
+        .any(|title| title.eq_ignore_ascii_case("goal") || title.eq_ignore_ascii_case("goals"));
+    if !states_goal && titles.len() < TRANSLATED_SECTIONS {
         return Err(HandoffError::InvalidDocument {
             reason: "the document has no Goal section",
         });
@@ -296,16 +305,16 @@ fn validate_document(document: &str) -> Result<(), HandoffError> {
     Ok(())
 }
 
-/// Whether `line` is a Markdown heading whose title is `Goal`.
-fn is_goal_heading(line: &str) -> bool {
+/// The title of a Markdown heading, or of a line that is bold as a whole.
+fn heading_title(line: &str) -> Option<&str> {
     let line = line.trim();
-    let title = line.trim_start_matches('#');
-    title.len() < line.len()
-        && title
-            .trim()
-            .trim_end_matches(':')
-            .trim_end()
-            .eq_ignore_ascii_case("goal")
+    if !line.starts_with('#') && !(line.starts_with("**") && line.trim_end_matches(':').ends_with("**")) {
+        return None;
+    }
+    let title = line
+        .trim_matches(|c: char| matches!(c, '#' | '*' | ':') || c.is_whitespace())
+        .trim_start_matches(|c: char| c.is_ascii_digit() || matches!(c, '.' | ')' | '*') || c.is_whitespace());
+    (!title.is_empty()).then_some(title)
 }
 
 /// Index of the first message the handoff keeps verbatim.
@@ -368,5 +377,30 @@ continues below.\n\n"
 async fn await_cancellation(cancel: &AtomicBool) {
     while !cancel.load(Ordering::Relaxed) {
         tokio::time::sleep(CANCELLATION_POLL_INTERVAL).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validate_document;
+
+    #[test]
+    fn a_handoff_is_told_from_a_refusal_whatever_its_language_and_heading_style() {
+        for document in [
+            "## Goal\nShip it",
+            "**Goal:**\nShip it",
+            "## 1. **Goals**\nShip it",
+            "## 목표\n배포\n## 완료\n- 빌드\n## 다음 단계\n- 테스트",
+        ] {
+            assert!(validate_document(document).is_ok(), "{document}");
+        }
+        for refused in [
+            "",
+            "I cannot help with that.",
+            "# Sorry\nThe goal is unclear.",
+            "- Goal: ship",
+        ] {
+            assert!(validate_document(refused).is_err(), "{refused}");
+        }
     }
 }

@@ -328,8 +328,7 @@ A level is the 1-based position of the level that fits best. Do not explain, hed
     /// The returned answers follow the request order, so a caller indexes them
     /// positionally or by [`JudgeAnswers::get`].
     pub fn parse_answers(&self, reply: &str) -> Result<JudgeAnswers, JudgeError> {
-        let value: Value =
-            serde_json::from_str(reply.trim()).map_err(|_| malformed("the reply is not JSON".to_string()))?;
+        let value = crate::reply_json::extract(reply).ok_or_else(|| malformed("the reply is not JSON".to_string()))?;
         let answers = value
             .get("answers")
             .and_then(Value::as_array)
