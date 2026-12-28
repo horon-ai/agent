@@ -24,7 +24,9 @@ use crate::chat::transport::snippet;
 use crate::wire::sse::WireParser;
 use crate::wire::tolerance::{CallIds, DONE_SENTINEL};
 use horon_agent_message_types::degradation::{DegradationKind, DegradationReceipt};
-use horon_agent_message_types::{ContentBlock, Message, Role, StreamEvent, ToolDefinition, sanitize_tool_id};
+use horon_agent_message_types::{
+    ContentBlock, Message, Role, StreamEvent, ToolDefinition, sanitize_tool_id, sanitize_tool_name,
+};
 use horon_agent_provider_core::retry_after::retry_after_body_seconds;
 use horon_agent_schema_dialect::{DropLog, normalize, normalize_reporting, registry};
 use serde_json::{Map, Value, json};
@@ -167,7 +169,7 @@ fn convert_parts(message: &Message, names: &HashMap<String, String>) -> Vec<Valu
                 thought_signature,
             } => {
                 let mut call = Map::new();
-                call.insert("name".to_string(), json!(name));
+                call.insert("name".to_string(), json!(sanitize_tool_name(name)));
                 call.insert(
                     "args".to_string(),
                     if input.is_object() { input.clone() } else { json!({}) },
@@ -194,7 +196,7 @@ fn convert_parts(message: &Message, names: &HashMap<String, String>) -> Vec<Valu
                     continue;
                 };
                 let mut response = Map::new();
-                response.insert("name".to_string(), json!(name));
+                response.insert("name".to_string(), json!(sanitize_tool_name(name)));
                 let body = if matches!(is_error, Some(true)) {
                     json!({ "error": content })
                 } else {

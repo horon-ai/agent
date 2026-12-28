@@ -2285,7 +2285,7 @@ jobs:
       - name: Run append-only turn context cohort
         shell: bash
         # Every request of a session must start with the previous request's
-        # messages. The rule for appending a reminder lives in
+        # messages, and an answer is stored in the order it arrived. The rules live in
         # `horon-agent-message-types` and the two turn loops that store it in
         # `horon-agent-app-core`; no other filter names either module. Each
         # `--min-passed` is the number of tests the filter matches.
@@ -2294,6 +2294,10 @@ jobs:
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-message-types \
             --timeout 600 --min-passed 1 \
             -- turn_context::tests:: --nocapture
+          python3 scripts/ci/run_lib_tests.py \
+            --artifacts "$TEST_ARTIFACTS" --package horon-agent-message-types \
+            --timeout 600 --min-passed 1 \
+            -- provider_native::tests:: --nocapture
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
             --timeout 600 --min-passed 1 \
@@ -2350,7 +2354,7 @@ jobs:
             -- chat:: --nocapture
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-provider-openai \
-            --timeout 600 --min-passed 15 \
+            --timeout 600 --min-passed 16 \
             -- wire:: --nocapture
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-provider-openai \

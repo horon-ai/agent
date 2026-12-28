@@ -16,7 +16,9 @@ use crate::chat::transport::snippet;
 use crate::wire::sse::WireParser;
 use crate::wire::tolerance::{CallIds, DONE_SENTINEL};
 use horon_agent_message_types::degradation::{DegradationKind, DegradationReceipt};
-use horon_agent_message_types::{ContentBlock, Message, Role, StreamEvent, ToolDefinition, sanitize_tool_id};
+use horon_agent_message_types::{
+    ContentBlock, Message, Role, StreamEvent, ToolDefinition, sanitize_tool_id, sanitize_tool_name,
+};
 use horon_agent_provider_core::anthropic::anthropic_max_output_tokens;
 use horon_agent_provider_core::{AnthropicReasoningCaps, anthropic_reasoning_caps};
 use horon_agent_schema_dialect::{DropLog, normalize, normalize_reporting, registry};
@@ -360,7 +362,8 @@ fn messages_body(messages: &[Message], native_tag: &str) -> Vec<Value> {
 fn convert_block(block: &ContentBlock, role: &Role, native_tag: &str) -> Option<Value> {
     match block {
         ContentBlock::Text { text, cache_control } => {
-            if text.is_empty() {
+            // The API rejects a text block without a visible character.
+            if text.trim().is_empty() {
                 return None;
             }
             let mut wire = json!({ "type": "text", "text": text });
@@ -384,7 +387,7 @@ fn convert_block(block: &ContentBlock, role: &Role, native_tag: &str) -> Option<
             Some(json!({
                 "type": "tool_use",
                 "id": sanitize_tool_id(id),
-                "name": name,
+                "name": sanitize_tool_name(name),
                 "input": input,
             }))
         }

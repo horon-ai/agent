@@ -338,6 +338,9 @@ fn render_message(message: &Message, allowance: usize, out: &mut String, tokens:
             ContentBlock::Audio { .. } => {
                 out.push_str("[audio attachment — content not read] ");
             }
+            // Signed thinking is reasoning like the kinds below, not an answer.
+            ContentBlock::ProviderNative { item, .. }
+                if item["type"] == "thinking" || item["type"] == "redacted_thinking" => {}
             ContentBlock::ProviderNative { .. } => {
                 out.push_str("[provider-native item — content not read] ");
             }

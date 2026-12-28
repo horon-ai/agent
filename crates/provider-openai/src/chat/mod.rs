@@ -15,6 +15,7 @@ pub mod transport;
 
 mod session_uuid;
 mod stream_timeout;
+mod thinking_replay;
 mod wire_tools;
 
 #[cfg(test)]
@@ -86,13 +87,15 @@ pub type PromptCacheRetentionResolver = Arc<dyn Fn(&str) -> Option<String> + Sen
 
 pub use prompt_cache::{PromptCacheMode, PromptCacheOptions, PromptCacheOptionsResolver};
 
-/// What this endpoint learned to withhold after a prompt-cache rejection.
+/// What this endpoint learned to withhold after it refused a request.
 #[derive(Debug, Default)]
-struct AnthropicCacheState {
+struct AnthropicState {
     /// The endpoint refused a `ttl`; keep breakpoints but drop the option.
     drop_options: AtomicBool,
     /// The endpoint refused `cache_control`; send no breakpoints.
     drop_breakpoints: AtomicBool,
+    /// Thinking blocks the endpoint refused to take back.
+    retired_thinking: thinking_replay::RetiredThinking,
 }
 
 /// A provider that talks Chat Completions to any OpenAI-compatible endpoint.
@@ -122,7 +125,7 @@ pub struct OpenAiCompatibleProvider {
     anthropic_cache_retention: AnthropicCacheRetention,
     /// Rejections shared by a profile's forks, so one refused request is not
     /// replayed by every later turn.
-    anthropic_cache_state: Arc<AnthropicCacheState>,
+    anthropic_state: Arc<AnthropicState>,
 
     profile_id: Option<String>,
     display_name: String,
@@ -191,7 +194,7 @@ impl OpenAiCompatibleProvider {
             prompt_cache_retention: None,
             prompt_cache_options: None,
             anthropic_cache_retention: AnthropicCacheRetention::Short,
-            anthropic_cache_state: Arc::default(),
+            anthropic_state: Arc::default(),
 
             profile_id: None,
             display_name,
@@ -437,7 +440,7 @@ impl OpenAiCompatibleProvider {
             // read the normalized history instead of the stored one.
             WireProtocol::AnthropicMessages => build_messages_request(
                 &model,
-                &turns::normalize(messages),
+                &turns::normalize(&self.anthropic_state.retired_thinking.without_retired(messages)),
                 &[],
                 system,
                 reasoning.as_deref(),
@@ -607,7 +610,7 @@ impl OpenAiCompatibleProvider {
                 && cache_attempts < 2
                 && error_body.to_ascii_lowercase().contains("cache_control")
             {
-                let state = &self.anthropic_cache_state;
+                let state = &self.anthropic_state;
                 if extended_ttl {
                     state.drop_options.store(true, Ordering::Release);
                     cache_attempts += 1;
@@ -624,6 +627,17 @@ impl OpenAiCompatibleProvider {
                     )));
                     continue;
                 }
+            }
+            if self.wire == WireProtocol::AnthropicMessages
+                && self
+                    .anthropic_state
+                    .retired_thinking
+                    .retire(status.as_u16(), &error_body, messages)
+            {
+                horon_agent_logging::warn(&self.sanitize(format!(
+                    "{label} provider at {endpoint} refused earlier thinking blocks; retrying without them"
+                )));
+                continue;
             }
             let hint = match schema_recovery::classify_for(status.as_u16(), &error_body, &body, self.wire.dialect()) {
                 schema_recovery::SchemaRecovery::Retry { description }
@@ -1032,7 +1046,7 @@ impl OpenAiCompatibleProvider {
             anthropic_cache_retention: self.anthropic_cache_retention,
             // A rejection is a fact about the endpoint, not this adapter, so a
             // fork inherits what the parent already learned.
-            anthropic_cache_state: Arc::clone(&self.anthropic_cache_state),
+            anthropic_state: Arc::clone(&self.anthropic_state),
 
             profile_id: self.profile_id.clone(),
             display_name: self.display_name.clone(),

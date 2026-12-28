@@ -235,27 +235,47 @@ impl ProviderNativeTracker {
 }
 
 /// Collects provider-native items streamed during one assistant response,
-/// remembering where each landed in the streamed text. Interleaving them back in
-/// arrival order matters: Anthropic requires a paused (`pause_turn`) turn to be
-/// resent exactly as produced, and citations reference text after the results.
+/// remembering where each landed among the streamed text and tool calls.
+/// Splicing them back in arrival order matters: Anthropic signs a thinking block
+/// over everything before it and rejects a turn whose blocks moved, a paused
+/// (`pause_turn`) turn is resent exactly as produced, and citations reference
+/// text after the results.
 #[derive(Debug, Default, Clone)]
 pub struct ProviderNativeItems {
-    /// (byte offset into the response text at arrival, provider, item)
-    items: Vec<(usize, String, Value)>,
+    /// (byte offset into the response text at arrival, what arrived)
+    arrivals: Vec<(usize, Arrival)>,
+}
+
+#[derive(Debug, Clone)]
+enum Arrival {
+    Item {
+        provider: String,
+        item: Value,
+    },
+    /// The next completed tool call of the response.
+    Call,
 }
 
 impl ProviderNativeItems {
     /// Record an item that arrived after `text_len` bytes of response text.
     pub fn push(&mut self, text_len: usize, provider: String, item: Value) {
-        self.items.push((text_len, provider, item));
+        self.arrivals.push((text_len, Arrival::Item { provider, item }));
     }
 
-    pub fn is_empty(&self) -> bool {
-        self.items.is_empty()
+    /// Record that a tool call completed after `text_len` bytes of response text.
+    pub fn mark_call(&mut self, text_len: usize) {
+        self.arrivals.push((text_len, Arrival::Call));
+    }
+
+    fn items(&self) -> impl Iterator<Item = (usize, &str, &Value)> {
+        self.arrivals.iter().filter_map(|(offset, arrival)| match arrival {
+            Arrival::Item { provider, item } => Some((*offset, provider.as_str(), item)),
+            Arrival::Call => None,
+        })
     }
 
     pub fn clear(&mut self) {
-        self.items.clear();
+        self.arrivals.clear();
     }
 
     /// Correct trailing text without moving native items to stale byte offsets.
@@ -266,13 +286,13 @@ impl ProviderNativeItems {
             return false;
         };
         let end = text.len();
-        if self.items.iter().any(|(offset, _, _)| *offset > start && *offset < end) {
+        if self.items().any(|(offset, _, _)| offset > start && offset < end) {
             return false;
         }
         if crate::replace_text_suffix(text, old, new).is_none() {
             return false;
         }
-        for (offset, _, _) in &mut self.items {
+        for (offset, _) in &mut self.arrivals {
             if *offset >= end {
                 *offset = text.len();
             }
@@ -282,19 +302,25 @@ impl ProviderNativeItems {
 
     /// Input of the recorded call start with this id, for rendering its result.
     pub fn call_input(&self, id: &str) -> Value {
-        self.items
-            .iter()
+        self.items()
             .filter_map(|(_, provider, item)| provider_native_display(provider, item))
             .find(|display| display.id == id && display.output.is_none())
             .and_then(|display| display.input)
             .unwrap_or(Value::Null)
     }
 
-    /// Build the content blocks for `text` with the recorded items spliced in
-    /// at their arrival offsets. Offsets past the end (or not on a char
-    /// boundary) clamp to the nearest valid position. Empty text segments are
-    /// skipped. With no items this is just the single text block (if any).
-    pub fn interleave(&self, text: &str) -> Vec<crate::ContentBlock> {
+    /// The content of the assistant message this response produced.
+    ///
+    /// With recorded items, text, items and `calls` stand in arrival order; a
+    /// call nothing marked goes to the end. Without any, the text comes first
+    /// and the calls last. `reasoning` always goes right before the first call.
+    /// Blank text is left out: it says nothing, and the Messages API rejects it.
+    pub fn assistant_blocks(
+        &self,
+        text: &str,
+        reasoning: Vec<crate::ContentBlock>,
+        calls: impl IntoIterator<Item = crate::ContentBlock>,
+    ) -> Vec<crate::ContentBlock> {
         let mut blocks = Vec::new();
         let mut cursor = 0usize;
         let push_text = |blocks: &mut Vec<crate::ContentBlock>, segment: &str| {
@@ -305,19 +331,34 @@ impl ProviderNativeItems {
                 });
             }
         };
-        for (offset, provider, item) in &self.items {
-            let mut at = (*offset).clamp(cursor, text.len());
-            while !text.is_char_boundary(at) {
-                at += 1;
+        let mut calls = calls.into_iter();
+        let mut first_call = None;
+        if self.items().next().is_some() {
+            for (offset, arrival) in &self.arrivals {
+                let mut at = (*offset).clamp(cursor, text.len());
+                while !text.is_char_boundary(at) {
+                    at += 1;
+                }
+                push_text(&mut blocks, &text[cursor..at]);
+                cursor = at;
+                match arrival {
+                    Arrival::Item { provider, item } => blocks.push(crate::ContentBlock::ProviderNative {
+                        provider: provider.clone(),
+                        item: item.clone(),
+                    }),
+                    Arrival::Call => {
+                        if let Some(call) = calls.next() {
+                            first_call.get_or_insert(blocks.len());
+                            blocks.push(call);
+                        }
+                    }
+                }
             }
-            push_text(&mut blocks, &text[cursor..at]);
-            cursor = at;
-            blocks.push(crate::ContentBlock::ProviderNative {
-                provider: provider.clone(),
-                item: item.clone(),
-            });
         }
         push_text(&mut blocks, &text[cursor..]);
+        let before_calls = first_call.unwrap_or(blocks.len());
+        blocks.splice(before_calls..before_calls, reasoning);
+        blocks.extend(calls);
         blocks
     }
 }
@@ -348,4 +389,56 @@ fn format_results<'a>(results: impl Iterator<Item = &'a Value>) -> String {
         out.push_str(&format!("... and {} more\n", total - count));
     }
     out.trim_end().to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ContentBlock;
+
+    fn thinking(name: &str) -> Value {
+        serde_json::json!({"type": "thinking", "thinking": name, "signature": name})
+    }
+
+    /// The endpoint signs each thinking block over the blocks before it, so a
+    /// response that thinks between two calls has to be stored in that order.
+    #[test]
+    fn a_response_keeps_the_order_it_arrived_in() {
+        let mut items = ProviderNativeItems::default();
+        items.push(0, "claude".into(), thinking("one"));
+        let text = "Reading both.\n\n";
+        items.mark_call(text.len());
+        items.push(text.len(), "claude".into(), thinking("two"));
+        items.mark_call(text.len());
+
+        let call = |id: &str| ContentBlock::ToolUse {
+            id: id.into(),
+            name: "read".into(),
+            input: Value::Null,
+            thought_signature: None,
+        };
+        let trace = ContentBlock::ReasoningTrace { text: "shown".into() };
+        let order = |blocks: Vec<ContentBlock>| -> Vec<String> {
+            blocks
+                .iter()
+                .map(|block| match block {
+                    ContentBlock::Text { text, .. } | ContentBlock::ReasoningTrace { text } => text.trim().into(),
+                    ContentBlock::ToolUse { id, .. } => id.clone(),
+                    ContentBlock::ProviderNative { item, .. } => item["signature"].as_str().unwrap_or("?").into(),
+                    other => format!("{other:?}"),
+                })
+                .collect()
+        };
+        assert_eq!(
+            order(items.assistant_blocks(text, vec![trace.clone()], [call("a"), call("b")])),
+            ["one", "Reading both.", "shown", "a", "two", "b"]
+        );
+
+        items.clear();
+        assert_eq!(
+            order(items.assistant_blocks("\n\n", vec![trace], [call("a")])),
+            ["shown", "a"],
+            "blank text is not a block"
+        );
+    }
 }

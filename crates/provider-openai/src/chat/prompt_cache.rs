@@ -100,7 +100,7 @@ impl OpenAiCompatibleProvider {
     /// A rejection only narrows what later requests send; it never widens a
     /// profile that asked for no caching.
     pub(super) fn anthropic_cache_policy(&self, model: &str) -> AnthropicCachePolicy {
-        let state = &self.anthropic_cache_state;
+        let state = &self.anthropic_state;
         if matches!(self.anthropic_cache_retention, AnthropicCacheRetention::Off)
             || state.drop_breakpoints.load(Ordering::Acquire)
         {

@@ -127,6 +127,8 @@ After its own retries and the profile's `fallback_models`, a prompt the active p
 
 Effort maps per wire: `reasoning_effort` (Chat Completions), `reasoning.effort` (Responses), `output_config.effort` or `thinking.budget_tokens` (Anthropic), `generationConfig.thinkingConfig` (Gemini). In the TUI, `shift+tab` cycles the session's effort and the status line shows the chosen level at once. Words such as "think hard" in a prompt raise effort for that turn when `[features] effort_keywords` is on.
 
+Anthropic thinking blocks are signed over the system prompt, the tools and the messages before them. When a compaction, an edited `AGENTS.md`, a new skill or another persona changed those, a current model refuses the blocks; the request is sent once more without them and they stay out from then on. The model loses that earlier reasoning, not the conversation.
+
 ## Through magpie
 
 [magpie](https://usemagpie.ai) pools subscriptions and keys behind one local gateway. The Horon agent plugin puts Horon on magpie's Agents page. Type `github:horon-ai/magpie-horon-agent` into magpie's Plugins → "Have one in mind?", or:

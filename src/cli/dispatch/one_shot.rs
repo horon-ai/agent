@@ -150,6 +150,9 @@ async fn run_inner(
     let mut goal_note = String::new();
     let setup = (|| {
         commands::restore_agent_session_if_requested(&mut agent, args.resume.as_deref())?;
+        if args.resume.is_some() {
+            select_launch_model(&mut agent, args)?;
+        }
         for directory in &args.add_dir {
             agent.add_additional_dir(directory)?;
         }
@@ -229,6 +232,22 @@ async fn run_inner(
         ));
     }
     result
+}
+
+/// Restoring a session brings back the model it last used; a model or profile
+/// named on the command line wins over that.
+fn select_launch_model(agent: &mut Agent, args: &Args) -> Result<()> {
+    let spec = crate::cli::launch_overrides::session_model_spec(
+        &args.provider,
+        args.model.as_deref(),
+        args.provider_profile.as_deref(),
+    )?;
+    if let Some(spec) = spec {
+        agent
+            .set_model(&spec)
+            .with_context(|| format!("The session cannot use {spec}"))?;
+    }
+    Ok(())
 }
 
 fn apply_system_template(agent: &mut Agent, path: &std::path::Path) -> Result<()> {

@@ -167,37 +167,19 @@ pub fn anthropic_thinking_always_on(model: &str) -> bool {
 /// flat 32K default for every Claude model, which cut long agentic turns on
 /// models that actually allow 128K.
 pub fn anthropic_max_output_tokens(model: &str) -> u32 {
-    let base = anthropic_strip_1m_suffix(model.trim()).to_ascii_lowercase();
-
-    // Opus 5, Opus 4.6-4.8, Sonnet 5, Sonnet 4.6, and Fable/Mythos 5 all
-    // advertise 128K max output on the synchronous Messages API.
-    const LARGE_OUTPUT_PREFIXES: &[&str] = &[
-        "claude-opus-5",
-        "claude-opus-4-8",
-        "claude-opus-4.8",
-        "claude-opus-4-7",
-        "claude-opus-4.7",
-        "claude-opus-4-6",
-        "claude-opus-4.6",
-        "claude-sonnet-5",
-        "claude-sonnet-4-6",
-        "claude-sonnet-4.6",
-        "claude-fable-5-1",
-        "claude-fable-5",
-        "claude-fable",
-        "claude-mythos",
-    ];
-    if LARGE_OUTPUT_PREFIXES.iter().any(|prefix| base.starts_with(prefix)) {
-        return 128_000;
+    let base = normalized_claude_caps_key(model);
+    if !base.starts_with("claude") {
+        return 32_768;
     }
-
-    // Haiku 4.5 tops out at 64K.
-    if base.starts_with("claude-haiku-4-5") || base.starts_with("claude-haiku-4.5") {
-        return 64_000;
+    match parse_claude_family_version(&base) {
+        // Every generation from 5 on, and Opus/Sonnet from 4.6.
+        (_, Some(version)) if version >= (5, 0) => 128_000,
+        (Some("opus" | "sonnet"), Some(version)) if version >= (4, 6) => 128_000,
+        (Some("fable" | "mythos"), _) => 128_000,
+        (_, Some((4, 5))) => 64_000,
+        // Older/unknown generations keep the conservative 32K horon-agent has always used.
+        _ => 32_768,
     }
-
-    // Older/unknown generations keep the conservative 32K horon-agent has always used.
-    32_768
 }
 
 /// Check if a model explicitly requests 1M context via the `[1m]` suffix.

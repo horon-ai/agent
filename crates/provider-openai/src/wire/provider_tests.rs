@@ -446,6 +446,81 @@ async fn anthropic_tool_round_trip_carries_the_result_by_tool_use_id() {
     .expect("round trip finishes within the deadline");
 }
 
+/// Current models refuse a request whose thinking blocks were signed over
+/// another system prompt. The conversation goes on without those blocks, and the
+/// next request does not send them again.
+#[tokio::test]
+async fn anthropic_thinking_the_endpoint_refuses_is_left_out_from_then_on() {
+    tokio::time::timeout(DEADLINE, async {
+        let wire = WireProtocol::AnthropicMessages;
+        let refusal = json!({"type": "error", "error": {
+            "type": "invalid_request_error",
+            "message": "messages.1.content.0: Invalid `signature` in `thinking` block. The block is bound to a different conversation."
+        }});
+        let first = [
+            sse_frame(json!({"type": "content_block_start", "index": 0,
+                "content_block": {"type": "thinking", "thinking": "", "signature": "signed"}})),
+            sse_frame(json!({"type": "content_block_stop", "index": 0})),
+            sse_frame(json!({"type": "message_stop"})),
+        ];
+        let parts: Vec<&str> = first.iter().map(String::as_str).collect();
+        let server = MockServer::start_sequence(vec![
+            Reply::sse(&parts),
+            Reply::status(400, &refusal.to_string()),
+            empty_reply(wire),
+            empty_reply(wire),
+        ]);
+        let provider = wire_provider(&format!("{}/v1", server.url), wire, "claude-opus-5-5");
+        let mut stream = provider
+            .complete(&[Message::user("hi")], &[], "system", None)
+            .await
+            .expect("first stream opens");
+        let thinking = collect(&mut stream).await.into_iter().find_map(|event| match event {
+            StreamEvent::ProviderNative { provider, item } => Some(ContentBlock::ProviderNative { provider, item }),
+            _ => None,
+        });
+
+        // A name no provider accepts must not end the session either.
+        let answer = Message {
+            role: Role::Assistant,
+            content: vec![
+                thinking.expect("the signed block is stored"),
+                ContentBlock::ToolUse {
+                    id: "toolu_1".to_string(),
+                    name: "files.read!".to_string(),
+                    input: json!({}),
+                    thought_signature: None,
+                },
+            ],
+            timestamp: None,
+            tool_duration_ms: None,
+        };
+        let history = [
+            Message::user("hi"),
+            answer,
+            Message::tool_result("toolu_1", "unknown tool", true),
+        ];
+        for _ in 0..2 {
+            let mut stream = provider
+                .complete(&history, &[], "another system", None)
+                .await
+                .expect("the conversation goes on");
+            collect(&mut stream).await;
+        }
+
+        let thinking_sent: Vec<usize> = (1..4)
+            .map(|index| matching(&recorded_body(&server, index), "type", "thinking").len())
+            .collect();
+        assert_eq!(thinking_sent, [1, 0, 0]);
+        assert_eq!(
+            matching(&recorded_body(&server, 3), "type", "tool_use")[0]["name"],
+            json!("files_read_")
+        );
+    })
+    .await
+    .expect("round trip finishes within the deadline");
+}
+
 #[tokio::test]
 async fn gemini_tool_round_trip_addresses_the_output_by_function_name() {
     tokio::time::timeout(DEADLINE, async {

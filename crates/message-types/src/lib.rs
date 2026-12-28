@@ -744,6 +744,18 @@ pub fn sanitize_tool_id(id: &str) -> String {
     }
 }
 
+/// `name` as a provider accepts it in a replayed call: `^[a-zA-Z0-9_-]{1,128}$`.
+///
+/// A model can call a tool that does not exist by a name no provider would let
+/// anyone declare. The call is answered with an error, but it stays in the
+/// history, and one such name makes a strict provider reject every later request
+/// of the session.
+pub fn sanitize_tool_name(name: &str) -> String {
+    let mut name = sanitize_tool_id(name);
+    name.truncate(128);
+    name
+}
+
 impl ToolCall {
     /// Build the persisted [`ContentBlock::ToolUse`] for this call.
     ///

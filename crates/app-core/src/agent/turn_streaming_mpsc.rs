@@ -750,6 +750,7 @@ impl Agent {
                                 name: tool.name.clone(),
                             });
 
+                            provider_native_items.mark_call(text_content.len());
                             tool_calls.push(tool);
                             if current_tool == input_tool_id {
                                 current_tool = None;
@@ -1248,28 +1249,22 @@ impl Agent {
             stream_rule_state.flush_ledger(&mut self.session.stream_rule_ledger);
 
             // Add assistant message to history
-            let mut content_blocks = Vec::new();
-            if !provider_native_items.is_empty() {
-                content_blocks.extend(provider_native_items.interleave(&text_content));
-            } else if !text_content.is_empty() {
-                content_blocks.push(ContentBlock::Text {
-                    text: text_content.clone(),
-                    cache_control: None,
-                });
-            }
+            let mut reasoning_blocks = Vec::new();
             crate::message::push_reasoning_blocks(
-                &mut content_blocks,
+                &mut reasoning_blocks,
                 &provider_name,
                 &reasoning_content,
                 Some(&reasoning_signature),
                 store_reasoning_content,
             );
             if store_reasoning_content {
-                content_blocks.extend(openai_reasoning_items.iter().cloned());
+                reasoning_blocks.extend(openai_reasoning_items.iter().cloned());
             }
-            for tc in &tool_calls {
-                content_blocks.push(tc.to_tool_use_block());
-            }
+            let content_blocks = provider_native_items.assistant_blocks(
+                &text_content,
+                reasoning_blocks,
+                tool_calls.iter().map(ToolCall::to_tool_use_block),
+            );
 
             let assistant_message_id = if !content_blocks.is_empty() {
                 let token_usage = Some(crate::session::StoredTokenUsage {

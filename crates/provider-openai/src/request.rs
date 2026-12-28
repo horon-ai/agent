@@ -1,6 +1,7 @@
 use horon_agent_message_types::degradation::{DegradationKind, DegradationReceipt};
 use horon_agent_message_types::{
     ContentBlock, Message as ChatMessage, Role, TOOL_OUTPUT_MISSING_TEXT, ToolDefinition, sanitize_tool_id,
+    sanitize_tool_name,
 };
 use horon_agent_provider_core::openai_schema::{
     openai_compatible_schema, openai_compatible_schema_reporting, resolve_references,
@@ -514,7 +515,7 @@ pub fn build_responses_input_with_logger(
                             };
                             items.push(serde_json::json!({
                                 "type": "function_call",
-                                "name": name,
+                                "name": sanitize_tool_name(name),
                                 "arguments": arguments,
                                 "call_id": sanitize_tool_id(id)
                             }));
