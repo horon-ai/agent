@@ -1228,7 +1228,7 @@ fn resolve_session_id(session_ref: Option<&str>) -> Result<String> {
         if storage::read_session_lease(reference).is_some() {
             return Ok(reference.to_string());
         }
-        return session::find_session_by_name_or_id(reference);
+        return session::require_one_session(reference);
     }
     if let Ok(id) = std::env::var("HORON_AGENT_SESSION_ID")
         && !id.trim().is_empty()

@@ -51,8 +51,8 @@ mod storage_paths;
 mod streaming_guard;
 mod visibility;
 pub use crash::{
-    CrashedSessionsInfo, detect_crashed_sessions, find_recent_crashed_sessions, find_session_by_name_or_id,
-    recover_crashed_sessions, recover_crashed_sessions_by_ids,
+    CrashedSessionsInfo, detect_crashed_sessions, find_one_session, find_recent_crashed_sessions,
+    find_session_by_name_or_id, recover_crashed_sessions, recover_crashed_sessions_by_ids, require_one_session,
 };
 pub use horon_agent_session_store::{MemoryOffRange, WorkingDirEpoch};
 pub use horon_agent_session_types::{

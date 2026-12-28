@@ -463,17 +463,6 @@ fn normalize_resume_lookup_text(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
 }
 
-fn session_matches_resume_title(session: &Session, normalized_query: &str) -> bool {
-    if normalized_query.is_empty() {
-        return false;
-    }
-
-    session
-        .display_title()
-        .map(normalize_resume_lookup_text)
-        .is_some_and(|title| title == normalized_query || title.contains(normalized_query))
-}
-
 /// Given a *bare* external provider id, return the id of a locally-imported
 /// snapshot (`imported_<tool>_<id>`) if one already exists on disk.
 ///
@@ -542,50 +531,116 @@ pub fn find_session_by_name_or_id(name_or_id: &str) -> Result<String> {
         anyhow::bail!("No session found matching '{}'", name_or_id);
     }
 
-    // Otherwise, search for a session with matching short name or title.
+    // Otherwise, take the most recent session with this short name or title.
+    let mut found = sessions_called(name_or_id)?;
+    let matches = if found.names.is_empty() {
+        found.titles.append(&mut found.parts);
+        found.titles
+    } else {
+        found.names
+    };
+    match matches.into_iter().max_by_key(|session| session.updated_at) {
+        Some(newest) => Ok(newest.id),
+        None => anyhow::bail!("No session found matching '{name_or_id}'"),
+    }
+}
+
+/// Find the one session with this ID, memorable name or whole title, for a
+/// command that changes or deletes it. `None` when there is none. Several are an
+/// error that lists them, and so is a text that is only part of a title: the
+/// newest of them may not be the one that was meant.
+pub fn find_one_session(name_or_id: &str) -> Result<Option<String>> {
+    if session_exists(name_or_id) {
+        return Ok(Some(name_or_id.to_string()));
+    }
+    if crate::id::is_generated_session_id(name_or_id) {
+        return Ok(None);
+    }
+    let SessionsCalled { names, titles, parts } = sessions_called(name_or_id)?;
+    let mut called = if names.is_empty() { titles } else { names };
+    if let [only] = called.as_slice() {
+        return Ok(Some(only.id.clone()));
+    }
+    let problem = if called.is_empty() {
+        called = parts;
+        "is only part of a title. Use the whole title or the ID"
+    } else {
+        "names more than one session. Use the ID"
+    };
+    if called.is_empty() {
+        return Ok(None);
+    }
+    const SHOWN: usize = 10;
+    called.sort_by_key(|session| std::cmp::Reverse(session.updated_at));
+    let list = called
+        .iter()
+        .take(SHOWN)
+        .map(|session| format!("\n  {}  {}", session.id, session.title));
+    let more = called.len().saturating_sub(SHOWN);
+    let more = if more > 0 {
+        format!("\n  and {more} more")
+    } else {
+        String::new()
+    };
+    let list = list.collect::<String>();
+    anyhow::bail!("'{name_or_id}' {problem}:{list}{more}")
+}
+
+/// [`find_one_session`], with an error when there is none.
+pub fn require_one_session(name_or_id: &str) -> Result<String> {
+    match find_one_session(name_or_id)? {
+        Some(id) => Ok(id),
+        None => anyhow::bail!("No session found matching '{name_or_id}'"),
+    }
+}
+
+struct CalledSession {
+    id: String,
+    title: String,
+    updated_at: Timestamp,
+}
+
+/// Stored sessions a text can stand for.
+#[derive(Default)]
+struct SessionsCalled {
+    /// Those with this memorable name.
+    names: Vec<CalledSession>,
+    /// Those with exactly this title.
+    titles: Vec<CalledSession>,
+    /// Those whose title contains it.
+    parts: Vec<CalledSession>,
+}
+
+fn sessions_called(name: &str) -> Result<SessionsCalled> {
+    let mut found = SessionsCalled::default();
     let paths = store_paths()?;
     if !paths.root().exists() {
-        anyhow::bail!("No sessions found");
+        return Ok(found);
     }
-
-    let normalized_query = normalize_resume_lookup_text(name_or_id);
-    let mut exact_matches: Vec<(String, Timestamp)> = Vec::new();
-    let mut title_matches: Vec<(String, Timestamp)> = Vec::new();
-
+    let query = normalize_resume_lookup_text(name);
     for source in horon_agent_session_store::reader::sources(&paths)? {
         let stem = source.session_id.as_str();
-
-        let short_name_matches = extract_session_name(stem).is_some_and(|short| short == name_or_id);
-        if short_name_matches {
-            if let Ok(session) = Session::load_startup_stub(stem).or_else(|_| Session::load(stem)) {
-                exact_matches.push((stem.to_string(), session.updated_at));
-            }
-            continue;
-        }
-
         let Ok(session) = Session::load_startup_stub(stem).or_else(|_| Session::load(stem)) else {
             continue;
         };
-        if session.short_name.as_deref() == Some(name_or_id) {
-            exact_matches.push((stem.to_string(), session.updated_at));
-        } else if session_matches_resume_title(&session, &normalized_query) {
-            title_matches.push((stem.to_string(), session.updated_at));
-        }
+        let named = extract_session_name(stem).is_some_and(|short| short == name);
+        let title = normalize_resume_lookup_text(session.display_title().unwrap_or(""));
+        let list = if named || session.short_name.as_deref() == Some(name) {
+            &mut found.names
+        } else if query.is_empty() || !title.contains(&query) {
+            continue;
+        } else if title == query {
+            &mut found.titles
+        } else {
+            &mut found.parts
+        };
+        list.push(CalledSession {
+            id: stem.to_string(),
+            title: session.display_title().unwrap_or("").to_string(),
+            updated_at: session.updated_at,
+        });
     }
-
-    let matches = if exact_matches.is_empty() {
-        &mut title_matches
-    } else {
-        &mut exact_matches
-    };
-
-    if matches.is_empty() {
-        anyhow::bail!("No session found matching '{}'", name_or_id);
-    }
-
-    // Sort by updated_at descending and return the most recent match.
-    matches.sort_by(|a, b| b.1.cmp(&a.1));
-    Ok(matches[0].0.clone())
+    Ok(found)
 }
 
 #[cfg(test)]
@@ -598,6 +653,31 @@ mod batch_crash_tests {
         crate::storage::create_store_dir(&temp.path().join("sessions"), true).expect("sessions dir");
         crate::env::set_var("HORON_HOME", temp.path());
         (temp, guard)
+    }
+
+    #[test]
+    fn a_command_that_changes_a_session_needs_its_whole_name() {
+        let (_temp, _guard) = isolated_home();
+        let store = |id: &str, title: &str| {
+            let mut session = Session::create_with_id(id.to_string(), None, Some(title.to_string()));
+            session.save().expect("save session");
+        };
+        store("session_fox_1770000001000", "My contest results");
+        store("session_fox_1770000002000", "Latest news");
+        store("session_owl_1770000003000", "Latest news");
+
+        let owl = Some("session_owl_1770000003000".to_string());
+        assert_eq!(find_one_session("owl").unwrap(), owl);
+        assert_eq!(find_one_session("session_owl_1770000003000").unwrap(), owl);
+        let first = Some("session_fox_1770000001000".to_string());
+        assert_eq!(find_one_session("my CONTEST results").unwrap(), first);
+        assert_eq!(find_one_session("nothing like it").unwrap(), None);
+        for (text, listed) in [("fox", 2), ("latest news", 2), ("test", 3)] {
+            let refused = find_one_session(text).unwrap_err().to_string();
+            assert_eq!(refused.matches("\n  session_").count(), listed, "{refused}");
+        }
+        // Opening one may still guess.
+        assert!(find_session_by_name_or_id("contest").is_ok());
     }
 
     #[test]

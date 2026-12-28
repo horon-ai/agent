@@ -13,7 +13,7 @@ struct SessionRenameOutput {
 }
 
 pub(crate) fn run_session_rename_command(session_ref: &str, name: Option<&str>, clear: bool, json: bool) -> Result<()> {
-    let resolved_id = session::find_session_by_name_or_id(session_ref)?;
+    let resolved_id = session::require_one_session(session_ref)?;
     let mut session = session::Session::load(&resolved_id)?;
 
     if clear {

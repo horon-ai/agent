@@ -268,14 +268,14 @@ pub(crate) fn list_sessions_for_resume() -> Result<()> {
 }
 
 /// Write a session's transcript to stdout or a file, as Markdown or as a
-/// standalone HTML report.
-///
-/// The text comes from the same renderers the `export_session_markdown` and
-/// `export_session_html` harness API replies use, so a script and an SDK client
-/// see identical bytes.
+/// standalone HTML report, with the renderers and so the bytes of the
+/// `export_session_markdown` and `export_session_html` harness API replies.
 pub(crate) fn export_transcript(session: &str, out: Option<&Path>, json_output: bool, html: bool) -> Result<()> {
     let id = session::find_session_by_name_or_id(session)?;
     let loaded = session::Session::load(&id)?;
+    if id != session {
+        eprintln!("Exporting {id}");
+    }
     let document = if html {
         crate::session_export_html::export_session_html(&loaded)?
     } else {

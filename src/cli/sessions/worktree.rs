@@ -201,7 +201,7 @@ pub(super) fn move_session(
     apply: bool,
     json_output: bool,
 ) -> Result<()> {
-    let id = crate::session::find_session_by_name_or_id(session_ref)?;
+    let id = crate::session::require_one_session(session_ref)?;
     let mut session = crate::session::Session::load(&id)?;
     let current = session
         .working_dir

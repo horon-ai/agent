@@ -27,7 +27,7 @@ struct MoveReport {
 }
 
 pub(crate) fn run_session_move_command(session_ref: &str, target: &Path, apply: bool, json: bool) -> Result<()> {
-    let id = session::find_session_by_name_or_id(session_ref)?;
+    let id = session::require_one_session(session_ref)?;
     let mut stored = session::Session::load(&id)?;
     let to = canonical_directory(target)?;
     let to_text = to.to_string_lossy().into_owned();
