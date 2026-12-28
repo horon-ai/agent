@@ -350,7 +350,7 @@ pub(in crate::cli::acp) fn rows(lang: Language, session: &SessionCommands, value
         session
             .files
             .iter()
-            .find(|file| file.name == name && slash::builtin_name(name).is_none())
+            .find(|file| file.name == name && slash::builtin_name(name).is_none() && !matches!(name, ALL | "models"))
     };
     let mut rows: Vec<Value> = names
         .iter()
@@ -430,19 +430,22 @@ pub(in crate::cli::acp) fn rows(lang: Language, session: &SessionCommands, value
             }));
         }
         // Commands whose first argument is a name rather than a word.
-        let direct = match name.as_str() {
-            "logout" => session.names.get("logout").cloned().unwrap_or_default(),
-            "subagent_model" if values.models.len() <= AGENT_MODEL_ROWS => values
-                .models
-                .iter()
-                .map(|model| (model.clone(), String::new()))
+        let direct: Vec<&String> = match name.as_str() {
+            "logout" => session
+                .names
+                .get("logout")
+                .into_iter()
+                .flatten()
+                .map(|(name, _)| name)
                 .collect(),
+            "subagent_model" if values.models.len() <= AGENT_MODEL_ROWS => values.models.iter().collect(),
             _ => Vec::new(),
         };
+        let about = describe(lang, name);
         rows.extend(
             direct
                 .iter()
-                .map(|(value, about)| row(&format!("{name} {value}"), icon, about, None)),
+                .map(|value| row(&format!("{name} {value}"), icon, about, None)),
         );
     }
     rows

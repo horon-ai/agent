@@ -75,3 +75,15 @@ fn a_session_whose_folder_was_removed_can_save_again() {
     let kept = std::fs::read_to_string(path("ses_removed", id).expect("a path")).expect("kept");
     assert_eq!(kept, "new");
 }
+
+#[test]
+fn saved_lists_artifacts_in_id_order_with_tool_and_size() {
+    let _home = TempHome::new();
+    assert!(saved("ses_empty").expect("empty").is_empty());
+    let first = save("ses_list", "bash", "alpha").expect("first");
+    let second = save("ses_list", "read", "beta-123").expect("second");
+    assert_eq!(
+        saved("ses_list").expect("saved"),
+        vec![(first, "bash".to_owned(), 5), (second, "read".to_owned(), 8),]
+    );
+}

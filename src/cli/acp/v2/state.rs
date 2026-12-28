@@ -835,11 +835,13 @@ impl V2Stream {
                     }
                     changed
                 };
-                if changed
-                    && self.runtime.is_tern_client()
-                    && let Err(err) = self.runtime.write_config_option_update(&session).await
-                {
-                    crate::logging::warn(&format!("ACP: failed to write v2 config_option_update: {err:#}"));
+                if changed && self.runtime.is_tern_client() {
+                    if let Err(err) = self.runtime.write_config_option_update(&session).await {
+                        crate::logging::warn(&format!("ACP: failed to write v2 config_option_update: {err:#}"));
+                    }
+                    if let Err(err) = self.runtime.write_available_commands(&session).await {
+                        crate::logging::warn(&format!("ACP: failed to write v2 available_commands_update: {err:#}"));
+                    }
                 }
             }
             // IS-4: one background item started or ended.

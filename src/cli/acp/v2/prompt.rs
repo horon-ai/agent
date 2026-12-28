@@ -9,8 +9,8 @@
 //! -32800. After insertion it is never answered with an error; how its turn
 //! ends is the idle `state_update`.
 
-use super::super::prompt::{PromptRunGuard, parse_prompt};
-use super::super::tern::run::{Ran, Turn};
+use super::super::prompt::{PromptCommand, PromptRunGuard, parse_prompt};
+use super::super::tern::run::Turn;
 use super::super::*;
 use super::held::{Hold, PromptTicket};
 use super::state::{Control, PendingPrompt, V2Session, Withdrawal};
@@ -135,25 +135,13 @@ impl AcpRuntime {
         let mut turn = Turn::default();
         let mut reply = None;
         if inbound_a2ui.is_none() {
-            if let Some(command) = self.tern_command(session, &text).await {
-                let ran = tokio::select! {
-                    ran = self.run_tern_command(session, command) => ran,
-                    () = cancel.recorded() => {
-                        guard.release();
-                        return self.write_rpc_error(id, RpcError::cancelled()).await;
-                    }
-                };
-                match ran {
-                    Ran::Reply(text) => reply = Some(Ok(text)),
-                    Ran::Turn(asked) => turn = asked,
+            match self.resolve_prompt_command(session, text, &cancel).await {
+                PromptCommand::Reply(output) => reply = Some(output),
+                PromptCommand::Turn(asked) => turn = asked,
+                PromptCommand::Cancelled => {
+                    guard.release();
+                    return self.write_rpc_error(id, RpcError::cancelled()).await;
                 }
-            } else if let Some(command) = parse_acp_slash_command(&text) {
-                reply = Some(match command {
-                    Ok(command) => self.run_session_command(session, command).await,
-                    Err(err) => Err(err),
-                });
-            } else {
-                turn = Turn::message(text);
             }
         }
         if let Some(output) = reply {

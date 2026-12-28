@@ -15,6 +15,9 @@ use std::collections::BTreeMap;
 use std::process::Stdio;
 use tokio::process::Command;
 
+/// Key used in `ClientCalls` for a local Tern slash command elicitation.
+pub(in crate::cli::acp) const SLASH_CALL_KEY: &str = "slash-command";
+
 /// Longest diff or artifact written into the conversation.
 const BODY_BYTES: usize = 64 * 1024;
 
@@ -100,10 +103,11 @@ fn fenced(kind: &str, text: &str) -> String {
     while !text.is_char_boundary(end) {
         end -= 1;
     }
-    let longest = text.split(|ch| ch != '`').map(str::len).max().unwrap_or(0);
+    let slice = text[..end].trim_end();
+    let longest = slice.split(|ch| ch != '`').map(str::len).max().unwrap_or(0);
     let fence = "`".repeat(longest.max(2) + 1);
     let cut = if end < text.len() { "\n…" } else { "" };
-    format!("{fence}{kind}\n{}{cut}\n{fence}", text[..end].trim_end())
+    format!("{fence}{kind}\n{slice}{cut}\n{fence}")
 }
 
 /// The http(s) links in `text`, without the punctuation around them.
@@ -113,16 +117,21 @@ fn links(text: &str) -> impl Iterator<Item = &str> {
         .map(|word| word.trim_end_matches(['.', ',', ';', ':', '!', '?', '*']))
 }
 
+enum PickedCommand {
+    Command(TernCommand),
+    Reply(String),
+    Cancelled,
+}
+
 impl AcpRuntime {
     /// Run `command`. A refusal is an answer the reader sees, not a failed
     /// prompt.
     pub(in crate::cli::acp) async fn run_tern_command(&self, session: &DaemonSession, command: TernCommand) -> Ran {
-        // The calls of a cancelled turn are settled, so a form may open again.
-        session.client_calls.end_cancelled_turn();
         let command = if matches!(command, TernCommand::Builtin { name: menu::ALL, .. }) {
             match self.choose_command(session).await {
-                Ok(Some(command)) => command,
-                Ok(None) => return Ran::Reply(Text::Cancelled.say(language()).to_owned()),
+                Ok(PickedCommand::Command(command)) => command,
+                Ok(PickedCommand::Reply(text)) => return Ran::Reply(text),
+                Ok(PickedCommand::Cancelled) => return Ran::Reply(Text::Cancelled.say(language()).to_owned()),
                 Err(error) => return Ran::Reply(report(&format!("{error:#}"))),
             }
         } else {
@@ -163,7 +172,7 @@ impl AcpRuntime {
     }
 
     /// Show every command and wait for one.
-    async fn choose_command(&self, session: &DaemonSession) -> Result<Option<TernCommand>> {
+    async fn choose_command(&self, session: &DaemonSession) -> Result<PickedCommand> {
         let rows = self.session_commands(session).await;
         let text = |row: &Value, key: &str| row[key].as_str().unwrap_or("").to_owned();
         let choices: Vec<Choice> = rows
@@ -182,19 +191,16 @@ impl AcpRuntime {
         if !supports_elicitation_form(&self.client_capabilities()) {
             let list = choices
                 .iter()
-                .map(|choice| format!("- `/{}` {}\n", choice.value, choice.description));
-            anyhow::bail!("{}", list.collect::<String>());
+                .map(|choice| format!("- `/{}` {}\n", choice.value, choice.description))
+                .collect::<String>();
+            return Ok(PickedCommand::Reply(report(&list)));
         }
-        let Some(name) = self.choose(session, menu::ALL, choices, None).await? else {
-            return Ok(None);
+        let picked = match self.choose(session, menu::ALL, choices, None).await? {
+            Some(name) if name.starts_with("skill:") => self.address_skill(session, &name).await?,
+            Some(name) => menu::resolve(&format!("/{name}"), &session.tern_state.lock().await.commands),
+            None => None,
         };
-        if name.starts_with("skill:") {
-            return self.address_skill(session, &name).await;
-        }
-        Ok(menu::resolve(
-            &format!("/{name}"),
-            &session.tern_state.lock().await.commands,
-        ))
+        Ok(picked.map_or(PickedCommand::Cancelled, PickedCommand::Command))
     }
 
     /// Ask what the skill at `address` should do; nothing typed only loads it.
@@ -354,8 +360,7 @@ impl AcpRuntime {
             let lang = language();
             let mut choices = Vec::with_capacity(words.len() + 1);
             if !words.iter().any(|word| reads(word.name)) {
-                let mut bare = Choice::new(format!("/{name}"), describe::lookup_local(lang, name).unwrap_or(""));
-                bare.value = format!("/{name}");
+                let bare = Choice::new(format!("/{name}"), describe::lookup_local(lang, name).unwrap_or(""));
                 choices.push(bare);
             }
             choices.extend(words.iter().map(|word| {
@@ -449,6 +454,9 @@ impl AcpRuntime {
         choices: Vec<Choice>,
         current: Option<&str>,
     ) -> Result<Option<String>> {
+        if choices.is_empty() {
+            return Ok(None);
+        }
         let message = Text::Choose.with(language(), "cmd", &menu::shown(command));
         let options: Vec<Value> = choices
             .iter()
@@ -522,7 +530,7 @@ impl AcpRuntime {
         });
         let waiting = session.v2.get().map(|v2| v2.user_actions().begin());
         let answer = self
-            .call_client(session, "slash-command", "elicitation/create", params)
+            .call_client(session, SLASH_CALL_KEY, "elicitation/create", params)
             .await;
         drop(waiting);
         match answer {
@@ -544,8 +552,12 @@ impl AcpRuntime {
                     let state = session.ui_state.lock().await;
                     (state.available_models.clone(), state.model.clone())
                 };
-                let choices = models.into_iter().map(|model| Choice::new(model, "")).collect();
-                self.choose(session, name, choices, current.as_deref()).await?
+                if models.is_empty() {
+                    self.enter(session, name, "<model>", current.as_deref()).await?
+                } else {
+                    let choices = models.into_iter().map(|model| Choice::new(model, "")).collect();
+                    self.choose(session, name, choices, current.as_deref()).await?
+                }
             }
             "effort" if arguments.is_empty() && forms => {
                 let (efforts, current) = {
@@ -586,6 +598,11 @@ impl AcpRuntime {
                 return say(Text::ContextCleared);
             }
             "rename" => {
+                if given.is_none() {
+                    return Ok(Ran::Reply(
+                        Text::Enter.with(lang, "cmd", "/rename").replace("{hint}", "title"),
+                    ));
+                }
                 let id = session.next_id();
                 let request = Request::RenameSession {
                     id,
@@ -600,12 +617,28 @@ impl AcpRuntime {
                 open_session(session, &child, lang).await
             }
             "side" => {
-                let at = arguments
-                    .strip_prefix("--at ")
-                    .and_then(|rest| rest.trim_start().split_once(char::is_whitespace));
-                let (boundary, question) = match at {
-                    Some((message, question)) => (Some(message.to_owned()), question.trim_start()),
-                    None => (None, arguments.as_str()),
+                if arguments.is_empty() {
+                    return Ok(Ran::Reply(
+                        Text::Enter.with(lang, "cmd", "/side").replace("{hint}", "question"),
+                    ));
+                }
+                let (boundary, question) = if arguments == "--at" {
+                    return Ok(Ran::Reply(
+                        Text::Enter
+                            .with(lang, "cmd", "/side")
+                            .replace("{hint}", "--at <message> <question>"),
+                    ));
+                } else if let Some(rest) = arguments.strip_prefix("--at ") {
+                    let Some((message, question)) = rest.trim_start().split_once(char::is_whitespace) else {
+                        return Ok(Ran::Reply(
+                            Text::Enter
+                                .with(lang, "cmd", "/side")
+                                .replace("{hint}", "--at <message> <question>"),
+                        ));
+                    };
+                    (Some(message.to_owned()), question.trim_start())
+                } else {
+                    (None, arguments.as_str())
                 };
                 let child = split(session, true, boundary).await?;
                 let question = format!("{SIDE_PREFIX}\n\n{question}");
@@ -630,7 +663,13 @@ impl AcpRuntime {
             "commit" => self.run_commit(session, given, forms, lang).await?,
             "export" => {
                 let path = arguments.as_str();
-                horon(session, &["export", "--html", "--out", path, &session.session_id]).await?;
+                if path.is_empty() {
+                    return Ok(Ran::Reply(
+                        Text::Enter.with(lang, "cmd", "/export").replace("{hint}", "path"),
+                    ));
+                }
+                let out_flag = format!("--out={path}");
+                horon(session, &["export", "--html", &out_flag, &session.session_id]).await?;
                 Text::Exported.with(lang, "path", path)
             }
             "links" => {
@@ -768,7 +807,11 @@ impl AcpRuntime {
     ) -> Result<String> {
         let archived = name == "archived";
         let picked = match wanted {
-            Some(id) => id,
+            Some(id) => {
+                crate::session::event_store_api::SessionId::parse(&id)
+                    .map_err(|_| anyhow::anyhow!("invalid session id: {id}"))?;
+                id
+            }
             None => {
                 let cwd = session.cwd.lock().await.clone();
                 let rows = tokio::task::spawn_blocking(catalog_rows).await??;
