@@ -4139,6 +4139,7 @@ async fn cancel_processing_message(
         *state.task = None;
         *state.client_is_processing = false;
         if let Some(session_id) = state.session_id.take() {
+            super::reload_recovery::note_stopped(&session_id);
             update_member_status(
                 &session_id,
                 "stopped",
@@ -4212,6 +4213,7 @@ async fn cancel_processing_message(
             // cancels before the busy turn observed them (issue #428).
             tokio::time::sleep(std::time::Duration::from_millis(500)).await;
             reset_control.reset_cancel_if_epoch(cancel_epoch);
+            super::reload_recovery::note_stopped(&reset_control.session_id);
         });
         *state.client_is_processing = false;
         let status_session_id = state

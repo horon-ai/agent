@@ -77,6 +77,12 @@ pub fn purge_session_state_with(
         home.join("pending-soft-interrupts").join(format!("{session_id}.json")),
         false,
     ));
+    for extension in ["json", "bak"] {
+        targets.push((
+            home.join("stopped-turns").join(format!("{session_id}.{extension}")),
+            false,
+        ));
+    }
     targets.push((home.join("session_leases").join(format!("{session_id}.json")), false));
     targets.push((home.join("active_pids").join(session_id), false));
     targets.push((home.join("streaming_pids").join(session_id), false));

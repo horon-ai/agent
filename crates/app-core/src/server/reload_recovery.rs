@@ -279,6 +279,33 @@ pub(super) fn path_for_session(session_id: &str) -> Result<PathBuf> {
     Ok(recovery_dir()?.join(format!("{}.json", sanitize_session_id(session_id))))
 }
 
+fn stopped_path(session_id: &str) -> Result<PathBuf> {
+    Ok(crate::storage::horon_agent_dir()?
+        .join("stopped-turns")
+        .join(format!("{}.json", sanitize_session_id(session_id))))
+}
+
+/// Remember that a user stopped the turn of `session_id`.
+///
+/// Its transcript ends like one that a crash or a reload cut off, with a prompt
+/// or a tool result that nobody answered, and would be continued after the next
+/// start of the server.
+pub(super) fn note_stopped(session_id: &str) {
+    let written = stopped_path(session_id).and_then(|path| crate::storage::write_json(&path, &Timestamp::now()));
+    if let Err(error) = written {
+        crate::logging::warn(&format!(
+            "could not note that session {session_id} was stopped: {error}"
+        ));
+    }
+}
+
+/// Whether a user stopped `session_id` after its last message.
+pub(super) fn was_stopped(session_id: &str, last_message: Option<Timestamp>) -> bool {
+    stopped_path(session_id)
+        .and_then(|path| crate::storage::read_json::<Timestamp>(&path))
+        .is_ok_and(|stopped| last_message.is_some_and(|last| last <= stopped))
+}
+
 fn remove_record_files(path: &std::path::Path) -> Result<()> {
     for candidate in [path.to_path_buf(), path.with_extension("bak")] {
         match std::fs::remove_file(&candidate) {
@@ -670,6 +697,21 @@ mod tests {
         intent("reload-2")?;
         assert!(accepts_continuation("session-watched", "go on"), "the next reload");
         Ok(())
+    }
+
+    #[test]
+    fn a_turn_the_user_stopped_is_not_one_that_was_cut_off() {
+        let _lock = crate::storage::lock_test_env();
+        let _home = IsolatedHome::new();
+        let prompt = Timestamp::now();
+        assert!(!was_stopped("session-stop", Some(prompt)));
+
+        note_stopped("session-stop");
+        assert!(was_stopped("session-stop", Some(prompt)));
+        assert!(!was_stopped("session-other", Some(prompt)));
+
+        let next_prompt = Timestamp::now() + TimeDelta::seconds(1);
+        assert!(!was_stopped("session-stop", Some(next_prompt)), "a later turn");
     }
 
     #[test]

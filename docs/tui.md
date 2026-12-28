@@ -47,7 +47,7 @@ Open a regular terminal pane in Orca and run `horon`. If Orca supplies its pane 
 | `enter` during a turn | Steer: the message goes in now and the turn reads it after the running tool calls or when the model stops |
 | `ctrl+q`, `ctrl+enter`, or a draft starting with `=>` | Queue a follow-up for when the turn ends; a `=>` numbered list queues one message per item |
 | empty `enter` during a turn | Stop the turn and deliver the queued messages now |
-| `esc` | Stop the running turn; queued messages go back to the editor |
+| `esc` | Stop the running turn, and with it the command it waits for; queued messages go back to the editor |
 | `alt+up` | Take the newest queued message back into the editor |
 | `ctrl+c` | Copy the mouse selection when there is one (in the `/session` panel, the panel's selection); otherwise cancel the turn, or leave when idle |
 | `ctrl+d` | Leave when the draft is empty |

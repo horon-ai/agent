@@ -427,6 +427,11 @@ static RELOAD_SIGNAL: std::sync::OnceLock<ReloadSignalChannel> = std::sync::Once
 
 static RELOAD_ACK: std::sync::OnceLock<ReloadAckChannel> = std::sync::OnceLock::new();
 
+/// Whether this process is about to be replaced by a reload.
+pub(crate) fn reload_requested() -> bool {
+    reload_signal().1.borrow().is_some()
+}
+
 pub(super) fn reload_signal() -> &'static ReloadSignalChannel {
     RELOAD_SIGNAL.get_or_init(|| tokio::sync::watch::channel(None))
 }

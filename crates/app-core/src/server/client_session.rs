@@ -59,11 +59,11 @@ pub(super) fn restored_session_was_interrupted(
     previous_status: &crate::session::SessionStatus,
     agent: &Agent,
 ) -> bool {
-    let last_is_user = agent
-        .last_message_role()
-        .as_ref()
-        .map(|role| *role == crate::message::Role::User)
-        .unwrap_or(false);
+    let last_message = agent.messages().last().and_then(|message| message.timestamp);
+    if super::reload_recovery::was_stopped(session_id, last_message) {
+        return false;
+    }
+    let last_is_user = agent.last_message_role() == Some(crate::message::Role::User);
     let last_is_reload_interrupted = session_was_interrupted_by_reload(agent);
     let closed_pending_user_during_reload = matches!(previous_status, crate::session::SessionStatus::Closed)
         && last_is_user

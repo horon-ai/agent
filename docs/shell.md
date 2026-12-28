@@ -25,6 +25,7 @@
 | `notify`, `wake` | When a background task ends: `notify` (default) shows the user a notice, `wake` goes on with the result: in the running turn at its next step, else in a new turn |
 | `notify_pattern` | Regex on output lines of a background task; a match notifies the session. `""` counts as omitted |
 
+- Stopping the turn ends a command it still waits for: SIGTERM to all of its processes, and SIGKILL one second later. A background task goes on.
 - Output over 30,000 bytes becomes head, tail and the lines that mention errors, with the full text at an `artifact://` address.
 - Output that is not UTF-8 is kept, with undecodable bytes shown as `�`. A shell that a signal killed ends with `Signal: <name>`.
 - `HORON_AGENT_SCRATCH_DIR` and `TMPDIR` point at the session's scratch folder; `eval` cells get the same variables.

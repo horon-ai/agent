@@ -179,7 +179,7 @@ lock was always socket-scoped; the daemon lock now matches.
 ## Reload
 
 `/server_reload` and `horon server reload` exec the server into a new binary and clients reconnect. The reload checkpoint is the `shared-server`
-channel and uses the same path for every session. A session interrupted mid-reload carries a `reload_recovery` directive in its history. The harness API passes it on as `session_recovery`, and the client that was watching the session sends the continuation: `horon-tui` does so after it reconnects. When several clients watched one session, the server accepts the first continuation only (`reload_recovery.rs::accepts_continuation`). A session opened later is not continued by itself.
+channel and uses the same path for every session. A session interrupted mid-reload carries a `reload_recovery` directive in its history. The harness API passes it on as `session_recovery`, and the client that was watching the session sends the continuation: `horon-tui` does so after it reconnects. When several clients watched one session, the server accepts the first continuation only (`reload_recovery.rs::accepts_continuation`). A session opened later is not continued by itself, and neither is a turn that the user stopped (`reload_recovery.rs::was_stopped`): the stop is kept in `<home>/stopped-turns/`.
 
 `horon update` and `/update` in the TUI schedule the same handoff as `horon server reload --when-idle` after installation. The CLI sends `Ping` and checks for `idle_reload_v1` in `Pong` on the same connection before sending `Request::Reload { when_idle: true }`. Older servers receive no reload request and use the installed version on their next start.
 

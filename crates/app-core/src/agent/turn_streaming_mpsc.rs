@@ -3,6 +3,7 @@ use super::*;
 
 use super::stream_rules::{MAX_INJECTIONS, STREAM_RULE_POINT, StreamRuleAction, ToolRuleAction, TurnStreamRules};
 
+mod cut_off;
 pub mod prose_repeat;
 mod run;
 mod tool_wait;
@@ -16,9 +17,6 @@ use tool_wait::{reload_interrupted_tool_result, send_tool_diff, send_tool_exit, 
 /// the group-boundary check and a mid-group interrupt write this, so the
 /// transcript reads the same however the interrupt was noticed.
 const USER_INTERRUPT_SKIP: &str = "[Skipped: user interrupted]";
-
-/// Result text for a call skipped because the server is reloading.
-const RELOAD_SKIP: &str = "[Skipped - server reloading]";
 
 use run::incomplete_turn_stop_for_lang;
 
@@ -692,9 +690,9 @@ impl Agent {
                         if self.is_graceful_shutdown() {
                             logging::info("Graceful shutdown during streaming - checkpointing partial response");
                             let _ = event_tx.send(ServerEvent::TextDelta {
-                                text: "\n\n[generation interrupted - server reloading]".to_string(),
+                                text: cut_off::answer_note().to_string(),
                             });
-                            text_content.push_str("\n\n[generation interrupted - server reloading]");
+                            text_content.push_str(cut_off::answer_note());
                             break;
                         }
                     }
@@ -1466,7 +1464,7 @@ impl Agent {
                         Role::User,
                         vec![ContentBlock::ToolResult {
                             tool_use_id: tc.id.clone(),
-                            content: "[Skipped - server reloading]".to_string(),
+                            content: cut_off::skipped_call().to_string(),
                             is_error: Some(true),
                             verdict: Some(crate::tool::ToolVerdict::Interrupted),
                         }],
@@ -1596,7 +1594,7 @@ impl Agent {
                                 Role::User,
                                 vec![ContentBlock::ToolResult {
                                     tool_use_id: remaining_tc.id.clone(),
-                                    content: RELOAD_SKIP.to_string(),
+                                    content: cut_off::skipped_call().to_string(),
                                     is_error: Some(true),
                                     verdict: Some(crate::tool::ToolVerdict::Interrupted),
                                 }],
@@ -1949,7 +1947,7 @@ impl Agent {
                             name: tc.name.clone(),
                             output: interrupted_msg.clone(),
                             error: if is_error {
-                                Some("interrupted by reload".to_string())
+                                Some(cut_off::error().to_string())
                             } else {
                                 None
                             },
@@ -1975,7 +1973,7 @@ impl Agent {
                                 Role::User,
                                 vec![ContentBlock::ToolResult {
                                     tool_use_id: remaining_tc.id.clone(),
-                                    content: "[Skipped - server reloading]".to_string(),
+                                    content: cut_off::skipped_call().to_string(),
                                     is_error: Some(true),
                                     verdict: Some(crate::tool::ToolVerdict::Interrupted),
                                 }],
@@ -2274,7 +2272,7 @@ impl Agent {
     /// When the server reloads mid-group, [`super::tool_round::run_group`]
     /// reports the members that produced a result plus the indexes that did
     /// not. Completed work is applied, and every unapplied index of the GROUP
-    /// gets a `[Skipped - server reloading]` result, so the transcript always
+    /// gets a `cut_off::skipped_call` result, so the transcript always
     /// holds exactly one `tool_result` per `tool_use`.
     ///
     /// The loop guard is consulted once here for the whole group, before any
@@ -2644,7 +2642,7 @@ impl Agent {
                             let (skipped, error) = if matches!(stopped, Some(super::tool_round::GroupStop::Interrupt)) {
                                 (USER_INTERRUPT_SKIP.to_string(), "interrupted by user".to_string())
                             } else {
-                                (RELOAD_SKIP.to_string(), "interrupted by reload".to_string())
+                                (cut_off::skipped_call().to_string(), cut_off::error().to_string())
                             };
                             let _ = event_tx.send(ServerEvent::ToolDone {
                                 id: tc.id.clone(),

@@ -800,3 +800,36 @@ async fn a_missing_session_directory_is_named_instead_of_the_command() {
         assert!(error.contains(missing.to_str().unwrap()), "{error}");
     }
 }
+
+/// A cancelled turn drops the call. The command must end with it, also in a
+/// server, which lives on and has nothing that would list the command.
+#[tokio::test]
+async fn a_dropped_call_ends_its_command_in_a_server() {
+    if !horon_agent_platform::process::process_groups_supported() {
+        return;
+    }
+    crate::server::reload::mark_process_reloads_in_place();
+    let dir = tempfile::tempdir().expect("tempdir");
+    let pid_file = dir.path().join("pid");
+    let input = json!({
+        "command": format!("sleep 60 & echo $! > {0}.part && mv {0}.part {0}; wait", pid_file.display()),
+    });
+    let tool = BashTool::new();
+    let mut call = Box::pin(tool.execute(input, make_ctx(None)));
+    let pid = loop {
+        tokio::select! {
+            _ = &mut call => panic!("the command ended by itself"),
+            () = tokio::time::sleep(std::time::Duration::from_millis(20)) => {}
+        }
+        if let Ok(pid) = std::fs::read_to_string(&pid_file) {
+            break pid.trim().parse::<u32>().expect("a pid");
+        }
+    };
+    drop(call);
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while horon_agent_platform::is_process_running(pid) {
+        assert!(std::time::Instant::now() < deadline, "the command still runs");
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+}

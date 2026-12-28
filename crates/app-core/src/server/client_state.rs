@@ -448,6 +448,10 @@ fn infer_persisted_session_interrupted_by_reload(session_id: &str) -> bool {
         }
     };
 
+    let last_message = session.active_context().last().and_then(|message| message.timestamp);
+    if super::reload_recovery::was_stopped(session_id, last_message) {
+        return false;
+    }
     let last_is_user = session
         .active_context()
         .last()

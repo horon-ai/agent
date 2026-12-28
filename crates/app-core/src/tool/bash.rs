@@ -1768,7 +1768,7 @@ impl BashTool {
         // dedicated task so that, if it exceeds the foreground timeout, we can hand
         // the still-running task off to the background manager instead of killing it.
         // Arm the process-tree cleanup before the worker can be cancelled.
-        let (mut process_group_guard, shutdown) = foreground_worker::prepare(ctx, child_pid, bridged, has_terminal);
+        let (mut process_group_guard, shutdown) = foreground_worker::prepare(ctx, child_pid, bridged);
         let cancel_on_shutdown = shutdown.is_some();
         let mut child = ForegroundChild {
             child: Some(child),
