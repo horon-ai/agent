@@ -735,7 +735,11 @@ print(Path("한글파일.txt").read_text(encoding="utf-8"))
             )
             .await;
         assert_eq!(korean.verdict, Some(ToolVerdict::Ok), "{}", korean.output);
-        assert!(korean.output.contains("한글청크테스트\n내용: 완료\n"), "{}", korean.output);
+        assert!(
+            korean.output.contains("한글청크테스트\n내용: 완료\n"),
+            "{}",
+            korean.output
+        );
         assert!(!korean.output.contains('\u{fffd}'), "{}", korean.output);
 
         // Korean syntax and runtime errors preserve readable tracebacks and fail verdict.
@@ -749,9 +753,7 @@ print(Path("한글파일.txt").read_text(encoding="utf-8"))
             runtime_err.output
         );
 
-        let syntax_err = session
-            .approved(&registry, json!({"code": "변수 = ("}))
-            .await;
+        let syntax_err = session.approved(&registry, json!({"code": "변수 = ("})).await;
         assert_eq!(syntax_err.verdict, Some(ToolVerdict::Failed));
         assert!(syntax_err.output.contains("SyntaxError"), "{}", syntax_err.output);
 
@@ -784,9 +786,7 @@ print(Path("한글파일.txt").read_text(encoding="utf-8"))
         );
         assert_ne!(cancelled.output.trim(), "(no output)");
 
-        let recovered = session
-            .approved(&registry, json!({"code": "print('재개성공')"}))
-            .await;
+        let recovered = session.approved(&registry, json!({"code": "print('재개성공')"})).await;
         assert_eq!(recovered.verdict, Some(ToolVerdict::Ok));
         assert!(recovered.output.contains("재개성공"), "{}", recovered.output);
     });

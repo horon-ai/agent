@@ -198,11 +198,7 @@ async fn codemode_handles_korean_io_non_json_args_timeout_and_graceful_cancel() 
     );
 
     let bad_store = registry
-        .execute(
-            "codemode",
-            json!({ "code": "store('키', () => {});" }),
-            ctx(session),
-        )
+        .execute("codemode", json!({ "code": "store('키', () => {});" }), ctx(session))
         .await
         .expect_err("function store value must fail with clear message");
     let bad_store_msg = format!("{bad_store:#}");
@@ -220,10 +216,7 @@ async fn codemode_handles_korean_io_non_json_args_timeout_and_graceful_cancel() 
         )
         .await
         .expect_err("infinite loop must time out");
-    assert!(
-        format!("{timed_out:#}").contains("timed out after 1s"),
-        "{timed_out:#}"
-    );
+    assert!(format!("{timed_out:#}").contains("timed out after 1s"), "{timed_out:#}");
 
     // Mid-execution cancellation via graceful_shutdown_signal stops the script
     // and reports Interrupted instead of waiting for the full timeout.

@@ -243,9 +243,7 @@ pub(crate) fn claim_turn(session_id: &str, connection_id: Option<&str>) -> TurnO
 
 /// The connection id that owns the turn currently running in `session_id`, if any.
 pub(crate) fn turn_owner(session_id: &str) -> Option<String> {
-    lock_turns()
-        .get(session_id)
-        .and_then(|turn| turn.connection_id.clone())
+    lock_turns().get(session_id).and_then(|turn| turn.connection_id.clone())
 }
 
 /// Whether the turn running in `session_id` was started by `connection_id`,
