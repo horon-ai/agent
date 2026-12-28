@@ -99,47 +99,46 @@ impl ChildExits {
     }
 }
 
-/// Wait until the process is asked to terminate gracefully (`SIGTERM` or
-/// `SIGINT`).
+/// Whether whoever started this process had it ignore `signal`, as `nohup` does
+/// with `SIGHUP`.
+fn starts_ignored(signal: i32) -> bool {
+    // SAFETY: a null new action only reads the current one into `current`.
+    let current = unsafe {
+        let mut current: libc::sigaction = std::mem::zeroed();
+        (libc::sigaction(signal, std::ptr::null(), &mut current) == 0).then_some(current)
+    };
+    current.is_some_and(|current| current.sa_sigaction == libc::SIG_IGN)
+}
+
+/// Wait until the process is asked to terminate gracefully (`SIGTERM`, `SIGINT`,
+/// or `SIGHUP` when its terminal goes away and `nohup` did not ask to stay).
 ///
-/// Both signal handlers are registered before waiting so either signal triggers
+/// Every handler is registered before waiting so any of the signals triggers
 /// the same graceful shutdown path and subsequent signals arriving during
 /// shutdown drain do not kill the process via the default disposition.
 /// Registration failures log a warning and leave that signal unwatched; if
-/// neither signal can be registered the future stays pending rather than
+/// no signal can be registered the future stays pending rather than
 /// resolving immediately.
 pub async fn wait_for_termination() -> &'static str {
     use std::task::Poll;
     use tokio::signal::unix::{SignalKind, signal};
 
-    let mut sigterm = match signal(SignalKind::terminate()) {
-        Ok(stream) => Some(stream),
-        Err(error) => {
-            report(Level::Warn, &format!("Failed to install SIGTERM handler: {error}"));
-            None
+    let mut watched = Vec::new();
+    for number in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] {
+        if number == libc::SIGHUP && starts_ignored(number) {
+            continue;
         }
-    };
-    let mut sigint = match signal(SignalKind::interrupt()) {
-        Ok(stream) => Some(stream),
-        Err(error) => {
-            report(Level::Warn, &format!("Failed to install SIGINT handler: {error}"));
-            None
+        let name = session_signal_name(number);
+        match signal(SignalKind::from_raw(number)) {
+            Ok(stream) => watched.push((name, stream)),
+            Err(error) => report(Level::Warn, &format!("Failed to install {name} handler: {error}")),
         }
-    };
+    }
 
     std::future::poll_fn(|cx| {
-        if let Some(term) = sigterm.as_mut() {
-            match term.poll_recv(cx) {
-                Poll::Ready(Some(())) => return Poll::Ready("SIGTERM"),
-                Poll::Ready(None) => sigterm = None,
-                Poll::Pending => {}
-            }
-        }
-        if let Some(int) = sigint.as_mut() {
-            match int.poll_recv(cx) {
-                Poll::Ready(Some(())) => return Poll::Ready("SIGINT"),
-                Poll::Ready(None) => sigint = None,
-                Poll::Pending => {}
+        for (name, stream) in &mut watched {
+            if let Poll::Ready(Some(())) = stream.poll_recv(cx) {
+                return Poll::Ready(*name);
             }
         }
         Poll::Pending
@@ -201,6 +200,15 @@ mod tests {
         // exit-status metadata always reported it.
         assert_eq!(signal_name(libc::SIGILL), format!("SIG{}", libc::SIGILL));
         assert_eq!(signal_name(libc::SIGTRAP), format!("SIG{}", libc::SIGTRAP));
+    }
+
+    /// `nohup` starts a program with SIGHUP ignored, and it has to stay so.
+    #[test]
+    fn a_signal_the_starter_ignored_is_recognized() {
+        assert!(!starts_ignored(libc::SIGURG));
+        unsafe { libc::signal(libc::SIGURG, libc::SIG_IGN) };
+        assert!(starts_ignored(libc::SIGURG));
+        unsafe { libc::signal(libc::SIGURG, libc::SIG_DFL) };
     }
 
     #[test]

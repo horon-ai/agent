@@ -255,6 +255,22 @@ impl Agent {
         Ok(Some(AutoContinuation::Continued))
     }
 
+    /// End a printed run's turn with a notice after the text it got.
+    pub(super) fn end_with_notice(
+        &mut self,
+        notice: &str,
+        text: &str,
+        stop_reason: Option<&str>,
+        print_output: bool,
+    ) -> Result<()> {
+        if print_output {
+            println!("\n{notice}");
+        }
+        self.turn_state
+            .set_final_text(format!("{text}\n\n{notice}").trim_start());
+        Ok(self.turn_state.finish(outcome_for_stop_reason(stop_reason))?)
+    }
+
     /// Store the terminal notice the exhausted budget leaves behind.
     ///
     /// The notice is an assistant-role text message displayed as a system

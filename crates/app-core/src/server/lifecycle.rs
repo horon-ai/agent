@@ -48,7 +48,7 @@ pub(crate) fn cleanup_server_runtime_files(socket_path: &Path, debug_socket_path
     super::socket::cleanup_held_daemon_lock();
 }
 
-/// Watch for `SIGTERM` or `SIGINT` and run the graceful shutdown sequence once.
+/// Watch for a termination signal and run the graceful shutdown sequence once.
 ///
 /// Cancels background compaction and drains in-flight session saves before
 /// unregistering from `servers.json` and removing runtime sockets/locks so a
@@ -93,6 +93,9 @@ pub(crate) fn spawn_termination_signal_handler(
         {
             crate::logging::warn("Shutdown: a memory backend flush was still running after 5s; exiting anyway");
         }
+        crate::background::global()
+            .stop_live_tasks("Interrupted: the server was stopped before the task finished")
+            .await;
         drain_session_saves_before_exit(signal_name).await;
         if let Err(error) = crate::registry::unregister_server(&server_name).await {
             crate::logging::warn(&format!("Shutdown: failed to unregister server {server_name}: {error}"));
@@ -285,6 +288,9 @@ pub(crate) fn spawn_temporary_lifecycle_monitor(
 }
 
 async fn shutdown_temporary_server(server_name: &str, socket_path: &Path, debug_socket_path: &Path) -> ! {
+    crate::background::global()
+        .stop_live_tasks("Interrupted: the temporary server ended before the task finished")
+        .await;
     let _ = crate::registry::unregister_server(server_name).await;
     cleanup_server_runtime_files(socket_path, debug_socket_path);
     crate::logging::exit(TEMP_SERVER_EXIT_CODE);

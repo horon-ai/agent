@@ -103,8 +103,12 @@ impl Agent {
         // Anthropic pauses long server-tool turns (web search) with
         // `pause_turn`; resending the conversation resumes them.
         Self::is_pause_turn_stop_reason(&reason)
-            // Gemini reached the output limit of one request.
-            || reason == "continuation"
+            // Gemini reached the output limit of one request; DeepSeek ran out of
+            // capacity or was interrupted; Z.ai lost its connection.
+            || matches!(
+                reason.as_str(),
+                "continuation" | "insufficient_system_resource" | "aborted" | "network_error"
+            )
             || reason.contains("incomplete")
             || reason.contains("max_output_tokens")
             || reason.contains("max_tokens")
@@ -347,6 +351,27 @@ impl Agent {
         );
         self.save_session()?;
         Ok(true)
+    }
+
+    /// The notice for an answer that the provider cut short and that no further
+    /// continuation completes, recorded in the transcript. Without it, half an
+    /// answer reads as a finished one.
+    pub(crate) fn cut_off_notice(&mut self, stop_reason: Option<&str>, text: &str) -> Result<Option<String>> {
+        let reason = stop_reason.map_or("", str::trim);
+        // Gemini's reasons for dropping the rest of an answer.
+        let dropped = ["recitation", "language", "other"]
+            .iter()
+            .any(|word| reason.eq_ignore_ascii_case(word));
+        let cut =
+            dropped || Self::should_continue_after_stop_reason(reason) && !Self::is_pause_turn_stop_reason(reason);
+        if !cut || text.trim().is_empty() || self.is_graceful_shutdown() {
+            return Ok(None);
+        }
+        let notice = format!("The provider ended this answer early (stop_reason: {reason}), so it may be incomplete.");
+        logging::warn(&notice);
+        self.record_turn_recovery_notice(&notice);
+        self.save_session()?;
+        Ok(Some(notice))
     }
 
     /// True when the provider said it stopped to call a tool but no tool call
@@ -891,6 +916,49 @@ mod malformed_tool_call_recovery_tests {
                 vec![json!({"value": true})],
                 "streaming={streaming}"
             );
+        }
+    }
+
+    /// Half an answer used to read as a finished one.
+    #[tokio::test]
+    async fn an_answer_the_provider_cut_short_is_continued_or_marked() {
+        let _sandbox = crate::auth::test_sandbox::AuthTestSandbox::new().unwrap();
+        let cut = |reason: &str| {
+            vec![
+                StreamEvent::TextDelta("half".to_string()),
+                StreamEvent::MessageEnd {
+                    stop_reason: Some(reason.to_string()),
+                },
+            ]
+        };
+        for streaming in [false, true] {
+            // DeepSeek ran out of capacity: the model goes on. Gemini dropped the rest: it cannot.
+            for (reason, marked) in [("insufficient_system_resource", false), ("RECITATION", true)] {
+                let (mut agent, _session_ids, _exec_log) = scripted_agent(vec![cut(reason), final_text_round()]).await;
+                run_scripted_turn(&mut agent, streaming).await.expect("turn completes");
+                let texts: Vec<_> = agent
+                    .session
+                    .active_context()
+                    .iter()
+                    .flat_map(|message| &message.content)
+                    .filter_map(|block| match block {
+                        ContentBlock::Text { text, .. } => Some(text.as_str()),
+                        _ => None,
+                    })
+                    .collect();
+                assert_eq!(
+                    texts
+                        .iter()
+                        .any(|text| text.contains("ended this answer early (stop_reason: RECITATION)")),
+                    marked,
+                    "{reason}, streaming={streaming}: {texts:?}"
+                );
+                assert_eq!(
+                    texts.iter().any(|text| text.contains("ended before completion")),
+                    !marked,
+                    "{reason}, streaming={streaming}: {texts:?}"
+                );
+            }
         }
     }
 }

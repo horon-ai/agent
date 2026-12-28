@@ -298,9 +298,19 @@ pub(crate) async fn run_main(mut args: Args, standalone: bool) -> Result<()> {
                 None => Ok(()),
             };
             let ended = match ended {
-                Ok(()) => agent.repl().await,
+                Ok(()) => tokio::select! {
+                    ended = agent.repl() => ended,
+                    // Leaves the shell's next prompt a line of its own.
+                    interrupted = commands::RunInterrupted::wait(), if standalone => {
+                        println!();
+                        Err(interrupted.into())
+                    }
+                },
                 Err(error) => Err(error),
             };
+            crate::background::global()
+                .stop_live_tasks("Interrupted: `horon repl` ended before the task finished")
+                .await;
             // An open session of a process that is gone reads as a crash.
             agent.mark_closed();
             ended?;

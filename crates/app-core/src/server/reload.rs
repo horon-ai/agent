@@ -175,7 +175,11 @@ pub(super) async fn await_reload_signal(
             // Running until the next process's orphan sweep. Aborting here kills
             // the children and persists a deterministic Failed(interrupted by
             // reload) status the agent sees immediately after reload.
-            let aborted = crate::background::global().abort_live_tasks_for_reload().await;
+            let aborted = crate::background::global()
+                .stop_live_tasks(
+                    "Interrupted by server reload: the owning server process was replaced before the task finished",
+                )
+                .await;
             if aborted > 0 {
                 crate::logging::info(&format!(
                     "Server: finalized {} in-process background task(s) before reload exec",

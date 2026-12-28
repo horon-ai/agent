@@ -1461,17 +1461,7 @@ impl Agent {
                             continue;
                         }
                         AutoContinuation::Exhausted(notice) => {
-                            if print_output {
-                                println!("\n{}", notice);
-                            }
-                            let final_text = if text_content.trim().is_empty() {
-                                notice
-                            } else {
-                                format!("{}\n\n{}", text_content, notice)
-                            };
-                            self.turn_state.set_final_text(&final_text);
-                            self.turn_state
-                                .finish(outcome_for_stop_reason(stop_reason.as_deref()))?;
+                            self.end_with_notice(&notice, &text_content, stop_reason.as_deref(), print_output)?;
                             break;
                         }
                     }
@@ -1484,6 +1474,10 @@ impl Agent {
                 if self.goes_on_with_edit_errors(&mut in_flight).await || self.maybe_continue_run()? {
                     Self::end_printed_answer(print_output);
                     continue;
+                }
+                if let Some(notice) = self.cut_off_notice(stop_reason.as_deref(), &text_content)? {
+                    self.end_with_notice(&notice, &text_content, stop_reason.as_deref(), print_output)?;
+                    break;
                 }
                 // Say why the final answer of a silent guardrail or refusal stop is empty.
                 if let Some(notice) = Self::provider_guardrail_notice(

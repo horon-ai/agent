@@ -51,7 +51,7 @@
 | A task with `wake: true`, a `swarm` plan or `await_members` | Waits for its end |
 | A task with only `stall_wake_seconds` | Waits until it ends or goes quiet for that long |
 | A `monitor` | Waits for its command to end, or for the first change of its file |
-| Anything else, such as a server started with `run_in_background` | Does not wait. The work stops with the run |
+| Anything else, such as a server started with `run_in_background` | Does not wait. The work stops with the run, and so do the processes it started |
 
 A run waits up to 30 minutes in all, or as long as `--max-time` allows, and says on stderr what it waits for. Ctrl-C ends it. A run with `--output-schema` ends when the value is submitted. `horon repl` shows its prompt meanwhile and starts the turn when the result comes; at the end of piped input it waits as a run does.
 

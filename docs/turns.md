@@ -13,6 +13,7 @@ A turn starts with a message and ends when the model answers without calling mor
 | Situation | What Horon does |
 | --- | --- |
 | Rate limit, context limit, incomplete or empty response | Retries or continues within caps (`[features] turn_recovery = conservative`; `aggressive` or `off` change it) |
+| The provider cut the answer short and no continuation is left (output limit, `RECITATION`, no capacity) | The turn ends with the partial answer and a notice that says it may be incomplete |
 | The model calls a tool the session does not have, does not allow, or that plan mode refuses | The call gets an error result and the turn goes on. Three rounds in a row with nothing but such or malformed calls end it with `Invalid tool calls:` |
 | The configured model fails and a fallback is set | Moves to the fallback for this turn and restores the session model later |
 | `horon run` stops on a guardrail, the loop guard, `length`, or an empty turn | Exits `1` |

@@ -77,8 +77,17 @@ impl fmt::Display for RunInterrupted {
 impl std::error::Error for RunInterrupted {}
 
 impl RunInterrupted {
+    /// Resolves with the signal that asks this process to end.
+    pub(in crate::cli) async fn wait() -> Self {
+        Self(horon_agent_platform::signal::wait_for_termination().await)
+    }
+
     pub(in crate::cli) fn exit_code(&self) -> i32 {
-        if self.0 == "SIGTERM" { 143 } else { 130 }
+        match self.0 {
+            "SIGTERM" => 143,
+            "SIGHUP" => 129,
+            _ => 130,
+        }
     }
 
     pub(super) fn report(&self, session_id: &str, json: bool, ndjson: bool) -> io::Result<()> {
@@ -116,9 +125,7 @@ pub(super) async fn run_with_limits<T>(
     let mut run = std::pin::pin!(run);
     let abort: anyhow::Error = tokio::select! {
         biased;
-        signal = horon_agent_platform::signal::wait_for_termination(), if watch_process_signals => {
-            RunInterrupted(signal).into()
-        }
+        interrupted = RunInterrupted::wait(), if watch_process_signals => interrupted.into(),
         result = async {
             match duration {
                 Some(duration) => tokio::time::timeout(duration, &mut run)

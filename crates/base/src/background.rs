@@ -50,6 +50,9 @@ use model::{
 /// which is exactly the case the self-dev build-queue test exercises.
 const ARTIFACT_SWEEP_THROTTLE: Duration = Duration::from_secs(30);
 
+/// How long a stopped command has between SIGTERM and SIGKILL.
+const CANCEL_GRACE: Duration = Duration::from_millis(400);
+
 /// The most recent budget sweep, reused by the spawn path while it is younger
 /// than [`ARTIFACT_SWEEP_THROTTLE`].
 struct SweepCache {
@@ -684,7 +687,7 @@ impl BackgroundTaskManager {
         let Some(mut status) = self.read_status_file(&status_path).await else {
             return Ok(());
         };
-        if status.pid == Some(pid) {
+        if status.pid == Some(pid) || status.status != BackgroundTaskStatus::Running {
             return Ok(());
         }
         status.pid = Some(pid);
@@ -938,8 +941,7 @@ impl BackgroundTaskManager {
 
     /// Cancel a running task
     pub async fn cancel(&self, task_id: &str) -> Result<bool> {
-        self.cancel_with_grace(task_id, std::time::Duration::from_millis(400))
-            .await
+        self.cancel_with_grace(task_id, CANCEL_GRACE).await
     }
 
     /// Cancel a running task, allowing detached processes a configurable grace period
@@ -1076,29 +1078,38 @@ impl BackgroundTaskManager {
         }
     }
 
-    /// Abort every live in-process task before an exec-based server reload.
+    /// Stop every live in-process task because this process goes away, `why`.
     ///
-    /// `exec` replaces the process image without running destructors, so
-    /// without this the spawned task futures simply vanish: their
-    /// `kill_on_drop` children (e.g. cargo builds) are never killed and keep
-    /// running orphaned, and their status files stay `Running` until the next
-    /// process's reconcile sweep happens to notice. Aborting the handles here
-    /// drops the futures (killing children) and persisting a terminal
-    /// `Failed` status makes the interruption deterministic and immediately
-    /// visible to `wait action=wait`/`wait status` and self-dev queue reconciliation.
+    /// Neither `exec` nor `exit` runs destructors, so without this the spawned
+    /// task futures simply vanish: their children (a build, a dev server) keep
+    /// running with nobody to read or stop them, and their status files stay
+    /// `Running` until another process's reconcile sweep happens to notice.
+    /// Aborting the handles ends each shell, the process group takes its
+    /// children, and a terminal `Failed` status makes the interruption visible
+    /// at once to `wait action=wait` and `wait status`.
     ///
     /// Returns the number of tasks finalized.
-    pub async fn abort_live_tasks_for_reload(&self) -> usize {
+    pub async fn stop_live_tasks(&self, why: &str) -> usize {
         let tasks: Vec<RunningTask> = {
             let mut map = self.tasks.write().await;
             map.drain().map(|(_, task)| task).collect()
         };
+        let mut groups = Vec::new();
+        for task in &tasks {
+            let status = self.read_status_file(&task.status_path).await;
+            let live = status.filter(|status| status.status == BackgroundTaskStatus::Running);
+            task.handle.abort();
+            if let Some(pid) = live.and_then(|status| status.pid) {
+                groups.push(tokio::task::spawn_blocking(move || {
+                    horon_agent_platform::terminate_process_group(pid, CANCEL_GRACE)
+                }));
+            }
+        }
+        futures::future::join_all(groups).await;
         let mut finalized = 0;
 
         for task in tasks {
-            task.handle.abort();
-            // Wait (bounded) for the aborted future to actually drop, so
-            // kill_on_drop children are killed before the upcoming exec.
+            // Wait (bounded) for the aborted future to actually drop.
             let _ = tokio::time::timeout(Duration::from_secs(2), task.handle).await;
 
             let (notify_flag, wake_flag) = *task.delivery_flags.borrow();
@@ -1111,8 +1122,7 @@ impl BackgroundTaskManager {
             {
                 continue;
             }
-            let error = "Interrupted by server reload: the owning server process was replaced before the task finished"
-                .to_string();
+            let error = why.to_string();
             let mut final_status = TaskStatusFile {
                 task_id: task.task_id,
                 tool_name: task.tool_name,

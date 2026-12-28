@@ -1895,8 +1895,14 @@ impl BashTool {
                         work_handle,
                     )
                     .await;
-                // The background manager now owns this intentionally promoted worker.
+                // The background manager now owns this intentionally promoted worker,
+                // and the pid lets it end the children of the command too.
                 local_worker.disarm();
+                if child_pid != 0 {
+                    crate::background::global()
+                        .record_task_pid(&info.task_id, child_pid)
+                        .await?;
+                }
                 crate::server::background_work::report_started(
                     &ctx.session_id,
                     &ctx.tool_call_id,

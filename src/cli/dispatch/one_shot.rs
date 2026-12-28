@@ -218,6 +218,9 @@ async fn run_inner(
     let message = format!("{goal_note}{message}");
     let result =
         commands::run_single_message_with_agent(&mut agent, provider, &message, emit_json, emit_ndjson, limits).await;
+    crate::background::global()
+        .stop_live_tasks("Interrupted: `horon run` ended before the task finished")
+        .await;
     if let Some(summary) = crate::spend_cap::summary() {
         super::output::stderr_info(format!(
             "Estimated spend about ${:.4} over {} priced request(s); {} request(s) had no known price and are not counted{}.",

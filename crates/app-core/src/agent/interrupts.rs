@@ -900,6 +900,9 @@ impl Agent {
         if self.maybe_continue_run()? {
             return Ok(NoToolCallOutcome::ContinueWithoutEvent);
         }
+        if let Some(notice) = self.cut_off_notice(stop_reason, final_text)? {
+            return Ok(NoToolCallOutcome::BreakAfterRecoveryExhausted { notice });
+        }
         Ok(NoToolCallOutcome::Break)
     }
 

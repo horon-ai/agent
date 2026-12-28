@@ -38,6 +38,41 @@ async fn wait_returns_when_task_finishes() -> Result<()> {
     Ok(())
 }
 
+/// A process that ends would otherwise leave the children of its shells behind.
+#[tokio::test]
+async fn ending_the_process_ends_a_task_with_its_children_and_records_why() -> Result<()> {
+    if !horon_agent_platform::process::process_groups_supported() {
+        return Ok(());
+    }
+    let tmp = tempdir()?;
+    let manager = BackgroundTaskManager::with_output_dir(tmp.path().to_path_buf());
+    let mut command = std::process::Command::new("sh");
+    command.args(["-c", "sleep 60 & wait"]);
+    horon_agent_platform::process::isolate_process_group(&mut command);
+    let started = std::time::Instant::now();
+    let child = command.stdout(std::process::Stdio::piped()).spawn()?;
+    let pid = child.id();
+    let info = manager
+        .spawn("bash", "session-ends", |_| std::future::pending())
+        .await?;
+    manager.record_task_pid(&info.task_id, pid).await?;
+    // The pipe ends only once the shell and its `sleep` are both gone.
+    let ended = std::thread::spawn(move || child.wait_with_output());
+
+    assert_eq!(manager.stop_live_tasks("the run ended").await, 1);
+
+    assert!(ended.join().is_ok_and(|output| output.is_ok()));
+    assert!(started.elapsed() < Duration::from_secs(30));
+    let status = manager
+        .status(&info.task_id)
+        .await
+        .ok_or_else(|| anyhow!("no record"))?;
+    assert_eq!(status.status, BackgroundTaskStatus::Failed);
+    assert_eq!(status.error.as_deref(), Some("the run ended"));
+    assert_eq!(manager.stop_live_tasks("again").await, 0);
+    Ok(())
+}
+
 /// A task that could not write its files would run unseen, so it is refused.
 #[tokio::test]
 async fn a_task_is_refused_when_its_directory_is_not_usable() -> Result<()> {
