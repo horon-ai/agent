@@ -332,7 +332,7 @@ Codex 봉투(`*** Begin Patch`)도 같은 방식으로 사전 검사한다(`crat
 
 `read`는 호출이 `hashline: true`를 주거나, `hashline`을 생략했는데 `[tools] edit_mode`가 기본값 `hashline`이면 각 줄 앞에 `{줄번호:>5}#{태그}:{본문}`을 붙인다 (`crates/app-core/src/tool/read.rs:64` `ReadInput::hashline`). 태그는 그 줄 바이트의 SHA-256 첫 두 바이트를 소문자 16진수 네 자리로 쓴 것이다 (`crates/edit-safety/src/hashline.rs:27` `tag_for`). 16비트 값이므로 암호학적 약속이 아니라, 모델이 읽은 줄을 가리키는 값싼 표식이다.
 
-- 2000바이트를 넘는 줄은 잘리고 `----` 태그를 받는다 (`read_selector.rs:15` `MAX_LINE_LEN`). 이 앵커는 내용을 가리키지 않으므로 편집에 쓸 수 없다.
+- 2000바이트를 넘는 줄은 잘리고, 빠진 바이트 수와 `----` 태그를 받는다 (`read_selector.rs:15` `MAX_LINE_LEN`). 이 앵커는 내용을 가리키지 않으므로 편집에 쓸 수 없다.
 - hashline 편집은 별도 도구가 아니라 `edit`의 한 형식이다. `[tools] edit_mode`(기본 `hashline`, 또는 `replace`; 한 프로세스에서는 `HORON_AGENT_EDIT_MODE`)가 `edit`이 보내는 스키마와 설명을 고른다 (`crates/base/src/config/edit_mode.rs` `ToolConfig::edit_mode`). `edit_mode`가 없으면 예전 `hashline_edit = false`, `disabled = ["hashline_edit"]`, `[tools.load_mode] hashline_edit = "off"`는 `replace`를 고르며, 어느 것도 `edit`을 빼지 않는다.
 - `edit`은 어느 mode에서든 두 형식을 받는다. `ops`, `move_to`, `delete`를 채운 호출은 hashline 경로로, `old_string`, `new_string`, `edits`를 채운 호출은 정확 일치 치환으로 가고, 둘 다 채운 호출은 거부한다 (`crates/app-core/src/tool/edit_form.rs` `call_form`). 예전 이름 `hashline_edit` 호출은 `edit`으로 해석되므로 (`crates/tool-types/src/lib.rs` `resolve_tool_name`) 저장된 세션은 그대로 재생된다.
 - hashline 입력은 `file_path`와 `ops` 배열이다. 각 op는 `start_anchor`, 선택적 `end_anchor`, `new_text`를 가진다.

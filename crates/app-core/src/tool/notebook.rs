@@ -223,6 +223,7 @@ impl Notebook {
             if text.is_empty() {
                 continue;
             }
+            let text = crate::message::printed_text(text);
             let cut = crate::util::truncate_str(&text, CELL_OUTPUT);
             shown.push_str(&format!("{}:\n{}", cell.key, cut.trim_end()));
             shown.push_str(if cut.len() < text.len() { "\n…\n" } else { "\n" });

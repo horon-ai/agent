@@ -19,7 +19,7 @@
 - Text comes with line numbers, at most 256 KiB per call; the result names the next `start_line` when there is more. Default page size is 5,000 lines (`[tools] read_default_limit`).
 - Reading a file again: an unchanged range already shown comes back as one line saying so; a whole-file reread of a changed file comes back as a diff. `full: true` always sends the body.
 - `read` also opens URLs such as `skill://` and `horon://`, archives, SQLite files, PDFs and images ([read-addresses.md](read-addresses.md)).
-- Lines over 2,000 bytes are cut.
+- Lines over 2,000 bytes are cut, with the number of bytes left out.
 - A UTF-8 byte order mark is not shown. `edit` and `apply_patch` match the text without it and leave it in the file; `write` stores exactly the content it is given.
 - A named pipe, a socket or a device is refused, because reading one may never end.
 
@@ -33,6 +33,8 @@
 | The file uses CRLF and `old_string` has LF | Matched as CRLF; the file keeps CRLF |
 | `edits` given and the shorthand fields are empty strings | The shorthand is ignored |
 | `[tools] enforce_seen_line_guard = true` and the lines were not read | Refused until you `read` that range |
+
+The model gets back up to 30 of the changed lines and both ends of the edited region. The complete diff of `edit`, `write` and `apply_patch` stays in the stored result for clients to draw and is not sent to the model, which wrote it.
 
 ## Jupyter notebooks
 

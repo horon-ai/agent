@@ -5,12 +5,16 @@ use super::strip_ansi_escape_sequences;
 /// Up to this many texts on one line are all kept, each on a line of its own.
 const KEPT_REWRITES: usize = 3;
 
+/// Less binary data than this stays: a few odd bytes may be what was asked for.
+const MIN_BINARY_BYTES: usize = 1000;
+
 /// What `text` leaves on a screen: no escape sequences, backspaces applied, and
 /// a line that a progress bar redraws with `\r` shown once, in its last state.
 ///
 /// A file with old `\r` line ends looks like such a line, so what was left out
 /// is counted in the line instead of disappearing without a word.
 pub fn printed_text(text: String) -> String {
+    let text = without_binary(text);
     if !text
         .chars()
         .any(|ch| matches!(ch, '\r' | '\u{8}' | '\u{1b}' | '\u{80}'..='\u{9f}'))
@@ -30,6 +34,38 @@ pub fn printed_text(text: String) -> String {
         push_line(&mut out, line);
     }
     out
+}
+
+/// `text` with the stretch that is a printed binary file replaced by a note.
+///
+/// Bytes that are no text cost several tokens each and say nothing. Text in
+/// another encoding stays: it has undecodable bytes but no control characters.
+fn without_binary(text: String) -> String {
+    if !text.contains('\u{fffd}') {
+        return text;
+    }
+    let is_binary = |line: &str| {
+        line.contains('\u{fffd}')
+            && line.contains(|ch| matches!(ch, '\0'..='\u{6}' | '\u{e}'..='\u{1a}' | '\u{1c}'..='\u{1f}'))
+    };
+    let (mut start, mut end, mut binary, mut offset) = (None, 0, 0, 0);
+    for line in text.split_inclusive('\n') {
+        if is_binary(line) {
+            start.get_or_insert(offset);
+            binary += line.len();
+            end = offset + line.trim_end_matches('\n').len();
+        }
+        offset += line.len();
+    }
+    match start {
+        Some(start) if binary >= MIN_BINARY_BYTES && binary * 2 >= end - start => format!(
+            "{}[horon: binary data left out, about {} characters]{}",
+            &text[..start],
+            text[start..end].chars().count(),
+            &text[end..]
+        ),
+        _ => text,
+    }
 }
 
 fn push_line(out: &mut String, line: &str) {
@@ -99,6 +135,30 @@ mod tests {
     fn a_line_rewritten_once_or_twice_keeps_every_text() {
         assert_eq!(printed("Compiling...\rCompiled\n"), "Compiling...\nCompiled\n");
         assert_eq!(printed("waiting\r       \rready\n"), "waiting\nready\n");
+    }
+
+    #[test]
+    fn a_printed_binary_file_becomes_a_note() {
+        let bytes: Vec<u8> = (0..20_000u32)
+            .map(|n| (n.wrapping_mul(2_654_435_761) >> 24) as u8)
+            .collect();
+        let shown = printed(&format!("before\n{}\nafter\n", String::from_utf8_lossy(&bytes)));
+        assert!(
+            shown.starts_with("before\n") && shown.ends_with("]\nafter\n"),
+            "{shown}"
+        );
+        assert!(
+            shown.contains("[horon: binary data left out") && shown.len() < 2_000,
+            "{}",
+            shown.len()
+        );
+
+        let old_korean = String::from_utf8_lossy(&[0xb0, 0xa1, 0xb3, 0xaa, b'\n']).repeat(1_000);
+        assert_eq!(printed(&old_korean), old_korean);
+        let few = "a\0\u{fffd}b\n";
+        assert_eq!(printed(few), few);
+        let zero_ended = "one.txt\0two.txt\0".repeat(500);
+        assert_eq!(printed(&zero_ended), zero_ended);
     }
 
     #[test]

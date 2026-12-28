@@ -487,16 +487,23 @@ fn line_number_at(content: &str, byte_offset: usize) -> usize {
         + 1
 }
 
+/// Changed lines shown in a result. The model wrote them, so a long edit needs
+/// only enough of them to be recognized.
+const SHOWN_DIFF_LINES: usize = 30;
+
+/// Lines of the edited region shown from each end when it is longer than both.
+const SHOWN_CONTEXT_LINES: usize = 12;
+
 /// Generate a compact diff: "42- old" / "42+ new"
 fn generate_diff(old: &str, new: &str, start_line: usize) -> String {
-    compact_diff(old, new, start_line, None)
+    compact_diff(old, new, start_line, SHOWN_DIFF_LINES)
 }
 
 fn generate_diff_summary(old: &str, new: &str) -> String {
-    compact_diff(old, new, 1, Some(30))
+    compact_diff(old, new, 1, SHOWN_DIFF_LINES)
 }
 
-fn compact_diff(old: &str, new: &str, start_line: usize, max_lines: Option<usize>) -> String {
+fn compact_diff(old: &str, new: &str, start_line: usize, max_lines: usize) -> String {
     let diff = super::file_diff::line_diff(old, new);
     let mut output = String::new();
     let mut lines_shown = 0usize;
@@ -523,7 +530,7 @@ fn compact_diff(old: &str, new: &str, start_line: usize, max_lines: Option<usize
         if content.is_empty() {
             continue;
         }
-        if max_lines.is_some_and(|cap| lines_shown >= cap) {
+        if lines_shown >= max_lines {
             output.push_str("...\n");
             break;
         }
@@ -543,11 +550,16 @@ fn extract_context(content: &str, edit_start: usize, edit_end: usize, padding: u
     let start = edit_start.saturating_sub(padding + 1);
     let end = (edit_end + padding).min(total_lines);
 
-    let context_lines: Vec<String> = lines[start..end]
+    let mut context_lines: Vec<String> = lines[start..end]
         .iter()
         .enumerate()
         .map(|(i, line)| format!("{:>4}│ {}", start + i + 1, line))
         .collect();
+    let left_out = context_lines.len().saturating_sub(2 * SHOWN_CONTEXT_LINES);
+    if left_out > 1 {
+        let middle = SHOWN_CONTEXT_LINES..SHOWN_CONTEXT_LINES + left_out;
+        context_lines.splice(middle, [format!("   … {left_out} more lines")]);
+    }
 
     (start + 1, end, context_lines.join("\n"))
 }
@@ -852,5 +864,20 @@ mod tests {
         assert_eq!(apply("a\r\nb\r\nc\r\n"), "a\r\nB\r\nB2\r\nc\r\n");
         assert_eq!(apply("a\nb\n"), "a\nB\nB2\n");
         assert_eq!(apply("a\r\nb\n"), "a\r\nB\nB2\n", "a mixed file is edited as written");
+    }
+
+    #[test]
+    fn a_long_edit_is_shown_by_its_ends() {
+        let text: String = (1..=200).map(|n| format!("line {n}\n")).collect();
+        let (first, last, shown) = extract_context(&text, 10, 190, 3);
+        assert_eq!((first, last), (7, 193));
+        assert_eq!(shown.lines().count(), 2 * SHOWN_CONTEXT_LINES + 1, "{shown}");
+        assert!(shown.contains("   … 163 more lines\n"), "{shown}");
+        assert!(
+            shown.starts_with("   7│ line 7\n") && shown.ends_with(" 193│ line 193"),
+            "{shown}"
+        );
+        assert_eq!(extract_context(&text, 10, 28, 3).2.lines().count(), 25);
+        assert_eq!(generate_diff("", &text, 1).lines().count(), SHOWN_DIFF_LINES + 1);
     }
 }

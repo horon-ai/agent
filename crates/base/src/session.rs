@@ -14,6 +14,7 @@ use std::path::Path;
 mod agent_models;
 mod crash;
 mod degradation;
+mod echoed_diffs;
 pub use agent_models::AgentModelOverrides;
 mod event_actor;
 mod event_archive;
@@ -1632,6 +1633,7 @@ request in this new forked session, using the inherited conversation only as con
     pub fn messages_for_provider_uncached(&self) -> Vec<Message> {
         let mut messages = stored_messages_to_messages(&self.messages);
         let mut contents = messages.iter_mut().map(|m| &mut m.content).collect::<Vec<_>>();
+        echoed_diffs::leave_out(&mut contents);
         horon_agent_compaction_core::decay_old_tool_images_in_contents(&mut contents);
         if self.event_state.strip_images {
             horon_agent_compaction_core::strip_all_images_in_contents(&mut contents);

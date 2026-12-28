@@ -9,6 +9,7 @@ use crate::outline::OutlineResult;
 use crate::search::{FileMatches, GrepResult};
 use crate::smart_dsl::Relation;
 use crate::smart_engine::{SmartFile, SmartRegion, SmartResult};
+use crate::structure::StructureItem;
 
 const MAX_RENDERED_MATCH_LINE_CHARS: usize = 240;
 const RENDERED_MATCH_PREFIX_CONTEXT_CHARS: usize = 80;
@@ -81,15 +82,15 @@ impl GrepRenderState {
 fn render_grep_file(file: &FileMatches, args: &GrepArgs, lines: &mut Vec<String>, state: &mut GrepRenderState) {
     lines.push(String::new());
     lines.push(file.path.clone());
-    if file.total_symbols > 0 {
+    // A file without symbols has nothing to group by: its matches stand alone.
+    let flat = file.total_symbols == 0;
+    if !flat {
         lines.push(format!(
             "  symbols: {} total, {} matched, {} other",
             file.total_symbols,
             file.matched_symbol_count,
             file.total_symbols.saturating_sub(file.matched_symbol_count)
         ));
-    } else {
-        lines.push("  symbols: no structural items detected".to_string());
     }
     let non_code_cap = non_code_match_cap(file);
     let mut file_displayed_matches = 0usize;
@@ -118,11 +119,13 @@ fn render_grep_file(file: &FileMatches, args: &GrepArgs, lines: &mut Vec<String>
                 "    - {} {} @ {}-{}",
                 group.kind, group.label, start_line, end_line
             )),
+            _ if flat => {}
             _ => lines.push(format!("    - {}", group.label)),
         }
         for line_match in visible_matches {
             let line_text = compact_rendered_match_line(&line_match.line_text, args);
-            lines.push(format!("      - @ {} {}", line_match.line_number, line_text));
+            let mark = if flat { "  @" } else { "      - @" };
+            lines.push(format!("{mark} {} {line_text}", line_match.line_number));
             file_displayed_matches += 1;
             state.record_match();
         }
@@ -233,25 +236,39 @@ pub fn render_find_output(result: &FindResult, args: &FindArgs) -> String {
 }
 
 fn render_find_file(idx: usize, file: &FindFile, args: &FindArgs, lines: &mut Vec<String>) {
-    lines.push(String::new());
-    lines.push(format!("{}. {}", idx + 1, file.path));
-    lines.push(format!("   role: {}", file.role));
-    lines.push("   why:".to_string());
-    for reason in &file.why {
-        lines.push(format!("     - {reason}"));
-    }
+    render_file_head(idx, &file.path, &file.role, &file.why, lines);
     if args.debug_score {
         lines.push(format!("   score: {}", file.score));
     }
+    render_file_structure(&file.structure.items, file.structure.omitted_count, lines);
+}
+
+/// The path of a ranked file and why it ranks. A role is named only when the
+/// file has one of its own.
+fn render_file_head(idx: usize, path: &str, role: &str, why: &[String], lines: &mut Vec<String>) {
+    lines.push(String::new());
+    lines.push(format!("{}. {path}", idx + 1));
+    if role != "generic" {
+        lines.push(format!("   role: {role}"));
+    }
+    if !why.is_empty() {
+        lines.push(format!("   why: {}", why.join("; ")));
+    }
+}
+
+fn render_file_structure(items: &[StructureItem], omitted: usize, lines: &mut Vec<String>) {
+    if items.is_empty() {
+        return;
+    }
     lines.push("   structure:".to_string());
-    for item in &file.structure.items {
+    for item in items {
         lines.push(format!(
             "     - {} {} @ {}-{} ({} lines)",
             item.kind, item.label, item.start_line, item.end_line, item.line_count
         ));
     }
-    if file.structure.omitted_count > 0 {
-        lines.push(format!("     ... {} more symbols", file.structure.omitted_count));
+    if omitted > 0 {
+        lines.push(format!("     ... {} more symbols", omitted));
     }
 }
 
@@ -367,26 +384,11 @@ fn render_debug_plan(result: &SmartResult) -> Vec<String> {
 }
 
 fn render_smart_file(idx: usize, file: &SmartFile, args: &SmartArgs, lines: &mut Vec<String>) {
-    lines.push(String::new());
-    lines.push(format!("{}. {}", idx + 1, file.path));
-    lines.push(format!("   role: {}", file.role));
-    lines.push("   why:".to_string());
-    for reason in &file.why {
-        lines.push(format!("     - {reason}"));
-    }
+    render_file_head(idx, &file.path, &file.role, &file.why, lines);
     if args.debug_score {
         lines.push(format!("   score: {}", file.score));
     }
-    lines.push("   structure:".to_string());
-    for item in &file.structure.items {
-        lines.push(format!(
-            "     - {} {} @ {}-{} ({} lines)",
-            item.kind, item.label, item.start_line, item.end_line, item.line_count
-        ));
-    }
-    if file.structure.omitted_count > 0 {
-        lines.push(format!("     ... {} more symbols", file.structure.omitted_count));
-    }
+    render_file_structure(&file.structure.items, file.structure.omitted_count, lines);
     if let Some(note) = &file.context_applied {
         lines.push(format!("   context: {note}"));
     }

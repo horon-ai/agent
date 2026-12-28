@@ -4,7 +4,7 @@ mod turn_context;
 
 pub use turn_context::{CacheRelevantMessage, reminder_update, turn_context_update};
 
-use horon_agent_time::{Duration, Precision, Timestamp};
+use horon_agent_time::{Precision, Timestamp};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ToolCall {
@@ -485,20 +485,13 @@ impl Message {
 
     fn tool_result_tag(&self, ts: &Timestamp) -> String {
         match self.tool_duration_ms {
-            Some(duration_ms) => {
-                let duration_ms_i64 = i64::try_from(duration_ms).unwrap_or(i64::MAX);
-                let start_ts = ts
-                    .utc()
-                    .checked_sub(Duration::milliseconds(duration_ms_i64))
-                    .map(Timestamp::from)
-                    .unwrap_or(*ts);
-                format!(
-                    "[tool timing: start={} finish={} duration={}]",
-                    Self::format_timestamp(&start_ts),
-                    Self::format_timestamp(ts),
-                    Self::format_duration(duration_ms)
-                )
-            }
+            // The start is the end minus the duration, so it is not spelled out:
+            // this header is on every tool result of every request.
+            Some(duration_ms) => format!(
+                "[{}, took {}]",
+                Self::format_timestamp(ts),
+                Self::format_duration(duration_ms)
+            ),
             None => format!("[{}]", Self::format_timestamp(ts)),
         }
     }
@@ -1031,6 +1024,17 @@ mod tests {
         let json = r#"{"role":"user","content":[{"type":"text","text":"hello"},{"type":"image","media_type":"image/png","data":"AAAA"}]}"#;
         let message: Message = serde_json::from_str(json).expect("pre-audio message still deserializes");
         assert_eq!(serde_json::to_string(&message).unwrap(), json);
+    }
+
+    #[test]
+    fn a_tool_result_says_when_it_ended_and_how_long_it_took() {
+        let mut message = Message::tool_result_with_duration("call", "done", false, Some(1_500));
+        message.timestamp = serde_json::from_str("\"2026-01-02T03:04:05.678Z\"").expect("timestamp");
+        let shown = Message::with_timestamps(&[message]);
+        let ContentBlock::ToolResult { content, .. } = &shown[0].content[0] else {
+            panic!("a tool result stays one");
+        };
+        assert_eq!(content, "[2026-01-02T03:04:05.678Z, took 1.5s] done");
     }
 }
 

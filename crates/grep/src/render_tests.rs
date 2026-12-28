@@ -48,3 +48,20 @@ fn compact_region_body_line_bounds_huge_lines() {
     let short = "fn small() {}";
     assert_eq!(compact_region_body_line(short), short);
 }
+
+#[test]
+fn matches_in_files_without_symbols_are_listed_without_group_lines() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    std::fs::write(dir.path().join("notes.txt"), "one\n  needle two\n").expect("text file");
+    std::fs::write(dir.path().join("code.rs"), "fn find() {\n    needle();\n}\n").expect("code file");
+    let args = grep_args("needle");
+    let result = crate::search::run_grep(dir.path(), &args).expect("search");
+
+    let shown = render_grep_output(&result, &args, None);
+
+    assert!(shown.contains("notes.txt\n  @ 2   needle two"), "{shown}");
+    assert!(
+        shown.contains("function find @ 1-3\n      - @ 2     needle();"),
+        "{shown}"
+    );
+}

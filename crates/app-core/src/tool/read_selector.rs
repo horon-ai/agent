@@ -633,11 +633,16 @@ pub(crate) fn push_numbered_line(out: &mut String, line_no: usize, line: &str, h
 
     if line.len() > MAX_LINE_LEN {
         let truncated = crate::util::truncate_str(line, MAX_LINE_LEN);
-        if hashline {
-            let _ = writeln!(out, "{:>5}#{}:{}...", line_no, TRUNCATED_TAG, truncated);
+        let mark = if hashline {
+            format!("#{TRUNCATED_TAG}:")
         } else {
-            let _ = writeln!(out, "{:>5}\t{}...", line_no, truncated);
-        }
+            "\t".to_string()
+        };
+        let hidden = line.len() - truncated.len();
+        let _ = writeln!(
+            out,
+            "{line_no:>5}{mark}{truncated}... [{hidden} more bytes on this line; `cut -c` or `jq` in bash reads them]"
+        );
         return true;
     }
     if hashline {
