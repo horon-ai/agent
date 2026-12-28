@@ -129,24 +129,36 @@ pub(crate) fn clear(session_id: &str, token: u64) {
 }
 
 pub(crate) fn sender_for(session_id: &str) -> Option<tokio::sync::mpsc::UnboundedSender<AskPrompt>> {
+    sender_for_excluding(session_id, &[]).map(|(_, tx)| tx)
+}
+
+/// Choose the highest-priority live ask sender for `session_id` whose token is
+/// not in `excluded_tokens` (preferring the active turn owner, then the newest
+/// live attachment). Returns `(token, sender)` so callers can fail over to a
+/// surviving sibling client if the chosen connection drops mid-prompt.
+pub(crate) fn sender_for_excluding(
+    session_id: &str,
+    excluded_tokens: &[u64],
+) -> Option<(u64, tokio::sync::mpsc::UnboundedSender<AskPrompt>)> {
     // Read turn ownership before taking the ask-bridge lock so the two
     // registries never nest locks.
     let turn_owner = super::acp_session::turn_owner(session_id);
     let installed = lock();
     let entries = installed.get(session_id)?;
+    let eligible = |entry: &&Installed| !entry.tx.is_closed() && !excluded_tokens.contains(&entry.token);
     if let Some(owner) = turn_owner.as_deref()
         && let Some(entry) = entries
             .iter()
             .rev()
-            .find(|entry| !entry.tx.is_closed() && entry.connection_id.as_deref() == Some(owner))
+            .find(|entry| eligible(entry) && entry.connection_id.as_deref() == Some(owner))
     {
-        return Some(entry.tx.clone());
+        return Some((entry.token, entry.tx.clone()));
     }
     entries
         .iter()
         .rev()
-        .find(|entry| !entry.tx.is_closed())
-        .map(|entry| entry.tx.clone())
+        .find(eligible)
+        .map(|entry| (entry.token, entry.tx.clone()))
 }
 
 /// Questions per session that are waiting for a client answer right now.

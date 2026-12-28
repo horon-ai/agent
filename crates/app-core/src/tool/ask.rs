@@ -369,23 +369,41 @@ impl Tool for AskTool {
         });
         let request = input.into_request()?;
         let policy = self.policy();
-        if let Some(tx) = ask_bridge::sender_for(&ctx.session_id) {
+        let mut tried_tokens = Vec::new();
+        if let Some((mut token, mut tx)) = ask_bridge::sender_for_excluding(&ctx.session_id, &tried_tokens) {
             let _awaiting = ask_bridge::begin_awaiting_answer(&ctx.session_id);
-            match self
-                .wait_for_client(&request, tx, &ctx.session_id, &ctx.tool_call_id, wait)
-                .await
-            {
-                ClientReply::Answered(answers) => return answered(&request, answers, policy),
-                ClientReply::None(reason) => {
-                    if policy == AskPolicy::Error {
-                        bail!(
-                            "This session cannot answer questions: the client that could answer did not ({}s limit) and [tools] ask_policy = \"error\". Decide from the available context and continue without an answer.",
-                            wait.as_secs()
-                        );
-                    }
-                    return resolve_after_wait(&request, policy, reason, wait);
+            let deadline = tokio::time::Instant::now() + wait;
+            let last_reason = loop {
+                tried_tokens.push(token);
+                let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+                if remaining.is_zero() {
+                    break NoAnswer::TimedOut;
                 }
+                match self
+                    .wait_for_client(&request, tx, &ctx.session_id, &ctx.tool_call_id, remaining)
+                    .await
+                {
+                    ClientReply::Answered(answers) => return answered(&request, answers, policy),
+                    ClientReply::None(NoAnswer::Disconnected) => {
+                        if let Some((next_token, next_tx)) =
+                            ask_bridge::sender_for_excluding(&ctx.session_id, &tried_tokens)
+                        {
+                            token = next_token;
+                            tx = next_tx;
+                            continue;
+                        }
+                        break NoAnswer::Disconnected;
+                    }
+                    ClientReply::None(reason) => break reason,
+                }
+            };
+            if policy == AskPolicy::Error {
+                bail!(
+                    "This session cannot answer questions: the client that could answer did not ({}s limit) and [tools] ask_policy = \"error\". Decide from the available context and continue without an answer.",
+                    wait.as_secs()
+                );
             }
+            return resolve_after_wait(&request, policy, last_reason, wait);
         }
         match policy {
             AskPolicy::Recommended => resolve(&request, policy),
