@@ -98,6 +98,18 @@ async fn a_search_below_the_workspace_names_files_from_the_workspace() {
         .await
         .unwrap();
     assert!(ast.output.starts_with("a/src/lib.rs:1-1"), "{}", ast.output);
+    for (glob, found) in [("a/**/*.rs", true), ("a/src/{lib,main}.rs", true), ("a/*.rs", false)] {
+        let ast = super::super::ast_tools::AstGrepTool::new()
+            .execute(json!({"pattern": "fn $F() {}", "path": glob}), test_ctx(temp.path()))
+            .await
+            .unwrap();
+        assert_eq!(
+            ast.output.starts_with("a/src/lib.rs:1-1"),
+            found,
+            "{glob}: {}",
+            ast.output
+        );
+    }
 }
 
 #[tokio::test]

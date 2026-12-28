@@ -56,3 +56,24 @@ async fn dispatch_repairs_a_quoted_bash_timeout() {
         .expect("a quoted timeout must be repaired, not rejected");
     assert!(output.output.contains("hi"), "{}", output.output);
 }
+
+/// How other agents' models write a shell call.
+#[tokio::test]
+async fn dispatch_understands_a_command_sent_the_way_other_agents_do() {
+    let directory = tempfile::tempdir().expect("a temp working directory");
+    std::fs::create_dir(directory.path().join("sub")).unwrap();
+    let registry = Registry::new(Arc::new(StubProvider)).await;
+    let output = registry
+        .execute(
+            "bash",
+            json!({ "cmd": ["bash", "-lc", "pwd"], "workdir": "sub", "description": "show the directory" }),
+            context(directory.path()),
+        )
+        .await
+        .expect("the call says clearly what to run");
+    assert!(output.output.contains("/sub"), "{}", output.output);
+    let unclear = registry
+        .execute("bash", json!({ "command": ["ls", "-l"] }), context(directory.path()))
+        .await;
+    assert!(unclear.is_err());
+}

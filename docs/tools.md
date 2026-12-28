@@ -61,7 +61,7 @@ The listed set is fixed at the first request and survives `/clear`; only the pro
 ## Arguments the tools forgive
 
 - An empty string for an optional argument (`""` or spaces) counts as omitted: `bash` `name`/`notify_pattern`, `agentgrep` `path`/`glob`/`type`/`file`, `edit` `move_to`/`end_anchor`, `edit` shorthand next to `edits`.
-- Malformed arguments with an obvious fix are repaired before the call runs, and the repair is recorded in the result. Some alternate field names are accepted outright: `ast_grep` takes `path` or `paths`, one string or an array.
+- Malformed arguments with an obvious fix are repaired before the call runs, and the repair is recorded in the result. That covers a neighbouring name for an argument the call lacks, such as `path` or `filePath` for `file_path` and `cmd` for `command`. `ast_grep` takes `path` or `paths`, one string or an array, and each can be a glob.
 - Old tool names still resolve: `horon_agent_docs` and `documentation` run `horon`; `websearch` runs `web_search`, `skill_manage` runs `manage_skill`, and `bg` runs `wait`, and `hashline_edit` runs `edit`. `[tools] disabled`, `[tools.load_mode]` and SDK `enabled`/`disabled` lists accept the old names too.
 
 ## Changing the tool set

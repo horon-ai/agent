@@ -248,8 +248,10 @@ fn repair_with_prepared(prepared: &Prepared, input: Value) -> Repaired {
             refused: Vec::new(),
         };
     };
+    let schema = &prepared.schema;
+    let settled = super::arg_names::settle(schema, &input);
     // The common case: valid input needs no copy and no error walk.
-    if validator.is_valid(&input) {
+    if settled.is_none() && validator.is_valid(&input) {
         return Repaired {
             input,
             original: None,
@@ -257,11 +259,9 @@ fn repair_with_prepared(prepared: &Prepared, input: Value) -> Repaired {
             refused: Vec::new(),
         };
     }
-    let schema = &prepared.schema;
 
-    let original = input.clone();
-    let mut current = input;
-    let mut changes = Vec::new();
+    let original = input;
+    let (mut current, mut changes) = settled.unwrap_or_else(|| (original.clone(), Vec::new()));
     for _ in 0..MAX_PASSES {
         let problems = collect_problems(validator, &current);
         if problems.is_empty() {
@@ -771,7 +771,30 @@ fn repair_problem(schema: &Value, input: &mut Value, problem: &Problem) -> Optio
         return Some(format!("wrapped `{}` in an array", path_label(&problem.tokens)));
     }
 
+    if wants_string
+        && !wants_array
+        && let Some(text) = current.as_array().and_then(|items| single_text(items))
+    {
+        let text = Value::String(text.to_string());
+        *value_at_mut(input, &problem.tokens)? = text;
+        return Some(format!("took `{}` out of an array", path_label(&problem.tokens)));
+    }
+
     None
+}
+
+/// The one text an array stands for: its only item, or the script in the
+/// `["bash", "-lc", script]` that some models send as a command.
+fn single_text(items: &[Value]) -> Option<&str> {
+    match items {
+        [only] => only.as_str(),
+        [shell, flag, script]
+            if matches!(shell.as_str(), Some("bash" | "sh" | "zsh")) && matches!(flag.as_str(), Some("-c" | "-lc")) =>
+        {
+            script.as_str()
+        }
+        _ => None,
+    }
 }
 
 /// Drop an optional property the model sent as `null` (or the string `"null"`).

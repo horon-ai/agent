@@ -70,9 +70,18 @@ struct AstGrepInput {
     limit: Option<usize>,
 }
 
-fn files_under(root: &Path) -> Vec<PathBuf> {
+/// The directory a glob starts from and the rest of it: `src/**/*.rs` is
+/// `**/*.rs` in `src`. A path that names one thing is no glob.
+fn split_glob(path: &str) -> Option<(&str, &str)> {
+    let first = path.find(['*', '?', '[', '{'])?;
+    let start = path[..first].rfind('/').map_or(0, |slash| slash + 1);
+    Some((if start == 0 { "." } else { &path[..start] }, &path[start..]))
+}
+
+fn files_under(root: &Path, only: ignore::overrides::Override) -> Vec<PathBuf> {
     let mut files = Vec::new();
     let walker = ignore::WalkBuilder::new(root)
+        .overrides(only)
         .hidden(false)
         .follow_links(false)
         .filter_entry(|entry| entry.file_name() != ".git")
@@ -122,7 +131,7 @@ impl Tool for AstGrepTool {
                 },
                 "path": {
                     "type": "string",
-                    "description": "File or directory to search (or an array of them). Defaults to the working directory."
+                    "description": "File, directory or glob to search (or an array of them). Defaults to the working directory."
                 },
                 "lang": {
                     "type": "string",
@@ -140,22 +149,31 @@ impl Tool for AstGrepTool {
         let params: AstGrepInput = serde_json::from_value(input)?;
         let explicit_lang = params.lang.as_deref();
         let limit = params.limit.unwrap_or(DEFAULT_LIMIT).max(1);
-        let roots: Vec<PathBuf> = if params.path.is_empty() {
-            vec![ctx.resolve_path(Path::new("."))]
+        let paths = if params.path.is_empty() {
+            vec![".".to_string()]
         } else {
-            params
-                .path
-                .iter()
-                .map(|path| ctx.resolve_path(Path::new(path)))
-                .collect()
+            params.path
         };
+        let mut roots = Vec::with_capacity(paths.len());
+        for path in &paths {
+            let named = ctx.resolve_path(Path::new(path));
+            // A file whose name holds a bracket is that file.
+            let glob = split_glob(path).filter(|_| !named.exists());
+            let root = glob.map_or(named, |(start, _)| ctx.resolve_path(Path::new(start)));
+            let mut only = ignore::overrides::OverrideBuilder::new(&root);
+            if let Some((_, glob)) = glob {
+                // Without the slash, `*.rs` would match in every directory below.
+                only.add(&format!("/{glob}"))?;
+            }
+            roots.push((root, only.build()?));
+        }
         let explicit = explicit_lang
             .map(|name| resolve_lang(Some(name), Path::new("")))
             .transpose()?;
 
         let mut files = Vec::new();
         let mut seen_files: std::collections::HashSet<PathBuf> = std::collections::HashSet::new();
-        for root in &roots {
+        for (root, only) in &roots {
             super::path_policy::enforce_path("read", root, &ctx)?;
             let meta = match tokio::fs::metadata(root).await {
                 Ok(meta) => meta,
@@ -172,7 +190,7 @@ impl Tool for AstGrepTool {
                     }
                 }
             } else if meta.is_dir() {
-                for walked in files_under(root) {
+                for walked in files_under(root, only.clone()) {
                     if super::path_policy::enforce_path("read", &walked, &ctx).is_ok()
                         && crate::approval_grants::restricted_path_match(&walked, ctx.working_dir.as_deref()).is_none()
                     {
@@ -231,7 +249,10 @@ impl Tool for AstGrepTool {
         if total == 0 {
             // Where it looked is part of the answer: a zero from the wrong root
             // reads like the code not existing.
-            let searched: Vec<String> = roots.iter().map(|root| root.display().to_string()).collect();
+            let searched: Vec<String> = paths
+                .iter()
+                .map(|path| ctx.resolve_path(Path::new(path)).display().to_string())
+                .collect();
             return Ok(ToolOutput::new(format!(
                 "No matches for `{}` in {} ({scanned} file(s) of a supported language scanned).",
                 params.pattern,

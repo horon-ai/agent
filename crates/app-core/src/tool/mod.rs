@@ -7,6 +7,7 @@ pub(crate) mod approval_override;
 mod approval_record;
 pub(crate) mod approval_subject;
 mod arg_error;
+mod arg_names;
 mod arg_repair;
 mod arg_repair_record;
 pub(crate) mod artifacts;
