@@ -516,14 +516,12 @@ mod tests {
             message_pending: false,
         });
 
-        let texts: Vec<String> = app
-            .transcript
-            .items()
-            .iter()
-            .map(|item| format!("{item:?}"))
-            .collect();
+        let texts: Vec<String> = app.transcript.items().iter().map(|item| format!("{item:?}")).collect();
         let joined = texts.join("\n");
-        assert!(joined.contains("keep user") && joined.contains("keep assistant"), "{joined}");
+        assert!(
+            joined.contains("keep user") && joined.contains("keep assistant"),
+            "{joined}"
+        );
         assert!(
             !joined.contains("folded dead end") && !joined.contains("folded answer"),
             "folded messages must vanish immediately on live History push:\n{joined}"

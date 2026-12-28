@@ -86,7 +86,11 @@ than a request.\n\n";
 impl Agent {
     /// Rewind immediately and return any branch-summary work to run off the
     /// agent lock, so concurrent clients, heartbeats, and cancels never stall.
-    pub(crate) fn prepare_rewind_with_summary(&mut self, message_index: usize, summarize: bool) -> Result<PreparedRewind> {
+    pub(crate) fn prepare_rewind_with_summary(
+        &mut self,
+        message_index: usize,
+        summarize: bool,
+    ) -> Result<PreparedRewind> {
         let compaction = crate::config::config().compaction.clone();
         if !summarize || !compaction.rewind_summary {
             let removed = self.rewind_to_message(message_index).map_err(anyhow::Error::msg)?;
@@ -146,7 +150,8 @@ impl Agent {
             .map(|msg| crate::server::foreground_state::history_message(msg, active, true))
             .collect();
         let totals = self.session.token_usage_totals();
-        let total_tokens = (totals.messages_with_token_usage > 0).then_some((totals.input_tokens, totals.output_tokens));
+        let total_tokens =
+            (totals.messages_with_token_usage > 0).then_some((totals.input_tokens, totals.output_tokens));
         let token_usage_totals = (totals.messages_with_token_usage > 0).then_some(totals);
         ServerEvent::History(Box::new(crate::protocol::SessionHistory {
             id: 0,
@@ -363,9 +368,7 @@ impl Agent {
                 self.commit_checkpoint_marker(&session_id);
                 false
             }
-            crate::tool::checkpoint::Pending::Rewind { report } => {
-                self.apply_checkpoint_rewind(&session_id, &report)
-            }
+            crate::tool::checkpoint::Pending::Rewind { report } => self.apply_checkpoint_rewind(&session_id, &report),
         }
     }
 

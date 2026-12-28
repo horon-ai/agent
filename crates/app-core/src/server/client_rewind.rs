@@ -34,6 +34,19 @@ pub(super) fn cancel_pending_rewind_summary(slot: &mut Option<Arc<AtomicBool>>) 
     }
 }
 
+fn send_client_error(tx: &mpsc::UnboundedSender<ServerEvent>, id: u64, message: String) {
+    if tx
+        .send(ServerEvent::Error {
+            id,
+            message,
+            retry_after_secs: None,
+        })
+        .is_err()
+    {
+        crate::logging::debug(&format!("Rewind error reply id={id} dropped: client channel closed"));
+    }
+}
+
 /// Handle `Request::Rewind`. Returns `false` if writing the direct history reply
 /// failed and the connection loop should exit.
 pub(super) async fn handle_rewind(
@@ -44,11 +57,11 @@ pub(super) async fn handle_rewind(
     ctx: RewindRequestContext<'_>,
 ) -> bool {
     if ctx.client_is_processing {
-        let _ = ctx.client_event_tx.send(ServerEvent::Error {
+        send_client_error(
+            ctx.client_event_tx,
             id,
-            message: "Cannot rewind while a turn is processing.".to_string(),
-            retry_after_secs: None,
-        });
+            "Cannot rewind while a turn is processing.".to_string(),
+        );
         return true;
     }
 
@@ -98,7 +111,10 @@ pub(super) async fn handle_rewind(
                     let generated = pending.generate(&cancel).await;
                     {
                         let mut agent_guard = agent.lock().await;
-                        let _ = agent_guard.finish_rewind_summary(pending.rewound_head.as_deref(), generated);
+                        let outcome = agent_guard.finish_rewind_summary(pending.rewound_head.as_deref(), generated);
+                        crate::logging::debug(&format!(
+                            "Rewind summary finished for session {session_id}: {outcome:?}"
+                        ));
                     }
                     if handle_get_history(
                         id,
@@ -148,11 +164,7 @@ pub(super) async fn handle_rewind(
             true
         }
         Err(message) => {
-            let _ = ctx.client_event_tx.send(ServerEvent::Error {
-                id,
-                message: message.to_string(),
-                retry_after_secs: None,
-            });
+            send_client_error(ctx.client_event_tx, id, message.to_string());
             true
         }
     }
@@ -166,11 +178,11 @@ pub(super) async fn handle_rewind_undo(
     ctx: RewindRequestContext<'_>,
 ) -> bool {
     if ctx.client_is_processing {
-        let _ = ctx.client_event_tx.send(ServerEvent::Error {
+        send_client_error(
+            ctx.client_event_tx,
             id,
-            message: "Cannot undo rewind while a turn is processing.".to_string(),
-            retry_after_secs: None,
-        });
+            "Cannot undo rewind while a turn is processing.".to_string(),
+        );
         return true;
     }
 
@@ -220,11 +232,7 @@ pub(super) async fn handle_rewind_undo(
             true
         }
         Err(message) => {
-            let _ = ctx.client_event_tx.send(ServerEvent::Error {
-                id,
-                message,
-                retry_after_secs: None,
-            });
+            send_client_error(ctx.client_event_tx, id, message);
             true
         }
     }

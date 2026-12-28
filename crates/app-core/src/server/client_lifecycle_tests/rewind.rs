@@ -165,13 +165,7 @@ async fn rewind_with_summary_does_not_stall_ping_or_peer_and_undo_restores_branc
     )
     .await;
     until(&mut reader_a, |event| matches!(event, ServerEvent::Done { id: 1 })).await;
-    let session_id = sessions
-        .read()
-        .await
-        .keys()
-        .next()
-        .expect("subscribed session")
-        .clone();
+    let session_id = sessions.read().await.keys().next().expect("subscribed session").clone();
 
     // Seed 4 visible messages on the session.
     let agent_arc = Arc::clone(sessions.read().await.get(&session_id).expect("agent"));
@@ -237,7 +231,11 @@ async fn rewind_with_summary_does_not_stall_ping_or_peer_and_undo_restores_branc
         "agent.lock() must not be held across rewind summary network completion"
     );
     // 2. Peer client B already received the unsolicited live History snapshot (id=0) with 2 messages.
-    let peer_rewind = until(&mut reader_b, |event| matches!(event, ServerEvent::History(h) if h.id == 0)).await;
+    let peer_rewind = until(
+        &mut reader_b,
+        |event| matches!(event, ServerEvent::History(h) if h.id == 0),
+    )
+    .await;
     let ServerEvent::History(peer_history) = peer_rewind else {
         unreachable!()
     };
@@ -250,7 +248,11 @@ async fn rewind_with_summary_does_not_stall_ping_or_peer_and_undo_restores_branc
     // Release summary completion and verify Rewind reply arrives with 2 visible messages
     // plus the hidden branch summary stored in history.
     release.notify_one();
-    let rewind_reply = until(&mut reader_a, |event| matches!(event, ServerEvent::History(h) if h.id == 10)).await;
+    let rewind_reply = until(
+        &mut reader_a,
+        |event| matches!(event, ServerEvent::History(h) if h.id == 10),
+    )
+    .await;
     let ServerEvent::History(rewind_history) = rewind_reply else {
         unreachable!()
     };
@@ -263,12 +265,20 @@ async fn rewind_with_summary_does_not_stall_ping_or_peer_and_undo_restores_branc
 
     // RewindUndo restores all 4 messages, drops the summary, and pushes live History to peer B.
     send_json(&mut writer_a, json!({"type": "rewind_undo", "id": 12})).await;
-    let undo_reply = until(&mut reader_a, |event| matches!(event, ServerEvent::History(h) if h.id == 12)).await;
+    let undo_reply = until(
+        &mut reader_a,
+        |event| matches!(event, ServerEvent::History(h) if h.id == 12),
+    )
+    .await;
     let ServerEvent::History(undo_history) = undo_reply else {
         unreachable!()
     };
     assert_eq!(undo_history.messages.len(), 4);
-    let peer_undo = until(&mut reader_b, |event| matches!(event, ServerEvent::History(h) if h.id == 0)).await;
+    let peer_undo = until(
+        &mut reader_b,
+        |event| matches!(event, ServerEvent::History(h) if h.id == 0),
+    )
+    .await;
     let ServerEvent::History(peer_undo_history) = peer_undo else {
         unreachable!()
     };

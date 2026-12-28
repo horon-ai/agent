@@ -217,18 +217,14 @@ impl Provider for RewindStreamProvider {
     }
 
     fn fork(&self) -> Arc<dyn Provider> {
-        Arc::new(Self {
-            called: Mutex::new(0),
-        })
+        Arc::new(Self { called: Mutex::new(0) })
     }
 }
 
 #[tokio::test]
 async fn model_triggered_checkpoint_rewind_emits_refreshed_history_event_on_stream() {
     let _sandbox = crate::auth::test_sandbox::AuthTestSandbox::new().expect("test sandbox");
-    let provider: Arc<dyn Provider> = Arc::new(RewindStreamProvider {
-        called: Mutex::new(0),
-    });
+    let provider: Arc<dyn Provider> = Arc::new(RewindStreamProvider { called: Mutex::new(0) });
     let registry = Registry::new(provider.clone()).await;
     let mut agent = Agent::new(provider, registry);
 

@@ -16,9 +16,7 @@ use super::client_lifecycle_tool_move::move_tool_to_background;
 use super::client_lightweight_control::{
     LightweightControlContext, handle_lightweight_control_request, parse_swarm_spawn_mode,
 };
-use super::client_rewind::{
-    RewindRequestContext, cancel_pending_rewind_summary, handle_rewind, handle_rewind_undo,
-};
+use super::client_rewind::{RewindRequestContext, cancel_pending_rewind_summary, handle_rewind, handle_rewind_undo};
 use super::client_session::{handle_clear_session, handle_reload, handle_resume_session, handle_subscribe};
 use super::client_state::{handle_get_history, handle_get_model_catalog, handle_get_state};
 use super::client_writer::{undecodable_request, write_direct_event};

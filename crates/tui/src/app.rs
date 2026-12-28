@@ -1086,10 +1086,8 @@ impl App {
             }
             ApiEvent::History {
                 session_id, messages, ..
-            } => {
-                if self.session_id.as_deref() == Some(session_id.as_str()) {
-                    self.apply_live_history_refresh(messages.clone());
-                }
+            } if self.session_id.as_deref() == Some(session_id.as_str()) => {
+                self.apply_live_history_refresh(messages.clone());
             }
             _ => {}
         }

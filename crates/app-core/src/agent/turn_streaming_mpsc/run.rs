@@ -66,8 +66,8 @@ impl Agent {
                 let rewound = self
                     .settle_soft_interrupt_turn(&mut in_flight, result.is_ok() && !self.is_graceful_shutdown())
                     .await;
-                if rewound {
-                    let _ = post_turn_events.send(self.live_history_snapshot_event());
+                if rewound && post_turn_events.send(self.live_history_snapshot_event()).is_err() {
+                    logging::debug("Live history snapshot dropped: client stream closed");
                 }
                 self.settle_streaming_turn_outcome(result.is_err());
                 result
@@ -111,13 +111,21 @@ impl Agent {
         let skipped = cut_off::skipped_call().to_string();
         let error = cut_off::error().to_string();
         for tc in skipped_calls {
-            let _ = event_tx.send(ServerEvent::ToolDone {
-                id: tc.id.clone(),
-                name: tc.name.clone(),
-                output: skipped.clone(),
-                error: Some(error.clone()),
-                verdict: Some(crate::tool::ToolVerdict::Interrupted),
-            });
+            if event_tx
+                .send(ServerEvent::ToolDone {
+                    id: tc.id.clone(),
+                    name: tc.name.clone(),
+                    output: skipped.clone(),
+                    error: Some(error.clone()),
+                    verdict: Some(crate::tool::ToolVerdict::Interrupted),
+                })
+                .is_err()
+            {
+                logging::debug(&format!(
+                    "Skipped tool {} ToolDone dropped: client stream closed",
+                    tc.id
+                ));
+            }
             self.add_message(
                 Role::User,
                 vec![ContentBlock::ToolResult {
@@ -144,13 +152,19 @@ impl Agent {
         let skipped = cut_off::skipped_call().to_string();
         let error = cut_off::error().to_string();
         for tc in unfinished {
-            let _ = event_tx.send(ServerEvent::ToolDone {
-                id: tc.id,
-                name: tc.name,
-                output: skipped.clone(),
-                error: Some(error.clone()),
-                verdict: Some(crate::tool::ToolVerdict::Interrupted),
-            });
+            let id = tc.id.clone();
+            if event_tx
+                .send(ServerEvent::ToolDone {
+                    id: tc.id,
+                    name: tc.name,
+                    output: skipped.clone(),
+                    error: Some(error.clone()),
+                    verdict: Some(crate::tool::ToolVerdict::Interrupted),
+                })
+                .is_err()
+            {
+                logging::debug(&format!("Unfinished tool {id} ToolDone dropped: client stream closed"));
+            }
         }
     }
 }

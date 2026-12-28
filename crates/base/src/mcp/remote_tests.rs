@@ -632,11 +632,7 @@ async fn a_call_nobody_waits_for_is_cancelled_on_the_server() {
 
 #[tokio::test]
 async fn remote_list_changed_notifications_invalidate_resource_and_prompt_caches() {
-    let fixture = Fixture::start(Plan {
-        legacy: true,
-        ..Plan::default()
-    })
-    .await;
+    let fixture = Fixture::start(Plan::sse()).await;
     let mut client = fixture.connect("sse").await;
     let handle = client.handle();
     let mut notes = handle.take_notifications().expect("notification receiver");

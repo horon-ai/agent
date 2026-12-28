@@ -536,7 +536,9 @@ async fn non_acp_owner_disconnect_keeps_pending_approval_alive_for_surviving_sib
         "session must still report awaiting_answer while surviving sibling can decide"
     );
     assert!(
-        crate::tool::ambient::shared_safety_system().decision_for(&req1).is_none(),
+        crate::tool::ambient::shared_safety_system()
+            .decision_for(&req1)
+            .is_none(),
         "no acp_disconnected denial may be recorded while sibling is alive"
     );
 

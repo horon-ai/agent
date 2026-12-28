@@ -574,13 +574,7 @@ async fn non_acp_owner_disconnect_fails_over_live_approval_to_surviving_sibling_
         )
         .await;
         until_without_prompt(&mut reader_a, |event| matches!(event, ServerEvent::Done { id: 1 })).await;
-        let session_id = sessions
-            .read()
-            .await
-            .keys()
-            .next()
-            .expect("subscribed session")
-            .clone();
+        let session_id = sessions.read().await.keys().next().expect("subscribed session").clone();
 
         // Sibling non-ACP interactive client B attaches to the same session.
         let (task_b, stream_b) = connect();
@@ -604,7 +598,11 @@ async fn non_acp_owner_disconnect_fails_over_live_approval_to_surviving_sibling_
             "bash",
             json!({"command": format!("touch '{}'", marker.display()), "intent": "qa"}),
         );
-        send_line(&mut writer_a, json!({"type": "message", "id": 10, "content": "run bash"})).await;
+        send_line(
+            &mut writer_a,
+            json!({"type": "message", "id": 10, "content": "run bash"}),
+        )
+        .await;
 
         let pending_b = until_without_prompt(&mut reader_b, |event| {
             matches!(event, ServerEvent::ApprovalPending { .. })
