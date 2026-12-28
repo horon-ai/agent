@@ -197,7 +197,34 @@ pub(crate) const SUMMARY_VALUES: &[&str] = &[
     "전체 평균",
 ];
 
-pub(crate) const INDEX_HEADERS: &[&str] = &["#", "no", "no.", "idx", "index", "rank", "id", "순번", "순위", "번호"];
+pub(crate) const INDEX_HEADERS: &[&str] = &[
+    "#", "no", "no.", "idx", "index", "rank", "id", "attempt", "순번", "순위", "번호", "시도", "순서",
+];
+
+/// Last words of headers over numbers that name a thing instead of measuring it.
+pub(crate) const NAME_EN_WORDS: &[&str] = &[
+    "id", "ids", "uid", "gid", "pid", "pr", "mr", "issue", "ticket", "port", "code", "status", "line", "page", "year",
+    "founded", "since", "born", "zip", "postcode", "phone", "tel", "version", "rank", "no",
+];
+
+/// Endings of Korean headers over numbers that name a thing.
+pub(crate) const NAME_KO_ENDINGS: &[&str] = &[
+    "번호",
+    "코드",
+    "포트",
+    "연도",
+    "년도",
+    "이슈",
+    "버전",
+    "순위",
+    "건국",
+    "설립",
+    "창립",
+    "출생",
+    "출시",
+    "연락처",
+    "페이지",
+];
 
 pub(crate) const SEQ_HEADERS: &[&str] = &[
     "year",

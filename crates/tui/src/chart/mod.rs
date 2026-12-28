@@ -327,4 +327,58 @@ mod tests {
         );
         assert_eq!(strip_inline_marks("2 ** 3 ** 4"), ("2 ** 3 ** 4".to_string(), false));
     }
+
+    /// The chart of a table with these two columns after a name, if it gets one.
+    fn planned(first: [&str; 3], second: [&str; 3]) -> Option<ChartSpec> {
+        let row = |at: usize| format!("| {} | {} |", first[at], second[at]);
+        plan_table_chart(&table(&[&row(0), "|---|---|", &row(1), &row(2)]))
+    }
+
+    #[test]
+    fn numbers_that_name_things_get_no_chart() {
+        let names = ["name", "web", "db"];
+        for column in [
+            ["port", "8080", "5432"],
+            ["포트", "8080", "5432"],
+            ["PR", "1355", "1357"],
+            ["user_id", "48213", "55120"],
+            ["userId", "48213", "55120"],
+            ["Status code", "404", "500"],
+            ["zip", "06236", "04524"],
+            ["contact", "01012345678", "01087654321"],
+            ["전화번호", "0212345678", "0311234567"],
+            ["건국", "1948", "1776"],
+            ["Released", "2024", "2025"],
+        ] {
+            assert!(planned(names, column).is_none(), "{column:?}");
+            assert!(planned(column, names).is_none(), "{column:?} first");
+        }
+        for column in [["requests", "120", "98"], ["PRs", "12", "9"], ["크기", "12 MB", "9 MB"]] {
+            assert!(planned(names, column).is_some(), "{column:?}");
+        }
+        // With no other name the port still names its bar.
+        assert!(planned(["port", "8080", "443"], ["requests", "120", "98"]).is_some());
+    }
+
+    #[test]
+    fn figures_in_ten_thousands_are_read_in_full() {
+        for (figure, value, unit) in [
+            ("1억 2천만", 120_000_000.0, ""),
+            ("9,800만", 98_000_000.0, ""),
+            ("940만 명", 9_400_000.0, "명"),
+            ("3조 5,000억 원", 3_500_000_000_000.0, "₩"),
+            ("₩2만", 20_000.0, "₩"),
+            ("1.5만", 15_000.0, ""),
+            ("5천", 5_000.0, ""),
+            ("1万", 10_000.0, ""),
+        ] {
+            let ParsedCell::Number(number) = parse_cell(figure) else {
+                panic!("{figure} is text");
+            };
+            assert_eq!((number.value, number.unit.as_str()), (value, unit), "{figure}");
+        }
+        for text in ["1만 2억", "만", "3만리"] {
+            assert!(matches!(parse_cell(text), ParsedCell::Text { .. }), "{text}");
+        }
+    }
 }

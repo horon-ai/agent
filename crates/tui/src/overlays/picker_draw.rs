@@ -11,7 +11,7 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
 use unicode_segmentation::UnicodeSegmentation;
-use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+use unicode_width::UnicodeWidthStr;
 
 use super::frame;
 use super::picker::{Kind, Picker, Row};
@@ -475,8 +475,7 @@ fn cut_row(row: Line<'static>, width: usize, ellipsis: &'static str) -> Line<'st
     for span in &row.spans {
         last = span.style;
         let mut text = String::new();
-        for character in span.content.chars() {
-            let cells = UnicodeWidthChar::width(character).unwrap_or(0);
+        for (character, cells) in crate::columns::columns(&span.content) {
             if used + cells > budget {
                 full = true;
                 break;

@@ -12,7 +12,7 @@
 
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+use unicode_width::UnicodeWidthStr;
 
 use crate::app::App;
 use crate::i18n::{self, ScreenKey};
@@ -543,8 +543,7 @@ fn row_columns(line: &str) -> Option<(usize, usize)> {
     let mut width = text;
     let mut spaces = 0usize;
     let mut seen = false;
-    for character in body.chars() {
-        let cells = UnicodeWidthChar::width(character).unwrap_or(0);
+    for (character, cells) in crate::columns::columns(body) {
         width += cells;
         if character == ' ' {
             spaces += cells;

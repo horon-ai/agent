@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
 use ratatui::text::{Line, Span};
-use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+use unicode_width::UnicodeWidthStr;
 
 use crate::keys::Key;
 use crate::theme::changes::RowStyle;
@@ -532,8 +532,7 @@ pub fn truncate_cells(text: &str, width: usize) -> String {
     let budget = width - 1;
     let mut used = 0;
     let mut out = String::new();
-    for ch in text.chars() {
-        let cells = UnicodeWidthChar::width(ch).unwrap_or(0);
+    for (ch, cells) in crate::columns::columns(text) {
         if used + cells > budget {
             break;
         }

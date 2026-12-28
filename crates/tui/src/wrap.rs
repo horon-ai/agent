@@ -15,8 +15,9 @@
 use ratatui::layout::Alignment;
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
-use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+use unicode_width::UnicodeWidthStr;
 
+use crate::columns::columns;
 use crate::theme::changes::RowStyle;
 
 /// One character, the columns it takes, and the style of the span it came from.
@@ -598,8 +599,8 @@ fn line_height(measure: &mut MeasureCells, line: &Indented, width: usize) -> usi
             column += text.len();
         } else {
             let cleaned = crate::look::strip_ansi_escapes(text);
-            for character in cleaned.chars() {
-                push_measure(measure, &mut column, character);
+            for (character, width) in columns(&cleaned) {
+                push_measure(measure, &mut column, character, width);
             }
         }
     }
@@ -625,8 +626,8 @@ fn str_height(measure: &mut MeasureCells, text: &str, inner: usize, indent: usiz
         column = text.len();
     } else {
         let cleaned = crate::look::strip_ansi_escapes(text);
-        for character in cleaned.chars() {
-            push_measure(measure, &mut column, character);
+        for (character, width) in columns(&cleaned) {
+            push_measure(measure, &mut column, character, width);
         }
     }
     if column <= limit {
@@ -639,7 +640,7 @@ fn str_height(measure: &mut MeasureCells, text: &str, inner: usize, indent: usiz
 const TAB: usize = 4;
 
 /// Append `character`'s measurement cell for height-only counting.
-fn push_measure(measure: &mut MeasureCells, column: &mut usize, character: char) {
+fn push_measure(measure: &mut MeasureCells, column: &mut usize, character: char, width: usize) {
     match character {
         '\t' => {
             let pad = TAB - *column % TAB;
@@ -648,22 +649,21 @@ fn push_measure(measure: &mut MeasureCells, column: &mut usize, character: char)
         }
         character if character.is_control() => {}
         character => {
-            let width = UnicodeWidthChar::width(character).unwrap_or(0);
             measure.push((character.is_whitespace(), u8::try_from(width).unwrap_or(2)));
             *column += width;
         }
     }
 }
 
-/// Append `character` as the cells a terminal really shows, `column` being the
-/// columns already filled on this line.
+/// Append `character`, `width` columns wide, as the cells a terminal really
+/// shows, `column` being the columns already filled on this line.
 ///
 /// A tab becomes spaces up to the next stop and any other control character (a
 /// carriage return, an escape) is dropped. The terminal acts on those instead
 /// of printing them: a tab jumps the cursor and a carriage return sends it back
 /// to the first column, so a row holding one moved a card's edges off the
 /// columns it was measured for.
-fn push_cell(cells: &mut Cells, column: &mut usize, character: char, style: Style) {
+fn push_cell(cells: &mut Cells, column: &mut usize, character: char, width: usize, style: Style) {
     match character {
         '\t' => {
             let pad = TAB - *column % TAB;
@@ -672,7 +672,6 @@ fn push_cell(cells: &mut Cells, column: &mut usize, character: char, style: Styl
         }
         character if character.is_control() => {}
         character => {
-            let width = UnicodeWidthChar::width(character).unwrap_or(0);
             cells.push((character, width, style));
             *column += width;
         }
@@ -695,11 +694,11 @@ fn fill(cells: &mut Cells, line: &Line<'static>) -> (usize, bool) {
             column += text.len();
         } else {
             let cleaned = crate::look::strip_ansi_escapes(text);
-            for character in cleaned.chars() {
+            for (character, width) in columns(&cleaned) {
                 if !character.is_ascii() {
                     ascii_only = false;
                 }
-                push_cell(cells, &mut column, character, span.style);
+                push_cell(cells, &mut column, character, width, span.style);
             }
         }
     }
@@ -719,11 +718,11 @@ fn fill_row(cells: &mut Cells, style: Style, text: &str) -> (usize, bool) {
     let mut column = 0;
     let mut ascii_only = true;
     let cleaned = crate::look::strip_ansi_escapes(text);
-    for character in cleaned.chars() {
+    for (character, width) in columns(&cleaned) {
         if !character.is_ascii() {
             ascii_only = false;
         }
-        push_cell(cells, &mut column, character, style);
+        push_cell(cells, &mut column, character, width, style);
     }
     (column, ascii_only)
 }

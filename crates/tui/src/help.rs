@@ -11,7 +11,7 @@
 
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+use unicode_width::UnicodeWidthStr;
 
 use crate::commands::{Entry, Group, Registry};
 use crate::keys::{ACTIONS, Bindings};
@@ -649,10 +649,7 @@ fn label_spans(
     styles: [Style; 2],
     ellipsis: &'static str,
 ) -> Vec<Span<'static>> {
-    let chars: Vec<(char, usize)> = label
-        .chars()
-        .map(|character| (character, UnicodeWidthChar::width(character).unwrap_or(0)))
-        .collect();
+    let chars: Vec<(char, usize)> = crate::columns::columns(label).collect();
     let total: usize = chars.iter().map(|(_, cells)| cells).sum();
     let mut from = 0;
     let mut to = chars.len();
@@ -665,6 +662,10 @@ fn label_spans(
             while from > 0 && used + chars[from - 1].1 <= keep {
                 from -= 1;
                 used += chars[from].1;
+            }
+            // Nothing of a cluster that was cut stays.
+            while from < chars.len() && chars[from].1 == 0 {
+                from += 1;
             }
         } else {
             to = 0;

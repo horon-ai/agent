@@ -28,7 +28,8 @@ use std::borrow::Cow;
 use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
 use time::{OffsetDateTime, Time};
-use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+use unicode_segmentation::UnicodeSegmentation;
+use unicode_width::UnicodeWidthStr;
 
 use crate::settings::Settings;
 use crate::theme::{Symbols, Theme};
@@ -857,8 +858,8 @@ fn shorten_path(path: &str, home: Option<&str>, max: usize, ellipsis: &str) -> S
 fn tail_cells(text: &str, budget: usize) -> String {
     let mut used = 0;
     let mut start = text.len();
-    for (index, character) in text.char_indices().rev() {
-        let cells = UnicodeWidthChar::width(character).unwrap_or(0);
+    for (index, cluster) in text.grapheme_indices(true).rev() {
+        let cells = UnicodeWidthStr::width(cluster);
         if used + cells > budget {
             break;
         }

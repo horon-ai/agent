@@ -24,7 +24,7 @@
 
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+use unicode_width::UnicodeWidthStr;
 
 use crate::look;
 use crate::syntax::{Highlighter, Lang};
@@ -701,14 +701,14 @@ fn expand_tabs(line: &str) -> String {
     const TAB_SPACES: &str = "    ";
     let mut expanded = String::with_capacity(line.len());
     let mut column = 0usize;
-    for character in line.chars() {
+    for (character, cells) in crate::columns::columns(line) {
         if character == '\t' {
             let pad = TAB - column % TAB;
             expanded.push_str(&TAB_SPACES[..pad]);
             column += pad;
         } else {
             expanded.push(character);
-            column += UnicodeWidthChar::width(character).unwrap_or(0);
+            column += cells;
         }
     }
     expanded

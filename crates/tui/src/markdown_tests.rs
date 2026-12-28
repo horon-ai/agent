@@ -479,3 +479,21 @@ fn a_quote_draws_the_lists_and_headings_it_holds() {
         .collect();
     assert_eq!(text, ["▏ Note", "▏ • one", "▏   1. two", "▏ ☑ three"]);
 }
+
+#[test]
+fn emoji_written_as_two_characters_neither_push_text_off_a_row_nor_bend_a_table() {
+    let words: String = (0..12).map(|at| format!("⚠️ 경고{at} ")).collect();
+    let rows = unicode(&words, 30);
+    let text: String = rows.iter().map(plain).collect();
+    assert_eq!(text, words.trim_end());
+    for row in &rows {
+        assert!(row.width() <= 30, "{:?}", plain(row));
+    }
+
+    let table = "| 상태 | 비고 |\n|---|---|\n| ⚠️ 주의 | 👩\u{200d}💻 |\n| ✅ | 🇰🇷 e\u{301} |\n| 끝 | 1️⃣ |\n\n";
+    let rows = unicode(table, 40);
+    let wide = rows[0].width();
+    for row in rows.iter().filter(|row| !plain(row).is_empty()) {
+        assert_eq!(row.width(), wide, "{:?}", plain(row));
+    }
+}

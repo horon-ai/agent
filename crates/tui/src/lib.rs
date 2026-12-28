@@ -17,6 +17,7 @@ pub mod attachments;
 pub mod chart;
 mod cli_args;
 mod clipboard;
+mod columns;
 pub mod commands;
 pub mod context;
 mod dock;

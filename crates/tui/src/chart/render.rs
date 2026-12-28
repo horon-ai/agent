@@ -9,7 +9,6 @@
 
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use unicode_width::UnicodeWidthChar;
 
 use crate::chart::model::{ChartKind, ChartPanel, ChartSeries, ChartSpec, Polarity, ScaleMode};
 use crate::chart::plan::{infer_emphasis_polarity, infer_polarity, pick_unique_best};
@@ -1124,8 +1123,7 @@ pub(crate) fn truncate_cols(raw: &str, max_cols: usize, ascii: bool) -> (String,
 fn take_prefix_cols(text: &str, budget: usize) -> (String, usize) {
     let mut out = String::new();
     let mut used = 0usize;
-    for ch in text.chars() {
-        let cw = UnicodeWidthChar::width(ch).unwrap_or(0);
+    for (ch, cw) in crate::columns::columns(text) {
         if used + cw > budget {
             break;
         }

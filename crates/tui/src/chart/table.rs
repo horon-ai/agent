@@ -5,7 +5,8 @@
 //! written figures, and separates summary rows and column roles for planning.
 
 use crate::chart::keywords::{
-    COUNT_WORDS, INDEX_HEADERS, MISSING_VALUES, RATE_UNITS, SEQ_HEADERS, SEQ_TOKENS, SUMMARY_VALUES,
+    COUNT_WORDS, INDEX_HEADERS, MISSING_VALUES, NAME_EN_WORDS, NAME_KO_ENDINGS, RATE_UNITS, SEQ_HEADERS, SEQ_TOKENS,
+    SUMMARY_VALUES,
 };
 use crate::chart::model::Dimension;
 pub use crate::chart::model::{
@@ -536,6 +537,13 @@ fn classify_suffix(
     magnitude: f64,
     after_number: &str,
 ) -> Option<(Dimension, String, f64)> {
+    if let Some((scaled, rest)) = take_myriads(magnitude, after_number) {
+        return match (leading_currency, rest) {
+            (Some(currency), "") => Some((Dimension::Currency, currency.to_string(), scaled)),
+            (Some(_), _) => None,
+            (None, _) => classify_suffix(None, scaled, rest),
+        };
+    }
     let suffix = after_number.trim();
     if let Some(currency) = leading_currency {
         let cur = currency.to_string();
@@ -583,6 +591,46 @@ fn classify_suffix(
         return Some((Dimension::Duration, "s".to_string(), seconds));
     }
     in_ascii_ci_list(COUNT_WORDS, unit_str).then(|| (Dimension::Count, unit_str.to_string(), scaled_mag))
+}
+
+/// A figure written in units of ten thousand, such as `1억 2천만` or `940만 명`,
+/// and what follows it. `after_number` starts right after the first number.
+fn take_myriads(magnitude: f64, after_number: &str) -> Option<(f64, &str)> {
+    const SMALL: [(char, f64); 3] = [('백', 1e2), ('천', 1e3), ('千', 1e3)];
+    const LARGE: [(char, f64); 7] = [
+        ('만', 1e4),
+        ('万', 1e4),
+        ('억', 1e8),
+        ('億', 1e8),
+        ('亿', 1e8),
+        ('조', 1e12),
+        ('兆', 1e12),
+    ];
+    let unit = |text: &str, units: &[(char, f64)]| {
+        let first = text.chars().next()?;
+        units.iter().find(|(name, _)| *name == first).map(|(_, scale)| *scale)
+    };
+    let (mut total, mut group, mut rest) = (0.0, magnitude, after_number);
+    let mut below = f64::INFINITY;
+    loop {
+        let small = unit(rest, &SMALL);
+        rest = small.map_or(rest, |_| rest.trim_start_matches(['백', '천', '千']));
+        let large = unit(rest, &LARGE);
+        let scale = small.unwrap_or(1.0) * large.unwrap_or(1.0);
+        // `1만 2억` is no figure, and neither is a number without a unit first.
+        if (small.is_none() && large.is_none() && total == 0.0) || large.unwrap_or(1.0) >= below {
+            return None;
+        }
+        total += group * scale;
+        let Some(large) = large else { break };
+        below = large;
+        rest = rest.strip_prefix(|_: char| true)?;
+        match take_number_prefix(rest.trim_start()) {
+            Some((next, after)) => (group, rest) = (next, after),
+            None => break,
+        }
+    }
+    Some((total, rest.trim()))
 }
 
 fn split_compact_magnitude(magnitude: f64, after_number: &str) -> (f64, &str) {
@@ -812,6 +860,13 @@ fn analyze_column(name: String, align: ColumnAlign, scan: &ColScan<'_>) -> Colum
         ColumnRole::Index
     } else if scan.is_key_slot && is_sequence_column(&name, scan) {
         ColumnRole::Sequence
+    } else if names_things(&name, scan) {
+        // `Port | Requests` has nothing else to label its bars with.
+        if scan.is_key_slot && !scan.has_later_text {
+            ColumnRole::Label
+        } else {
+            ColumnRole::Index
+        }
     } else if numeric_count > 0 && (text_count == 0 || numeric_count > text_count) {
         ColumnRole::Measure
     } else {
@@ -842,7 +897,10 @@ fn is_index_column(header: &str, scan: &ColScan<'_>) -> bool {
         return false;
     }
     let header_is_index = in_ascii_ci_list(INDEX_HEADERS, header.trim());
-    if !header_is_index && !(scan.index == 0 && header.trim().is_empty() && scan.has_later_text) {
+    // Three rows counting 1, 2, 3 before their names are a list, whatever the
+    // column is called.
+    let counts_rows = header.trim().is_empty() || scan.active_rows.len() >= 3;
+    if !header_is_index && !(scan.index == 0 && counts_rows && scan.has_later_text) {
         return false;
     }
     let mut expected: Option<i64> = None;
@@ -872,6 +930,40 @@ fn is_index_column(header: &str, scan: &ColScan<'_>) -> bool {
         }
     }
     header_is_index || scan.has_later_text
+}
+
+/// Whether the numbers of a column are names, such as ports, issues or phone
+/// numbers. A bar for one says nothing, so they are neither drawn nor compared.
+fn names_things(header: &str, scan: &ColScan<'_>) -> bool {
+    let (mut numbers, mut years, mut zero_led) = (0usize, 0usize, false);
+    for &row_idx in scan.active_rows {
+        match scan.cells.get(row_idx).and_then(|row| row.get(scan.index)) {
+            Some(ParsedCell::Number(n)) => {
+                let digits = n.text.trim();
+                if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+                    return false;
+                }
+                numbers += 1;
+                years += usize::from((1900.0..=2100.0).contains(&n.value));
+                zero_led |= digits.len() > 1 && digits.starts_with('0');
+            }
+            Some(ParsedCell::Text { .. }) => return false,
+            Some(ParsedCell::Missing { .. }) | None => {}
+        }
+    }
+    if numbers == 0 {
+        return false;
+    }
+    let header = header.trim();
+    let word = header
+        .rsplit(|ch: char| !ch.is_alphanumeric())
+        .find(|word| !word.is_empty())
+        .unwrap_or(header);
+    zero_led
+        || years == numbers
+        || in_ascii_ci_list(NAME_EN_WORDS, word)
+        || word.ends_with("Id")
+        || NAME_KO_ENDINGS.iter().any(|ending| word.ends_with(ending))
 }
 
 fn is_sequence_column(header: &str, scan: &ColScan<'_>) -> bool {
@@ -912,6 +1004,17 @@ fn looks_like_sequence_token(text: &str) -> bool {
     let lower = trimmed.to_ascii_lowercase();
     if let Some(m) = trimmed.strip_suffix('월')
         && matches!(m.trim().parse::<u8>(), Ok(1..=12))
+    {
+        return true;
+    }
+    // `2026년 12월`, `12월 1일`, `3분기`, `2주차`.
+    if trimmed.starts_with(|ch: char| ch.is_ascii_digit())
+        && ["년", "월", "일", "분기", "주차", "회차"]
+            .iter()
+            .any(|unit| trimmed.ends_with(unit))
+        && trimmed
+            .chars()
+            .all(|ch| ch.is_ascii_digit() || ch == ' ' || "년월일분기주회차".contains(ch))
     {
         return true;
     }

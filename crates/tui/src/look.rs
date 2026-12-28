@@ -220,8 +220,7 @@ pub(crate) fn truncate_spans(spans: Vec<Span<'static>>, width: usize, ellipsis: 
             continue;
         }
         let mut kept = String::new();
-        for character in span.content.chars() {
-            let cell = unicode_width::UnicodeWidthChar::width(character).unwrap_or(0);
+        for (character, cell) in crate::columns::columns(&span.content) {
             if used + cell > budget {
                 break;
             }
@@ -283,8 +282,7 @@ pub(crate) fn truncate_text<'a>(text: &'a str, width: usize, ellipsis: &'static 
     let budget = width.saturating_sub(ellipsis.width());
     let mut used = 0;
     let mut out = String::with_capacity(sanitized.len().min(width * 4) + ellipsis.len());
-    for character in sanitized.chars() {
-        let cell = unicode_width::UnicodeWidthChar::width(character).unwrap_or(0);
+    for (character, cell) in crate::columns::columns(&sanitized) {
         if used + cell > budget {
             break;
         }
