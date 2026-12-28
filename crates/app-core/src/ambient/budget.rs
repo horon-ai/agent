@@ -93,6 +93,9 @@ impl Spent {
             Limits { tokens: Some(max), .. } if tokens >= max => {
                 Some(format!("its daily budget of {max} tokens ({tokens} used in 24 hours)"))
             }
+            Limits { usd: Some(max), .. } if !max.is_finite() || max < 0.0 => {
+                Some(format!("an invalid daily budget (${max})"))
+            }
             Limits { usd: Some(max), .. } if usd >= max => Some(format!(
                 "its daily budget of ${max:.2} (about ${usd:.2} used in 24 hours)"
             )),
@@ -136,6 +139,11 @@ pub(crate) fn pays_for(session_id: &str, parent_id: Option<&str>) -> bool {
 /// Refuse a request once a limit is used up. A record that cannot be read
 /// refuses too, but only when there is a limit it would have to prove.
 pub(crate) fn admit(limits: Limits) -> Result<()> {
+    if let Some(max) = limits.usd
+        && (!max.is_finite() || max < 0.0)
+    {
+        bail!("[ambient] daily_budget_usd must be a non-negative finite number, got {max}");
+    }
     if limits.tokens.is_none() && limits.usd.is_none() {
         return Ok(());
     }
@@ -180,6 +188,24 @@ mod tests {
         assert_eq!(
             stop(Some(500), Some(1.0)).expect("used up").until,
             now + Duration::hours(14)
+        );
+        let by_usd = stop(None, Some(1.25)).expect("1.25 USD used");
+        assert!(by_usd.reason.contains("$1.25"), "{}", by_usd.reason);
+        assert_eq!(by_usd.until, now + Duration::hours(4));
+        assert!(stop(None, Some(f64::NAN)).is_some());
+        assert!(
+            admit(Limits {
+                tokens: None,
+                usd: Some(f64::NAN)
+            })
+            .is_err()
+        );
+        assert!(
+            admit(Limits {
+                tokens: None,
+                usd: Some(-1.0)
+            })
+            .is_err()
         );
         assert_eq!(stop(Some(0), None).expect("no budget").until, now + WINDOW);
     }

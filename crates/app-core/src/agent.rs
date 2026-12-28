@@ -40,7 +40,7 @@ mod process_wakes;
 pub use process_wakes::ProcessWakes;
 mod prompt_snapshot;
 mod prompting;
-mod provider;
+pub(crate) mod provider;
 mod provisional_init;
 mod repl;
 mod request_messages;

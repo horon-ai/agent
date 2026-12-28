@@ -134,3 +134,107 @@ fn a_cycle_ends_when_the_daily_budget_is_used_up() {
     assert!(stop.until > horon_agent_time::Timestamp::now());
     crate::config::invalidate_config_cache();
 }
+
+#[test]
+fn daily_budget_usd_refuses_unpriced_remote_route_upfront() {
+    let _guard = crate::storage::lock_test_env();
+    let temp = tempfile::tempdir().expect("isolated home");
+    let _home = EnvVarGuard::set_path("HORON_HOME", temp.path());
+    std::fs::write(temp.path().join("config.toml"), "[ambient]\ndaily_budget_usd = 1.0\n").expect("config");
+    crate::config::invalidate_config_cache();
+    let answers = StreamingTestProvider::default();
+    answers.queue_response(vec![
+        StreamEvent::TextDelta("should never run".to_string()),
+        StreamEvent::MessageEnd { stop_reason: None },
+    ]);
+    let provider: Arc<dyn Provider> = Arc::new(answers.clone());
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("test runtime");
+    let runner = AmbientRunnerHandle::new(Arc::new(crate::safety::SafetySystem::new()));
+    let error = runtime
+        .block_on(runner.run_cycle(&provider))
+        .expect_err("unpriced remote route must refuse before attempt 1");
+    let msg = format!("{error:#}");
+    assert!(msg.contains("daily_budget_usd"), "{msg}");
+    assert!(msg.contains("has no known pricing"), "{msg}");
+    assert_eq!(answers.responses.lock().unwrap().len(), 1, "no model call sent");
+    crate::config::invalidate_config_cache();
+}
+
+#[test]
+fn cached_tokens_are_not_double_counted_on_inclusive_wires() {
+    let _guard = crate::storage::lock_test_env();
+    let temp = tempfile::tempdir().expect("isolated home");
+    let _home = EnvVarGuard::set_path("HORON_HOME", temp.path());
+    std::fs::write(
+        temp.path().join("config.toml"),
+        "[providers.oai]\ntype = \"openai-compatible\"\nbase_url = \"https://api.example.com/v1\"\n\
+         [providers.gem]\ntype = \"gemini-compatible\"\nbase_url = \"https://gem.example.com/v1\"\n\
+         [providers.ant]\ntype = \"anthropic-compatible\"\nbase_url = \"https://ant.example.com/v1\"\n",
+    )
+    .expect("config");
+    crate::config::invalidate_config_cache();
+
+    assert_eq!(
+        crate::agent::provider::billed_usage_tokens("openai-compatible:oai", Some("oai"), 1000, 100, 800, 0),
+        1100
+    );
+    assert_eq!(
+        crate::agent::provider::billed_usage_tokens("openai-compatible:gem", Some("gem"), 1000, 100, 800, 0),
+        1100
+    );
+    assert_eq!(
+        crate::agent::provider::billed_usage_tokens("openai:api-key", None, 1000, 100, 800, 0),
+        1100
+    );
+    assert_eq!(
+        crate::agent::provider::billed_usage_tokens("openai-compatible:ant", Some("ant"), 200, 100, 800, 50),
+        1150
+    );
+    assert_eq!(
+        crate::agent::provider::billed_usage_tokens("openai-compatible:ant", Some("ant"), 1000, 100, 500, 0),
+        1600
+    );
+    crate::config::invalidate_config_cache();
+}
+
+#[test]
+fn trigger_persists_idle_and_secs_until_wake_ignores_past_wakes() {
+    let _guard = crate::storage::lock_test_env();
+    let temp = tempfile::tempdir().expect("isolated home");
+    let _home = EnvVarGuard::set_path("HORON_HOME", temp.path());
+    let now = horon_agent_time::Timestamp::now();
+
+    let future = crate::ambient::AmbientStatus::Scheduled {
+        next_wake: now + horon_agent_time::Duration::minutes(30),
+    };
+    let secs = super::secs_until_wake(&future).expect("future wake returns seconds");
+    assert!((1795..=1805).contains(&secs), "expected ~30m, got {secs}");
+
+    let past = crate::ambient::AmbientStatus::Scheduled {
+        next_wake: now - horon_agent_time::Duration::seconds(10),
+    };
+    assert_eq!(super::secs_until_wake(&past), None, "past wake must not spin at 1s");
+
+    let mut saved = crate::ambient::AmbientState::default();
+    saved.status = future.clone();
+    saved.save().expect("save scheduled state");
+
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("test runtime");
+    let runner = AmbientRunnerHandle::new(Arc::new(crate::safety::SafetySystem::new()));
+    runtime.block_on(async {
+        runner.inner.state.write().await.status = future;
+        runner.trigger().await;
+    });
+    let reloaded = crate::ambient::AmbientState::load().expect("reload state");
+    assert!(
+        matches!(reloaded.status, crate::ambient::AmbientStatus::Idle),
+        "trigger must persist Idle to disk, got {:?}",
+        reloaded.status
+    );
+}
