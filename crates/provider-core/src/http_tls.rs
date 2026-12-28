@@ -75,38 +75,145 @@ pub fn proxy_variable(url: &str, var: impl Fn(&str) -> Option<String>) -> Option
     let Ok(parsed) = reqwest::Url::parse(url) else {
         return None;
     };
-    let host = parsed.host_str()?;
-    let set = |name: &str| var(name).filter(|value| !value.trim().is_empty());
-    let direct = set("NO_PROXY").or_else(|| set("no_proxy")).is_some_and(|names| {
-        names
-            .split(',')
-            .map(|name| name.trim().trim_start_matches(['*', '.']))
-            .any(|name| {
-                name.is_empty() && names.contains('*')
-                    || !name.is_empty()
-                        && host
-                            .strip_suffix(name)
-                            .is_some_and(|rest| rest.is_empty() || rest.ends_with('.'))
-            })
-    });
-    if direct || is_this_machine(url) {
+    if is_this_machine(url) {
         return None;
     }
-    let names: [&'static str; 4] = if parsed.scheme() == "https" {
-        ["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"]
-    } else {
-        ["HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"]
+    let host = parsed.host_str()?.trim_matches(['[', ']']);
+    let first_present = |primary: &'static str, secondary: &'static str| -> Option<(&'static str, String)> {
+        var(primary)
+            .map(|value| (primary, value))
+            .or_else(|| var(secondary).map(|value| (secondary, value)))
     };
-    // A value that is no address is ignored, and the next name is not asked.
-    let (name, value) = names
-        .into_iter()
-        .find_map(|name| set(name).map(|value| (name, value)))?;
-    let address = if value.contains("://") {
-        value
-    } else {
-        format!("http://{value}")
+    if let Some((_, no_proxy)) = first_present("NO_PROXY", "no_proxy")
+        && no_proxy_matches(host, &no_proxy)
+    {
+        return None;
+    }
+    let scheme_pair = match parsed.scheme() {
+        "https" => ("HTTPS_PROXY", "https_proxy"),
+        "http" => ("HTTP_PROXY", "http_proxy"),
+        _ => return None,
     };
-    reqwest::Url::parse(&address).is_ok().then_some(name)
+    for (primary, secondary) in [scheme_pair, ("ALL_PROXY", "all_proxy")] {
+        if let Some((name, value)) = first_present(primary, secondary)
+            && is_valid_proxy_uri(&value)
+        {
+            return Some(name);
+        }
+    }
+    None
+}
+
+fn is_valid_proxy_uri(value: &str) -> bool {
+    if value.is_empty() || value != value.trim() {
+        return false;
+    }
+    let (address, explicit_scheme) = if value.contains("://") {
+        (value.to_string(), true)
+    } else {
+        (format!("http://{value}"), false)
+    };
+    let Ok(parsed) = reqwest::Url::parse(&address) else {
+        return false;
+    };
+    if parsed.host_str().is_none() {
+        return false;
+    }
+    if explicit_scheme {
+        matches!(
+            parsed.scheme(),
+            "http" | "https" | "socks4" | "socks4a" | "socks5" | "socks5h"
+        )
+    } else {
+        true
+    }
+}
+
+fn no_proxy_matches(host: &str, no_proxy: &str) -> bool {
+    let host_ip = host.parse::<std::net::IpAddr>();
+    for raw in no_proxy.split(',') {
+        let entry = raw.trim();
+        if entry.is_empty() {
+            continue;
+        }
+        if entry == "*" {
+            return true;
+        }
+        if let Some((addr_str, prefix_str)) = entry.split_once('/') {
+            if let Ok(ip) = host_ip
+                && cidr_matches(addr_str, prefix_str, ip)
+            {
+                return true;
+            }
+            continue;
+        }
+        let target = strip_no_proxy_port(entry);
+        if let Ok(ip) = host_ip {
+            if let Ok(entry_ip) = target.parse::<std::net::IpAddr>()
+                && entry_ip == ip
+            {
+                return true;
+            }
+            continue;
+        }
+        let domain = target.trim_start_matches('.');
+        if domain.is_empty() {
+            continue;
+        }
+        if host.eq_ignore_ascii_case(domain)
+            || (host.len() > domain.len()
+                && host[host.len() - domain.len()..].eq_ignore_ascii_case(domain)
+                && host.as_bytes()[host.len() - domain.len() - 1] == b'.')
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn strip_no_proxy_port(entry: &str) -> &str {
+    if let Some(rest) = entry.strip_prefix('[') {
+        if let Some((inside, _)) = rest.split_once(']') {
+            return inside;
+        }
+        return entry.trim_matches(['[', ']']);
+    }
+    if entry.bytes().filter(|byte| *byte == b':').count() == 1
+        && let Some((host, port)) = entry.split_once(':')
+        && !port.is_empty()
+        && port.bytes().all(|byte| byte.is_ascii_digit())
+    {
+        return host;
+    }
+    entry
+}
+
+fn cidr_matches(addr_str: &str, prefix_str: &str, host_ip: std::net::IpAddr) -> bool {
+    let Ok(net_ip) = addr_str.trim_matches(['[', ']']).parse::<std::net::IpAddr>() else {
+        return false;
+    };
+    let Ok(prefix) = prefix_str.parse::<u32>() else {
+        return false;
+    };
+    match (net_ip, host_ip) {
+        (std::net::IpAddr::V4(net), std::net::IpAddr::V4(ip)) if prefix <= 32 => {
+            let mask = if prefix == 0 {
+                0
+            } else {
+                u32::MAX.checked_shl(32 - prefix).unwrap_or(0)
+            };
+            (u32::from(net) & mask) == (u32::from(ip) & mask)
+        }
+        (std::net::IpAddr::V6(net), std::net::IpAddr::V6(ip)) if prefix <= 128 => {
+            let mask = if prefix == 0 {
+                0
+            } else {
+                u128::MAX.checked_shl(128 - prefix).unwrap_or(0)
+            };
+            (u128::from(net) & mask) == (u128::from(ip) & mask)
+        }
+        _ => false,
+    }
 }
 
 /// Whether `url` names this machine. The proxy of a company network cannot reach
@@ -116,7 +223,8 @@ pub fn is_this_machine(url: &str) -> bool {
         return false;
     };
     let host = url.host_str().unwrap_or("").trim_matches(['[', ']']);
-    host.eq_ignore_ascii_case("localhost")
+    let name = host.strip_suffix('.').unwrap_or(host);
+    name.eq_ignore_ascii_case("localhost")
         || host
             .parse::<std::net::IpAddr>()
             .is_ok_and(|address| address.is_loopback())
@@ -166,6 +274,7 @@ mod tests {
             })
         };
         let proxy = ("HTTPS_PROXY", "http://proxy:8080");
+        let http_proxy = ("HTTP_PROXY", "http://proxy:8080");
         let api = "https://api.example.com/v1";
         assert_eq!(with(api, &[proxy]), Some("HTTPS_PROXY"));
         assert_eq!(with(api, &[("all_proxy", "http://proxy:8080")]), Some("all_proxy"));
@@ -173,23 +282,69 @@ mod tests {
         assert_eq!(with(api, &[("https_proxy", "proxy:8080")]), Some("https_proxy"));
         assert_eq!(with(api, &[("HTTPS_PROXY", "no address")]), None);
         assert_eq!(with(api, &[]), None);
-        assert_eq!(with(api, &[("HTTP_PROXY", "http://proxy:8080")]), None);
+        assert_eq!(with(api, &[http_proxy]), None);
         assert_eq!(with(api, &[proxy, ("no_proxy", "internal, .example.com")]), None);
         assert_eq!(with(api, &[proxy, ("NO_PROXY", "*")]), None);
         assert_eq!(with("https://localhost:8443", &[proxy]), None);
+
+        // Trailing empty segment next to `*.corp.internal` must not suppress proxy hints for other hosts.
+        assert_eq!(
+            with(api, &[proxy, ("NO_PROXY", "*.corp.internal,")]),
+            Some("HTTPS_PROXY")
+        );
+        // hyper-util does not treat `*.example.com` as a wildcard; reqwest still proxies it.
+        assert_eq!(with(api, &[proxy, ("NO_PROXY", "*.example.com")]), Some("HTTPS_PROXY"));
+        // Empty uppercase var overrides inherited lowercase var; invalid/empty HTTPS_PROXY falls back to ALL_PROXY.
+        assert_eq!(
+            with(api, &[("HTTPS_PROXY", ""), ("https_proxy", "http://proxy:8080")]),
+            None
+        );
+        assert_eq!(
+            with(api, &[proxy, ("NO_PROXY", ""), ("no_proxy", "*")]),
+            Some("HTTPS_PROXY")
+        );
+        assert_eq!(
+            with(api, &[("HTTPS_PROXY", "not a url"), ("ALL_PROXY", "http://proxy:8080")]),
+            Some("ALL_PROXY")
+        );
+        // Unsupported schemes and leading/trailing whitespace are ignored by hyper-util.
+        assert_eq!(with(api, &[("HTTPS_PROXY", "ftp://proxy:8080")]), None);
+        assert_eq!(with(api, &[("HTTPS_PROXY", " http://proxy:8080 ")]), None);
+        assert_eq!(with("ftp://files.example.com/a", &[http_proxy]), None);
+
+        // CIDR and IPv6 NO_PROXY entries match without suffix false positives on IPv4.
+        assert_eq!(
+            with("http://10.20.30.40:8000/v1", &[http_proxy, ("NO_PROXY", "10.0.0.0/8")]),
+            None
+        );
+        assert_eq!(
+            with("http://[fd00::1]:8000/v1", &[http_proxy, ("NO_PROXY", "fd00::1")]),
+            None
+        );
+        assert_eq!(
+            with("http://[fd00::1]:8000/v1", &[http_proxy, ("NO_PROXY", "fd00::/8")]),
+            None
+        );
+        assert_eq!(
+            with("http://192.168.1.10:8000/v1", &[http_proxy, ("NO_PROXY", "1.10")]),
+            Some("HTTP_PROXY")
+        );
     }
 
     #[test]
     fn only_this_machine_goes_without_the_proxy() {
         for url in [
             "http://localhost:11434/v1",
+            "http://localhost.:11434/v1",
             "http://127.0.0.1:1234",
+            "http://127.0.0.2:1234",
             "http://[::1]:8080/v1",
             "HTTP://LOCALHOST",
         ] {
             assert!(is_this_machine(url), "{url}");
         }
         for url in [
+            "http://0.0.0.0:11434/v1",
             "http://192.168.0.7:11434/v1",
             "https://localhost.example.com",
             "https://api.example.com",
