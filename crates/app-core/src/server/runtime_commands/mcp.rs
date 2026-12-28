@@ -4,14 +4,20 @@ use anyhow::{Result, bail};
 use serde_json::{Value, json};
 
 use crate::mcp::{McpClient, McpConfig, McpServerConfig};
+use crate::tool::{McpConnection, Registry};
 
-pub(in crate::server) async fn inspect(working_dir: Option<&Path>, arguments: &[String]) -> Result<(Value, String)> {
+pub(in crate::server) async fn inspect(
+    working_dir: Option<&Path>,
+    registry: &Registry,
+    arguments: &[String],
+) -> Result<(Value, String)> {
     // Use the daemon's normal workspace-trust path for each request. A server
     // removed or denied since the list was shown must not be started by a probe.
     let config = McpConfig::load_for_dir(working_dir);
     match arguments {
         [] => Ok(list(
             config,
+            |server| registry.mcp_connection(server),
             crate::unusable_files::for_session(crate::unusable_files::Kind::Mcp, working_dir),
         )),
         [verb, name] if verb == "probe" => {
@@ -29,7 +35,13 @@ pub(in crate::server) async fn inspect(working_dir: Option<&Path>, arguments: &[
     }
 }
 
-fn list(config: McpConfig, unusable: Vec<Value>) -> (Value, String) {
+/// `connection` is where a server stands in the session that asks. Why one
+/// failed stays out, as it may name a private address; a probe has a safe word.
+fn list(
+    config: McpConfig,
+    connection: impl Fn(&str) -> Option<McpConnection>,
+    unusable: Vec<Value>,
+) -> (Value, String) {
     let mut servers: Vec<_> = config.servers.into_iter().collect();
     servers.sort_unstable_by(|(left, _), (right, _)| left.cmp(right));
     let mut message = String::from("Trusted MCP servers");
@@ -39,17 +51,28 @@ fn list(config: McpConfig, unusable: Vec<Value>) -> (Value, String) {
     let rows: Vec<_> = servers
         .into_iter()
         .map(|(name, server)| {
+            let enabled = server.is_enabled();
+            let connection = match connection(&name).filter(|_| enabled) {
+                Some(McpConnection::Connected) => Some("connected"),
+                Some(McpConnection::Connecting) => Some("connecting"),
+                Some(McpConnection::Failed(_)) => Some("failed"),
+                None => None,
+            };
             let name = display_name(&name);
             let transport = transport_label(&server);
-            let enabled = server.is_enabled();
-            let status = if enabled { "enabled" } else { "disabled" };
+            let status = match connection {
+                Some("failed") => format!("not connected; /mcp probe {name} says why"),
+                Some(state) => state.to_string(),
+                None if enabled => "enabled".to_string(),
+                None => "disabled".to_string(),
+            };
             message.push('\n');
             message.push_str(&name);
             message.push_str(" · ");
             message.push_str(transport);
             message.push_str(" · ");
-            message.push_str(status);
-            json!({"name": name, "transport": transport, "enabled": enabled})
+            message.push_str(&status);
+            json!({"name": name, "transport": transport, "enabled": enabled, "connection": connection})
         })
         .collect();
     for file in &unusable {
@@ -120,4 +143,40 @@ fn transport_label(server: &McpServerConfig) -> &'static str {
 fn display_name(name: &str) -> String {
     let stripped = crate::message::strip_ansi_escape_sequences(name);
     stripped.chars().filter(|ch| !ch.is_control()).take(100).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_list_says_where_each_server_stands_and_not_why_one_failed() {
+        let config: McpConfig = serde_json::from_value(json!({"mcpServers": {
+            "down": {"command": "x"}, "off": {"command": "x", "disabled": true},
+            "up": {"command": "x"}, "waiting": {"command": "x"},
+        }}))
+        .unwrap();
+        let connection = |server: &str| match server {
+            "down" => Some(McpConnection::Failed("https://private.example refused".to_string())),
+            "waiting" => None,
+            _ => Some(McpConnection::Connected),
+        };
+        let (data, message) = list(config, connection, Vec::new());
+        let states: Vec<_> = data["servers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| &row["connection"])
+            .collect();
+        assert_eq!(
+            states,
+            [&json!("failed"), &Value::Null, &json!("connected"), &Value::Null]
+        );
+        assert!(
+            message.contains("down · stdio · not connected; /mcp probe down says why"),
+            "{message}"
+        );
+        assert!(message.contains("off · stdio · disabled\nup · stdio · connected\nwaiting · stdio · enabled"));
+        assert!(!format!("{data}{message}").contains("private.example"));
+    }
 }

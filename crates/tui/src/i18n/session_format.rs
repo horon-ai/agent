@@ -21,17 +21,18 @@ pub fn format_mcp_report(lang: Language, report: &McpReport) -> String {
                 out.push_str(s(SessionKey::McpNoServers));
             }
             for server in servers {
-                let status = if server.enabled {
-                    s(SessionKey::McpStatusEnabled)
-                } else {
-                    s(SessionKey::McpStatusDisabled)
+                let status = match server.connection.as_deref() {
+                    _ if !server.enabled => s(SessionKey::McpStatusDisabled),
+                    Some("connected") => s(SessionKey::McpStatusConnected),
+                    Some("failed") => s(SessionKey::McpStatusFailed),
+                    _ => s(SessionKey::McpStatusEnabled),
                 };
                 out.push('\n');
                 out.push_str(&server.name);
                 out.push_str(" · ");
                 out.push_str(&server.transport);
                 out.push_str(" · ");
-                out.push_str(status);
+                out.push_str(&status.replace("{name}", &server.name));
             }
             for (path, reason) in unusable {
                 out.push('\n');

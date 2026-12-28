@@ -381,6 +381,7 @@ fn narrow_korean_commands_and_statusline_ascii_render_cleanly_at_24x12_and_32x14
                 name: "docs".into(),
                 transport: "stdio".into(),
                 enabled: true,
+                connection: Some("failed".into()),
             }],
             unusable: Vec::new(),
         },

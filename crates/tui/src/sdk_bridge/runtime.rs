@@ -16,6 +16,8 @@ pub struct McpServerRow {
     pub name: String,
     pub transport: String,
     pub enabled: bool,
+    /// `connected`, `connecting` or `failed` in this session, when it tried.
+    pub connection: Option<String>,
 }
 
 /// Capabilities reported by `/mcp probe <server>`.
@@ -52,6 +54,10 @@ fn mcp_report(command: RuntimeCommand, data: &serde_json::Value) -> Option<McpRe
                 name: entry.get("name")?.as_str()?.to_string(),
                 transport: entry.get("transport")?.as_str()?.to_string(),
                 enabled: entry.get("enabled")?.as_bool()?,
+                connection: entry
+                    .get("connection")
+                    .and_then(|state| state.as_str())
+                    .map(str::to_string),
             });
         }
         // A daemon from before this field was added names no files.

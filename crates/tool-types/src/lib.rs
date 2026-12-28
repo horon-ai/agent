@@ -242,7 +242,7 @@ pub fn resolve_tool_name(name: &str) -> &str {
         "Write" => "write",
         "Edit" => "edit",
         "Grep" => "agentgrep",
-        "Agent" => "task",
+        "Agent" | "Task" => "task",
         "ScheduleWakeup" => "schedule",
         "AskUserQuestion" | "ask_user" => "ask",
         other => other,
@@ -267,6 +267,7 @@ mod tests {
         assert_eq!(resolve_tool_name("patch"), "apply_patch");
         assert_eq!(resolve_tool_name("Grep"), "agentgrep");
         assert_eq!(resolve_tool_name("Agent"), "task");
+        assert_eq!(resolve_tool_name("Task"), "task");
         assert_eq!(resolve_tool_name("ScheduleWakeup"), "schedule");
         assert_eq!(resolve_tool_name("Skill"), "manage_skill");
         assert_eq!(resolve_tool_name("functions.Read"), "read");

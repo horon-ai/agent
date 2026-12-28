@@ -2541,9 +2541,11 @@ pub(super) async fn handle_client(
                         return Ok((data, "Provider model catalog refreshed.".into()));
                     }
                     if parsed == horon_agent_harness_api::RuntimeCommand::Mcp {
-                        let directory = agent.try_lock().map_err(|_| anyhow::anyhow!("Session is busy. Retry /mcp after the current turn."))?
-                            .working_dir().map(std::path::PathBuf::from);
-                        return super::runtime_commands::mcp::inspect(directory.as_deref(), &args).await;
+                        let (directory, registry) = {
+                            let agent = agent.try_lock().map_err(|_| anyhow::anyhow!("Session is busy. Retry /mcp after the current turn."))?;
+                            (agent.working_dir().map(std::path::PathBuf::from), agent.registry())
+                        };
+                        return super::runtime_commands::mcp::inspect(directory.as_deref(), &registry, &args).await;
                     }
                     if parsed == horon_agent_harness_api::RuntimeCommand::Swarm {
                         if let Some(enabled) = super::runtime_commands::boolean_action(&args, swarm_enabled, false)? {

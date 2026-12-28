@@ -100,6 +100,8 @@ pub enum SessionKey {
     McpFileNotUsed,
     McpStatusEnabled,
     McpStatusDisabled,
+    McpStatusConnected,
+    McpStatusFailed,
     McpProbeConnected,
     McpProbeTransport,
     McpProbeTools,
@@ -732,6 +734,18 @@ pub fn lookup(lang: Language, key: SessionKey) -> Option<&'static str> {
         (L::Jp, K::McpStatusDisabled) => "無効",
         (L::Zh, K::McpStatusDisabled) => "已禁用",
         (L::Es, K::McpStatusDisabled) => "deshabilitado",
+
+        (L::En, K::McpStatusConnected) => "connected",
+        (L::Ko, K::McpStatusConnected) => "연결됨",
+        (L::Jp, K::McpStatusConnected) => "接続済み",
+        (L::Zh, K::McpStatusConnected) => "已连接",
+        (L::Es, K::McpStatusConnected) => "conectado",
+
+        (L::En, K::McpStatusFailed) => "not connected; /mcp probe {name} says why",
+        (L::Ko, K::McpStatusFailed) => "연결 안 됨, 이유는 /mcp probe {name}",
+        (L::Jp, K::McpStatusFailed) => "未接続、理由は /mcp probe {name}",
+        (L::Zh, K::McpStatusFailed) => "未连接，原因见 /mcp probe {name}",
+        (L::Es, K::McpStatusFailed) => "sin conexión; /mcp probe {name} dice por qué",
 
         (L::En, K::McpProbeConnected) => "MCP probe connected: {name}",
         (L::Ko, K::McpProbeConnected) => "MCP 연결 확인됨: {name}",

@@ -584,7 +584,7 @@ In `/resume`, select a saved session and press Ctrl+A to archive it. Leave the c
 
 `/links` lists HTTP and HTTPS links from the eight most recent assistant answers, newest first. Choose a row with Enter to open the displayed URL in the system browser. Esc closes the list. The picker skips malformed URLs, local files and links with embedded credentials.
 
-`/mcp` lists servers from the daemon's trusted configuration for the attached workspace. `/mcp probe <server>` opens a separate connection to the named enabled server and reports its transport and advertised capabilities. The probe reads the tool list without calling a tool. An untrusted or disabled server cannot be probed from the TUI.
+`/mcp` lists servers from the daemon's trusted configuration for the attached workspace, each with where it stands in this session: connected, not connected, or only enabled when nothing has tried yet. `/mcp probe <server>` opens a separate connection to the named enabled server and reports its transport and advertised capabilities. The probe reads the tool list without calling a tool. An untrusted or disabled server cannot be probed from the TUI.
 
 In a window too small for an overlay, the lists and the settings screen draw one line instead of the panel: `list hidden: window too small, esc closes` or `settings hidden: window too small, esc closes`. The overlay still owns every key, so `esc` closes it.
 
