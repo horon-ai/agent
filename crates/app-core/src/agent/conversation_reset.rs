@@ -11,6 +11,7 @@ impl Agent {
     /// Reset this live binding in place; old originals and the session ID survive.
     pub(crate) fn clear_session_branch(&mut self) -> Result<()> {
         self.note_transcript_mutation(crate::compaction::jobs::CancelReason::Clear);
+        super::rewind_summary::bump_rewind_generation(&self.session.id);
         self.session.clear_event_branch()?;
         self.refresh_agents_md_snapshot();
         self.reset_runtime_state_for_session_change();
@@ -84,6 +85,7 @@ impl Agent {
             .rewind_to_rendered_message(message_index)
             .map_err(|e| e.to_string())?;
         self.note_transcript_mutation(crate::compaction::jobs::CancelReason::Rewind);
+        super::rewind_summary::bump_rewind_generation(&self.session.id);
         self.rewind_undo_snapshot = Some(RewindUndoSnapshot {
             head_event_id,
             provider_session_id: self.provider_session_id.clone(),
@@ -119,6 +121,7 @@ impl Agent {
             .select_event_head(&snapshot.head_event_id)
             .map_err(|e| e.to_string())?;
         self.note_transcript_mutation(crate::compaction::jobs::CancelReason::Rewind);
+        super::rewind_summary::bump_rewind_generation(&self.session.id);
         self.provider_session_id = snapshot.provider_session_id;
         self.session.provider_session_id = snapshot.session_provider_session_id;
         self.last_status_detail = None;

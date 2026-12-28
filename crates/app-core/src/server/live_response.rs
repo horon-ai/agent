@@ -59,6 +59,7 @@ pub(super) fn record(session_id: &str, event: &ServerEvent) {
             running().entry(session_id.to_string()).or_default().note(event);
         }
         ServerEvent::RetryRollback { .. }
+        | ServerEvent::History(_)
         | ServerEvent::Done { .. }
         | ServerEvent::Error { .. }
         | ServerEvent::Interrupted

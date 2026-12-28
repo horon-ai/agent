@@ -290,6 +290,92 @@ async fn rewind_with_summary_does_not_stall_ping_or_peer_and_undo_restores_branc
         "undo must drop the rewind branch summary: {after_undo:?}"
     );
 
+    // 4. While summary is in flight, RewindUndo supersedes it cleanly without emitting a stale History for the old id.
+    send_json(
+        &mut writer_a,
+        json!({"type": "rewind", "id": 13, "message_index": 2, "summarize": true}),
+    )
+    .await;
+    tokio::time::timeout(Duration::from_secs(5), started.notified())
+        .await
+        .expect("second rewind summary must reach the provider");
+    send_json(&mut writer_a, json!({"type": "rewind_undo", "id": 14})).await;
+    let mut saw_done_13 = false;
+    let mut saw_history_14 = false;
+    while !saw_done_13 || !saw_history_14 {
+        let ev = until(&mut reader_a, |event| match event {
+            ServerEvent::Done { id: 13 } => true,
+            ServerEvent::History(h) if h.id == 13 || h.id == 14 => true,
+            _ => false,
+        })
+        .await;
+        match ev {
+            ServerEvent::Done { id: 13 } => saw_done_13 = true,
+            ServerEvent::History(h) if h.id == 14 => {
+                assert_eq!(h.messages.len(), 4);
+                saw_history_14 = true;
+            }
+            ServerEvent::History(h) if h.id == 13 => {
+                panic!("superseded rewind id=13 must not emit a late History frame after RewindUndo");
+            }
+            _ => {}
+        }
+    }
+
+    // 5. While summary is in flight, Request::Cancel returns prompt History(id) without appending the summary.
+    send_json(
+        &mut writer_a,
+        json!({"type": "rewind", "id": 15, "message_index": 2, "summarize": true}),
+    )
+    .await;
+    tokio::time::timeout(Duration::from_secs(5), started.notified())
+        .await
+        .expect("third rewind summary must reach the provider");
+    send_json(&mut writer_a, json!({"type": "cancel", "id": 16})).await;
+    let cancelled_reply = until(
+        &mut reader_a,
+        |event| matches!(event, ServerEvent::History(h) if h.id == 15),
+    )
+    .await;
+    let ServerEvent::History(cancelled_history) = cancelled_reply else {
+        unreachable!()
+    };
+    assert_eq!(cancelled_history.messages.len(), 2);
+    assert!(
+        !persisted_texts(&session_id)
+            .iter()
+            .any(|text| text.contains("Lexer quotes broke.")),
+        "cancelled rewind summary must not be appended"
+    );
+
+    // 6. While client A runs an active turn, peer client B's Rewind is rejected immediately instead of stalling.
+    send_json(
+        &mut writer_a,
+        json!({"type": "message", "id": 17, "content": "busy turn"}),
+    )
+    .await;
+    tokio::time::timeout(Duration::from_secs(5), started.notified())
+        .await
+        .expect("active turn must reach provider");
+    send_json(
+        &mut writer_b,
+        json!({"type": "rewind", "id": 18, "message_index": 1, "summarize": false}),
+    )
+    .await;
+    let peer_busy = until(&mut reader_b, |event| {
+        matches!(event, ServerEvent::Error { id: 18, .. })
+    })
+    .await;
+    let ServerEvent::Error { message, .. } = peer_busy else {
+        unreachable!()
+    };
+    assert!(
+        message.contains("Cannot rewind while a turn is processing"),
+        "{message}"
+    );
+    release.notify_one();
+    until(&mut reader_a, |event| matches!(event, ServerEvent::Done { id: 17 })).await;
+
     sessions.write().await.clear();
     drop((writer_a, reader_a, writer_b, reader_b));
     for task in [task_a, task_b] {

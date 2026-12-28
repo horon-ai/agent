@@ -22,6 +22,27 @@ use crate::compaction::rewind_summary::{
     RewindSummaryCompleter, RewindSummaryError, SidecarCompleter, generate_rewind_summary,
 };
 use std::sync::atomic::AtomicBool;
+use std::sync::{LazyLock, Mutex as StdMutex, PoisonError};
+
+/// Monotonic per-session rewind/clear generation so a late branch summary can
+/// never apply after an ABA undo-then-rewind cycle lands on the same event head.
+static REWIND_GENERATIONS: LazyLock<StdMutex<HashMap<String, u64>>> = LazyLock::new(StdMutex::default);
+
+pub(super) fn bump_rewind_generation(session_id: &str) -> u64 {
+    let mut map = REWIND_GENERATIONS.lock().unwrap_or_else(PoisonError::into_inner);
+    let next = map.get(session_id).copied().unwrap_or(0).wrapping_add(1);
+    map.insert(session_id.to_string(), next);
+    next
+}
+
+pub(crate) fn current_rewind_generation(session_id: &str) -> u64 {
+    REWIND_GENERATIONS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get(session_id)
+        .copied()
+        .unwrap_or(0)
+}
 
 /// What one requested rewind did about the branch summary.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -56,6 +77,7 @@ pub(crate) struct PendingRewindSummary {
     pub(crate) discarded: Vec<Message>,
     pub(crate) max_tokens: u32,
     pub(crate) rewound_head: Option<String>,
+    pub(crate) expected_generation: u64,
     completer: SidecarCompleter,
 }
 
@@ -108,6 +130,7 @@ impl Agent {
             });
         }
         let rewound_head = self.session.selected_event_head();
+        let expected_generation = current_rewind_generation(&self.session.id);
         let sidecar = crate::sidecar::Sidecar::for_session_with_provider(&self.session, self.provider.fork());
         Ok(PreparedRewind {
             removed,
@@ -115,19 +138,23 @@ impl Agent {
                 discarded,
                 max_tokens: crate::compaction::rewind_summary::clamp_max_tokens(compaction.rewind_summary_tokens),
                 rewound_head,
+                expected_generation,
                 completer: SidecarCompleter(sidecar),
             }),
         })
     }
 
     /// Apply the completed branch summary if the session is still at the head
-    /// left by [`Self::prepare_rewind_with_summary`].
+    /// and rewind generation left by [`Self::prepare_rewind_with_summary`].
     pub(crate) fn finish_rewind_summary(
         &mut self,
         expected_head: Option<&str>,
+        expected_generation: u64,
         generated: Result<String, RewindSummaryError>,
     ) -> RewindSummaryOutcome {
-        if self.session.selected_event_head().as_deref() != expected_head {
+        if current_rewind_generation(&self.session.id) != expected_generation
+            || self.session.selected_event_head().as_deref() != expected_head
+        {
             return RewindSummaryOutcome::Cancelled;
         }
         let outcome = match generated {

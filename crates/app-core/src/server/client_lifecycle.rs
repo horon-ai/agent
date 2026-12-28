@@ -16,7 +16,10 @@ use super::client_lifecycle_tool_move::move_tool_to_background;
 use super::client_lightweight_control::{
     LightweightControlContext, handle_lightweight_control_request, parse_swarm_spawn_mode,
 };
-use super::client_rewind::{RewindRequestContext, cancel_pending_rewind_summary, handle_rewind, handle_rewind_undo};
+use super::client_rewind::{
+    PendingRewindCancel, RewindCancelDisposition, RewindRequestContext, cancel_pending_rewind_summary, handle_rewind,
+    handle_rewind_undo,
+};
 use super::client_session::{handle_clear_session, handle_reload, handle_resume_session, handle_subscribe};
 use super::client_state::{handle_get_history, handle_get_model_catalog, handle_get_state};
 use super::client_writer::{undecodable_request, write_direct_event};
@@ -581,7 +584,7 @@ pub(super) async fn handle_client(
     let mut client_is_processing = false;
     let (processing_done_tx, mut processing_done_rx) = mpsc::unbounded_channel::<(u64, Result<()>, Option<String>)>();
     let mut processing_task: Option<tokio::task::JoinHandle<()>> = None;
-    let mut rewind_summary_cancel: Option<Arc<AtomicBool>> = None;
+    let mut rewind_summary_cancel: Option<PendingRewindCancel> = None;
     let mut processing_message_id: Option<u64> = None;
     let mut processing_session_id: Option<String> = None;
     // Set by a turn task once it holds the agent; reset whenever one is
@@ -1087,7 +1090,7 @@ pub(super) async fn handle_client(
                 request_decoded_at.elapsed().as_millis()
             ));
             if matches!(&request, Request::Cancel { .. }) {
-                cancel_pending_rewind_summary(&mut rewind_summary_cancel);
+                cancel_pending_rewind_summary(&mut rewind_summary_cancel, RewindCancelDisposition::Cancelled);
             }
             if !stop_turn {
                 // Nothing to stop: the run the caller named is not the one
@@ -1344,7 +1347,7 @@ pub(super) async fn handle_client(
                 expected_run_id,
             } => {
                 prepared_disconnect = false;
-                cancel_pending_rewind_summary(&mut rewind_summary_cancel);
+                cancel_pending_rewind_summary(&mut rewind_summary_cancel, RewindCancelDisposition::Superseded);
                 if no_reply {
                     append_context_message(
                         id,
@@ -1569,6 +1572,7 @@ pub(super) async fn handle_client(
             }
 
             Request::Clear { id } => {
+                cancel_pending_rewind_summary(&mut rewind_summary_cancel, RewindCancelDisposition::Superseded);
                 if reject_if_agent_busy_for_request(
                     id,
                     "clear",
@@ -1732,6 +1736,7 @@ pub(super) async fn handle_client(
                 memory_protocol_mode,
             } => {
                 prepared_disconnect = false;
+                cancel_pending_rewind_summary(&mut rewind_summary_cancel, RewindCancelDisposition::Superseded);
                 if let Err(message) =
                     validated_subscribe_working_dir(
                         subscribe_working_dir.as_deref(), requested_continuation,
@@ -3346,7 +3351,7 @@ pub(super) async fn handle_client(
     }.await;
 
     drop(_sdk_connection_guard);
-    cancel_pending_rewind_summary(&mut rewind_summary_cancel);
+    cancel_pending_rewind_summary(&mut rewind_summary_cancel, RewindCancelDisposition::Disconnected);
 
     // Everything this connection installed for its session goes with the
     // socket, on every exit path: the idle path below returns before the

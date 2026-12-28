@@ -140,7 +140,7 @@ async fn rewind_summary_undo_removes_the_report_and_restores_messages() {
 }
 
 #[tokio::test]
-async fn rewind_summary_does_not_apply_stale_report_after_undo() {
+async fn rewind_summary_does_not_apply_stale_report_after_undo_or_aba_rewind() {
     let (_sandbox, mut agent) = summary_fixture().await;
     let before = stored_texts(&agent);
 
@@ -148,20 +148,36 @@ async fn rewind_summary_does_not_apply_stale_report_after_undo() {
         .prepare_rewind_with_summary(2, true)
         .expect("prepare rewind succeeds");
     assert_eq!(prepared.removed, 2);
-    // Even if config has rewind_summary=false by default, check explicit stale head rejection directly.
     let stale_head = agent.session.selected_event_head();
+    let stale_generation = current_rewind_generation(&agent.session.id);
     assert_eq!(visible_count(&agent), 2);
 
     let restored = agent.undo_rewind().expect("undo succeeds before summary arrives");
     assert_eq!(restored, 2);
     assert_eq!(stored_texts(&agent), before);
 
-    let outcome = agent.finish_rewind_summary(stale_head.as_deref(), Ok(REPORT.to_string()));
+    let outcome = agent.finish_rewind_summary(stale_head.as_deref(), stale_generation, Ok(REPORT.to_string()));
     assert_eq!(outcome, RewindSummaryOutcome::Cancelled);
     assert_eq!(
         stored_texts(&agent),
         before,
         "a late summary must not append onto an undone branch"
+    );
+
+    // ABA case: rewinding back to the exact same head with summarize=false must
+    // still reject the earlier generation's late summary.
+    let second = agent
+        .prepare_rewind_with_summary(2, false)
+        .expect("second rewind succeeds");
+    assert_eq!(second.removed, 2);
+    assert_eq!(agent.session.selected_event_head(), stale_head);
+    let aba_outcome = agent.finish_rewind_summary(stale_head.as_deref(), stale_generation, Ok(REPORT.to_string()));
+    assert_eq!(aba_outcome, RewindSummaryOutcome::Cancelled);
+    assert!(
+        !stored_texts(&agent)
+            .iter()
+            .any(|text| text.contains("Rewrote the parser")),
+        "a late summary from an earlier rewind generation must not apply after an ABA rewind"
     );
 }
 
