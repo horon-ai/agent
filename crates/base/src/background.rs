@@ -18,6 +18,7 @@ use tokio::sync::{Mutex, RwLock, watch};
 use tokio::task::JoinHandle;
 use tokio::time::{Duration, Instant as TokioInstant, MissedTickBehavior};
 
+mod left_groups;
 mod lifecycle;
 mod model;
 
@@ -173,7 +174,7 @@ pub struct BackgroundTaskManager {
     progress_updates: Arc<Mutex<()>>,
     /// Process groups of finished commands whose helpers go on, such as a
     /// server started with `&`. They end with the live tasks.
-    left_groups: std::sync::Mutex<Vec<u32>>,
+    left_groups: left_groups::LeftGroups,
     /// Live stall watchdogs by task id. Each entry is a spawned monitor that
     /// fires a [`BusEvent::BackgroundTaskStalled`] after its task produces no
     /// output bytes and no progress events for the configured window.
@@ -192,12 +193,6 @@ pub struct BackgroundTaskManager {
     /// Terminal-transition broadcast shared with spawned task bodies, which
     /// own no reference to this manager.
     finalizer: Arc<lifecycle::Finalizer>,
-}
-
-/// Whether a process is left in the group that `pid` led.
-fn group_lives(pid: u32) -> bool {
-    horon_agent_platform::process::process_groups_supported()
-        && horon_agent_platform::signal_detached_process_group(pid, 0).is_ok()
 }
 
 impl BackgroundTaskManager {
@@ -221,7 +216,7 @@ impl BackgroundTaskManager {
         Self {
             tasks: Arc::new(RwLock::new(HashMap::new())),
             progress_updates: Arc::new(Mutex::new(())),
-            left_groups: std::sync::Mutex::default(),
+            left_groups: left_groups::LeftGroups::default(),
             stall_watchdogs: Arc::new(RwLock::new(HashMap::new())),
             output_dir,
             retention,
@@ -971,6 +966,7 @@ impl BackgroundTaskManager {
             // compiler, a test runner — would keep running orphaned, and the
             // shell never gets the chance to run a TERM trap.
             if let Some(pid) = prior_status.as_ref().and_then(|status| status.pid) {
+                self.unleave_group(pid);
                 let _ = tokio::task::spawn_blocking(move || {
                     horon_agent_platform::terminate_process_group(pid, graceful_timeout)
                 })
@@ -1040,6 +1036,7 @@ impl BackgroundTaskManager {
             let Some(pid) = status.pid else {
                 return Ok(false);
             };
+            self.unleave_group(pid);
 
             // Confirmed running and detached: this call is what ends it, so the
             // transition below is a cancellation.
@@ -1075,14 +1072,14 @@ impl BackgroundTaskManager {
         }
     }
 
-    /// Leave the processes that the finished command `pid` started running
-    /// until [`Self::stop_live_tasks`].
+    /// Leave the process group `pid` running until [`Self::stop_live_tasks`].
     pub fn leave_group(&self, pid: u32) {
-        let mut left = self.left_groups.lock().unwrap_or_else(|error| error.into_inner());
-        left.retain(|pid| group_lives(*pid));
-        if group_lives(pid) {
-            left.push(pid);
-        }
+        self.left_groups.leave(pid);
+    }
+
+    /// Stop tracking a left process group once a task owns or cancels it.
+    pub fn unleave_group(&self, pid: u32) {
+        self.left_groups.remove(pid);
     }
 
     /// Stop every live in-process task because this process goes away, `why`.
@@ -1097,19 +1094,21 @@ impl BackgroundTaskManager {
     ///
     /// Returns the number of tasks finalized.
     pub async fn stop_live_tasks(&self, why: &str) -> usize {
-        let left = std::mem::take(&mut *self.left_groups.lock().unwrap_or_else(|error| error.into_inner()));
-        let tasks: Vec<RunningTask> = {
-            let mut map = self.tasks.write().await;
-            map.drain().map(|(_, task)| task).collect()
-        };
+        let left = self.left_groups.take_live();
+        let tasks: Vec<RunningTask> = self.tasks.write().await.drain().map(|(_, task)| task).collect();
         let end =
             |pid| tokio::task::spawn_blocking(move || horon_agent_platform::terminate_process_group(pid, CANCEL_GRACE));
-        let mut groups: Vec<_> = left.into_iter().filter(|pid| group_lives(*pid)).map(end).collect();
+        let mut seen = std::collections::HashSet::with_capacity(left.len() + tasks.len());
+        let mut groups: Vec<_> = left.into_iter().filter(|pid| seen.insert(*pid)).map(end).collect();
         for task in &tasks {
-            let status = self.read_status_file(&task.status_path).await;
-            let live = status.filter(|status| status.status == BackgroundTaskStatus::Running);
+            let live = self
+                .read_status_file(&task.status_path)
+                .await
+                .filter(|status| status.status == BackgroundTaskStatus::Running);
             task.handle.abort();
-            if let Some(pid) = live.and_then(|status| status.pid) {
+            if let Some(pid) = live.and_then(|status| status.pid)
+                && seen.insert(pid)
+            {
                 groups.push(end(pid));
             }
         }

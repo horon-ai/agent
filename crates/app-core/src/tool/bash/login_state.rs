@@ -186,22 +186,20 @@ async fn report(flag: &str, given: &[(&str, &str)]) -> Result<Report> {
     shell.kill_on_drop(true);
     let shell = shell.spawn().context("bash did not start")?;
     // A helper that the login files leave running does not hold the report up.
-    let output = tokio::time::timeout(READ_LIMIT, crate::hooks::exchange(shell, &[]))
+    let output = crate::hooks::exchange_with_timeout(shell, &[], READ_LIMIT)
         .await
-        .with_context(|| format!("they did not finish within {} seconds", READ_LIMIT.as_secs()))?
-        .context("their output could not be read")?;
+        .context("their output could not be read")?
+        .with_context(|| format!("they did not finish within {} seconds", READ_LIMIT.as_secs()))?;
     parse(&output.stdout).context("bash ended before it had reported")
 }
 
 /// The report in `output`, after whatever the login files printed themselves.
 fn parse(output: &[u8]) -> Option<Report> {
     let start = output.windows(MARK.len()).position(|part| part == MARK)? + MARK.len();
-    let mut records: Vec<&[u8]> = output[start..].split(|byte| *byte == 0).collect();
-    if records.pop()? != b"Z" {
-        return None;
-    }
+    let records: Vec<&[u8]> = output[start..].split(|byte| *byte == 0).collect();
+    let end = records.iter().position(|record| *record == b"Z")?;
     let mut report = Report::default();
-    for record in records {
+    for record in &records[..end] {
         // A value that is not text stays as the daemon itself has it.
         let Ok(record) = std::str::from_utf8(record) else {
             continue;

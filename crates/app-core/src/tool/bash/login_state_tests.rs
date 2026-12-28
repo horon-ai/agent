@@ -71,8 +71,13 @@ async fn a_helper_the_login_files_leave_running_does_not_hold_the_report_up() {
         return;
     }
     let home = tempfile::tempdir().expect("a home folder");
-    // It outlives the time the login files get.
-    std::fs::write(home.path().join(".bash_profile"), "export EXPORTED=yes\nsleep 30 &\n").expect("the login file");
+    // A lingering helper and any post-exit stdout it writes must neither block
+    // the report nor invalidate the sentinel.
+    std::fs::write(
+        home.path().join(".bash_profile"),
+        "export EXPORTED=yes\n(sleep 0.05; echo daemon-ready; sleep 2) &\n",
+    )
+    .expect("the login file");
     let given = [("HOME", home.path().to_str().expect("a printable path"))];
     let state = read(&given, &home.path().join("state").join("startup.bash"))
         .await
@@ -83,4 +88,7 @@ async fn a_helper_the_login_files_leave_running_does_not_hold_the_report_up() {
             .iter()
             .any(|(name, value)| name == "EXPORTED" && value == "yes")
     );
+    let parsed = super::parse(b"noise\0HORON_AGENT_LOGIN\0EEXPORTED=yes\0Z\0daemon-ready\n")
+        .expect("trailing helper output after sentinel must be ignored");
+    assert_eq!(parsed.exported.get("EXPORTED").map(String::as_str), Some("yes"));
 }

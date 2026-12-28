@@ -93,7 +93,19 @@ fn has_ended(pid: i32) -> bool {
 /// instead of being answered with a signal to the leader alone: a caller told
 /// the group stopped would leave every child of that leader running.
 pub(crate) fn signal_detached_process_group(pid: u32, signal: i32) -> io::Result<()> {
-    let group = unsafe { libc::kill(-(pid as i32), signal) };
+    let Ok(pgid) = i32::try_from(pid) else {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "process group id overflows i32",
+        ));
+    };
+    if pgid <= 1 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "refusing to signal process group <= 1",
+        ));
+    }
+    let group = unsafe { libc::kill(-pgid, signal) };
     if group == 0 {
         return Ok(());
     }

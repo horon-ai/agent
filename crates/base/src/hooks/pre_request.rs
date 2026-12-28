@@ -211,18 +211,18 @@ async fn run_command(command_line: &str, event: &HookEvent, request_json: &str, 
     };
     horon_agent_perf_counters::record_hook_spawn();
     // `kill_on_drop` reaps the child when the deadline fires.
-    let output = match tokio::time::timeout(timeout, super::exchange(child, request_json.as_bytes())).await {
-        Ok(Ok(output)) => output,
-        Ok(Err(error)) => {
-            crate::logging::warn(&format!(
-                "Hook 'pre_request' command '{command_line}' failed: {error} (leaving the request unchanged)"
-            ));
-            return None;
-        }
-        Err(_elapsed) => {
+    let output = match super::exchange_with_timeout(child, request_json.as_bytes(), timeout).await {
+        Ok(Some(output)) => output,
+        Ok(None) => {
             crate::logging::warn(&format!(
                 "Hook 'pre_request' command '{command_line}' timed out after {}ms (leaving the request unchanged)",
                 timeout.as_millis()
+            ));
+            return None;
+        }
+        Err(error) => {
+            crate::logging::warn(&format!(
+                "Hook 'pre_request' command '{command_line}' failed: {error} (leaving the request unchanged)"
             ));
             return None;
         }

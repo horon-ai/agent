@@ -142,9 +142,19 @@ impl Drop for CancelOnDrop {
     }
 }
 
-/// How long the output of a command stays awaited after its shell ended. A
-/// process that holds the output longer was started to go on.
+/// How long the output of a command stays idle after its shell ended before a
+/// process still holding the pipes is promoted as a background helper.
 const HELPER_GRACE: Duration = Duration::from_secs(1);
+
+/// Hard cap after shell exit when a helper keeps streaming output nonstop.
+const HELPER_MAX_WAIT: Duration = Duration::from_secs(3);
+
+/// Brief drain if the foreground deadline fires after the shell already exited,
+/// so lines written just before exit reach the output capture.
+const DEADLINE_AFTER_EXIT_DRAIN: Duration = Duration::from_millis(50);
+
+/// Poll interval while checking whether post-exit output has gone idle.
+const HELPER_POLL: Duration = Duration::from_millis(50);
 
 /// What became of a foreground command.
 pub(super) enum Waited<T> {
@@ -161,46 +171,82 @@ pub(super) async fn wait<T>(
     shutdown: Option<&InterruptSignal>,
     timeout: Option<Duration>,
     shell: oneshot::Receiver<ExitStatus>,
+    activity: &super::live_output::PromotedCommand,
     worker: &mut JoinHandle<T>,
     owner: &mut CancelOnDrop,
 ) -> anyhow::Result<Waited<T>> {
-    let deadline = async {
+    let shutdown_fut = async {
+        match shutdown {
+            Some(signal) => signal.notified().await,
+            None => std::future::pending::<()>().await,
+        }
+    };
+    let deadline_fut = async {
         match timeout {
             Some(duration) => tokio::time::sleep(duration).await,
-            None => std::future::pending().await,
+            None => std::future::pending::<()>().await,
         }
     };
-    let helper = async {
-        match shell.await {
-            Ok(status) => {
-                tokio::time::sleep(HELPER_GRACE).await;
-                status
+    tokio::pin!(shutdown_fut, deadline_fut, shell);
+
+    let mut shell_open = true;
+    let mut shell_status: Option<ExitStatus> = None;
+    let mut shell_exited_at: Option<tokio::time::Instant> = None;
+    let mut deadline_hit = false;
+    let mut deadline_after_exit: Option<tokio::time::Instant> = None;
+
+    loop {
+        let poll_sleep = async {
+            if shell_status.is_some() {
+                tokio::time::sleep(HELPER_POLL).await;
+            } else {
+                std::future::pending::<()>().await;
             }
-            // The worker ended first, or a command that is never promoted runs.
-            Err(_) => std::future::pending().await,
+        };
+        tokio::select! {
+            biased;
+            _ = &mut shutdown_fut => {
+                owner.cancel();
+                if let Err(error) = worker.await
+                    && !error.is_cancelled()
+                {
+                    crate::logging::warn(&format!("Could not join the foreground worker during shutdown: {error}"));
+                }
+                anyhow::bail!("Foreground shell stopped during shutdown");
+            }
+            result = &mut *worker => return Ok(Waited::Ended(result)),
+            res = &mut shell, if shell_open => {
+                shell_open = false;
+                if let Ok(status) = res {
+                    shell_status = Some(status);
+                    shell_exited_at = Some(tokio::time::Instant::now());
+                }
+            }
+            () = &mut deadline_fut, if !deadline_hit => {
+                deadline_hit = true;
+                if shell_status.is_none() {
+                    crate::logging::debug("Foreground shell reached its handoff deadline");
+                    return Ok(Waited::Deadline);
+                }
+                deadline_after_exit = Some(tokio::time::Instant::now());
+            }
+            () = poll_sleep, if shell_status.is_some() => {}
         }
-    };
-    tokio::select! {
-        biased;
-        _ = async {
-            match shutdown {
-                Some(signal) => signal.notified().await,
-                None => std::future::pending::<()>().await,
+
+        if let (Some(status), Some(exited_at)) = (shell_status, shell_exited_at) {
+            let elapsed = exited_at.elapsed();
+            let idle_since_exit = activity.idle_for().min(elapsed);
+            let promote = if let Some(hit_at) = deadline_after_exit {
+                idle_since_exit >= DEADLINE_AFTER_EXIT_DRAIN || hit_at.elapsed() >= DEADLINE_AFTER_EXIT_DRAIN * 2
+            } else {
+                idle_since_exit >= HELPER_GRACE || elapsed >= HELPER_MAX_WAIT
+            };
+            if promote {
+                if worker.is_finished() {
+                    return Ok(Waited::Ended(worker.await));
+                }
+                return Ok(Waited::HelperLeft(status));
             }
-        } => {
-            owner.cancel();
-            if let Err(error) = worker.await
-                && !error.is_cancelled()
-            {
-                crate::logging::warn(&format!("Could not join the foreground worker during shutdown: {error}"));
-            }
-            anyhow::bail!("Foreground shell stopped during shutdown");
-        }
-        result = &mut *worker => Ok(Waited::Ended(result)),
-        status = helper => Ok(Waited::HelperLeft(status)),
-        () = deadline => {
-            crate::logging::debug("Foreground shell reached its handoff deadline");
-            Ok(Waited::Deadline)
         }
     }
 }

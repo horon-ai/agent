@@ -169,6 +169,35 @@ async fn a_command_returns_when_its_shell_ends_and_its_helper_goes_on() {
     assert_ne!(finished(&task_id).await.status, BackgroundTaskStatus::Running);
 }
 
+#[tokio::test]
+async fn a_short_timeout_preserves_exit_code_when_shell_ends_before_deadline_with_helper() {
+    if !horon_agent_platform::term::shell_is_posix() || !horon_agent_platform::process::process_groups_supported() {
+        return;
+    }
+    let input = json!({"command": "sleep 60 & echo fail; exit 3", "timeout": 500});
+    let result = BashTool::new().execute(input, make_ctx(None)).await.expect("ran");
+    assert!(result.output.starts_with("fail"), "{}", result.output);
+    assert!(result.output.contains("Exit code: 3"), "{}", result.output);
+    let metadata = result.metadata.expect("metadata");
+    assert_eq!(metadata["exit_status"]["exit_code"], 3);
+    assert_ne!(metadata["timeout_promoted"], true);
+    let task_id = metadata["task_id"].as_str().expect("the helper is a task").to_string();
+    crate::background::global().cancel(&task_id).await.expect("cancelled");
+    assert_ne!(finished(&task_id).await.status, BackgroundTaskStatus::Running);
+}
+
+#[tokio::test]
+async fn a_short_lived_helper_finishes_without_background_promotion() {
+    if !horon_agent_platform::term::shell_is_posix() || !horon_agent_platform::process::process_groups_supported() {
+        return;
+    }
+    let input = json!({"command": "sleep 0.1 & echo quick", "timeout": 10000});
+    let result = BashTool::new().execute(input, make_ctx(None)).await.expect("ran");
+    assert!(result.output.contains("quick"), "{}", result.output);
+    let metadata = result.metadata.unwrap_or_default();
+    assert_ne!(metadata["background"], true, "unexpected promotion: {metadata}");
+}
+
 /// A server that a terminal client started shares that terminal, so a command
 /// that got the server's input would take the keys the user types.
 #[tokio::test]

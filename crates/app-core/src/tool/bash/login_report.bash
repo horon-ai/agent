@@ -28,4 +28,4 @@ printf '\0S'
 umask -p
 printf '\0'
 set +o | while read -r _horon_name; do printf 'S%s\0' "$_horon_name"; done
-printf Z
+printf 'Z\0'

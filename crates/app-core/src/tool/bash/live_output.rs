@@ -8,7 +8,9 @@
 use super::{ProgressLineUpdate, apply_progress_update};
 use std::io::Write as _;
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 /// Output kept for the output file before there is one.
 const RECENT_BYTES: usize = 256 * 1024;
@@ -24,11 +26,24 @@ const SHOWN_BYTES: usize = 4000;
 /// recent update is kept. When the command is promoted, `attach_task` flushes
 /// that pending update so the task row starts at the real percentage instead
 /// of 0%, and later updates stream directly to the background manager.
-#[derive(Default)]
 pub(super) struct PromotedCommand {
     task_id: OnceLock<String>,
     pending: Mutex<Option<ProgressLineUpdate>>,
     printed: Mutex<Printed>,
+    created: Instant,
+    last_activity_ms: AtomicU64,
+}
+
+impl Default for PromotedCommand {
+    fn default() -> Self {
+        Self {
+            task_id: OnceLock::new(),
+            pending: Mutex::new(None),
+            printed: Mutex::new(Printed::default()),
+            created: Instant::now(),
+            last_activity_ms: AtomicU64::new(0),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -57,8 +72,21 @@ impl PromotedCommand {
         }
     }
 
+    fn note_activity(&self) {
+        let elapsed_ms = self.created.elapsed().as_millis().min(u128::from(u64::MAX)) as u64;
+        self.last_activity_ms.store(elapsed_ms, Ordering::Relaxed);
+    }
+
+    /// How long has passed since the command last delivered output bytes.
+    pub(super) fn idle_for(&self) -> Duration {
+        let now_ms = self.created.elapsed().as_millis().min(u128::from(u64::MAX)) as u64;
+        let last_ms = self.last_activity_ms.load(Ordering::Relaxed);
+        Duration::from_millis(now_ms.saturating_sub(last_ms))
+    }
+
     /// Add a complete line of output.
     pub(super) fn print(&self, line: &str) {
+        self.note_activity();
         let mut printed = self.printed.lock().unwrap_or_else(|error| error.into_inner());
         printed.unfinished.clear();
         if let Some(file) = printed.file.as_mut() {
@@ -84,6 +112,7 @@ impl PromotedCommand {
         if line.is_empty() {
             return;
         }
+        self.note_activity();
         let mut printed = self.printed.lock().unwrap_or_else(|error| error.into_inner());
         printed.unfinished = String::from_utf8_lossy(&line[line.len().saturating_sub(SHOWN_BYTES)..]).into_owned();
     }

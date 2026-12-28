@@ -94,6 +94,33 @@ async fn ending_the_process_ends_what_a_finished_command_left_running() -> Resul
     // The pipe ends only once `sleep` is gone.
     assert_eq!(std::io::read_to_string(output)?, "");
     assert!(started.elapsed() < Duration::from_secs(30));
+
+    // Invalid PGIDs (0, 1, overflow) must be refused at the platform boundary
+    // and never signalled on shutdown.
+    for invalid in [0, 1, u32::MAX] {
+        let err =
+            horon_agent_platform::signal_detached_process_group(invalid, 0).expect_err("invalid PGID must be refused");
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
+        manager.leave_group(invalid);
+    }
+    assert_eq!(manager.stop_live_tasks("noop").await, 0);
+
+    // Once a left group is transferred via `unleave_group`, `stop_live_tasks`
+    // must no longer terminate it as an untracked left group.
+    let mut handed = std::process::Command::new("sh");
+    handed.args(["-c", "sleep 60 >/dev/null 2>&1 &"]);
+    horon_agent_platform::process::isolate_process_group(&mut handed);
+    let mut child = handed.spawn()?;
+    let pid = child.id();
+    assert!(child.wait()?.success());
+    manager.leave_group(pid);
+    manager.unleave_group(pid);
+    assert_eq!(manager.stop_live_tasks("run ended").await, 0);
+    assert!(
+        horon_agent_platform::signal_detached_process_group(pid, 0).is_ok(),
+        "unleft group must survive stop_live_tasks until its new owner stops it"
+    );
+    horon_agent_platform::terminate_process_group(pid, Duration::from_secs(1));
     Ok(())
 }
 
