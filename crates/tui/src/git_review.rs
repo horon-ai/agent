@@ -474,8 +474,38 @@ impl Scratch {
         let truncated = bytes.len() as u64 > limit;
         if truncated {
             bytes.truncate(limit as usize);
+            // Back off an incomplete trailing UTF-8 sequence when a byte cap
+            // cuts inside a multi-byte character (such as Korean diff text).
+            trim_incomplete_utf8_tail(&mut bytes);
         }
         Ok((bytes, truncated))
+    }
+}
+
+/// Remove an incomplete trailing UTF-8 multi-byte sequence cut off by a byte
+/// limit so lossy decoding does not emit a spurious replacement character.
+fn trim_incomplete_utf8_tail(bytes: &mut Vec<u8>) {
+    let mut back = 0usize;
+    while back < 4 && back < bytes.len() {
+        let idx = bytes.len() - 1 - back;
+        let byte = bytes[idx];
+        if byte < 0x80 {
+            return;
+        }
+        if byte >= 0xC0 {
+            let expected = if byte < 0xE0 {
+                2
+            } else if byte < 0xF0 {
+                3
+            } else {
+                4
+            };
+            if back + 1 < expected {
+                bytes.truncate(idx);
+            }
+            return;
+        }
+        back += 1;
     }
 }
 

@@ -257,7 +257,8 @@ impl crate::app::App {
             return;
         }
         if let Some(line) = self.work_notes.observe(event, self.language) {
-            self.transcript.push_live_notice(line);
+            self.transcript
+                .push_live_notice(crate::look::adapt_chrome(&line, &self.symbols).into_owned());
         }
     }
 }

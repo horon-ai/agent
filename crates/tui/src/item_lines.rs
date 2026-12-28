@@ -111,7 +111,12 @@ pub(crate) fn lines(item: &Item, look: &Look<'_>, expand: Option<&tool_expand::F
         Item::Notice(text) => notice(text, look),
         Item::Warning(text) => {
             let style = Style::default().fg(look.theme.core.warning);
-            prefixed(Span::styled(format!("{} ", look.symbols.warning), style), text, style)
+            let adapted = crate::look::adapt_chrome(text, &look.symbols);
+            prefixed(
+                Span::styled(format!("{} ", look.symbols.warning), style),
+                &adapted,
+                style,
+            )
         }
         Item::Reasoning(text) => reasoning(text, look, false),
         Item::Context(report) => crate::context::lines(report, look),
@@ -486,7 +491,9 @@ fn notice(text: &str, look: &Look<'_>) -> Vec<Indented> {
     let prefix = Span::styled(format!("{} ", look.symbols.info), style);
     let prefix_width = UnicodeWidthStr::width(look.symbols.info) + 1;
     let width = usize::from(look.width);
-    text.lines()
+    let adapted = crate::look::adapt_chrome(text, &look.symbols);
+    adapted
+        .lines()
         .enumerate()
         .map(|(index, line)| {
             let (built, offset) = if index == 0 {

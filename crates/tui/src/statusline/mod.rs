@@ -689,7 +689,9 @@ fn segment_entry_text(
             }
             None => String::new(),
         },
-        SegmentId::Resources => data.resources.map_or_else(String::new, str::to_owned),
+        SegmentId::Resources => data.resources.map_or_else(String::new, |text| {
+            crate::look::adapt_chrome(text, &symbols).into_owned()
+        }),
     };
     (Cow::Owned(text), None)
 }

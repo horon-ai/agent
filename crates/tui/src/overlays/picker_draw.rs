@@ -146,7 +146,7 @@ pub fn draw(frame: &mut Frame<'_>, area: Rect, picker: &mut Picker, theme: &Them
         None
     };
     let layout_rows = empty_content.as_ref().map_or(rows, |lines| lines.len().max(1));
-    let (rect, preview) = panel_shape(area, layout_rows, wanted_preview(picker, body_width));
+    let (rect, preview) = panel_shape(area, layout_rows, wanted_preview(picker, body_width, &symbols));
     frame.render_widget(Clear, rect);
     let hints = footer_hints(picker, lang, symbols.separator);
     let inner = frame::draw(frame, rect, picker.title(), &hints, theme, &symbols);
@@ -366,33 +366,31 @@ fn empty_lines(
 /// keys. Counting wrapped rows (rather than raw `preview.len()`) ensures narrow
 /// panes do not prematurely truncate wrapped URLs or hints when vertical room
 /// is available.
-fn wanted_preview(picker: &Picker, body_width: usize) -> usize {
+fn wanted_preview(picker: &Picker, body_width: usize, symbols: &Symbols) -> usize {
     let style = Style::default();
     picker
         .visible_indices()
         .iter()
         .filter_map(|index| picker.row_at(*index))
-        .map(|row| preview_wrapped_rows(row, body_width, style).len())
+        .map(|row| preview_wrapped_rows(row, body_width, style, symbols).len())
         .max()
         .unwrap_or(0)
         .min(PREVIEW_MAX)
 }
 
-fn preview_wrapped_rows(row: &Row, width: usize, style: Style) -> Vec<Line<'static>> {
+fn preview_wrapped_rows(row: &Row, width: usize, style: Style, symbols: &Symbols) -> Vec<Line<'static>> {
     let mut rows: Vec<Line<'static>> = Vec::new();
     for line in &row.preview {
         if line.contains('\n') {
             for part in line.split('\n') {
-                rows.extend(wrap_line(
-                    &Line::from(Span::styled(sanitize_picker_line(part), style)),
-                    width,
-                ));
+                let clean = sanitize_picker_line(part);
+                let adapted = look::adapt_chrome(&clean, symbols).into_owned();
+                rows.extend(wrap_line(&Line::from(Span::styled(adapted, style)), width));
             }
         } else {
-            rows.extend(wrap_line(
-                &Line::from(Span::styled(sanitize_picker_line(line), style)),
-                width,
-            ));
+            let clean = sanitize_picker_line(line);
+            let adapted = look::adapt_chrome(&clean, symbols).into_owned();
+            rows.extend(wrap_line(&Line::from(Span::styled(adapted, style)), width));
         }
     }
     rows
@@ -444,7 +442,7 @@ fn render_preview(frame: &mut Frame<'_>, area: Rect, picker: &Picker, theme: &Th
     );
     let style = Style::default().fg(theme.core.muted);
     let width = usize::from(body.width);
-    let mut rows = preview_wrapped_rows(row, width, style);
+    let mut rows = preview_wrapped_rows(row, width, style, &symbols);
     // The body keeps more rows than the pane has only when the preview is
     // longer than the panel: the last kept row says so rather than stopping
     // mid-sentence as if that were the end.
@@ -537,7 +535,7 @@ fn row_line(
     };
     let current_width = UnicodeWidthStr::width(current);
     let raw_label = sanitize_picker_line(&row.label);
-    let raw_detail = sanitize_picker_line(&row.detail);
+    let raw_detail = look::adapt_chrome(&sanitize_picker_line(&row.detail), &symbols).into_owned();
     let available = usize::from(width).saturating_sub(lead_width);
     let name_room = available.saturating_sub(pinned_width + current_width);
     let detail_width = UnicodeWidthStr::width(raw_detail.as_str());

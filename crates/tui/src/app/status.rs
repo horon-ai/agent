@@ -6,7 +6,7 @@ use crate::statusline::{StatusData, UsageSnapshot};
 impl App {
     /// The one-line status: what we are attached to and what it is doing.
     pub fn status_line(&self) -> String {
-        self.status_parts().join(" · ")
+        self.status_parts().join(&format!(" {} ", self.symbols.separator))
     }
 
     /// The status line's parts, for a renderer that chooses its own separator

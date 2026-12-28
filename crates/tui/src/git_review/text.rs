@@ -33,7 +33,13 @@ pub(crate) fn diff_text_with_symbols(lang: Language, diffs: &Diffs, symbols: Sym
         branch_label_in(lang, diffs.branch.as_deref())
     )];
     if let Some(section) = &diffs.staged {
-        push_section(lang, &mut lines, i18n::notice(lang, NoticeKey::GitStagedTitle), section);
+        push_section(
+            lang,
+            &mut lines,
+            i18n::notice(lang, NoticeKey::GitStagedTitle),
+            section,
+            &symbols,
+        );
     }
     if let Some(section) = &diffs.unstaged {
         push_section(
@@ -41,6 +47,7 @@ pub(crate) fn diff_text_with_symbols(lang: Language, diffs: &Diffs, symbols: Sym
             &mut lines,
             i18n::notice(lang, NoticeKey::GitUnstagedTitle),
             section,
+            &symbols,
         );
         if !diffs.untracked.is_empty() || diffs.untracked_more {
             let mut row = i18n::notice(lang, NoticeKey::GitUntrackedRow)
@@ -57,7 +64,7 @@ pub(crate) fn diff_text_with_symbols(lang: Language, diffs: &Diffs, symbols: Sym
 }
 
 /// One section of `/diff`: the summary, the paths and the patch.
-fn push_section(lang: Language, lines: &mut Vec<String>, name: &str, section: &Section) {
+fn push_section(lang: Language, lines: &mut Vec<String>, name: &str, section: &Section, symbols: &Symbols) {
     lines.push(format!("{name}:"));
     if section.files.is_empty() {
         lines.push(i18n::notice(lang, NoticeKey::GitSectionNothing).to_string());
@@ -69,16 +76,21 @@ fn push_section(lang: Language, lines: &mut Vec<String>, name: &str, section: &S
         lines.push(format!("  {}", change.line()));
     }
     if section.files.len() > LIST_ROWS {
-        lines.push(
-            i18n::notice(lang, NoticeKey::GitSectionMore)
-                .replace("{n}", &(section.files.len() - LIST_ROWS).to_string()),
-        );
+        let more = i18n::notice(lang, NoticeKey::GitSectionMore)
+            .replace("{n}", &(section.files.len() - LIST_ROWS).to_string());
+        lines.push(crate::look::adapt_chrome(&more, symbols).into_owned());
     }
     lines.push(i18n::notice(lang, NoticeKey::GitSectionDiffStart).replace("{name}", name));
     if section.patch.is_empty() {
         lines.push(i18n::notice(lang, NoticeKey::GitSectionNoTextDiff).to_string());
     } else {
-        lines.extend(section.patch.lines().map(str::to_string));
+        for patch_line in section.patch.lines() {
+            if symbols.ellipsis.is_ascii() && patch_line == "… diff truncated" {
+                lines.push(format!("{} diff truncated", symbols.ellipsis));
+            } else {
+                lines.push(patch_line.to_string());
+            }
+        }
     }
     lines.push(i18n::notice(lang, NoticeKey::GitSectionDiffEnd).replace("{name}", name));
     if section.truncated {
@@ -86,15 +98,14 @@ fn push_section(lang: Language, lines: &mut Vec<String>, name: &str, section: &S
     }
 }
 
-/// Localized `/commit <message>` review output.
-pub(crate) fn review_text_in(lang: Language, review: &Review) -> String {
-    let mut lines = vec![
-        i18n::notice(lang, NoticeKey::GitCommitReviewHeader)
-            .replace("{id}", &review.id)
-            .replace("{tree}", short_id(&review.tree))
-            .replace("{root}", &review.root.display().to_string())
-            .replace("{branch}", &review.branch),
-    ];
+/// Localized `/commit <message>` review output honoring `symbols`.
+pub(crate) fn review_text_with_symbols(lang: Language, review: &Review, symbols: &Symbols) -> String {
+    let header = i18n::notice(lang, NoticeKey::GitCommitReviewHeader)
+        .replace("{id}", &review.id)
+        .replace("{tree}", short_id(&review.tree))
+        .replace("{root}", &review.root.display().to_string())
+        .replace("{branch}", &review.branch);
+    let mut lines = vec![crate::look::adapt_chrome(&header, symbols).into_owned()];
     let on_top_of = match review.head.as_deref() {
         Some(head) => i18n::notice(lang, NoticeKey::GitOnTopOf).replace("{head}", short_id(head)),
         None => i18n::notice(lang, NoticeKey::GitFirstCommit).to_string(),
@@ -107,7 +118,10 @@ pub(crate) fn review_text_in(lang: Language, review: &Review) -> String {
     for change in &review.files {
         lines.push(format!("  {}", change.line()));
     }
-    lines.push(i18n::notice(lang, NoticeKey::GitMessageLine).replace("{msg}", &review.message.replace('\n', " ⏎ ")));
+    let newline_mark = if symbols.separator.is_ascii() { " / " } else { " ⏎ " };
+    lines.push(
+        i18n::notice(lang, NoticeKey::GitMessageLine).replace("{msg}", &review.message.replace('\n', newline_mark)),
+    );
     lines.push(i18n::notice(lang, NoticeKey::GitUnstagedLeftAlone).to_string());
     lines.push(i18n::notice(lang, NoticeKey::GitNoHooks).to_string());
     lines.push(i18n::notice(lang, NoticeKey::GitNothingCommittedYet).to_string());
@@ -276,7 +290,8 @@ impl App {
         };
         match review(&directory, trimmed) {
             Ok(review) => {
-                self.transcript.push_notice(review_text_in(self.language, &review));
+                self.transcript
+                    .push_notice(review_text_with_symbols(self.language, &review, &self.symbols));
                 self.scroll.hold_newest();
                 self.commit_review = Some(review);
             }

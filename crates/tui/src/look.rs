@@ -319,6 +319,25 @@ pub(crate) fn key_names<'a>(text: &'a str, symbols: &Symbols) -> Cow<'a, str> {
     Cow::Owned(out)
 }
 
+/// Adapt formatted UI chrome (` · `, `…`, ` ⏎ `) to the active symbol preset
+/// when ASCII symbols are active, leaving Unicode mode unchanged.
+pub(crate) fn adapt_chrome<'a>(text: &'a str, symbols: &Symbols) -> Cow<'a, str> {
+    if !symbols.separator.is_ascii() || (!text.contains(" · ") && !text.contains('…') && !text.contains(" ⏎ ")) {
+        return Cow::Borrowed(text);
+    }
+    let mut out = text.to_string();
+    if out.contains(" · ") {
+        out = out.replace(" · ", &format!(" {} ", symbols.separator));
+    }
+    if out.contains('…') {
+        out = out.replace('…', symbols.ellipsis);
+    }
+    if out.contains(" ⏎ ") {
+        out = out.replace(" ⏎ ", " / ");
+    }
+    Cow::Owned(out)
+}
+
 /// A thin progress bar `cells` wide, `done` of `total` filled.
 pub(crate) fn progress_bar(
     done: usize,

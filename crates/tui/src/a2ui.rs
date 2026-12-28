@@ -225,13 +225,20 @@ pub(crate) fn lines(card: &A2uiCard, look: &Look<'_>) -> Vec<Indented> {
     let visible = rest.len().min(body_cap);
     for row in &rest[..visible] {
         let mut spans = vec![Span::styled(prefix.clone(), border)];
-        if row.starts_with("[Button ") {
-            spans.push(Span::styled(row.clone(), accent));
-        } else if let Some(after_dash) = row.strip_prefix("- ") {
+        let rendered_row = if look.symbols.ellipsis.is_ascii()
+            && let Some(trimmed) = row.strip_suffix('…')
+        {
+            std::borrow::Cow::Owned(format!("{trimmed}{}", look.symbols.ellipsis))
+        } else {
+            std::borrow::Cow::Borrowed(row.as_str())
+        };
+        if rendered_row.starts_with("[Button ") {
+            spans.push(Span::styled(rendered_row.into_owned(), accent));
+        } else if let Some(after_dash) = rendered_row.strip_prefix("- ") {
             spans.push(Span::styled(format!("{} ", look.symbols.bullet), accent));
             spans.push(Span::styled(after_dash.to_string(), plain));
         } else {
-            spans.push(Span::styled(row.clone(), plain));
+            spans.push(Span::styled(rendered_row.into_owned(), plain));
         }
         out.push(Indented::new(Line::from(spans), 2));
     }

@@ -178,8 +178,9 @@ pub(crate) fn drain_events(app: &mut App) -> Redraw {
                 app.info = Some(crate::overlays::info::InfoOverlay::new(title, body).with_language(app.language));
             }
             Incoming::Mcp(report) => {
+                let text = crate::i18n::format_mcp_report(app.language, &report);
                 app.transcript
-                    .push_notice(crate::i18n::format_mcp_report(app.language, &report));
+                    .push_notice(crate::look::adapt_chrome(&text, &app.symbols).into_owned());
                 app.scroll.hold_newest();
             }
             Incoming::Context(report) => {

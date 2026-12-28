@@ -44,6 +44,7 @@ struct WrappedCache {
     width: u16,
     muted: ratatui::style::Color,
     text: ratatui::style::Color,
+    ascii: bool,
     rows: Vec<Line<'static>>,
 }
 
@@ -203,13 +204,15 @@ impl InfoOverlay {
         self.rows.saturating_sub(self.height)
     }
 
-    /// Rebuild cached wrapped lines only when the width or theme colors change.
-    fn ensure_wrapped(&mut self, width: u16, theme: &Theme) {
+    /// Rebuild cached wrapped lines only when the width, theme colors, or ASCII symbol mode change.
+    fn ensure_wrapped(&mut self, width: u16, theme: &Theme, symbols: &crate::theme::Symbols) {
         let width = width.max(1);
+        let ascii = symbols.separator.is_ascii();
         if !self.cache.rows.is_empty()
             && self.cache.width == width
             && self.cache.muted == theme.core.muted
             && self.cache.text == theme.core.text
+            && self.cache.ascii == ascii
         {
             return;
         }
@@ -219,8 +222,9 @@ impl InfoOverlay {
         let muted = Style::default().fg(theme.core.muted);
         let text = Style::default().fg(theme.core.text);
         let wrap_width = usize::from(width);
+        let adapted = crate::look::adapt_chrome(&self.text, symbols);
         let mut rows = Vec::new();
-        for line in self.text.lines() {
+        for line in adapted.lines() {
             let styled = match line.split_once(": ") {
                 Some((key, value)) if !key.is_empty() && !key.contains("  ") => Line::from(vec![
                     Span::styled(format!("{key}: "), muted),
@@ -235,6 +239,7 @@ impl InfoOverlay {
             width,
             muted: theme.core.muted,
             text: theme.core.text,
+            ascii,
             rows,
         };
     }
@@ -270,7 +275,7 @@ pub fn draw(
         return;
     }
 
-    overlay.ensure_wrapped(body.width, theme);
+    overlay.ensure_wrapped(body.width, theme, &symbols);
     overlay.rows = overlay.cache.rows.len();
     overlay.height = usize::from(body.height);
     overlay.top = overlay.top.min(overlay.limit());

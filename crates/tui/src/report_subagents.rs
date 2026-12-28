@@ -220,10 +220,8 @@ pub(crate) fn lines(view: &Roles, look: &Look<'_>) -> Vec<Indented> {
     }
     if view.listing && !view.roles.is_empty() {
         out.push(Indented::plain(Line::default()));
-        out.push(Indented::plain(Line::from(Span::styled(
-            i18n::ui(lang, UiKey::RolesHint).to_string(),
-            muted,
-        ))));
+        let hint = crate::look::adapt_chrome(i18n::ui(lang, UiKey::RolesHint), &look.symbols).into_owned();
+        out.push(Indented::plain(Line::from(Span::styled(hint, muted))));
     }
     out
 }

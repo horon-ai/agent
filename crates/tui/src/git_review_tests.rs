@@ -335,13 +335,52 @@ fn diff_and_commit_handle_korean_filenames_symlinks_deleted_dirs_submodules_and_
         "untracked Korean file missing:\n{diff_out}"
     );
 
-    // ASCII symbol preset must emit `|` instead of `·` in `/diff` headers.
+    // ASCII symbol preset must emit `|` instead of `·` in `/diff` headers and `/commit` review.
     fixture.app.symbols = crate::theme::SymbolPreset::Ascii.symbols();
     type_line(&mut fixture.app, "/diff");
     let ascii_diff = last_line(&fixture.app);
-    assert!(ascii_diff.contains("diff | "), "expected ASCII diff header:\n{ascii_diff}");
+    assert!(
+        ascii_diff.contains("diff | "),
+        "expected ASCII diff header:\n{ascii_diff}"
+    );
     assert!(!ascii_diff.contains('·'), "ASCII /diff leaked middot:\n{ascii_diff}");
-    assert!(!ascii_diff.contains('…'), "ASCII /diff leaked unicode ellipsis:\n{ascii_diff}");
+    assert!(
+        !ascii_diff.contains('…'),
+        "ASCII /diff leaked unicode ellipsis:\n{ascii_diff}"
+    );
+    type_line(&mut fixture.app, "/commit 한글 폴더 삭제");
+    let ascii_preview = last_line(&fixture.app);
+    assert!(
+        !ascii_preview.contains('·') && !ascii_preview.contains('⏎'),
+        "ASCII /commit review leaked Unicode chrome:\n{ascii_preview}"
+    );
+    type_line(&mut fixture.app, "/commit --cancel");
+    fixture.app.symbols = crate::theme::SymbolPreset::Unicode.symbols();
+
+    // Large Korean diff exceeding the 256 KiB byte cap must truncate without
+    // splitting a multi-byte Hangul character into U+FFFD and honor ASCII ellipsis.
+    let big_korean = fixture.dir.path().join("대용량_한글.txt");
+    let big_line = format!("{}\n", "한글테스트줄".repeat(30));
+    std::fs::write(&big_korean, big_line.repeat(600)).expect("write >256KiB korean file");
+    git(fixture.path(), &["add", "대용량_한글.txt"]);
+    fixture.app.symbols = crate::theme::SymbolPreset::Ascii.symbols();
+    type_line(&mut fixture.app, "/diff staged");
+    let big_diff = last_line(&fixture.app);
+    assert!(
+        big_diff.contains("... diff truncated"),
+        "expected ASCII truncated diff notice:\n{}",
+        big_diff.chars().take(400).collect::<String>()
+    );
+    assert!(
+        !big_diff.contains('\u{fffd}'),
+        "byte-capped Korean diff split a UTF-8 character into U+FFFD"
+    );
+    assert!(
+        !big_diff.contains('…') && !big_diff.contains('·'),
+        "ASCII truncated /diff leaked Unicode chrome"
+    );
+    git(fixture.path(), &["reset", "-q", "HEAD", "--", "대용량_한글.txt"]);
+    std::fs::remove_file(&big_korean).expect("cleanup big korean");
     fixture.app.symbols = crate::theme::SymbolPreset::Unicode.symbols();
 
     let mut terminal = Terminal::new(TestBackend::new(24, 12)).expect("narrow terminal");

@@ -259,7 +259,9 @@ impl App {
                     self.transcript
                         .push_notice(crate::i18n::detail(lang, crate::i18n::DetailKey::ArtifactEmpty));
                 }
-                Ok(entries) => self.transcript.push_notice(artifact_listing(lang, &entries)),
+                Ok(entries) => self
+                    .transcript
+                    .push_notice(artifact_listing(lang, &entries, &self.symbols)),
                 Err(refusal) => self.warn(warn_refusal(refusal)),
             }
             return None;
@@ -343,7 +345,11 @@ impl App {
 const ARTIFACT_ROWS: usize = 20;
 
 /// The text `/artifact` prints: one row per artifact, newest last.
-fn artifact_listing(lang: crate::i18n::Language, entries: &[crate::artifact::Stored]) -> String {
+fn artifact_listing(
+    lang: crate::i18n::Language,
+    entries: &[crate::artifact::Stored],
+    symbols: &crate::theme::Symbols,
+) -> String {
     let mut lines = Vec::with_capacity(entries.len().min(ARTIFACT_ROWS) + 2);
     lines.push(crate::i18n::detail(lang, crate::i18n::DetailKey::ArtifactListHeader).to_string());
     for entry in entries.iter().take(ARTIFACT_ROWS) {
@@ -355,10 +361,9 @@ fn artifact_listing(lang: crate::i18n::Language, entries: &[crate::artifact::Sto
         ));
     }
     if entries.len() > ARTIFACT_ROWS {
-        lines.push(
-            crate::i18n::detail(lang, crate::i18n::DetailKey::ArtifactListMore)
-                .replace("{n}", &(entries.len() - ARTIFACT_ROWS).to_string()),
-        );
+        let more = crate::i18n::detail(lang, crate::i18n::DetailKey::ArtifactListMore)
+            .replace("{n}", &(entries.len() - ARTIFACT_ROWS).to_string());
+        lines.push(crate::look::adapt_chrome(&more, symbols).into_owned());
     }
     lines.join("\n")
 }

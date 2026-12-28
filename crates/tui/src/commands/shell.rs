@@ -502,16 +502,17 @@ impl App {
         };
         let location = cwd.display().to_string();
         if excluded {
-            self.transcript.push_live_notice(
-                crate::i18n::screen(lang, crate::i18n::ScreenKey::LocalShellHeaderExcluded).replace("{dir}", &location),
-            );
+            let notice =
+                crate::i18n::screen(lang, crate::i18n::ScreenKey::LocalShellHeaderExcluded).replace("{dir}", &location);
+            self.transcript
+                .push_live_notice(crate::look::adapt_chrome(&notice, &self.symbols).into_owned());
         } else {
             let line = command.replace('\n', " ⏎ ");
-            self.transcript.push_live_notice(
-                crate::i18n::screen(lang, crate::i18n::ScreenKey::LocalShellHeaderIncluded)
-                    .replace("{dir}", &location)
-                    .replace("{cmd}", &line),
-            );
+            let notice = crate::i18n::screen(lang, crate::i18n::ScreenKey::LocalShellHeaderIncluded)
+                .replace("{dir}", &location)
+                .replace("{cmd}", &line);
+            self.transcript
+                .push_live_notice(crate::look::adapt_chrome(&notice, &self.symbols).into_owned());
         }
         let mut state = state();
         state.pending = Some(Launch {
