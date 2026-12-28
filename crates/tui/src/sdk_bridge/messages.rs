@@ -324,6 +324,12 @@ pub enum Incoming {
     Swarm(Vec<super::SwarmRow>),
     /// Only the archived sessions, newest first.
     ArchivedSessions(Vec<SessionRow>),
+    /// Rows of the open session list whose conversation has been read since.
+    SessionsRead {
+        rows: Vec<SessionRow>,
+        archived: bool,
+        wanted: super::session_list::Wanted,
+    },
     /// Noted sessions that no longer exist, and how many could not be checked.
     SessionsChecked {
         gone: Vec<String>,

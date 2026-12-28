@@ -33,6 +33,7 @@ mod package_commands;
 mod reconnect;
 mod retry;
 mod runtime;
+pub(crate) mod session_list;
 mod sessions;
 mod side;
 mod skills;
@@ -534,6 +535,10 @@ fn run_worker(opened: Opened, commands: Receiver<Command>, events: Waking<Incomi
                         // The report names the session's file only when the
                         // harness is this machine's, which the dial knows.
                         Command::SessionInfo => runtime::session_info(&client, &session_id, dial.local).map(Some),
+                        Command::Sessions { working_dir, archived } => {
+                            let folder = working_dir.as_deref();
+                            session_list::open(&client, &session_id, folder, archived, &dial, &events).map(Some)
+                        }
                         other => serve(&client, &session_id, other),
                     };
                     if served.is_ok()
@@ -787,14 +792,6 @@ fn serve(client: &HoronAgentClient, session_id: &str, command: Command) -> Resul
             }
             Ok(Some(Incoming::Models { models, current }))
         }
-        Command::Sessions { working_dir, archived } => {
-            let rows = session_rows(client, session_id, working_dir.as_deref(), archived)?;
-            Ok(Some(if archived {
-                Incoming::ArchivedSessions(rows)
-            } else {
-                Incoming::Sessions(rows)
-            }))
-        }
         Command::Tools => client.list_tools(session_id).map(|tools| Some(Incoming::Tools(tools))),
         Command::CheckSessions(sessions) => Ok(Some(notes::sessions_checked(client, &sessions))),
         // The fork list reads the session's own history once, when the user
@@ -983,57 +980,6 @@ fn picker_sessions(sessions: &mut Vec<SessionInfo>, working_dir: Option<&str>, a
             && in_directory(session, working_dir)
     });
     sessions.sort_by_key(|session| std::cmp::Reverse(activity(session)));
-}
-
-/// Read each visible session once for both its fallback label and preview.
-fn session_rows(
-    client: &HoronAgentClient,
-    current: &str,
-    working_dir: Option<&str>,
-    archived: bool,
-) -> Result<Vec<SessionRow>, Error> {
-    let mut sessions = if archived {
-        match client
-            .request(ApiRequest::ListSessions {
-                include_archived: true,
-                limit: None,
-            })?
-            .event
-        {
-            ApiEvent::Sessions { sessions } => sessions,
-            ApiEvent::Error { code, message, details } => {
-                return Err(Error::new(ErrorKind::Harness(code), message).with_details(details));
-            }
-            _ => {
-                return Err(Error::new(
-                    ErrorKind::UnexpectedReply,
-                    "the daemon did not return a session list",
-                ));
-            }
-        }
-    } else {
-        client.list_sessions()?
-    };
-    picker_sessions(&mut sessions, working_dir, archived);
-    let mut rows = Vec::with_capacity(sessions.len());
-    for session in &sessions {
-        let messages = sessions::peek(client, &session.session_id);
-        let label = match title_of(session) {
-            Some(title) => title,
-            None => match sessions::first_user_text(&messages) {
-                Some(line) => line,
-                None => session.session_id.clone(),
-            },
-        };
-        rows.push(SessionRow {
-            id: session.session_id.clone(),
-            label,
-            detail: detail(session),
-            current: session.session_id == current,
-            preview: sessions::preview(session, &messages),
-        });
-    }
-    Ok(rows)
 }
 
 /// The second column of a session row: when it was last written, or what it is

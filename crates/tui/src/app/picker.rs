@@ -287,24 +287,39 @@ impl App {
         Some(Action::ArchivedSessions)
     }
 
-    fn fill_session_rows(&mut self, kind: Kind, sessions: Vec<SessionRow>) {
-        let lang = self.language;
+    /// Put the previews read since into the open list. `false` when it is gone.
+    pub(crate) fn sessions_read(&mut self, sessions: Vec<SessionRow>, archived: bool) -> bool {
+        let kind = if archived {
+            Kind::ArchivedSessions
+        } else {
+            Kind::Sessions
+        };
+        let Some(picker) = self.picker.as_mut().filter(|picker| picker.kind() == kind) else {
+            return false;
+        };
         let rows = sessions
-            .into_iter()
-            .map(|session| {
-                let mut search = Vec::new();
-                if let Some((_head, conversation)) = session.preview.split_first() {
-                    search.extend_from_slice(conversation);
+            .iter()
+            .map(|session| session_row(session, false, self.language));
+        picker.update(rows.collect());
+        if !archived {
+            let mut read: std::collections::HashMap<String, SessionRow> = sessions
+                .into_iter()
+                .map(|session| (session.id.clone(), session))
+                .collect();
+            for row in &mut self.pins.rows {
+                if let Some(session) = read.remove(&row.id) {
+                    *row = session;
                 }
-                let (detail, preview) =
-                    crate::i18n::session_format::localize_session_picker_parts(lang, &session.detail, &session.preview);
-                Row::new(session.label, session.id)
-                    .with_detail(detail)
-                    .marked(session.current)
-                    .with_preview(preview)
-                    .with_search(search)
-            })
-            .collect();
+            }
+        }
+        true
+    }
+
+    fn fill_session_rows(&mut self, kind: Kind, sessions: Vec<SessionRow>) {
+        let rows = sessions
+            .iter()
+            .map(|session| session_row(session, false, self.language));
+        let rows = rows.collect();
         self.fill(kind, rows);
     }
 

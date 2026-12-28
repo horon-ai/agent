@@ -4,7 +4,7 @@ use crate::message::{ContentBlock, Role};
 use crate::storage;
 use anyhow::Result;
 use horon_agent_time::{Duration, Timestamp};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 const RELEVANT_CRASH_GROUP_WINDOW_SECS: i64 = 60;
 
@@ -643,6 +643,17 @@ struct SessionsCalled {
     parts: Vec<CalledSession>,
 }
 
+/// [`Session::display_title`] of a catalog row.
+fn catalog_title(row: &horon_agent_session_store::catalog::Summary) -> &str {
+    let label = row.save_label.as_deref().filter(|_| row.saved);
+    [row.custom_title.as_deref(), label, row.title.as_deref()]
+        .into_iter()
+        .flatten()
+        .map(str::trim)
+        .find(|title| !title.is_empty())
+        .unwrap_or("")
+}
+
 fn sessions_called(name: &str) -> Result<SessionsCalled> {
     let mut found = SessionsCalled::default();
     let paths = store_paths()?;
@@ -650,14 +661,36 @@ fn sessions_called(name: &str) -> Result<SessionsCalled> {
         return Ok(found);
     }
     let query = normalize_resume_lookup_text(name);
+    // The catalog holds what is asked for here in one file, while opening each
+    // session took seconds with a few thousand of them.
+    let mut listed: HashMap<_, _> = match horon_agent_session_store::catalog::list_with_skipped(&paths, <_>::default())
+    {
+        Ok(listing) => listing
+            .rows
+            .into_iter()
+            .map(|row| (row.session_id.clone(), row))
+            .collect(),
+        Err(error) => {
+            crate::logging::warn(&format!("Session catalog not read, opening every session: {error}"));
+            HashMap::new()
+        }
+    };
     for source in horon_agent_session_store::reader::sources(&paths)? {
         let stem = source.session_id.as_str();
-        let Ok(session) = Session::load_startup_stub(stem).or_else(|_| Session::load(stem)) else {
-            continue;
+        let from_id = extract_session_name(stem);
+        // An imported session has a name its id does not show.
+        let row = listed.remove(&source.session_id).filter(|_| from_id.is_some());
+        let (short_name, display_title, updated_at) = if let Some(row) = row {
+            (None, catalog_title(&row).to_string(), row.updated_at)
+        } else {
+            let Ok(session) = Session::load_startup_stub(stem).or_else(|_| Session::load(stem)) else {
+                continue;
+            };
+            let title = session.display_title().unwrap_or("").to_string();
+            (session.short_name, title, session.updated_at)
         };
-        let named = extract_session_name(stem).is_some_and(|short| short == name);
-        let title = normalize_resume_lookup_text(session.display_title().unwrap_or(""));
-        let list = if named || session.short_name.as_deref() == Some(name) {
+        let title = normalize_resume_lookup_text(&display_title);
+        let list = if from_id == Some(name) || short_name.as_deref() == Some(name) {
             &mut found.names
         } else if query.is_empty() || !title.contains(&query) {
             continue;
@@ -668,8 +701,8 @@ fn sessions_called(name: &str) -> Result<SessionsCalled> {
         };
         list.push(CalledSession {
             id: stem.to_string(),
-            title: session.display_title().unwrap_or("").to_string(),
-            updated_at: session.updated_at,
+            title: display_title,
+            updated_at,
         });
     }
     Ok(found)

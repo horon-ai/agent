@@ -227,6 +227,11 @@ pub(crate) fn drain_events(app: &mut App) -> Redraw {
             Incoming::Forks(rows) => app.show_forks(rows),
             Incoming::Swarm(rows) => app.show_swarm(rows),
             Incoming::ArchivedSessions(rows) => app.show_archived_sessions(rows),
+            Incoming::SessionsRead { rows, archived, wanted } => {
+                if !app.sessions_read(rows, archived) {
+                    wanted.no_longer();
+                }
+            }
             Incoming::SessionsChecked { gone, unverified } => app.sessions_checked(&gone, unverified),
             Incoming::Skills { rows, unusable } => app.show_skills(rows, &unusable),
             Incoming::PackageCommands(commands) => app.show_package_commands(commands),

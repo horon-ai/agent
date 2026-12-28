@@ -570,7 +570,7 @@ The effort list is the ladder the client offers, `none`, `minimal`, `low`, `medi
 
 Set `models.shortlist` to the model IDs you want to cycle. Ctrl+P moves forward and Ctrl+Alt+P moves backward, wrapping at either end. The client asks the daemon for its model catalog before cycling and skips unlisted IDs.
 
-`/resume` lists main sessions only, newest first. The session that started a swarm stays visible. The picker skips sessions with a stored parent or a swarm owner, including `task` workers, swarm workers, `/fork` and `/side` sessions. Open a child directly with `/resume <id>`.
+`/resume` lists main sessions only, newest first. The session that started a swarm stays visible. The picker skips sessions with a stored parent or a swarm owner, including `task` workers, swarm workers, `/fork` and `/side` sessions. Open a child directly with `/resume <id>`. The list opens with every title at once; the previews, whose words the filter also searches, are read newest first and go on filling in while the list is open.
 
 Each row carries the session's title (or its first user line, or its id) and the time it last changed, flush with the row's right edge so the times read down the list; a conversation too narrow for both keeps the name. The session in force is marked `(current)`. The preview opens with the directory and the time and follows with the newest six messages as `you: …` and `assistant: …` lines, taken from the newest twenty stored messages; an injected `<system-reminder>` message is left out, because the user never wrote it. A session the daemon cannot read back shows its title, or its id when it has none, and a head-only preview.
 

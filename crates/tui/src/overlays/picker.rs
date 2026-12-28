@@ -375,17 +375,25 @@ impl Picker {
             .unwrap_or(0);
     }
 
-    /// Attach preview lines to the row that carries `value`.
+    /// Put newer versions of some rows in place.
     ///
-    /// The body of a row often arrives after the list does, so a caller fills
-    /// it here once it knows what the row holds. A value the list no longer
-    /// holds is ignored: attaching a late answer to whatever row moved into its
-    /// place would show one row's body under another row's name.
-    pub fn set_preview(&mut self, value: &str, lines: Vec<String>) {
-        let Some(row) = self.rows.iter_mut().find(|row| row.value == value) else {
-            return;
-        };
-        row.preview = lines;
+    /// What a row holds can arrive after the list does. A row keeps its place
+    /// and its pin, the cursor stays on the row it is on, and a row the list no
+    /// longer holds is ignored.
+    pub(crate) fn update(&mut self, rows: Vec<Row>) {
+        let mut newer: std::collections::HashMap<String, Row> =
+            rows.into_iter().map(|row| (row.value.clone(), row)).collect();
+        for row in &mut self.rows {
+            if let Some(update) = newer.remove(&row.value) {
+                let pinned = row.pinned;
+                *row = update.pinned(pinned);
+            }
+        }
+        let keep = self.visible.get(self.selected).copied();
+        self.refilter();
+        self.selected = keep
+            .and_then(|keep| self.visible.iter().position(|index| *index == keep))
+            .unwrap_or(0);
     }
 
     /// Indices into the rows the filter leaves, in display order.

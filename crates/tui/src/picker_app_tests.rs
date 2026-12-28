@@ -162,3 +162,38 @@ fn attaching_swarm_worker_strips_trailing_and_leading_system_reminders() {
         ]
     );
 }
+
+/// The list opens before every conversation is read. What is read later must
+/// not move the cursor or the pins, and stops when nobody looks at it.
+#[test]
+fn a_session_read_after_the_list_opened_fills_its_row_in_place() {
+    let row = |id: &str, said: &[&str]| crate::sdk_bridge::SessionRow {
+        id: id.to_string(),
+        label: format!("title {id}"),
+        detail: "12-28 10:00".to_string(),
+        current: false,
+        preview: std::iter::once("/w · 12-28 10:00")
+            .chain(said.iter().copied())
+            .map(str::to_string)
+            .collect(),
+    };
+    let mut app = app();
+    assert!(!app.sessions_read(vec![row("a", &[])], false), "no list is open");
+
+    app.submit("/resume");
+    app.show_sessions(vec![row("a", &[]), row("b", &[]), row("c", &[])]);
+    app.toggle_session_pin("c");
+    let selected = |app: &App| app.picker.as_ref().unwrap().selected_row().unwrap().value.clone();
+    app.picker_key(crossterm::event::KeyCode::Down.into());
+    let under_cursor = selected(&app);
+    assert!(app.sessions_read(vec![row("b", &["you: the zebra crossing"])], false));
+    assert_eq!(selected(&app), under_cursor);
+    app.picker_key(crossterm::event::KeyCode::Up.into());
+    assert!(app.sessions_read(vec![row("c", &["you: hello"])], false));
+    assert!(app.picker.as_ref().unwrap().selected_row().unwrap().pinned);
+    for ch in "zebra".chars() {
+        app.picker_key(crossterm::event::KeyCode::Char(ch).into());
+    }
+    assert_eq!(selected(&app), "b");
+    assert!(!app.sessions_read(vec![row("b", &[])], true), "another list is open");
+}
