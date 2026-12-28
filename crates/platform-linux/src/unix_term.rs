@@ -137,7 +137,7 @@ pub fn shell_is_posix() -> bool {
 pub fn detached_shell_command(command: &str, cwd_file: Option<&Path>) -> Option<Command> {
     let mut cmd = Command::new("bash");
     let script = if cwd_file.is_some() {
-        r#"eval "$HORON_AGENT_RELOAD_DETACH_COMMAND"; status=$?; pwd > "$HORON_AGENT_CWD_FILE" 2>/dev/null; printf '\n--- Command finished with exit code: %s ---\n' "$status"; exit "$status""#
+        r#"eval "$HORON_AGENT_RELOAD_DETACH_COMMAND"; status=$?; pwd 2>/dev/null > "$HORON_AGENT_CWD_FILE"; printf '\n--- Command finished with exit code: %s ---\n' "$status"; exit "$status""#
     } else {
         r#"eval "$HORON_AGENT_RELOAD_DETACH_COMMAND"; status=$?; printf '\n--- Command finished with exit code: %s ---\n' "$status"; exit "$status""#
     };

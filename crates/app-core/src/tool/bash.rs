@@ -961,9 +961,9 @@ impl Drop for BashCwdCapture {
 
 /// The suffix starts on its own line so a trailing comment, `&`, or heredoc in
 /// the caller's command cannot swallow it, and it re-raises that command's own
-/// status rather than its own.
+/// status rather than its own. The shell's own errors are no output of the command.
 fn with_cwd_capture(command: &str) -> String {
-    format!("{command}\n__st=$?; pwd > \"$HORON_AGENT_CWD_FILE\" 2>/dev/null; exit $__st")
+    format!("{command}\n__st=$?; pwd 2>/dev/null > \"$HORON_AGENT_CWD_FILE\"; exit $__st")
 }
 
 fn client_terminal_env(session_id: &str, capture: Option<&BashCwdCapture>) -> Vec<(String, String)> {
@@ -1720,7 +1720,8 @@ impl BashTool {
         if let Some(ref dir) = start_dir {
             command.current_dir(dir);
         }
-        let mut child = command.spawn()?;
+        let mut child = (command.spawn())
+            .map_err(|error| anyhow::anyhow!("Cannot start the shell: {error}. Is `bash` installed and on `PATH`?"))?;
         // The terminal descriptors were moved into `command` for the child; drop
         // the parent's copies now so the master end reports end-of-file once the
         // child exits instead of waiting on a slave the parent still holds.

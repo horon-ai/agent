@@ -232,6 +232,8 @@ struct WireImage {
     #[serde(default)]
     b64_json: Option<String>,
     #[serde(default)]
+    url: Option<String>,
+    #[serde(default)]
     revised_prompt: Option<String>,
 }
 
@@ -272,12 +274,21 @@ pub fn parse_reply(body: &str) -> Result<ImageReply> {
     let mut images = Vec::with_capacity(wire.data.len());
     for (index, image) in wire.data.into_iter().enumerate() {
         let Some(encoded) = image.b64_json else {
-            // A URL-only entry is not in scope: this module never fetches a
-            // second host, and the tool reports what it received.
+            // This module never fetches a second host. The image exists and may
+            // have cost something, so the address goes to whoever can.
+            if let Some(url) = image.url {
+                anyhow::bail!(
+                    "the endpoint made the image but sent its address instead of its data. Download it with `bash`: {url}"
+                );
+            }
             anyhow::bail!("the image entry {index} carried no base64 payload");
         };
+        // Some gateways send a whole `data:` address.
+        let encoded = encoded
+            .split_once(";base64,")
+            .map_or(encoded.as_str(), |(_, data)| data);
         let bytes = BASE64_STANDARD
-            .decode(encoded.as_bytes())
+            .decode(encoded.trim())
             .with_context(|| format!("the image entry {index} was not valid base64"))?;
         let Some(sniffed) = sniff_mime_type(&bytes) else {
             anyhow::bail!(
@@ -344,10 +355,15 @@ mod tests {
     #[test]
     fn parse_reply_accepts_png_and_rejects_unrecognized_bytes() {
         let png = BASE64_STANDARD.encode(b"\x89PNG\r\n\x1a\nfake-body");
-        let ok_body = serde_json::json!({ "data": [{ "b64_json": png }] }).to_string();
+        let ok_body = serde_json::json!({ "data": [{ "b64_json": &png }] }).to_string();
         let reply = parse_reply(&ok_body).expect("valid PNG header parses");
         assert_eq!(reply.images.len(), 1);
         assert_eq!(reply.images[0].mime_type, "image/png");
+
+        let whole = serde_json::json!({ "data": [{ "b64_json": format!("data:image/png;base64,{png}") }] });
+        assert_eq!(parse_reply(&whole.to_string()).unwrap().images, reply.images);
+        let linked = parse_reply(r#"{"data":[{"url":"https://cdn.example/a.png"}]}"#).unwrap_err();
+        assert!(linked.to_string().contains("https://cdn.example/a.png"), "{linked}");
 
         let bogus = BASE64_STANDARD.encode(b"<html>502 bad gateway</html>");
         let bad_body = serde_json::json!({ "data": [{ "b64_json": bogus }] }).to_string();
