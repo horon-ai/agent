@@ -1107,4 +1107,24 @@ pub(super) mod connection_core {
         assert_eq!(daemon.recv_type("message").await["content"], "again");
         client.close_stdin().await;
     }
+
+    #[test]
+    fn void_client_methods_normalize_null_result_while_data_methods_reject_it() {
+        for method in ["fs/write_text_file", "terminal/kill", "terminal/release"] {
+            assert_eq!(
+                super::super::client_router::answer_for_daemon(method, Ok(Value::Null)),
+                super::super::client_router::ClientAnswerWire::Result(json!({})),
+                "{method} must accept JSON null as an empty object"
+            );
+        }
+        for method in ["fs/read_text_file", "terminal/create", "terminal/output"] {
+            assert!(
+                matches!(
+                    super::super::client_router::answer_for_daemon(method, Ok(Value::Null)),
+                    super::super::client_router::ClientAnswerWire::Error(_)
+                ),
+                "{method} must reject JSON null"
+            );
+        }
+    }
 }

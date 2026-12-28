@@ -1627,7 +1627,7 @@ impl BashTool {
                 tool_call_id: Some(ctx.tool_call_id.clone()),
             };
             match client_terminal::create(&bridge, &request).await {
-                Ok(terminal_id) => {
+                client_terminal::CreateTerminal::Created(terminal_id) => {
                     let outcome = client_terminal::run(Arc::clone(&bridge), terminal_id, &request).await;
                     // The client ran the wrapped command, so its end directory is
                     // known now; a capture the shell never wrote leaves the session
@@ -1640,7 +1640,8 @@ impl BashTool {
                         ToolOutput::new(format_client_terminal_output(&ctx.session_id, outcome?)).with_title(title),
                     );
                 }
-                Err(error) => crate::logging::warn(&format!(
+                client_terminal::CreateTerminal::Cancelled(error) => return Err(error),
+                client_terminal::CreateTerminal::Unavailable(error) => crate::logging::warn(&format!(
                     "[bash] ACP client terminal could not be created, running locally: {error:#}"
                 )),
             }

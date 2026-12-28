@@ -173,11 +173,14 @@ impl ClientCalls {
     }
 }
 
-/// Forward object results and client errors. CodeCompanion acknowledges a
-/// successful write with JSON null. Only this method has no result data to lose.
+/// Forward object results and client errors. Some clients acknowledge void
+/// methods (`fs/write_text_file`, `terminal/kill`, `terminal/release`) with
+/// JSON null; normalize those to an empty object.
 pub(super) fn answer_for_daemon(method: &str, result: std::result::Result<Value, RpcError>) -> ClientAnswerWire {
     match result {
-        Ok(Value::Null) if method == "fs/write_text_file" => ClientAnswerWire::Result(json!({})),
+        Ok(Value::Null) if matches!(method, "fs/write_text_file" | "terminal/kill" | "terminal/release") => {
+            ClientAnswerWire::Result(json!({}))
+        }
         Ok(value) if value.is_object() => ClientAnswerWire::Result(value),
         Ok(value) => ClientAnswerWire::Error(ClientRpcError {
             code: JSONRPC_INTERNAL_ERROR,
