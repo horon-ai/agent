@@ -23,7 +23,7 @@ impl App {
             .history
             .drafts()
             .enumerate()
-            .map(|(position, draft)| draft_row(position, draft, &self.symbols))
+            .map(|(position, draft)| draft_row(position, draft, &self.symbols, self.language))
             .collect();
         let title = crate::i18n::ui(self.language, crate::i18n::UiKey::PickerTitleHistory);
         let empty = crate::i18n::screen(self.language, crate::i18n::ScreenKey::PickerEmptyHistory);
@@ -50,8 +50,14 @@ impl App {
 }
 
 /// One row for a draft: the first line names it, the line count follows when it
-/// has more than one, and the whole draft is what the preview shows.
-fn draft_row(position: usize, draft: &str, symbols: &crate::theme::Symbols) -> Row {
+/// has more than one, every subsequent line (and the joined text) is searchable
+/// by the picker filter, and the whole draft is what the preview shows.
+fn draft_row(
+    position: usize,
+    draft: &str,
+    symbols: &crate::theme::Symbols,
+    language: horon_agent_tool_types::Language,
+) -> Row {
     // An attachment reads as its chip, as the editor draws it.
     let draft = crate::anchor::labels_in(draft, symbols);
     // Split the way the editor counts lines, so a draft that ends with a
@@ -61,7 +67,52 @@ fn draft_row(position: usize, draft: &str, symbols: &crate::theme::Symbols) -> R
     let preview = lines.iter().map(|line| line.to_string()).collect();
     let mut row = Row::new(label, position.to_string()).with_preview(preview);
     if lines.len() > 1 {
-        row = row.with_detail(format!("{} lines", lines.len()));
+        let mut search: Vec<String> = lines[1..].iter().map(|line| (*line).to_string()).collect();
+        search.push(lines.join(" "));
+        row = row
+            .with_detail(format_line_count(language, lines.len()))
+            .with_search(search);
     }
     row
+}
+
+fn format_line_count(language: horon_agent_tool_types::Language, count: usize) -> String {
+    use horon_agent_tool_types::Language as L;
+    match language {
+        L::En => format!("{count} lines"),
+        L::Ko => format!("{count}줄"),
+        L::Jp => format!("{count}行"),
+        L::Zh => format!("{count} 行"),
+        L::Es => format!("{count} líneas"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    use horon_agent_tool_types::Language;
+
+    #[test]
+    fn ctrl_r_history_search_matches_korean_multiline_body_and_localizes_line_count() {
+        let (_tx, rx) = std::sync::mpsc::channel();
+        let mut app = App::new("test socket".to_string(), rx);
+        app.language = Language::Ko;
+        app.history.record("첫번째 단일 줄 초안");
+        app.history.record("배포 체크리스트\n스테이징 검증 완료\n카나리 롤아웃");
+
+        app.open_history_search();
+        let picker = app.picker.as_mut().expect("history picker open");
+        // Multi-line Korean draft carries localized line count detail.
+        assert_eq!(picker.selected_row().expect("newest row").detail, "3줄");
+
+        // Typing a Korean word from line 2 ("스테이징") must match the multi-line draft.
+        for ch in "스테이징".chars() {
+            picker.on_key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
+        }
+        assert_eq!(picker.visible().len(), 1);
+        let selected = picker.selected_row().expect("matched row").value.clone();
+        app.recall_draft(&selected);
+        assert_eq!(app.input.text(), "배포 체크리스트\n스테이징 검증 완료\n카나리 롤아웃");
+    }
 }

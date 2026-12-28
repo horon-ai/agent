@@ -222,6 +222,18 @@ impl Scroll {
         self.hold_newest = false;
     }
 
+    /// Jump to the first row of the conversation.
+    ///
+    /// When the last measurement is still valid, land on its exact top offset
+    /// so an immediate `down` in the same input burst moves down from row 0
+    /// instead of subtracting from `usize::MAX`.
+    pub fn to_top(&mut self, view: usize) {
+        self.offset = match self.total_height() {
+            Some(height) => height.saturating_sub(view),
+            None => usize::MAX,
+        };
+    }
+
     /// Ask the next frame to put the newest item's first row at the top.
     ///
     /// A listing taller than the pane (`/keys`) is drawn from its end, which

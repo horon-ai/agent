@@ -668,8 +668,8 @@ impl App {
             keys::ids::APP_SCROLL_UP => self.scroll.up(1),
             keys::ids::APP_SCROLL_DOWN => self.scroll.down(1),
             keys::ids::APP_SCROLL_BOTTOM => self.scroll.to_bottom(),
-            // The next frame clamps the offset to the first row.
-            keys::ids::APP_SCROLL_TOP => self.scroll.up(usize::MAX),
+            // Exact top offset when measured, else clamped on the next draw.
+            keys::ids::APP_SCROLL_TOP => self.scroll.to_top(self.page_rows()),
             _ => return false,
         }
         self.select_tool_in_view();
