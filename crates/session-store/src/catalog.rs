@@ -514,3 +514,21 @@ fn catalog_error(operation: &str, mut error: StoreError) -> StoreError {
 pub fn list(paths: &SessionPaths, probe: ReadProbe) -> Result<Vec<Summary>, StoreError> {
     Ok(list_with_skipped(paths, probe)?.rows)
 }
+
+/// Read already-published catalog rows without locking or writing any file.
+pub fn cached_rows_readonly(paths: &SessionPaths) -> BTreeMap<SessionId, Summary> {
+    let probe = ReadProbe::default();
+    let Ok(bytes) = probe.read(&paths.root().join(".catalog.index.jsonl")) else {
+        return BTreeMap::new();
+    };
+    let Ok(entries) = rows(&bytes) else {
+        return BTreeMap::new();
+    };
+    let mut out = BTreeMap::new();
+    for (id, entry) in entries {
+        if let Ok(row) = entry.materialize(paths, &probe) {
+            out.insert(id, row);
+        }
+    }
+    out
+}

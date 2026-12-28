@@ -67,14 +67,31 @@ fn redact_secrets_knows_the_keys_of_common_services() {
     let npm = format!("npm_{}", &body[..36]);
     assert_eq!(redact_secrets(&npm), "[REDACTED_SECRET]");
     assert_eq!(
+        redact_secrets(concat!("temp=ASIA", "ABCDEFGHIJKLMNOP")),
+        "temp=[REDACTED_SECRET]"
+    );
+    assert_eq!(
+        redact_secrets("-----BEGIN ENCRYPTED PRIVATE KEY-----\nsecret-material\n-----END ENCRYPTED PRIVATE KEY-----"),
+        "[REDACTED_SECRET]"
+    );
+    assert_eq!(
         redact_secrets("DB: postgres://app:hunter2@db.example.com:5432/app?x=1"),
         "DB: postgres://app:[REDACTED_SECRET]@db.example.com:5432/app?x=1"
+    );
+    assert_eq!(
+        redact_secrets("http://user:hunter2@[::1]:8080/api"),
+        "http://user:[REDACTED_SECRET]@[::1]:8080/api"
     );
     for plain in [
         "class=\"sk-loading-spinner-with-a-long-name\"",
         "task-abcdefghijklmnopqrstuvwxyz0123456789",
         "postgres://$USER:${PASS}@db/app and https://example.com:8080/@scope/pkg",
         "ssh://git@example.com:22/a.git, http://localhost:3000 for a@b.example",
+        "http://localhost:3000?email=alice@example.com",
+        "https://example.com:8443#section@v2",
+        "https://example.com?filter=owner:alice@corp.com",
+        "[http://localhost:3000](mailto:alice@example.com)",
+        "ASIACENTRALPRODUCTION",
         "npm_config_registry and hf_transfer",
     ] {
         assert_eq!(redact_secrets(plain), plain);

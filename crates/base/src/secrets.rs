@@ -48,14 +48,14 @@ pub(crate) mod rules {
         ("google_oauth", r"ya29\.[A-Za-z0-9._-]{20,}"),
         ("google_api", r"AIza[0-9A-Za-z_-]{20,}"),
         ("gitlab", r"(?-u:\b)glpat-[A-Za-z0-9_-]{20,}"),
-        ("npm", r"(?-u:\b)npm_[A-Za-z0-9]{36}"),
+        ("npm", r"(?-u:\b)npm_[A-Za-z0-9]{36}(?-u:\b)"),
         ("huggingface", r"(?-u:\b)hf_[A-Za-z0-9]{30,}"),
         ("stripe", r"(?-u:\b)(?:[sr]k_live|whsec)_[A-Za-z0-9]{20,}"),
         (
             "slack",
             r"xox[abeprs]-[A-Za-z0-9.-]{10,}|(?-u:\b)xapp-[A-Za-z0-9-]{20,}",
         ),
-        ("aws", r"(?-u:\b)A(?:KI|SI)A[0-9A-Z]{16}"),
+        ("aws", r"(?-u:\b)A(?:KI|SI)A[0-9A-Z]{16}(?-u:\b)"),
         ("bearer", r"(?i)Bearer\s+[A-Za-z0-9._~+/=-]{20,}"),
         ("jwt", r"eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}"),
         (
@@ -67,7 +67,7 @@ pub(crate) mod rules {
     /// `KEY=VALUE` shapes: group 1 is the key prefix, group 2 the credential.
     pub(crate) const ASSIGNMENT: &[&str] = &[
         // The password in an address; one that a variable fills in is none.
-        r#"([A-Za-z][A-Za-z0-9+.-]*://[^\s:/@'"`]*:)([^\s/@'"`$<{%*][^\s/@'"`]*)@"#,
+        r#"([A-Za-z][A-Za-z0-9+.-]*://[^\s:/?#@'"`\[\]]*:)([^\s/?#@'"`\[\]$<{%*][^\s/?#@'"`\[\]]*)@"#,
         r"(?m)^\s*(OPENROUTER_API_KEY\s*=\s*)([^\r\n]+)",
         r"(?m)^\s*(CONIFER_API_KEY\s*=\s*)([^\r\n]+)",
         r"(?m)^\s*(OPENCODE_API_KEY\s*=\s*)([^\r\n]+)",

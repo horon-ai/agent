@@ -39,10 +39,10 @@ pub(crate) fn run_session_command(command: SessionCommand) -> Result<()> {
         SessionCommand::Move(args) => {
             super::commands::run_session_move_command(&args.session, &args.to, args.apply, args.json)
         }
-        SessionCommand::Inspect { session, json } => branches::inspect(&home()?, &one(&session)?, json),
-        SessionCommand::Recovery { session, json } => recovery::run(&home()?, &one(&session)?, json),
+        SessionCommand::Inspect { session, json } => branches::inspect(&home()?, &one_readonly(&session)?, json),
+        SessionCommand::Recovery { session, json } => recovery::run(&home()?, &one_readonly(&session)?, json),
         SessionCommand::Doctor { session, json } => {
-            let session = session.as_deref().map(one).transpose()?;
+            let session = session.as_deref().map(one_readonly).transpose()?;
             doctor(&home()?, session.as_deref(), json)
         }
         SessionCommand::Migrate {
@@ -80,7 +80,7 @@ pub(crate) fn run_session_command(command: SessionCommand) -> Result<()> {
             let output = options.output.as_deref().map(resolve_path).transpose()?;
             anonymize::run(
                 &store_paths(&home()?),
-                &parse_id(&one(&options.session)?)?,
+                &parse_id(&one_readonly(&options.session)?)?,
                 output.as_deref(),
                 &anonymize::Options {
                     with_children: options.with_children,
@@ -91,7 +91,7 @@ pub(crate) fn run_session_command(command: SessionCommand) -> Result<()> {
                 options.json,
             )
         }
-        SessionCommand::Export { session, output, json } => export(&home()?, &one(&session)?, &output, json),
+        SessionCommand::Export { session, output, json } => export(&home()?, &one_readonly(&session)?, &output, json),
         SessionCommand::Import { input, json } => import(&home()?, &input, json),
         SessionCommand::ImportTranscript(options) => {
             transcript::run(&options.file, options.format.as_deref(), options.apply, options.json)
@@ -101,9 +101,11 @@ pub(crate) fn run_session_command(command: SessionCommand) -> Result<()> {
             output,
             head,
             json,
-        } => export_legacy(&home()?, &one(&session)?, &output, head.as_deref(), json),
+        } => export_legacy(&home()?, &one_readonly(&session)?, &output, head.as_deref(), json),
         SessionCommand::Select { session, head, json } => branches::select(&home()?, &one(&session)?, &head, json),
-        SessionCommand::RecoverTo { session, output, json } => recover_to(&home()?, &one(&session)?, &output, json),
+        SessionCommand::RecoverTo { session, output, json } => {
+            recover_to(&home()?, &one_readonly(&session)?, &output, json)
+        }
         SessionCommand::Archive { session, json } => archive(&home()?, &one(&session)?, true, json),
         SessionCommand::Restore { session, json } => archive(&home()?, &one(&session)?, false, json),
         // `delete` is async and talks to the daemon, so dispatch.rs intercepts it
@@ -115,6 +117,11 @@ pub(crate) fn run_session_command(command: SessionCommand) -> Result<()> {
 /// The session with this ID, memorable name or whole title.
 fn one(session: &str) -> Result<String> {
     session::require_one_session(session.trim())
+}
+
+/// Read-only counterpart of [`one`] for inspection, diagnostic, and salvage commands.
+fn one_readonly(session: &str) -> Result<String> {
+    session::require_one_session_readonly(session.trim())
 }
 
 fn home() -> Result<PathBuf> {

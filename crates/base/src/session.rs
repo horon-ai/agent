@@ -55,6 +55,7 @@ mod visibility;
 pub use crash::{
     CrashedSessionsInfo, detect_crashed_sessions, find_one_session, find_recent_crashed_sessions,
     find_session_by_name_or_id, recover_crashed_sessions, recover_crashed_sessions_by_ids, require_one_session,
+    require_one_session_readonly,
 };
 pub use horon_agent_session_store::{MemoryOffRange, WorkingDirEpoch};
 pub use horon_agent_session_types::{
