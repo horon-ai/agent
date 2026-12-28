@@ -93,8 +93,11 @@ const LABEL_CHARS: usize = 80;
 /// What every title starts with.
 const NAME: &str = "horon";
 
-/// Separates the name from the label.
+/// Separates the name from the label in Unicode mode.
 const SEPARATOR: &str = " · ";
+
+/// Separates the name from the label in ASCII mode.
+const ASCII_SEPARATOR: &str = " | ";
 
 /// Pushes the title the terminal shows now onto its stack (`CSI 22 ; 2 t`).
 pub(crate) const PUSH: &str = "\x1b[22;2t";
@@ -141,11 +144,12 @@ fn clean(text: &str) -> String {
 /// alone; window managers read one or the other, so both are sent. BEL closes
 /// each sequence, which is safe because the label carries no control characters
 /// by the time it gets here.
-pub(crate) fn set(label: &str) -> String {
+/// The bytes that name the window, using `separator` between `horon` and `label`.
+pub(crate) fn set_with_separator(label: &str, separator: &str) -> String {
     let name = if label.is_empty() {
         NAME.to_string()
     } else {
-        format!("{}{}{}", NAME, SEPARATOR, label)
+        format!("{NAME}{separator}{label}")
     };
     format!("\x1b]0;{name}\x07\x1b]2;{name}\x07")
 }
@@ -193,16 +197,23 @@ impl RunState {
 /// The label is the one [`label`] returned, so the off case passes it through
 /// instead of copying it; it already carries no control characters, and the
 /// marker is a fixed word from this file.
-pub(crate) fn with_state(mut label: String, state: Option<RunState>) -> String {
+/// The label with the state marker appended using `separator`, or the label
+/// alone when no state is shown.
+pub(crate) fn with_state_in(mut label: String, state: Option<RunState>, separator: &str) -> String {
     match state {
         None => label,
         Some(state) if label.is_empty() => state.marker().to_string(),
         Some(state) => {
-            label.push_str(SEPARATOR);
+            label.push_str(separator);
             label.push_str(state.marker());
             label
         }
     }
+}
+
+/// Title separator matching the active symbol preset (`" | "` for ASCII, `" · "` otherwise).
+pub(crate) fn separator_for(ascii: bool) -> &'static str {
+    if ascii { ASCII_SEPARATOR } else { SEPARATOR }
 }
 
 /// The window title, remembering what the window already says.
@@ -223,6 +234,8 @@ pub(crate) struct Title<W: Write> {
     /// unlikely to be temporary, so the error is reported once and then left
     /// alone instead of warning again on every change.
     broken: bool,
+    /// Whether ASCII symbol mode is active, replacing ` · ` with ` | `.
+    ascii: bool,
 }
 
 /// The title for the process's standard output.
@@ -250,6 +263,16 @@ impl<W: Write> Title<W> {
             current: None,
             stack,
             broken: false,
+            ascii: false,
+        }
+    }
+
+    /// Update whether ASCII symbol mode is active; clears the cached label on
+    /// change so the next [`show`] refreshes the separator immediately.
+    pub(crate) fn set_ascii(&mut self, ascii: bool) {
+        if self.ascii != ascii {
+            self.ascii = ascii;
+            self.current = None;
         }
     }
 
@@ -290,7 +313,8 @@ impl<W: Write> Title<W> {
         if self.broken || self.current.as_deref() == Some(label) {
             return Ok(());
         }
-        match self.emit(&set(label)) {
+        let sequence = set_with_separator(label, separator_for(self.ascii));
+        match self.emit(&sequence) {
             Ok(()) => {
                 self.current = Some(label.to_string());
                 Ok(())

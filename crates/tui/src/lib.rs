@@ -342,6 +342,7 @@ fn run_interactive(
         app.warn(format!("keyboard: {error}"));
     }
     let mut title = title::WindowTitle::stdout(title_enabled);
+    title.set_ascii(app.symbols.separator.is_ascii());
     // Decided once: the terminal's answer about its own title handling does not
     // change while the client runs, and a terminal that has none is left as it
     // was before `title.state` existed.
@@ -588,6 +589,7 @@ where
         // Titles can change on either a daemon event or local input.
         let state = window::state(app, state_supported);
         if channels.title.enabled() && (changed || state != shown_state) {
+            channels.title.set_ascii(app.symbols.separator.is_ascii());
             shown_state = state;
             let label = window::label(app, state_supported);
             if let Err(error) = channels.title.show(&label) {

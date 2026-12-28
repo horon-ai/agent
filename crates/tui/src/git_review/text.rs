@@ -9,6 +9,7 @@ use std::path::PathBuf;
 
 use crate::app::{Action, App};
 use crate::i18n::{self, Language, NoticeKey};
+use crate::theme::Symbols;
 
 use super::{Committed, Diffs, Refusal, Review, Scope, Section, commit, diffs, review, short_id};
 
@@ -23,10 +24,11 @@ pub(crate) fn branch_label_in(lang: Language, branch: Option<&str>) -> String {
     }
 }
 
-/// Localized `/diff` output.
-pub(crate) fn diff_text_in(lang: Language, diffs: &Diffs) -> String {
+/// Localized `/diff` output using the active symbol preset's separator and ellipsis.
+pub(crate) fn diff_text_with_symbols(lang: Language, diffs: &Diffs, symbols: Symbols) -> String {
+    let sep = symbols.separator;
     let mut lines = vec![format!(
-        "diff · {} · {}",
+        "diff {sep} {} {sep} {}",
         diffs.root.display(),
         branch_label_in(lang, diffs.branch.as_deref())
     )];
@@ -45,7 +47,8 @@ pub(crate) fn diff_text_in(lang: Language, diffs: &Diffs) -> String {
                 .replace("{n}", &diffs.untracked.len().to_string())
                 .replace("{paths}", &diffs.untracked.join(", "));
             if diffs.untracked_more {
-                row.push_str(", …");
+                row.push_str(", ");
+                row.push_str(symbols.ellipsis);
             }
             lines.push(row);
         }
@@ -179,7 +182,8 @@ impl App {
         };
         match diffs(&directory, scope) {
             Ok(found) => {
-                self.transcript.push_notice(diff_text_in(self.language, &found));
+                self.transcript
+                    .push_notice(diff_text_with_symbols(self.language, &found, self.symbols));
                 // The sections are taller than most panes, so the next frame
                 // measures the new block and starts it at the top rather than
                 // drawing its end.

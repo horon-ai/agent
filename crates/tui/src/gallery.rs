@@ -332,6 +332,7 @@ pub(crate) fn run_with_options(start: &str, title_enabled: bool, language: Optio
     // does. `terminal::restore` pops this entry on the way out, the same pair
     // the interactive client pushes and pops.
     let mut title = crate::title::WindowTitle::stdout(title_enabled);
+    title.set_ascii(app.symbols.separator.is_ascii());
     if title.enabled()
         && let Err(error) = title.start(&scene_label(SCENES[index].name))
     {

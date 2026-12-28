@@ -43,6 +43,11 @@ impl ColorDepth {
         if var("NO_COLOR").is_some_and(|value| !value.is_empty()) {
             return Self::None;
         }
+        let term = var("TERM");
+        let term = term.as_deref().unwrap_or("");
+        if term == "dumb" {
+            return Self::None;
+        }
         let colorterm = var("COLORTERM");
         let colorterm = colorterm.as_deref().unwrap_or("").to_ascii_lowercase();
         if colorterm == "truecolor" || colorterm == "24bit" {
@@ -59,11 +64,6 @@ impl ColorDepth {
             )
         {
             return Self::TrueColor;
-        }
-        let term = var("TERM");
-        let term = term.as_deref().unwrap_or("");
-        if term == "dumb" {
-            return Self::None;
         }
         // A terminal's own entry names it even over SSH, where `COLORTERM`
         // is rarely forwarded: these draw RGB.
@@ -385,6 +385,14 @@ mod tests {
         );
         assert_eq!(ColorDepth::detect(env(&[("TERM", "xterm")])), ColorDepth::Ansi16);
         assert_eq!(ColorDepth::detect(env(&[("TERM", "dumb")])), ColorDepth::None);
+        assert_eq!(
+            ColorDepth::detect(env(&[
+                ("TERM", "dumb"),
+                ("COLORTERM", "truecolor"),
+                ("TERM_PROGRAM", "tern"),
+            ])),
+            ColorDepth::None
+        );
         assert_eq!(
             ColorDepth::detect(env(&[("TERM", "xterm-ghostty")])),
             ColorDepth::TrueColor

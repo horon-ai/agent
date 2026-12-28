@@ -19,7 +19,8 @@ use crate::title;
 /// plain name, exactly as it did before `title.state` existed.
 pub(crate) fn label(app: &App, state_supported: bool) -> String {
     let name = title::label(app.session_title.as_deref(), app.cwd.as_deref());
-    title::with_state(name, state(app, state_supported))
+    let separator = title::separator_for(app.symbols.separator.is_ascii());
+    title::with_state_in(name, state(app, state_supported), separator)
 }
 
 /// The state the title names, or none when the setting is off or the terminal

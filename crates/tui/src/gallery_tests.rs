@@ -350,4 +350,17 @@ fn narrow_korean_commands_and_statusline_ascii_render_cleanly_at_24x12_and_32x14
         !settings_text.contains('…'),
         "ASCII settings search leaked unicode ellipsis:\n{settings_text}"
     );
+
+    // WindowTitle under ASCII symbol mode must emit `|` instead of `·` in OSC 0/2.
+    app.cwd = Some("/tmp/work".to_string());
+    app.title_state = true;
+    app.pending_turn = true;
+    let mut osc_buf = Vec::<u8>::new();
+    let mut title = crate::title::Title::with_stack(&mut osc_buf, true, true);
+    title.set_ascii(app.symbols.separator.is_ascii());
+    let label = crate::window::label(&app, true);
+    title.show(&label).expect("write ascii title");
+    let osc_text = String::from_utf8(osc_buf).expect("valid utf8 osc");
+    assert!(osc_text.contains("horon | work | running"), "unexpected ASCII OSC title: {osc_text:?}");
+    assert!(!osc_text.contains('·'), "ASCII OSC title leaked middot: {osc_text:?}");
 }

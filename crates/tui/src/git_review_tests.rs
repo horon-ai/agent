@@ -335,6 +335,15 @@ fn diff_and_commit_handle_korean_filenames_symlinks_deleted_dirs_submodules_and_
         "untracked Korean file missing:\n{diff_out}"
     );
 
+    // ASCII symbol preset must emit `|` instead of `·` in `/diff` headers.
+    fixture.app.symbols = crate::theme::SymbolPreset::Ascii.symbols();
+    type_line(&mut fixture.app, "/diff");
+    let ascii_diff = last_line(&fixture.app);
+    assert!(ascii_diff.contains("diff | "), "expected ASCII diff header:\n{ascii_diff}");
+    assert!(!ascii_diff.contains('·'), "ASCII /diff leaked middot:\n{ascii_diff}");
+    assert!(!ascii_diff.contains('…'), "ASCII /diff leaked unicode ellipsis:\n{ascii_diff}");
+    fixture.app.symbols = crate::theme::SymbolPreset::Unicode.symbols();
+
     let mut terminal = Terminal::new(TestBackend::new(24, 12)).expect("narrow terminal");
     crate::draw(&mut terminal, &mut fixture.app).expect("draw narrow korean diff");
     let frame_text = format!("{}", terminal.backend());
