@@ -11,7 +11,6 @@ use horon_agent_harness_api::{
     API_VERSION_MAJOR, ApiEvent, ApiRequest, CanonicalEventRecord, CanonicalRecordRef, ErrorCode, HistoryMessage,
     MAX_HISTORY_PAGE, MAX_REPLICATION_WIRE_BYTES, PayloadRef, ServerFrame, SessionBlobChunk, StoreErrorDetail,
 };
-use horon_agent_platform::SyncMode;
 use horon_agent_session_store as store;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -376,39 +375,13 @@ fn select_head(
     head_event_id: &str,
 ) -> Result<ApiEvent, store::StoreError> {
     let head = store::EventId::parse(head_event_id)?;
-    let graph = store::EventGraph::open(paths, id)?;
-    graph.replay(Some(&head))?;
-    let _writer = store::BlockingWriter::lock_for_exchange(
-        paths.clone(),
-        id.clone(),
-        (Box::new(|_| Ok(())), store::ReadProbe::default()),
-    )?;
-    let directory = paths.session_dir(id)?;
-    publish(&directory.join("local-head.json"), &head)?;
-    publish(&directory.join("local-head-explicit.json"), &true)?;
-    horon_agent_platform::sync_dir(&directory, SyncMode::Full)?;
+    store::selection::select(paths, id, &head)?;
     let graph = store::EventGraph::open(paths, id)?;
     Ok(ApiEvent::SessionHeads {
         session_id: id.as_str().to_owned(),
         heads: graph.heads().iter().map(|head| head.as_str().to_owned()).collect(),
         selected_head: Some(head.as_str().to_owned()),
     })
-}
-
-fn publish(path: &Path, value: &impl Serialize) -> Result<(), store::StoreError> {
-    let directory = path
-        .parent()
-        .ok_or_else(|| store::StoreError::internal(store::StoreErrorCode::Io, "local head has no parent"))?;
-    let temporary = directory.join(".local-head.tmp");
-    {
-        use std::io::Write;
-        let mut file = std::fs::File::create(&temporary)?;
-        file.write_all(&serde_json::to_vec(value).map_err(json_error)?)?;
-        file.sync_all()?;
-    }
-    std::fs::rename(&temporary, path)?;
-    horon_agent_platform::sync_dir(directory, SyncMode::Full)?;
-    Ok(())
 }
 
 fn history_page(

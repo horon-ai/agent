@@ -17,6 +17,7 @@ use crate::session;
 use crate::session::event_store_api as store;
 
 mod anonymize;
+mod branches;
 mod cache;
 mod recovery;
 mod transcript;
@@ -37,7 +38,7 @@ pub(crate) fn run_session_command(command: SessionCommand) -> Result<()> {
         SessionCommand::Move(args) => {
             super::commands::run_session_move_command(&args.session, &args.to, args.apply, args.json)
         }
-        SessionCommand::Inspect { session, json } => inspect(&home()?, &session, json),
+        SessionCommand::Inspect { session, json } => branches::inspect(&home()?, &session, json),
         SessionCommand::Recovery { session, json } => recovery::run(&home()?, &session, json),
         SessionCommand::Doctor { session, json } => doctor(&home()?, session.as_deref(), json),
         SessionCommand::Migrate {
@@ -97,6 +98,7 @@ pub(crate) fn run_session_command(command: SessionCommand) -> Result<()> {
             head,
             json,
         } => export_legacy(&home()?, &session, &output, head.as_deref(), json),
+        SessionCommand::Select { session, head, json } => branches::select(&home()?, &session, &head, json),
         SessionCommand::RecoverTo { session, output, json } => recover_to(&home()?, &session, &output, json),
         SessionCommand::Archive { session, json } => archive(&home()?, &session, true, json),
         SessionCommand::Restore { session, json } => archive(&home()?, &session, false, json),
@@ -329,95 +331,6 @@ pub(crate) fn export_transcript(session: &str, out: Option<&Path>, json_output: 
                 stdout.write_all(document.as_bytes())?;
                 stdout.flush()?;
             }
-        }
-    }
-    Ok(())
-}
-
-fn inspect(home: &Path, session: &str, json_output: bool) -> Result<()> {
-    let id = parse_id(session)?;
-    let paths = store_paths(home);
-    let Some(layout) = store::reader::layout(&paths, &id)? else {
-        bail!(
-            "session {} has no original under {}",
-            id.as_str(),
-            paths.root().display()
-        );
-    };
-    let mut report = json!({"session_id": id.as_str(), "layout": layout_name(layout)});
-    match layout {
-        store::reader::SourceLayout::Canonical => {
-            let log = paths.events_log(&id)?;
-            let scan = store::full_scan(&paths, &id)?;
-            report["log"] = json!(log.display().to_string());
-            report["events"] = json!(scan.events.len());
-            report["complete_offset"] = json!(scan.complete_offset);
-            report["torn_tail_bytes"] = json!(scan.torn_tail.len());
-            report["damage"] = match &scan.damage {
-                Some(error) => json!({"code": code_name(error.code), "message": error.message}),
-                None => Value::Null,
-            };
-            if scan.damage.is_none() && scan.torn_tail.is_empty() {
-                let graph = store::EventGraph::open(&paths, &id)?;
-                let heads: Vec<String> = graph.heads().iter().map(|head| head.as_str().to_owned()).collect();
-                report["heads"] = json!(heads);
-                let view = store::selection::replay(&paths, &id, &graph)?;
-                report["selected_head"] = json!(view.head().as_str());
-                report["messages"] = json!(view.messages().len());
-                report["title"] = json!(view.metadata().title);
-                report["custom_title"] = json!(view.metadata().custom_title);
-                report["saved"] = json!(view.metadata().saved);
-                report["working_dir"] = json!(view.metadata().working_dir);
-                report["archived"] = json!(view.archive().is_some_and(|state| state.archived));
-                report["compaction"] = json!(view.compaction().is_some());
-                report["auxiliary"] = json!(view.auxiliary().len());
-                report["blocked"] = json!(view.blocked().len());
-            }
-        }
-        store::reader::SourceLayout::Legacy => {
-            match store::legacy::LegacySource::new(home, id.clone()).and_then(|source| source.read()) {
-                Ok(read) => {
-                    report["messages"] = json!(read.messages.len());
-                    report["title"] = json!(read.metadata.title);
-                    report["custom_title"] = json!(read.metadata.custom_title);
-                    report["working_dir"] = json!(read.metadata.working_dir);
-                    report["saved"] = json!(read.metadata.saved);
-                    report["diagnostics"] = json!(read.diagnostics);
-                    report["migration_required"] = json!(false);
-                }
-                Err(error) if error.code == store::StoreErrorCode::MigrationRequired => {
-                    report["migration_required"] = json!(true);
-                    report["message"] = json!(error.message);
-                    report["index_import_available"] = json!(super::index_import::AVAILABLE);
-                    if !super::index_import::AVAILABLE {
-                        report["remedy"] = json!(super::index_import::remedy());
-                    }
-                }
-                Err(error) => return Err(error.into()),
-            }
-        }
-    }
-    if json_output {
-        return emit(true, &report);
-    }
-    println!("session: {}", report["session_id"].as_str().unwrap_or(""));
-    println!("layout:  {}", report["layout"].as_str().unwrap_or(""));
-    for key in [
-        "log",
-        "events",
-        "heads",
-        "selected_head",
-        "messages",
-        "title",
-        "archived",
-        "compaction",
-        "torn_tail_bytes",
-        "damage",
-        "migration_required",
-        "remedy",
-    ] {
-        if let Some(value) = report.get(key).filter(|value| !value.is_null()) {
-            println!("{key}: {value}");
         }
     }
     Ok(())
@@ -911,6 +824,7 @@ fn import(home: &Path, input: &str, json_output: bool) -> Result<()> {
         store::record_exchange::write_record_blob(&paths, &id, reference, &bytes)?;
     }
 
+    let known = branches::event_count(&paths, &id)?;
     let mut accepted = Vec::new();
     let mut heads = Vec::new();
     let mut conflicts = Vec::new();
@@ -939,6 +853,7 @@ fn import(home: &Path, input: &str, json_output: bool) -> Result<()> {
         }
         pages += 1;
     }
+    let new = branches::event_count(&paths, &id)?.saturating_sub(known);
     let adopted = selected_head.as_ref().map_or(Ok(false), |head| {
         store::selection::adopt(&paths, &id, &declared_heads, head)
     })?;
@@ -947,10 +862,9 @@ fn import(home: &Path, input: &str, json_output: bool) -> Result<()> {
     }
     if let Some(mut error) = final_conflict.filter(|_| !adopted) {
         error.message = format!(
-            "{} after importing {} pages ({} events accepted); heads: {}",
+            "{} after importing {} pages ({new} new events); heads: {}. Both sides continued this session: `horon session inspect {session_id}` shows how each one ends, and `horon session select {session_id} <head>` continues one of them",
             error.message,
             pages,
-            accepted.len(),
             error.details.conflict_heads.join(", "),
         );
         error.details.accepted_ids = accepted;
@@ -961,6 +875,7 @@ fn import(home: &Path, input: &str, json_output: bool) -> Result<()> {
         "input": bundle.display().to_string(),
         "pages": pages,
         "accepted": accepted.len(),
+        "new": new,
         "heads": heads.iter().map(|head| head.as_str()).collect::<Vec<_>>(),
         "selected_head": selected_head.filter(|_| adopted),
         "conflict_heads": conflicts.iter().map(|head| head.as_str()).collect::<Vec<_>>(),
@@ -971,7 +886,7 @@ fn import(home: &Path, input: &str, json_output: bool) -> Result<()> {
         emit(true, &report)?;
     } else {
         println!(
-            "imported {} from {}: {} pages, {} events accepted, {} blobs",
+            "imported {} from {}: {} pages, {} events ({new} new), {} blobs",
             id.as_str(),
             bundle.display(),
             pages,

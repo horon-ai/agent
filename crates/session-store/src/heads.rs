@@ -238,7 +238,7 @@ impl EventGraph {
             [id] => Ok(id.clone()),
             [] => Err(StoreError::unknown_session("empty event graph")),
             _ => Err(
-                StoreError::invalid_request(StoreErrorCode::ConflictHeads, "select a head before execution")
+                StoreError::invalid_request(StoreErrorCode::ConflictHeads, "this session was continued on two machines; choose a branch with `horon session select <session> <head>`")
                     .with_details(StoreErrorDetails {
                         conflict_heads: self.heads.iter().map(|id| id.as_str().to_owned()).collect(),
                         ..StoreErrorDetails::default()

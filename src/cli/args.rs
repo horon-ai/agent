@@ -1069,6 +1069,18 @@ pub(crate) enum SessionCommand {
         json: bool,
     },
 
+    /// Choose which branch of a session goes on here, after an import of a copy
+    /// that another machine had continued
+    Select {
+        /// Session ID
+        session: String,
+        /// Head to continue, or its first characters. `session inspect` lists them
+        head: String,
+
+        #[arg(long)]
+        json: bool,
+    },
+
     /// Hide a session by recording an ArchiveChanged event
     Archive {
         session: String,

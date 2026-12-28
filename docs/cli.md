@@ -49,7 +49,7 @@
 
 | Command | Purpose |
 | --- | --- |
-| `horon session inspect\|recovery\|doctor\|migrate\|cache\|move\|worktrees\|move-to-worktree\|remove-worktree\|anonymize\|import-transcript\|rename\|archive\|restore\|delete\|export\|import\|export-legacy\|recover-to` | Work on the event store, session caches and worktrees (alias `horon sessions`; [sessions.md](sessions.md)) |
+| `horon session inspect\|select\|recovery\|doctor\|migrate\|cache\|move\|worktrees\|move-to-worktree\|remove-worktree\|anonymize\|import-transcript\|rename\|archive\|restore\|delete\|export\|import\|export-legacy\|recover-to` | Work on the event store, session caches and worktrees (alias `horon sessions`; [sessions.md](sessions.md)) |
 | `horon export <session> [--html] [--out FILE]` | Redacted Markdown or offline HTML transcript |
 | `horon runtime-state show --session <id>` | Live inputs and which are undetermined |
 | `horon runtime-state resolve-input --session <id> --input <id> --action retry\|cancel` | Settle an undetermined input |

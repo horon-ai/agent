@@ -153,4 +153,8 @@ fn an_import_continues_the_branch_the_exporter_selected() {
     assert!(import_events(&c.paths(), &wire).is_err());
     assert!(!selection::adopt(&c.paths(), &sid(), &exported, &eid(3)).unwrap());
     assert_eq!(selection::selected(&c.paths(), &sid()).unwrap(), None);
+    // Until a person chooses.
+    selection::select(&c.paths(), &sid(), &eid(3)).unwrap();
+    assert_eq!(selection::selected(&c.paths(), &sid()).unwrap(), Some(eid(3)));
+    assert!(selection::select(&c.paths(), &sid(), &eid(9)).is_err());
 }

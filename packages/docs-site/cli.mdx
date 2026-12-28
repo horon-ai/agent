@@ -68,11 +68,13 @@ These flags apply across commands (including bare `horon`, `run`, `repl`, `serve
 `horon session` (alias `horon sessions`) works on the event store, session caches,
 and worktrees: `inspect`, `recovery`, `doctor`, `migrate`, `cache`, `move`,
 `worktrees`, `move-to-worktree`, `remove-worktree`, `anonymize`,
-`import-transcript`, `export`, `import`, `export-legacy`, `recover-to`,
+`import-transcript`, `export`, `import`, `select`, `export-legacy`, `recover-to`,
 `rename`, `archive`, `restore`, `delete`.
 
 `horon session inspect <session> [--json]` is read-only: it reports the store
-layout, the heads, the archive state and any damage.
+layout, the heads, the archive state and any damage. A session that two machines
+continued apart has several heads; the report shows how each branch ends, and
+`horon session select <session> <head>` chooses the one that goes on here.
 
 `horon export <session> [--json] [--out FILE]` prints a Markdown transcript (or
 wraps it as `{"session_id": ..., "markdown": ...}`).

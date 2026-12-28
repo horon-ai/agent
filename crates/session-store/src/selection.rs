@@ -63,6 +63,19 @@ pub fn adopt(
     if !graph.heads().iter().all(|own| exported_heads.contains(own)) {
         return Ok(false);
     }
+    publish(paths, id, &graph, head)?;
+    Ok(true)
+}
+
+/// Continue `head` on this machine. The other branches stay stored.
+///
+/// # Errors
+/// Refuses a head that cannot be replayed, a busy session and failed durability.
+pub fn select(paths: &SessionPaths, id: &SessionId, head: &EventId) -> Result<(), StoreError> {
+    publish(paths, id, &EventGraph::open(paths, id)?, head)
+}
+
+fn publish(paths: &SessionPaths, id: &SessionId, graph: &EventGraph, head: &EventId) -> Result<(), StoreError> {
     graph.replay(Some(head))?;
     // Held for the publication, so no other process commits to another branch.
     let _writer =
@@ -81,5 +94,5 @@ pub fn adopt(
             &ReadProbe::default(),
         )?;
     }
-    Ok(true)
+    Ok(())
 }

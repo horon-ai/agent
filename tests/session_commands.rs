@@ -227,6 +227,45 @@ fn export_then_import_converges_on_the_same_events() {
     assert_eq!(fs::read(event_log(&other, "old")).expect("replica log"), expected);
 }
 
+/// Two machines continue one session apart. Both histories stay, and the person
+/// chooses which one goes on.
+#[test]
+fn a_session_continued_on_two_machines_goes_on_after_a_choice() {
+    let sandbox = Sandbox::new("branches");
+    let (here, there) = (sandbox.home("here"), sandbox.home("there"));
+    let bundles = [sandbox.path().join("first"), sandbox.path().join("second")];
+    let bundles = bundles.map(|path| path.to_str().expect("utf-8 path").to_owned());
+    write_legacy(&here, "old");
+    assert_ok(&sandbox.migrate(&here, "old"));
+    assert_ok(&sandbox.run(&here, &["sessions", "export", "old", "--output", &bundles[0]]));
+    let imported = sandbox.run(&there, &["sessions", "import", &bundles[0]]);
+    assert_ok(&imported);
+    let again = sandbox.run(&there, &["sessions", "import", &bundles[0]]);
+    assert!(stdout(&again).contains("(0 new)"), "{}", stdout(&again));
+
+    assert_ok(&sandbox.run(&here, &["sessions", "rename", "old", "kept here"]));
+    assert_ok(&sandbox.run(&there, &["sessions", "rename", "old", "from there"]));
+    assert_ok(&sandbox.run(&there, &["sessions", "export", "old", "--output", &bundles[1]]));
+    let parted = sandbox.run(&here, &["sessions", "import", &bundles[1]]);
+    assert_refused(&parted, "horon session select old <head>");
+    assert_refused(&sandbox.run(&here, &["export", "old"]), "continued on two machines");
+
+    let inspect = || -> Value {
+        let output = sandbox.run(&here, &["sessions", "inspect", "old", "--json"]);
+        assert_ok(&output);
+        serde_json::from_slice(&output.stdout).expect("inspect json")
+    };
+    let report = inspect();
+    assert_eq!(report["selected_head"], Value::Null);
+    assert_eq!(report["branches"].as_array().map(Vec::len), Some(2));
+    assert_refused(&sandbox.run(&here, &["sessions", "select", "old", "zz"]), "none of the");
+
+    let head = report["branches"][1]["head"].as_str().expect("head");
+    assert_ok(&sandbox.run(&here, &["sessions", "select", "old", &head[..8]]));
+    assert_eq!(inspect()["selected_head"], json!(head));
+    assert_ok(&sandbox.run(&here, &["export", "old"]));
+}
+
 #[test]
 fn a_path_traversal_output_is_refused_before_any_write() {
     let sandbox = Sandbox::new("traversal");

@@ -54,7 +54,8 @@ never overwritten.
 ```sh
 horon session inspect <id>     # layout, heads, archive state, damage (read-only)
 horon session doctor [<id>]    # validate originals without repairing
-horon session migrate          # migrate legacy originals (dry run unless --apply)
+horon session select <id> <head>  # continue one branch of a session that has several
+horon session migrate --all    # migrate legacy originals (dry run unless --apply)
 horon export <id> --out file.md   # Markdown transcript; secrets redacted
 horon export <id> --json --out file.json  # JSON payload to file; JSON summary to stdout
 horon export <id> --html --out report.html  # offline HTML report; secrets redacted

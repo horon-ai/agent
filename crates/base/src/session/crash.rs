@@ -504,6 +504,15 @@ pub fn find_session_by_name_or_id(name_or_id: &str) -> Result<String> {
     match Session::load(name_or_id) {
         Ok(_) => return Ok(name_or_id.to_string()),
         Err(e) => {
+            let conflict = e
+                .downcast_ref::<horon_agent_session_store::StoreError>()
+                .filter(|error| error.code == horon_agent_session_store::StoreErrorCode::ConflictHeads);
+            if let Some(conflict) = conflict {
+                anyhow::bail!(
+                    "Session '{name_or_id}' was continued on two machines. Choose the branch that goes on here with `horon session select {name_or_id} <head>`; `horon session inspect {name_or_id}` shows how each one ends. Heads: {}",
+                    conflict.details.conflict_heads.join(", ")
+                );
+            }
             if session_exists(name_or_id) {
                 anyhow::bail!(
                     "Session '{}' exists but failed to load (possibly corrupt):\n  {}",
