@@ -305,7 +305,7 @@ The journal never touches files itself. It returns the bytes to restore, and the
 
 ### apply_patch preflight
 
-`apply_patch` accepts its Codex envelope and plain unified diffs (`---`/`+++`), which route to the same applier (`crates/app-core/src/tool/patch.rs`). The unified path reads and validates every file in the request before the first write.
+`apply_patch` accepts its Codex envelope and plain unified diffs (`---`/`+++`), which route to the same applier (`crates/app-core/src/tool/patch.rs`). The unified path reads and validates every file in the request before the first write. Of a git diff it also reads quoted names and files without hunks (`crates/app-core/src/tool/patch/git_headers.rs`); a change it cannot make, such as a rename, fails the request.
 
 - Hunk headers are parsed as `@@ -start[,count] +start[,count] @@`, and the declared counts must match the supplied lines. The declared new range must match the hunk's position, so an insertion is counted in later `+start` values.
 - Only `--- ` and `+++ ` lines are file headers. A body line whose content starts with `--` stays inside the hunk because parsing follows the declared counts.
@@ -992,7 +992,7 @@ With `[tools] read_summary = true`, an unqualified `read` of a Markdown file ove
 
 `crates/grep` searches inside the process and starts no `rg`. One thread walks the tree while the others read the files it has found, sixteen at a time; past 4,000 entries every thread walks (`workspace.rs`). A file is first tested as a whole, and only one that can match is taken apart into lines, symbols and groups (`search.rs`).
 
-Which files count follows ripgrep: `.gitignore` inside a repository, `.ignore` and `.rgignore` everywhere, hidden files only on request, links followed. A `glob` is part of the walk, so `!dist/` skips the folder unread and `*.log` finds logs an ignore file names. A `path` or `file` that names one file reads that file and nothing else. The order of the result does not depend on the threads. Every mode, and `ast_grep`, names a file from the workspace root even when `path` narrows the search, so the path works as it is in the next call. A file outside the workspace has its absolute path.
+Which files count follows ripgrep: `.gitignore` inside a repository, `.ignore` and `.rgignore` everywhere, hidden files only on request, links followed. A `glob` is part of the walk, so `!dist/` skips the folder unread and `*.log` finds logs an ignore file names. A `type` is one of ripgrep's (`python`, `make`) or an extension (`tsx`), several with commas. A byte order mark is not searched, and one of UTF-16 has the file decoded. A `path` or `file` that names one file reads that file and nothing else. The order of the result does not depend on the threads. Every mode, and `ast_grep`, names a file from the workspace root even when `path` narrows the search, so the path works as it is in the next call. A file outside the workspace has its absolute path.
 
 ### `agentgrep` match context
 

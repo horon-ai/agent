@@ -20,7 +20,9 @@
 //! `replace` reach any path the OS account can, as `bash` always could.
 
 use super::ToolContext;
+use super::patch::git_headers;
 use serde_json::Value;
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -233,11 +235,12 @@ fn refuse_virtual_targets(tool: &str, input: &Value) -> anyhow::Result<()> {
         .filter_map(|key| input.get(*key).and_then(Value::as_str))
         .collect();
     push_string_or_array(input.get("paths"), &mut texts);
+    let mut texts: Vec<Cow<'_, str>> = texts.into_iter().map(Cow::Borrowed).collect();
     if let Some(patch) = input.get("patch_text").and_then(Value::as_str) {
         texts.extend(patch_paths(patch));
     }
     match texts.into_iter().find(|text| is_local_uri(text)) {
-        Some(address) => Err(anyhow::anyhow!(virtual_target_refusal(tool, address))),
+        Some(address) => Err(anyhow::anyhow!(virtual_target_refusal(tool, &address))),
         None => Ok(()),
     }
 }
@@ -359,7 +362,7 @@ pub(super) fn path_keys(tool: &str) -> &'static [&'static str] {
 /// well as the resolved path: a glob can name what the user typed, and a path
 /// that does not resolve (a file that does not exist yet) still has to be
 /// matchable.
-pub(crate) fn named_path_texts<'a>(tool: &str, input: &'a Value) -> Vec<&'a str> {
+pub(crate) fn named_path_texts<'a>(tool: &str, input: &'a Value) -> Vec<Cow<'a, str>> {
     let keys = path_keys(tool);
     let Some(object) = input.as_object() else {
         return Vec::new();
@@ -411,6 +414,7 @@ pub(crate) fn named_path_texts<'a>(tool: &str, input: &'a Value) -> Vec<&'a str>
     {
         named.extend(strip_file_url_path(url));
     }
+    let mut named: Vec<Cow<'a, str>> = named.into_iter().map(Cow::Borrowed).collect();
     if matches!(tool, "apply_patch" | "patch")
         && let Some(patch) = object.get("patch_text").and_then(Value::as_str)
     {
@@ -513,7 +517,7 @@ pub(crate) fn named_paths(tool: &str, input: &Value, working_dir: Option<&Path>)
     }
     named
         .into_iter()
-        .map(|path| resolve_against(path, working_dir))
+        .map(|path| resolve_against(&path, working_dir))
         .collect()
 }
 
@@ -554,14 +558,14 @@ pub(crate) fn touched_paths(input: &Value, ctx: &ToolContext) -> Vec<(&'static s
             let mut seen: std::collections::HashSet<PathBuf> =
                 touched.iter().map(|(_, existing)| existing.clone()).collect();
             for path in patch_entries {
-                let resolved = resolve(path);
+                let resolved = resolve(&path);
                 if seen.insert(resolved.clone()) {
                     touched.push(("patch", resolved));
                 }
             }
         } else {
             for path in patch_entries {
-                let resolved = resolve(path);
+                let resolved = resolve(&path);
                 if !touched.iter().any(|(_, existing)| *existing == resolved) {
                     touched.push(("patch", resolved));
                 }
@@ -580,36 +584,46 @@ pub(super) const PATCH_PATH_HEADERS: [&str; 4] = [
 
 /// File paths named in patch headers. Deletions are included because the
 /// path was still touched; `/dev/null` sides of unified diffs are not.
-pub(crate) fn patch_paths(patch: &str) -> Vec<&str> {
+pub(crate) fn patch_paths(patch: &str) -> Vec<Cow<'_, str>> {
     let mut paths = Vec::new();
     for line in patch.lines() {
         let path = PATCH_PATH_HEADERS
             .iter()
             .find_map(|prefix| line.strip_prefix(prefix))
+            .map(Cow::Borrowed)
+            .or_else(|| git_headers::same_path(line))
             .or_else(|| {
                 let header = line
                     .strip_prefix("+++ ")
                     .or_else(|| line.strip_prefix("+++\t"))
                     .or_else(|| line.strip_prefix("--- "))
                     .or_else(|| line.strip_prefix("---\t"))?;
-                let header = header.trim().split('\t').next().unwrap_or("").trim();
-                if header == "/dev/null" {
+                let name = git_headers::name(header);
+                if name == "/dev/null" {
                     return None;
                 }
-                Some(
-                    header
-                        .strip_prefix("a/")
-                        .or_else(|| header.strip_prefix("b/"))
-                        .unwrap_or(header),
-                )
+                Some(match name {
+                    Cow::Borrowed(name) => Cow::Borrowed(without_side(name)),
+                    Cow::Owned(name) => Cow::Owned(without_side(&name).to_string()),
+                })
             });
-        if let Some(path) = path.map(str::trim).filter(|path| !path.is_empty())
+        let path = path.map(|path| match path {
+            Cow::Borrowed(path) => Cow::Borrowed(path.trim()),
+            Cow::Owned(path) => Cow::Owned(path),
+        });
+        if let Some(path) = path.filter(|path| !path.is_empty())
             && !paths.contains(&path)
         {
             paths.push(path);
         }
     }
     paths
+}
+
+fn without_side(path: &str) -> &str {
+    path.strip_prefix("a/")
+        .or_else(|| path.strip_prefix("b/"))
+        .unwrap_or(path)
 }
 
 /// Paths that name local data rather than a filesystem location. The deny
@@ -1032,6 +1046,11 @@ mod path_policy_tests {
         // Unified-diff TAB headers must extract target paths just like space headers.
         let tab_patch = "--- a/ok.txt\n+++ b/ok.txt\n@@ -1 +1 @@\n-a\n+b\n---\ta/.env\t2026-01-01\n+++\tb/.env\t2026-01-01\n@@ -1 +1 @@\n-OLD\n+NEW\n";
         assert_eq!(patch_paths(tab_patch), vec!["ok.txt", ".env"]);
+        // Names that git quotes, and files without hunks.
+        assert_eq!(
+            patch_paths("--- \"a/\\056env\"\n+++ \"b/\\056env\"\ndiff --git a/s/k b/s/k\nnew file mode 100644\n"),
+            vec![".env", "s/k"]
+        );
         assert_eq!(
             patch_paths("---\t\ta/secrets/k.txt\n+++\t\tb/secrets/k.txt\n"),
             vec!["secrets/k.txt"]

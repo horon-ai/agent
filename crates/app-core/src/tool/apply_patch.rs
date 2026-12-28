@@ -55,13 +55,17 @@ enum PatchHunk {
     },
 }
 
-/// A unified diff has `---`/`+++` file headers and no Codex patch envelope.
+/// A unified diff has `---`/`+++` file headers, or a git header alone when a
+/// file has no hunks, and no Codex patch envelope.
 fn is_unified_diff(text: &str) -> bool {
     if text.lines().any(|line| line.trim() == "*** Begin Patch") {
         return false;
     }
     let mut lines = text.lines();
     while let Some(line) = lines.next() {
+        if line.starts_with("diff --git ") {
+            return true;
+        }
         if line.starts_with("--- ") {
             return lines.next().is_some_and(|next| next.starts_with("+++ "));
         }

@@ -395,3 +395,90 @@ async fn self_move_preserves_file_and_preflight_blocks_file_parent_and_generated
             .contains("@generated")
     );
 }
+
+#[test]
+fn names_in_a_diff_are_read_as_git_writes_them() {
+    use crate::tool::patch::git_headers::{name, same_path};
+    assert_eq!(name("a/x y.txt\t2026-01-01"), "a/x y.txt");
+    assert_eq!(name("\"b/\\355\\225\\234 \\\"q\\\"\\\\.txt\"\t"), "b/한 \"q\"\\.txt");
+    // Not a name in quotes: it does not end, or is no text.
+    assert_eq!(name("\"b/x"), "\"b/x");
+    assert_eq!(name("\"b/\\377\""), "\"b/\\377\"");
+
+    assert_eq!(same_path("diff --git a/x y.txt b/x y.txt").as_deref(), Some("x y.txt"));
+    let quoted = "diff --git \"a/\\355\\225\\234\" \"b/\\355\\225\\234\"";
+    assert_eq!(same_path(quoted).as_deref(), Some("한"));
+    assert_eq!(same_path("diff --git a/x b/yy"), None);
+    assert_eq!(same_path("diff --git "), None);
+}
+
+/// What `git diff` prints, with the changes that have no hunks.
+#[tokio::test]
+async fn a_git_diff_applies_with_quoted_names_and_empty_files() {
+    let _env = TestEnv::new();
+    let dir = tempfile::tempdir().expect("tempdir");
+    std::fs::write(dir.path().join("한.txt"), "one\n").unwrap();
+    std::fs::write(dir.path().join("gone.txt"), "").unwrap();
+    let patch = "diff --git \"a/\\355\\225\\234.txt\" \"b/\\355\\225\\234.txt\"\nold mode 100644\nnew mode 100755\nindex 5626abf..814f4a4\n--- \"a/\\355\\225\\234.txt\"\n+++ \"b/\\355\\225\\234.txt\"\n@@ -1 +1,2 @@\n one\n+two\ndiff --git a/new empty.txt b/new empty.txt\nnew file mode 100644\nindex 0000000..e69de29\ndiff --git a/gone.txt b/gone.txt\ndeleted file mode 100644\nindex e69de29..0000000\n";
+    let output = run_patch(dir.path(), "git-diff", patch).await;
+    let text = body(&output);
+    assert!(
+        text.contains("한.txt: modified (1 hunks); mode 100755 not set"),
+        "{text}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("한.txt")).unwrap(),
+        "one\ntwo\n"
+    );
+    assert_eq!(std::fs::read_to_string(dir.path().join("new empty.txt")).unwrap(), "");
+    assert!(!dir.path().join("gone.txt").exists());
+}
+
+/// Leaving a change out would report a patch as applied that is not.
+#[tokio::test]
+async fn a_git_change_the_tool_cannot_make_fails_the_whole_patch() {
+    let _env = TestEnv::new();
+    let dir = tempfile::tempdir().expect("tempdir");
+    std::fs::write(dir.path().join("a.txt"), "one\n").unwrap();
+    let edit = "diff --git a/a.txt b/a.txt\nindex 5626abf..814f4a4 100644\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-one\n+two\n";
+    for (change, reason) in [
+        (
+            "diff --git a/x b/y\nsimilarity index 100%\nrename from x\nrename to y\n",
+            "renames x to y",
+        ),
+        (
+            "diff --git a/x b/y\nsimilarity index 100%\ncopy from x\ncopy to y\n",
+            "copies x to y",
+        ),
+        (
+            "diff --git a/i.png b/i.png\nindex 1..2 100644\nBinary files a/i.png and b/i.png differ\n",
+            "binary file",
+        ),
+        (
+            "diff --git a/a.sh b/a.sh\nold mode 100644\nnew mode 100755\n",
+            "only changes a file mode",
+        ),
+        (
+            "diff --git a/l b/l\nnew file mode 120000\nindex 0000000..1\n--- /dev/null\n+++ b/l\n@@ -0,0 +1 @@\n+a.txt\n",
+            "symbolic link",
+        ),
+    ] {
+        let input = json!({ "patch_text": format!("{edit}{change}") });
+        let error = match ApplyPatchTool.execute(input, ctx(dir.path(), "git-change")).await {
+            Ok(output) => panic!("applied: {}", output.output),
+            Err(error) => error.to_string(),
+        };
+        assert!(error.contains(reason), "{error}");
+        assert_eq!(std::fs::read_to_string(dir.path().join("a.txt")).unwrap(), "one\n");
+    }
+}
+
+#[tokio::test]
+async fn a_hunk_with_another_line_number_says_where_its_lines_are() {
+    let _env = TestEnv::new();
+    let dir = tempfile::tempdir().expect("tempdir");
+    std::fs::write(dir.path().join("a.txt"), "new\nnew\none\ntwo\n").unwrap();
+    let patch = "--- a/a.txt\n+++ b/a.txt\n@@ -1,2 +1,2 @@\n one\n-two\n+three\n";
+    let text = body(&run_patch(dir.path(), "moved-hunk", patch).await);
+    assert!(text.contains("the same lines start at line 3"), "{text}");
+}

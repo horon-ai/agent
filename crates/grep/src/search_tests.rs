@@ -71,6 +71,69 @@ fn invalid_regex_error_suggests_literal_search() {
     assert!(err.contains("literally"), "missing hint: {err}");
 }
 
+/// The names are ripgrep's, as the tool promises. A name it does not have is an
+/// extension.
+#[test]
+fn a_file_type_is_a_ripgrep_type_or_an_extension() {
+    let dir = tempdir().unwrap();
+    for name in [
+        "a.py", "b.pyi", "c.yml", "c.yaml", "d.ts", "d.tsx", "e.h", "Makefile", "f.foo",
+    ] {
+        fs::write(dir.path().join(name), "needle\n").unwrap();
+    }
+    let of = |file_type: &str| {
+        let mut args = grep_args("needle");
+        args.file_type = Some(file_type.to_string());
+        paths(dir.path(), &args)
+    };
+    assert_eq!(of("python"), ["a.py", "b.pyi"]);
+    assert_eq!(of("yaml"), ["c.yaml", "c.yml"]);
+    assert_eq!(of("ts"), ["d.ts", "d.tsx"]);
+    assert_eq!(of("tsx"), ["d.tsx"]);
+    assert_eq!(of("c"), ["e.h"]);
+    assert_eq!(of("make"), ["Makefile"]);
+    assert_eq!(of(".foo"), ["f.foo"]);
+    assert_eq!(of("Python, foo"), ["a.py", "b.pyi", "f.foo"]);
+    assert!(of("rust").is_empty());
+}
+
+#[test]
+fn a_byte_order_mark_is_not_part_of_the_text() {
+    let dir = tempdir().unwrap();
+    let utf16 = |unit: fn(u16) -> [u8; 2]| {
+        "\u{FEFF}첫 줄\nneedle 끝\n"
+            .encode_utf16()
+            .flat_map(unit)
+            .collect::<Vec<u8>>()
+    };
+    fs::write(dir.path().join("big.txt"), utf16(u16::to_be_bytes)).unwrap();
+    fs::write(dir.path().join("little.txt"), utf16(u16::to_le_bytes)).unwrap();
+    fs::write(dir.path().join("marked.txt"), "\u{FEFF}needle first\n").unwrap();
+
+    let mut args = grep_args("^needle");
+    args.regex = true;
+    let result = run_grep(dir.path(), &args).unwrap();
+    let found: Vec<_> = result
+        .files
+        .iter()
+        .map(|file| {
+            (
+                file.path.as_str(),
+                file.matches[0].line_number,
+                file.matches[0].line_text.as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        found,
+        [
+            ("big.txt", 2, "needle 끝"),
+            ("little.txt", 2, "needle 끝"),
+            ("marked.txt", 1, "needle first")
+        ]
+    );
+}
+
 #[test]
 fn file_type_filter_works() {
     let dir = tempdir().unwrap();

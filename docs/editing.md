@@ -66,7 +66,8 @@ A changed code cell loses its old outputs and execution count. Every other byte 
 | Part of a patch | Rule |
 | --- | --- |
 | Context and removed lines | Must equal the file's lines exactly, indentation and trailing spaces included; otherwise the patch fails |
-| Position in a unified diff | The declared line; the hunk is not moved |
+| Position in a unified diff | The declared line; the hunk is not moved. When its lines stand elsewhere, the refusal names the line |
+| `git diff` output | Quoted names and empty new or deleted files work. A rename, copy, binary change, symbolic link or bare mode change fails the whole patch and says what to use; a mode beside other changes is left out and named |
 | Position in a `*** Begin Patch` hunk | The first exact match after the previous hunk; `@@ <line>` starts the search after that line, whose own indentation may differ |
 | `*** Add File` body | Every line starts with `+`, blank ones too; a line without it is refused |
 | `*** Add File` on an existing path | Replaces the file and says so; in a unified diff, creating an existing file is refused |

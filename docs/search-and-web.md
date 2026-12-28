@@ -22,6 +22,8 @@
 
 - `before`/`after` (up to 20) show context lines; `paths_only: true` lists files only.
 - Inside a git repository it honors `.gitignore`; outside one it walks everything, including `node_modules`. Pass `path` and `glob` to narrow it.
+- `type` takes a type name of ripgrep (`python`, `yaml`, `make`), an extension (`tsx`), or several with commas.
+- UTF-16 files with a byte order mark are searched too.
 - `path` or `file` with one file searches that file alone, even an ignored one. A `glob` follows ripgrep's `-g`: `*.log` also finds ignored logs, and `!dist/` leaves out the folder.
 - Paths in the result use `/` on every system.
 - Each output line is capped at 240 bytes (`[line cut]` marks a cut line); the whole result is capped at 48 KiB, with the rest in an `artifact://` address.
