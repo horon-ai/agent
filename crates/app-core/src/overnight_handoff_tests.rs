@@ -5,7 +5,7 @@ use super::*;
 use horon_agent_time::{Duration as ChronoDuration, Timestamp};
 use std::cell::Cell;
 
-fn test_manifest(root: &std::path::Path, run_id: &str) -> OvernightManifest {
+pub(in crate::overnight) fn test_manifest(root: &std::path::Path, run_id: &str) -> OvernightManifest {
     let run_dir = root.join("run");
     let now = Timestamp::now();
     OvernightManifest {

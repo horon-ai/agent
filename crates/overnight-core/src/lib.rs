@@ -1,4 +1,4 @@
-use horon_agent_time::Timestamp;
+use horon_agent_time::{Timestamp, Timezone};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::PathBuf;
@@ -29,6 +29,7 @@ pub enum OvernightRunStatus {
     Running,
     CancelRequested,
     Completed,
+    Cancelled,
     Failed,
 }
 
@@ -38,8 +39,14 @@ impl OvernightRunStatus {
             Self::Running => "running",
             Self::CancelRequested => "cancel requested",
             Self::Completed => "completed",
+            Self::Cancelled => "cancelled",
             Self::Failed => "failed",
         }
+    }
+
+    /// Whether a supervisor still works on the run.
+    pub fn is_active(&self) -> bool {
+        matches!(self, Self::Running | Self::CancelRequested)
     }
 }
 
@@ -678,7 +685,10 @@ pre {{ white-space: pre-wrap; word-break: break-word; background: #0b0d12; color
 
 /// The `HH:MM:SS` UTC clock shown in the human log and the review timeline.
 fn event_clock(timestamp: Timestamp) -> String {
-    let at = timestamp.utc();
+    clock(timestamp.utc())
+}
+
+fn clock(at: horon_agent_time::OffsetDateTime) -> String {
     format!("{:02}:{:02}:{:02}", at.hour(), at.minute(), at.second())
 }
 
@@ -839,6 +849,7 @@ pub fn format_status_markdown_from_summary(
     manifest: &OvernightManifest,
     task_summary: &OvernightTaskCardSummary,
     now: Timestamp,
+    timezone: Timezone,
 ) -> String {
     let remaining = (manifest.target_wake_at - now).whole_minutes();
     let remaining_line = if remaining >= 0 {
@@ -847,7 +858,7 @@ pub fn format_status_markdown_from_summary(
         format!("Target wake time passed {} ago.", format_minutes((-remaining) as u32))
     };
     format!(
-        "🌙 **Overnight run `{}`**\n\nStatus: **{}**\nCoordinator: `{}` ({})\n{}\nTask cards: **{} complete**, **{} active**, **{} blocked**, **{} deferred** ({} total, {} validated)\nPost-wake soft grace until: `{}`\nLast meaningful activity: {}\nReview: `{}`\nLog: `{}`",
+        "🌙 Overnight run `{}`\n\nStatus: {}\nCoordinator: `{}` ({})\n{}\nTask cards: {} complete, {} active, {} blocked, {} deferred ({} total, {} validated)\nPost-wake soft grace until: {}\nLast meaningful activity: {}\nReview: `{}`\nLog: `{}`",
         manifest.run_id,
         manifest.status.label(),
         manifest.coordinator_session_id,
@@ -859,8 +870,8 @@ pub fn format_status_markdown_from_summary(
         task_summary.counts.deferred,
         task_summary.total,
         task_summary.validated,
-        manifest.post_wake_grace_until.to_rfc3339(),
-        manifest.last_activity_at.to_rfc3339(),
+        timezone.format_wall_clock(manifest.post_wake_grace_until),
+        timezone.format_wall_clock(manifest.last_activity_at),
         manifest.review_path.display(),
         manifest.human_log_path.display()
     )
@@ -870,13 +881,14 @@ pub fn format_log_markdown_from_events(
     manifest: &OvernightManifest,
     events: &[OvernightEvent],
     max_lines: usize,
+    timezone: Timezone,
 ) -> String {
     let start = events.len().saturating_sub(max_lines);
-    let mut out = format!("🌙 **Overnight log `{}`**\n\n", manifest.run_id);
+    let mut out = format!("🌙 Overnight log `{}`\n\n", manifest.run_id);
     for event in &events[start..] {
         out.push_str(&format!(
-            "- `{}` **{}**: {}\n",
-            event_clock(event.timestamp),
+            "- {} {}: {}\n",
+            clock(timezone.to_local(event.timestamp)),
             event.kind,
             event.summary
         ));

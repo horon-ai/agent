@@ -2728,6 +2728,10 @@ jobs:
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
             --timeout 600 --min-passed 1 \
             -- overnight_handoff --nocapture
+          python3 scripts/ci/run_lib_tests.py \
+            --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
+            --timeout 600 --min-passed 3 \
+            -- overnight::supervision::tests:: --nocapture
 
       - name: Run field QA runtime and CLI cohorts
         shell: bash

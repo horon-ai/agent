@@ -47,7 +47,7 @@ fn session_manifest(session_id: &str) -> Result<Option<crate::overnight::Overnig
             latest = Some(manifest);
         }
     }
-    Ok(latest)
+    latest.map(crate::overnight::settle_lost_run).transpose()
 }
 
 pub(super) async fn execute(agent: &mut Agent, command: RuntimeCommand, args: &[String]) -> Result<(Value, String)> {
@@ -207,7 +207,7 @@ fn remote(args: &[String]) -> Result<(Value, String)> {
 }
 
 async fn overnight(agent: &mut Agent, args: &[String]) -> Result<(Value, String)> {
-    use crate::overnight::{self, OvernightCommand, OvernightRunStatus};
+    use crate::overnight::{self, OvernightCommand};
     let input = format!("/overnight {}", args.join(" "));
     let command = overnight::parse_overnight_command(&input)
         .context("Invalid overnight command")?
@@ -221,10 +221,7 @@ async fn overnight(agent: &mut Agent, args: &[String]) -> Result<(Value, String)
     let session_id = agent.session_id().to_owned();
     if let OvernightCommand::Start { duration, mission } = command {
         if let Some(existing) = session_manifest(&session_id)?
-            && matches!(
-                existing.status,
-                OvernightRunStatus::Running | OvernightRunStatus::CancelRequested
-            )
+            && existing.status.is_active()
         {
             bail!(
                 "This session already has an active overnight run {}. Inspect status or cancel it before starting another.",
@@ -248,11 +245,11 @@ async fn overnight(agent: &mut Agent, args: &[String]) -> Result<(Value, String)
             "Started supervised overnight coordinator `{}` in session `{}`. Target wake: {}. Use `/overnight status`, `/overnight log`, `/overnight review`, or `/overnight cancel`.",
             launch.manifest.run_id,
             launch.manifest.coordinator_session_id,
-            launch.manifest.target_wake_at.to_rfc3339()
+            crate::timezone::effective_session_timezone(&session_id).format_wall_clock(launch.manifest.target_wake_at)
         );
         return Ok((serde_json::to_value(launch.manifest)?, message));
     }
-    let Some(mut manifest) = session_manifest(&session_id)? else {
+    let Some(manifest) = session_manifest(&session_id)? else {
         return Ok((json!({"run": null}), "No overnight runs belong to this session.".into()));
     };
     match command {
@@ -301,22 +298,7 @@ async fn overnight(agent: &mut Agent, args: &[String]) -> Result<(Value, String)
             ))
         }
         OvernightCommand::Cancel => {
-            if !matches!(
-                manifest.status,
-                OvernightRunStatus::Completed | OvernightRunStatus::Failed
-            ) {
-                manifest.status = OvernightRunStatus::CancelRequested;
-                manifest.cancel_requested_at = Some(horon_agent_time::Timestamp::now());
-                overnight::save_manifest(&manifest)?;
-                overnight::record_event(
-                    &manifest,
-                    "cancel_requested",
-                    "User requested overnight cancellation".into(),
-                    json!({}),
-                    true,
-                )?;
-                overnight::render_review_html(&manifest)?;
-            }
+            let manifest = overnight::request_cancel(&manifest)?;
             let message = overnight::format_status_markdown(&manifest);
             Ok((serde_json::to_value(manifest)?, message))
         }

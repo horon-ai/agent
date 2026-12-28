@@ -79,4 +79,4 @@ fn off_worker<T>(work: impl FnOnce() -> T) -> T {
 
 #[cfg(test)]
 #[path = "overnight_handoff_tests.rs"]
-mod overnight_handoff_tests;
+pub(super) mod overnight_handoff_tests;

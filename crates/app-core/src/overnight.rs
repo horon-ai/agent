@@ -1,5 +1,9 @@
 #[path = "overnight_handoff.rs"]
 mod handoff_trigger;
+#[path = "overnight_supervision.rs"]
+mod supervision;
+
+pub use supervision::{request_cancel, settle_lost_run};
 
 use crate::agent::Agent;
 use crate::provider::Provider;
@@ -183,20 +187,14 @@ fn create_coordinator_session(parent: &Session, mission: &Option<String>) -> Res
 }
 
 fn spawn_supervisor(manifest: OvernightManifest, child: Session, provider: Arc<dyn Provider>, registry: Registry) {
+    let supervision = supervision::supervise(&manifest.run_id);
     let fut = async move {
+        let _supervision = supervision;
         if let Err(err) = run_supervisor(manifest.clone(), child, provider, registry).await {
-            let mut updated = load_manifest(&manifest.run_id).unwrap_or(manifest.clone());
-            updated.status = OvernightRunStatus::Failed;
-            updated.completed_at = Some(Timestamp::now());
-            let _ = save_manifest(&updated);
-            let _ = record_event(
-                &updated,
-                "run_failed",
-                format!("Overnight supervisor failed: {}", err),
-                json!({ "error": crate::util::format_error_chain(&err) }),
-                true,
-            );
-            let _ = render_review_html(&updated);
+            let failed = format!("Overnight supervisor failed: {}", crate::util::format_error_chain(&err));
+            if let Err(error) = mark_completed(&manifest, OvernightRunStatus::Failed, &failed) {
+                crate::logging::error(&format!("{failed}; its record could not be written: {error}"));
+            }
         }
     };
 
@@ -239,7 +237,10 @@ async fn run_supervisor(
     let handoff_stop = std::sync::atomic::AtomicBool::new(false);
     let mut handoff_notice_sent = false;
     let mut morning_report_prompt_sent = false;
+    let mut post_wake_prompt_sent = false;
     let mut final_wrapup_prompt_sent = false;
+    let mut a_turn_succeeded = false;
+    let mut idle_turns = 0_u32;
 
     loop {
         let current = load_manifest(&manifest.run_id)?;
@@ -252,7 +253,7 @@ async fn run_supervisor(
                 json!({}),
                 true,
             )?;
-            mark_completed(&current, OvernightRunStatus::Completed, "Cancelled before next turn")?;
+            mark_completed(&current, OvernightRunStatus::Cancelled, "Cancelled before next turn")?;
             break;
         }
 
@@ -272,34 +273,80 @@ async fn run_supervisor(
         )?;
         render_review_html(&current)?;
 
-        let output = run_turn_monitored(&mut agent, &current, &next_prompt).await?;
+        let messages_before = agent.messages().len();
+        let turn = run_turn_monitored(&mut agent, &current, &next_prompt).await;
         let after_turn = load_manifest(&manifest.run_id)?;
-        record_event(
-            &after_turn,
-            "coordinator_turn_completed",
-            "Coordinator turn completed".to_string(),
-            json!({ "output_preview": crate::util::truncate_str(&output, 4000) }),
-            true,
-        )?;
-        render_review_html(&after_turn)?;
-
-        let after_turn = load_manifest(&manifest.run_id)?;
-        if matches!(after_turn.status, OvernightRunStatus::CancelRequested) {
+        if after_turn.status == OvernightRunStatus::CancelRequested {
             handoff_stop.store(true, std::sync::atomic::Ordering::SeqCst);
+            supervision::end_commands(&after_turn).await;
             mark_completed(
                 &after_turn,
-                OvernightRunStatus::Completed,
-                "Cancelled after coordinator turn",
+                OvernightRunStatus::Cancelled,
+                "Cancelled during a coordinator turn",
             )?;
             break;
+        }
+        // Compaction can shorten the list, and it follows a turn that worked.
+        let did_work = agent
+            .messages()
+            .get(messages_before..)
+            .is_none_or(supervision::did_work);
+        match turn {
+            Ok(output) => {
+                a_turn_succeeded = true;
+                idle_turns = if did_work { 0 } else { idle_turns + 1 };
+                record_event(
+                    &after_turn,
+                    "coordinator_turn_completed",
+                    "Coordinator turn completed".to_string(),
+                    json!({ "output_preview": crate::util::truncate_str(&output, 4000) }),
+                    true,
+                )?;
+            }
+            // A provider that fails for a while must not end the night's work. One
+            // that never answered will not, and neither will one after the wake time.
+            Err(error) if a_turn_succeeded && Timestamp::now() < after_turn.target_wake_at => {
+                idle_turns = idle_turns.max(1) + 1;
+                record_event(
+                    &after_turn,
+                    "coordinator_turn_failed",
+                    format!("Coordinator turn failed: {error}"),
+                    json!({ "error": crate::util::format_error_chain(&error) }),
+                    true,
+                )?;
+            }
+            Err(error) => return Err(error),
+        }
+        render_review_html(&after_turn)?;
+
+        if let Some(pause) = supervision::wait_after(idle_turns)
+            && Timestamp::now() < after_turn.target_wake_at
+        {
+            let mut until =
+                (Timestamp::now() + ChronoDuration::seconds(pause.as_secs() as i64)).min(after_turn.target_wake_at);
+            if !handoff_notice_sent {
+                until = until.min(after_turn.handoff_ready_at.max(Timestamp::now()));
+            }
+            let wait = until - Timestamp::now();
+            record_event(
+                &after_turn,
+                "waiting",
+                format!(
+                    "Nothing was done in the last {idle_turns} turns; the next one starts in {}",
+                    format_minutes((wait.whole_seconds().max(0) as u32).div_ceil(60))
+                ),
+                json!({ "until": until }),
+                false,
+            )?;
+            supervision::wait(&manifest.run_id, until).await?;
         }
 
         let now = Timestamp::now();
         if now >= after_turn.target_wake_at {
             if !morning_report_prompt_sent && after_turn.morning_report_posted_at.is_none() {
-                let mut updated = after_turn.clone();
-                updated.morning_report_posted_at = Some(now);
-                save_manifest(&updated)?;
+                let updated = supervision::update_manifest(&after_turn, |manifest| {
+                    manifest.morning_report_posted_at = Some(now);
+                })?;
                 record_event(
                     &updated,
                     "morning_report_requested",
@@ -312,7 +359,17 @@ async fn run_supervisor(
                 continue;
             }
 
+            if post_wake_prompt_sent && idle_turns > 0 {
+                mark_completed(
+                    &after_turn,
+                    OvernightRunStatus::Completed,
+                    "The morning report is posted and nothing is in progress",
+                )?;
+                break;
+            }
+
             if now < after_turn.post_wake_grace_until {
+                post_wake_prompt_sent = true;
                 record_event(
                     &after_turn,
                     "post_wake_continuation",
@@ -364,11 +421,17 @@ async fn run_turn_monitored(agent: &mut Agent, manifest: &OvernightManifest, pro
     );
     long_notice_interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
 
+    let stop = agent.graceful_shutdown_signal();
     let run_future = agent.run_once_capture(prompt);
     tokio::pin!(run_future);
 
     loop {
         tokio::select! {
+            () = tokio::time::sleep(supervision::CANCEL_POLL), if !stop.is_set() => {
+                if supervision::cancel_requested(&manifest.run_id)? {
+                    stop.fire();
+                }
+            }
             result = &mut run_future => return result,
             _ = sample_interval.tick() => {
                 let snapshot = gather_resource_snapshot(manifest.working_dir.as_deref().map(Path::new));
@@ -607,25 +670,7 @@ pub fn latest_manifest() -> Result<Option<OvernightManifest>> {
 }
 
 pub fn cancel_latest_run() -> Result<OvernightManifest> {
-    let mut manifest = latest_manifest()?.context("No overnight runs found")?;
-    if matches!(
-        manifest.status,
-        OvernightRunStatus::Completed | OvernightRunStatus::Failed
-    ) {
-        return Ok(manifest);
-    }
-    manifest.status = OvernightRunStatus::CancelRequested;
-    manifest.cancel_requested_at = Some(Timestamp::now());
-    save_manifest(&manifest)?;
-    record_event(
-        &manifest,
-        "cancel_requested",
-        "User requested overnight cancellation".to_string(),
-        json!({}),
-        true,
-    )?;
-    render_review_html(&manifest)?;
-    Ok(manifest)
+    request_cancel(&latest_manifest()?.context("No overnight runs found")?)
 }
 
 pub fn read_events(manifest: &OvernightManifest) -> Result<Vec<OvernightEvent>> {
@@ -759,24 +804,34 @@ pub fn record_event(
         summary
     )?;
 
-    if meaningful {
-        let mut updated = load_manifest(&manifest.run_id).unwrap_or_else(|_| manifest.clone());
-        updated.last_activity_at = event.timestamp;
-        let _ = save_manifest(&updated);
+    if meaningful
+        && let Err(error) = supervision::update_manifest(manifest, |manifest| {
+            manifest.last_activity_at = event.timestamp;
+        })
+    {
+        crate::logging::warn(&format!(
+            "overnight run {}: could not store its last activity: {error}",
+            manifest.run_id
+        ));
     }
 
     Ok(())
 }
 
 fn mark_completed(manifest: &OvernightManifest, status: OvernightRunStatus, summary: &str) -> Result<()> {
-    let mut updated = load_manifest(&manifest.run_id).unwrap_or_else(|_| manifest.clone());
-    updated.status = status;
-    updated.completed_at = Some(Timestamp::now());
-    updated.last_activity_at = Timestamp::now();
-    save_manifest(&updated)?;
+    let updated = supervision::update_manifest(manifest, |manifest| {
+        manifest.status = status;
+        manifest.completed_at = Some(Timestamp::now());
+        manifest.last_activity_at = Timestamp::now();
+    })?;
+    let kind = if updated.status == OvernightRunStatus::Failed {
+        "run_failed"
+    } else {
+        "run_completed"
+    };
     record_event(
         &updated,
-        "run_completed",
+        kind,
         summary.to_string(),
         json!({ "status": updated.status.label() }),
         true,
@@ -787,12 +842,14 @@ fn mark_completed(manifest: &OvernightManifest, status: OvernightRunStatus, summ
 
 pub fn format_status_markdown(manifest: &OvernightManifest) -> String {
     let task_summary = summarize_task_cards(manifest);
-    format_status_markdown_from_summary(manifest, &task_summary, Timestamp::now())
+    let timezone = crate::timezone::effective_session_timezone(&manifest.parent_session_id);
+    format_status_markdown_from_summary(manifest, &task_summary, Timestamp::now(), timezone)
 }
 
 pub fn format_log_markdown(manifest: &OvernightManifest, max_lines: usize) -> String {
     let events = read_events(manifest).unwrap_or_default();
-    format_log_markdown_from_events(manifest, &events, max_lines)
+    let timezone = crate::timezone::effective_session_timezone(&manifest.parent_session_id);
+    format_log_markdown_from_events(manifest, &events, max_lines, timezone)
 }
 
 fn write_initial_review_notes(manifest: &OvernightManifest) -> Result<()> {

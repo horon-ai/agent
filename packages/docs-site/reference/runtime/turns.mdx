@@ -385,7 +385,10 @@ session's runtime host, including SSH and managed remote runtimes.
   `--type`. The separate `task` tool does not call these commands. `--continue` is not
   available here and reports an explicit error.
 - `overnight`: native supervised child runs plus session-scoped status/log/review/cancel
-  control. `productivity` counts each session once, preferring the current event log over a legacy snapshot. It returns the report, image and saved path on the runtime host.
+  control. After two turns in a row without a tool call the supervisor waits 5 to 30 minutes
+  before the next one (`overnight_supervision.rs::wait_after`), a failed turn after the first good
+  one waits too, and a run whose server ended is reported as `failed` (`settle_lost_run`).
+  `productivity` counts each session once, preferring the current event log over a legacy snapshot. It returns the report, image and saved path on the runtime host.
   `initiatives`: an honest removed-feature explanation. It is not coming back.
 - `remote`: native gateway status/on/off/pair/revoke/help. A configuration toggle does not
   pretend the listener changed instantly; it reports that a restart is required.

@@ -5,6 +5,7 @@ use super::{OvernightManifest, OvernightPreflight, OvernightRunStatus, format_mi
 pub(crate) fn overnight_phase(manifest: &OvernightManifest, now: Timestamp) -> &'static str {
     match manifest.status {
         OvernightRunStatus::Completed => "completed",
+        OvernightRunStatus::Cancelled => "cancelled",
         OvernightRunStatus::Failed => "failed",
         OvernightRunStatus::CancelRequested => "cancelling",
         OvernightRunStatus::Running => {

@@ -55,6 +55,18 @@ Automatic structured compaction starts above the prompt budget, not at equality.
 - `todo` keeps the session's task list. Send the plan once as `todos`, then only what changes: `{"update": [{"id": "2", "status": "completed"}]}`. `{}` returns the list. `horon run` continues up to 6 extra turns while todos stay unfinished.
 - `goal` (`create`, `list`, `show`, `resume`, `update`) keeps a durable objective. An active goal continues the run turn after turn up to a cap; `budget_tokens` stops it when the session's spend reaches the budget.
 
+## Work through the night
+
+| Need | Do this |
+| --- | --- |
+| Go on with a task while you are away | `/overnight 8h finish the parser`: a second session works on it and writes a report at the target time |
+| See how it is going | `/overnight status`, `/overnight log`, `/overnight review` |
+| Stop it | `/overnight cancel`: ends the running turn and its command |
+
+- Two turns in a row without a tool call mean that nothing is left to do. The next one then waits 5 minutes, later 10, 20 and at most 30, and the run ends after its report.
+- When the provider fails during the night, the run waits in the same way and tries again until the target time. A run whose first turn fails ends at once.
+- The run lives in the server. It does not go on after the server restarted, and its status then says `failed`.
+
 ## Repeat a prompt or run it later
 
 | Need | Do this |
