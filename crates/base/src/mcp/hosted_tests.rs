@@ -50,6 +50,37 @@ fn a_shared_worker_refuses_every_operation() {
     }
 }
 
+#[test]
+fn cached_server_config_gate_respects_allowed_mcp_servers_and_shared_worker() {
+    let stdio_cfg: super::super::protocol::McpServerConfig =
+        serde_json::from_value(serde_json::json!({"command": "python3"})).expect("stdio config");
+    let remote_cfg: super::super::protocol::McpServerConfig =
+        serde_json::from_value(serde_json::json!({"url": "http://127.0.0.1:9999/mcp"})).expect("remote config");
+
+    let container = hosting(
+        HostingMode::PerUserContainer,
+        HostingSection {
+            allowed_mcp_servers: Some(vec!["한글서버".to_string()]),
+            ..Default::default()
+        },
+    );
+    assert!(policy_permits_server_config(&container, "한글서버", &stdio_cfg));
+    assert!(!policy_permits_server_config(&container, "http-srv", &remote_cfg));
+
+    let shared = shared_worker();
+    assert!(!policy_permits_server_config(&shared, "한글서버", &stdio_cfg));
+    assert!(!policy_permits_server_config(&shared, "http-srv", &remote_cfg));
+
+    let unhosted = hosting(
+        HostingMode::None,
+        HostingSection {
+            allowed_mcp_servers: Some(vec![]),
+            ..Default::default()
+        },
+    );
+    assert!(policy_permits_server_config(&unhosted, "http-srv", &remote_cfg));
+}
+
 // ---------------------------------------------------------------------------
 // Real children, one fresh process per hosting mode
 // ---------------------------------------------------------------------------

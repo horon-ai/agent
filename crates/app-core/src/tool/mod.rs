@@ -2769,12 +2769,11 @@ impl Registry {
             {
                 let config_servers: Vec<(String, crate::mcp::McpServerConfig)> = {
                     let manager = mcp_manager.read().await;
-                    manager
-                        .config()
-                        .servers
+                    let servers = &manager.config().servers;
+                    servers
                         .iter()
-                        .filter(|(_, cfg)| cfg.is_enabled())
-                        .map(|(name, cfg)| (name.clone(), cfg.clone()))
+                        .filter(|(n, c)| c.is_enabled() && crate::mcp::hosted::permits_server_config(n, c))
+                        .map(|(n, c)| (n.clone(), c.clone()))
                         .collect()
                 };
                 let mut advertised_tool_count = 0usize;

@@ -18,11 +18,27 @@ pub struct McpTool {
     manager: Arc<RwLock<McpManager>>,
 }
 
+pub(super) fn strip_opt_ansi(text: &mut Option<String>) {
+    if let Some(value) = text {
+        *value = crate::message::strip_ansi_escape_sequences(value);
+    }
+}
+
+pub(super) fn sanitize_tools(tools: &mut [McpToolDef]) {
+    tools.iter_mut().for_each(|t| strip_opt_ansi(&mut t.description));
+}
+
+pub(super) fn sanitize_resources(resources: &mut [super::protocol::McpResourceDef]) {
+    resources.iter_mut().for_each(|r| strip_opt_ansi(&mut r.description));
+}
+
+pub(super) fn sanitize_prompts(prompts: &mut [super::protocol::McpPromptDef]) {
+    prompts.iter_mut().for_each(|p| strip_opt_ansi(&mut p.description));
+}
+
 impl McpTool {
     pub fn new(server_name: String, mut tool_def: McpToolDef, manager: Arc<RwLock<McpManager>>) -> Self {
-        if let Some(description) = &mut tool_def.description {
-            *description = crate::message::strip_ansi_escape_sequences(description);
-        }
+        strip_opt_ansi(&mut tool_def.description);
         Self {
             server_name,
             tool_def,
@@ -99,7 +115,7 @@ pub(super) fn render_resource_content(resource: ResourceContent) -> String {
 /// base64 payload into the conversation.
 pub fn render_resource_body(resource: &ResourceContent) -> String {
     if let Some(text) = &resource.text {
-        return crate::message::redact_secrets(text);
+        return crate::message::strip_ansi_escape_sequences(&crate::message::redact_secrets(text));
     }
     let mime = resource.mime_type.as_deref().unwrap_or("application/octet-stream");
     match &resource.blob {
@@ -140,7 +156,7 @@ pub fn render_prompt_result(result: &GetPromptResult) -> String {
         };
         parts.push(format!("{}: {body}", message.role));
     }
-    parts.join("\n")
+    crate::message::strip_ansi_escape_sequences(&parts.join("\n"))
 }
 
 /// Remove horon-agent's `accept_large_output` flag from MCP arguments, returning

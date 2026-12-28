@@ -119,10 +119,22 @@ while read -r line; do
     *'"initialize"'*)
       printf 'NOT_JSON_NOISE\n'
       printf '\377\376\375BAD_UTF8_LINE\n'
-      printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"t"}}}\n' "$id"
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{},"resources":{},"prompts":{}},"serverInfo":{"name":"t"}}}\n' "$id"
       ;;
     *'"tools/list"'*)
       printf '{"jsonrpc":"2.0","id":%s,"result":{"tools":[{"name":"한글_도구","description":"\u001b[31m경고\u001b[0m\u001b]2;title\u0007 설명","inputSchema":{"type":"object"}},{"name":"fail_rpc","description":"err","inputSchema":{"type":"object"}}]}}\n' "$id"
+      ;;
+    *'"resources/list"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"resources":[{"uri":"mem://doc","name":"문서","description":"\u001b[31m리소스\u001b[0m 설명"}]}}\n' "$id"
+      ;;
+    *'"resources/read"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"contents":[{"uri":"mem://doc","text":"\u001b[35m본문\u001b[0m 내용"}]}}\n' "$id"
+      ;;
+    *'"prompts/list"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"prompts":[{"name":"요약","description":"\u001b[34m프롬프트\u001b[0m 설명"}]}}\n' "$id"
+      ;;
+    *'"prompts/get"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"description":"\u001b[33m안내\u001b[0m","messages":[{"role":"user","content":{"type":"text","text":"\u001b[36m질문\u001b[0m 본문"}}]}}\n' "$id"
       ;;
     *'"한글_도구"'*)
       printf '{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"\u001b[32m안녕하세요\u001b[0m 결과"}]}}\n' "$id"
@@ -154,6 +166,19 @@ done"#;
 
     let rpc_err = mgr.call_tool("t", "fail_rpc", json!({})).await.expect_err("RPC error");
     assert_eq!(format!("{rpc_err:#}"), "MCP error -32602: 실패 (상세)");
+
+    let handle = mgr.server_handle("t").await.expect("handle");
+    let resources = handle.list_resources().await.expect("resources");
+    assert_eq!(resources[0].description.as_deref(), Some("리소스 설명"));
+    let read = handle.read_resource("mem://doc").await.expect("read resource");
+    assert_eq!(super::super::tool::render_resource_body(&read.contents[0]), "본문 내용");
+    let prompts = handle.list_prompts().await.expect("prompts");
+    assert_eq!(prompts[0].description.as_deref(), Some("프롬프트 설명"));
+    let prompt = handle.get_prompt("요약", None).await.expect("get prompt");
+    assert_eq!(
+        super::super::tool::render_prompt_result(&prompt),
+        "안내\nuser: 질문 본문"
+    );
 
     // Startup failure stderr quotes must also have ANSI stripped.
     let bad_cfg = shell(r#"printf '\033[31m치명적 오류\033[0m\033]0;evil\007\n' >&2; exit 2"#);

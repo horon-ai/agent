@@ -357,11 +357,7 @@ impl McpHandle {
         // and would only cost both of them that name.
         let mut names = std::collections::HashSet::new();
         tools.retain(|tool| names.insert(tool.name.clone()));
-        for tool in &mut tools {
-            if let Some(description) = &mut tool.description {
-                *description = crate::message::strip_ansi_escape_sequences(description);
-            }
-        }
+        super::tool::sanitize_tools(&mut tools);
         *self.tools.write().unwrap_or_else(|poisoned| poisoned.into_inner()) = tools;
         Ok(())
     }
@@ -402,7 +398,8 @@ impl McpHandle {
     /// Fetch the resource list and replace the cache.
     pub async fn refresh_resources(&self) -> Result<Vec<McpResourceDef>> {
         self.require_capability(self.supports_resources(), "resources")?;
-        let resources = self.list_all::<ResourcesListResult>("resources/list").await?;
+        let mut resources = self.list_all::<ResourcesListResult>("resources/list").await?;
+        super::tool::sanitize_resources(&mut resources);
         *self.resources.write().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(resources.clone());
         Ok(resources)
     }
@@ -433,7 +430,8 @@ impl McpHandle {
     /// Fetch the prompt list and replace the cache.
     pub async fn refresh_prompts(&self) -> Result<Vec<McpPromptDef>> {
         self.require_capability(self.supports_prompts(), "prompts")?;
-        let prompts = self.list_all::<PromptsListResult>("prompts/list").await?;
+        let mut prompts = self.list_all::<PromptsListResult>("prompts/list").await?;
+        super::tool::sanitize_prompts(&mut prompts);
         *self.prompts.write().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(prompts.clone());
         Ok(prompts)
     }

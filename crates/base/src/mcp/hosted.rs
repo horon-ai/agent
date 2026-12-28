@@ -268,6 +268,40 @@ pub fn check_current(request: &HostedRequest<'_>) -> Result<(), HostedRefusal> {
     }
 }
 
+/// Whether the process hosting policy permits `request`, without emitting a
+/// `HOSTED_POLICY` audit record. Used when filtering cached schemas before any
+/// connection attempt runs.
+pub fn permits_current(request: &HostedRequest<'_>) -> bool {
+    crate::hosting::current()
+        .map(|policy| decide(policy, request).is_ok())
+        .unwrap_or(false)
+}
+
+/// Whether `policy` permits connecting to `server` with `config`, without
+/// writing a refusal audit record.
+pub fn policy_permits_server_config(
+    policy: &HostingPolicy,
+    server: &str,
+    config: &super::protocol::McpServerConfig,
+) -> bool {
+    let operation = if config.remote_transport().is_some() {
+        HostedOperation::Remote
+    } else if config.shared {
+        HostedOperation::PooledStdio
+    } else {
+        HostedOperation::Stdio
+    };
+    decide(policy, &HostedRequest::server(operation, server)).is_ok()
+}
+
+/// Whether the process hosting policy permits connecting to `server` with
+/// `config`, without writing a refusal audit record.
+pub fn permits_server_config(server: &str, config: &super::protocol::McpServerConfig) -> bool {
+    crate::hosting::current()
+        .map(|policy| policy_permits_server_config(policy, server, config))
+        .unwrap_or(false)
+}
+
 /// The hosted refusal inside `error`'s chain, when the error carries one.
 ///
 /// A caller that wraps a refusal with `anyhow` context still finds it here, so

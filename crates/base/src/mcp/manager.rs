@@ -715,7 +715,7 @@ impl McpManager {
         let schema_cache = super::McpSchemaCache::load_cached();
 
         for (server, config) in &self.config.servers {
-            if !config.is_enabled() {
+            if !config.is_enabled() || !super::hosted::permits_server_config(server, config) {
                 continue;
             }
             if let Some(cached) = schema_cache.tools_for(server, config) {

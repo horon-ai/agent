@@ -840,7 +840,11 @@ fn uncached_enabled_mcp_servers(config: &crate::mcp::McpConfig, cache: &crate::m
     config
         .servers
         .iter()
-        .filter(|(name, cfg)| cfg.is_enabled() && cache.tools_for(name, cfg).is_none())
+        .filter(|(name, cfg)| {
+            cfg.is_enabled()
+                && crate::mcp::hosted::permits_server_config(name, cfg)
+                && cache.tools_for(name, cfg).is_none()
+        })
         .map(|(name, _)| name.clone())
         .collect()
 }
