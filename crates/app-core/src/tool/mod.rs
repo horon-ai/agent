@@ -7,6 +7,7 @@ pub(crate) mod approval_override;
 mod approval_record;
 pub(crate) mod approval_subject;
 mod arg_error;
+mod arg_names;
 mod arg_repair;
 mod arg_repair_record;
 pub(crate) mod artifacts;
@@ -115,7 +116,7 @@ pub(crate) use tool_names::{tool_name_is_allowed, tool_name_is_disabled};
 mod toolbox;
 pub(crate) use self::toolbox::{session_can_reach, take_direct_requests};
 pub(crate) use a2ui::A2UI_TOOL;
-mod undo;
+pub(crate) mod undo;
 mod user_response;
 pub(crate) mod wake_note;
 mod webfetch;
@@ -1904,11 +1905,7 @@ impl Registry {
             0
         };
 
-        // Schema-directed repair: a provider's JSON writer can quote a number,
-        // flatten `a[0].b` into a literal key, or send `"true"` for a boolean.
-        // Repair against the tool's own schema before the gates read the input,
-        // so an approval decision is made on what will actually run. Anything
-        // the schema cannot prove is left alone and still fails in the tool.
+        // Schema-directed repair before policy gates read the input.
         let mut repaired = if is_custom {
             arg_repair::repair_recorded(&tool.parameters_schema(), input)
         } else {
@@ -1919,16 +1916,21 @@ impl Registry {
         if !is_custom {
             home_paths::settle_paths(resolved_name, &mut input, ctx.working_dir.as_deref());
         }
-        // Approval mode: the user's configured floor on friction, checked before
-        // the `pre_tool` hook so a call that must ask is never observed by an
-        // external gate as if it had been dispatched. The command-risk hard
-        // refusal inside `bash` is untouched; this only decides whether the user
-        // must answer first. The dispatcher asks nothing on its own behalf: the
-        // inner call applies the same mode to the tool it runs, so one prompt names it.
+        // Recompute effects on the repaired input so renamed or unwrapped
+        // arguments cannot bypass Plan Mode or Approval Mode.
+        let approval_effects = if is_custom || !policy_on_self {
+            ToolEffects::write()
+        } else {
+            tool.effects_for_input(&input)
+        };
+        if policy_on_self && !crate::plan_mode::allows_effects(&ctx.session_id, approval_effects) {
+            lifecycle::blocked((name, resolved_name), &input, &ctx, "plan_mode", None);
+            return Err(ToolRejected(crate::plan_mode::block_message(resolved_name)).into());
+        }
+        // Approval mode checked before `pre_tool` so calls that must ask are
+        // never dispatched to external hooks first.
         let refusal = if policy_on_self {
-            // An ACP connection may set the mode for its own turns; any other turn keeps the configured mode.
             let tools_cfg = &crate::config::config().tools;
-            let approval_effects = plan_effects.unwrap_or(ToolEffects::write());
             let approval_mode = run_approval::stricter(
                 &ctx.session_id,
                 approval_override::get(&ctx.session_id).unwrap_or(tools_cfg.approval_mode),

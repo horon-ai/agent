@@ -204,7 +204,7 @@ pub async fn complete_remote_openai_chat(
     timeout_ms: u64,
 ) -> Result<String> {
     let url = format!("{}/chat/completions", base_url.trim_end_matches('/'));
-    let client = reqwest::Client::builder()
+    let client = horon_agent_provider_core::http_tls::client_builder(&url)
         .timeout(Duration::from_millis(timeout_ms.max(1000)))
         .build()?;
     let mut req = client.post(&url).json(&json!({

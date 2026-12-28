@@ -98,6 +98,18 @@ async fn a_search_below_the_workspace_names_files_from_the_workspace() {
         .await
         .unwrap();
     assert!(ast.output.starts_with("a/src/lib.rs:1-1"), "{}", ast.output);
+    for (glob, found) in [("a/**/*.rs", true), ("a/src/{lib,main}.rs", true), ("a/*.rs", false)] {
+        let ast = super::super::ast_tools::AstGrepTool::new()
+            .execute(json!({"pattern": "fn $F() {}", "path": glob}), test_ctx(temp.path()))
+            .await
+            .unwrap();
+        assert_eq!(
+            ast.output.starts_with("a/src/lib.rs:1-1"),
+            found,
+            "{glob}: {}",
+            ast.output
+        );
+    }
 }
 
 #[tokio::test]
@@ -225,4 +237,13 @@ async fn ast_edit_handles_korean_paths_and_rejects_duplicate_paths_and_fifos() {
         .await
         .expect("ast_grep unsupported");
     assert!(unsupported.output.contains("(0 file(s)"), "{}", unsupported.output);
+
+    assert_eq!(
+        super::super::ast_tools::split_glob(r"src\**\*.rs"),
+        Some((r"src\", r"**\*.rs"))
+    );
+    assert_eq!(
+        super::super::ast_tools::split_glob(r"C:\repo\src\*.rs"),
+        Some((r"C:\repo\src\", "*.rs"))
+    );
 }

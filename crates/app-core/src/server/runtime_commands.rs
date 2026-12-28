@@ -44,9 +44,6 @@ pub(super) fn boolean_action(args: &[String], current: bool, toggle_empty: bool)
     }
 }
 
-/// No turn starts a review. `on` is kept, and must not read as one that works.
-const NO_REVIEW_BY_ITSELF: &str = "No review starts by itself yet. /review starts one.";
-
 fn status_only(args: &[String]) -> Result<()> {
     match args {
         [] => Ok(()),
@@ -97,7 +94,7 @@ fn named_commits(word: &str) -> Option<String> {
 /// The task of a reviewer. `request` may start with a pull request, as `pr://12`
 /// or `#12`, or with commits, as `main..` or a hash; the rest is what the user
 /// wants looked at.
-fn review_prompt(request: &str) -> String {
+pub(super) fn review_prompt(request: &str) -> String {
     let (first, rest) = request.split_once(char::is_whitespace).unwrap_or((request, ""));
     let number = first.strip_prefix('#').filter(|number| number.parse::<u64>().is_ok());
     let pull = number.map(|number| format!("pr://{number}")).or_else(|| {
@@ -142,7 +139,7 @@ pub(super) async fn execute_reachable(
 }
 
 /// No turn waits for this approval, so the answer alone starts nothing.
-fn ask_then_repeat(error: anyhow::Error) -> anyhow::Error {
+pub(super) fn ask_then_repeat(error: anyhow::Error) -> anyhow::Error {
     match error.downcast_ref::<crate::tool::approval_subject::QueuedToolApproval>() {
         Some(queued) => anyhow::anyhow!(
             "Approval mode asks before a helper session starts. Allow request {}, then send the command again. Nothing was started.",
@@ -316,7 +313,6 @@ pub(super) async fn execute(
             json!({
                 "enabled": agent.autoreview_enabled().unwrap_or(config.autoreview.enabled),
                 "default_enabled": config.autoreview.enabled,
-                "hint": NO_REVIEW_BY_ITSELF,
             })
         }
         RuntimeCommand::Advisor => {

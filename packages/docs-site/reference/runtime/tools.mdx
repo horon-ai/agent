@@ -251,7 +251,10 @@ Auto-approval writes an audit record. It creates no new file or queue and uses t
 
 A provider's JSON writer sometimes types an argument wrong: `"true"` where a
 boolean belongs, `"5000"` where a number does. Before a tool runs, the dispatcher
-coerces the value the schema names and records what it changed. A call that
+coerces the value the schema names and records what it changed. An argument sent
+under a neighbouring name, such as `filePath` or `path` for a required
+`file_path`, gets the name the schema has, before the approval and path checks. A
+call that
 matched the schema on the first try takes no repair path and no allocation.
 
 A repaired call leaves three traces:

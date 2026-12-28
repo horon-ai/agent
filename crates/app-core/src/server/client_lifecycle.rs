@@ -3757,6 +3757,7 @@ async fn start_processing_message(
         }) as super::foreground_state::InsertionCallback
     });
     let agent = Arc::clone(agent);
+    let autoreview_members = Arc::clone(swarm.members);
     let tx = super::state::session_event_fanout_sender_with_fallback(
         client_session_id.to_string(),
         Arc::clone(swarm.members),
@@ -3919,9 +3920,16 @@ async fn start_processing_message(
         // turn's task still waits for the agent this task keeps until the idle
         // state is out (close), so its `running` cannot precede this turn's
         // idle.
+        let succeeded = result.is_ok();
+        let autoreview = succeeded
+            .then(|| super::autoreview::prepare(&agent, autoreview_members))
+            .flatten();
         let _ = done_tx.send((id, result, completion_report));
         let _ = tx.send(terminal_event);
         foreground.close(agent).await;
+        if let Some(pending) = autoreview {
+            tokio::spawn(pending.start());
+        }
     }));
 }
 

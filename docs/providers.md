@@ -123,6 +123,12 @@ After its own retries and the profile's `fallback_models`, a prompt the active p
 
 `horon provider failover` lists the profiles in the order they are tried and why others are skipped. A refused request or an unknown model never switches.
 
+## Behind a company network
+
+- `HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY` and `NO_PROXY` apply to every request Horon sends. A model server, an MCP server or a memory backend on this machine (`localhost`, `127.0.0.1`, `::1`) is always reached directly.
+- Certificates come from the trust store of the operating system. On Linux, `SSL_CERT_FILE` or `SSL_CERT_DIR` names another one.
+- The daemon keeps the variables it was started with. Set them where it starts, then stop it with `horon server stop`; the next client starts it again.
+
 ## Effort
 
 Effort maps per wire: `reasoning_effort` (Chat Completions), `reasoning.effort` (Responses), `output_config.effort` or `thinking.budget_tokens` (Anthropic), `generationConfig.thinkingConfig` (Gemini). In the TUI, `shift+tab` cycles the session's effort and the status line shows the chosen level at once. Words such as "think hard" in a prompt raise effort for that turn when `[features] effort_keywords` is on.
