@@ -72,9 +72,9 @@ struct AstGrepInput {
 
 /// The directory a glob starts from and the rest of it: `src/**/*.rs` is
 /// `**/*.rs` in `src`. A path that names one thing is no glob.
-fn split_glob(path: &str) -> Option<(&str, &str)> {
+pub(super) fn split_glob(path: &str) -> Option<(&str, &str)> {
     let first = path.find(['*', '?', '[', '{'])?;
-    let start = path[..first].rfind('/').map_or(0, |slash| slash + 1);
+    let start = path[..first].rfind(['/', '\\']).map_or(0, |slash| slash + 1);
     Some((if start == 0 { "." } else { &path[..start] }, &path[start..]))
 }
 
@@ -162,8 +162,9 @@ impl Tool for AstGrepTool {
             let root = glob.map_or(named, |(start, _)| ctx.resolve_path(Path::new(start)));
             let mut only = ignore::overrides::OverrideBuilder::new(&root);
             if let Some((_, glob)) = glob {
+                let normalized = glob.replace('\\', "/");
                 // Without the slash, `*.rs` would match in every directory below.
-                only.add(&format!("/{glob}"))?;
+                only.add(&format!("/{normalized}"))?;
             }
             roots.push((root, only.build()?));
         }

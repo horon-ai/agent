@@ -63,17 +63,48 @@ async fn dispatch_understands_a_command_sent_the_way_other_agents_do() {
     let directory = tempfile::tempdir().expect("a temp working directory");
     std::fs::create_dir(directory.path().join("sub")).unwrap();
     let registry = Registry::new(Arc::new(StubProvider)).await;
-    let output = registry
+    registry
         .execute(
             "bash",
-            json!({ "cmd": ["bash", "-lc", "pwd"], "workdir": "sub", "description": "show the directory" }),
+            json!({ "cmd": ["bash", "-lc", "echo ok > ran.txt"], "workdir": "sub", "description": "write marker in sub" }),
             context(directory.path()),
         )
         .await
         .expect("the call says clearly what to run");
-    assert!(output.output.contains("/sub"), "{}", output.output);
+    assert!(
+        directory.path().join("sub").join("ran.txt").exists(),
+        "workdir alias must run the command inside sub"
+    );
     let unclear = registry
         .execute("bash", json!({ "command": ["ls", "-l"] }), context(directory.path()))
         .await;
     assert!(unclear.is_err());
+}
+
+/// Argument name repair must not bypass Plan Mode or Approval Mode on tools
+/// whose effects depend on the repaired arguments (such as `manage_skill`).
+#[tokio::test]
+async fn renamed_arguments_cannot_bypass_plan_mode() {
+    let directory = tempfile::tempdir().expect("a temp working directory");
+    let registry = Registry::new(Arc::new(StubProvider)).await;
+    let session_id = format!("plan-bypass-{}", crate::id::new_id("t"));
+    crate::plan_mode::set_state(&session_id, crate::plan_mode::PlanState::Planning);
+    let ctx = ToolContext {
+        session_id: session_id.clone(),
+        message_id: "m1".to_string(),
+        tool_call_id: "c1".to_string(),
+        working_dir: Some(directory.path().to_path_buf()),
+        stdin_request_tx: None,
+        graceful_shutdown_signal: None,
+        execution_mode: ToolExecutionMode::Direct,
+    };
+    let blocked = registry
+        .execute("manage_skill", json!({ "Action": "delete", "name": "demo" }), ctx)
+        .await;
+    crate::plan_mode::clear_state(&session_id);
+    let error = blocked.expect_err("repaired mutating manage_skill action must be blocked in Plan Mode");
+    assert!(
+        error.to_string().to_ascii_lowercase().contains("plan mode"),
+        "{error:#}"
+    );
 }

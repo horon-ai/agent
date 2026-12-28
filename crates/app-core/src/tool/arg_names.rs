@@ -91,13 +91,16 @@ fn meant<'a>(
 ) -> Option<&'a str> {
     let sent = plain(key);
     let group = SAME.iter().find(|group| group.contains(&sent.as_str()));
-    // `edit` takes replacements beside the anchored `ops` its schema shows.
-    if properties.contains_key("ops")
-        && let Some(name) = [("oldstring", "old_string"), ("newstring", "new_string")]
-            .iter()
-            .find_map(|(plain, name)| group.is_some_and(|group| group.contains(plain)).then_some(*name))
-    {
-        return (key != name && !object.contains_key(name)).then_some(name);
+    // Two arguments that both could be meant on the sender's side leave the
+    // call as it is.
+    let rival = object.keys().any(|other| {
+        other != key && !properties.contains_key(other) && {
+            let other = plain(other);
+            other == sent || group.is_some_and(|group| group.contains(&other.as_str()))
+        }
+    });
+    if rival {
+        return None;
     }
     let required = |name: &str| {
         schema["required"]
@@ -109,16 +112,20 @@ fn meant<'a>(
         let same = group.is_some_and(|group| group.contains(&wanted.as_str()));
         !object.contains_key(*name) && (wanted == sent || same && (required(name) || CLEAR.contains(&wanted.as_str())))
     });
-    let name = missing.next()?;
-    // Two arguments that both could be meant, here or on the sender's side,
-    // leave the call as it is.
-    let rival = object.keys().any(|other| {
-        other != key && !properties.contains_key(other) && {
-            let other = plain(other);
-            other == sent || group.is_some_and(|group| group.contains(&other.as_str()))
-        }
-    });
-    (missing.next().is_none() && !rival).then_some(name)
+    if let Some(name) = missing.next() {
+        return missing.next().is_none().then_some(name);
+    }
+    // `edit` in hashline mode also accepts replacement pairs beside `ops`.
+    let is_hashline_edit =
+        properties.contains_key("ops") && properties.contains_key("file_path") && properties.contains_key("move_to");
+    if is_hashline_edit
+        && let Some(name) = [("oldstring", "old_string"), ("newstring", "new_string")]
+            .iter()
+            .find_map(|(plain, name)| group.is_some_and(|group| group.contains(plain)).then_some(*name))
+    {
+        return (key != name && !object.contains_key(name)).then_some(name);
+    }
+    None
 }
 
 /// `filePath`, `file_path` and `file-path` alike.
@@ -174,13 +181,33 @@ mod tests {
 
     #[test]
     fn an_edit_by_replacement_is_understood_beside_anchored_ops() {
-        let schema = json!({"type": "object", "properties": {"file_path": {}, "ops": {}}, "required": ["file_path"]});
+        let schema = json!({
+            "type": "object",
+            "properties": {"file_path": {}, "move_to": {}, "ops": {}},
+            "required": ["file_path"],
+        });
         let settled = |input| settle(&schema, &input).map(|(input, _)| input);
         let known = json!({"file_path": "a.rs", "old_string": "a", "new_string": "b"});
         assert_eq!(settled(known.clone()), None);
         assert_eq!(
             settled(json!({"path": "a.rs", "old_str": "a", "newString": "b"})),
             Some(known)
+        );
+        // Rival aliases for the same replacement field must not silently overwrite each other.
+        assert_eq!(
+            settled(json!({"file_path": "a.rs", "old_str": "a", "old_text": "b", "new_str": "c"})),
+            Some(json!({"file_path": "a.rs", "old_str": "a", "old_text": "b", "new_string": "c"}))
+        );
+        // Other schemas that declare `ops` (such as `ast_edit` or MCP tools) must not be hijacked.
+        let other_ops = json!({"type": "object", "properties": {"ops": {}, "new_text": {}}});
+        assert_eq!(
+            settle(&other_ops, &json!({"old_str": "a", "newText": "b"})).map(|(input, _)| input),
+            Some(json!({"old_str": "a", "new_text": "b"}))
+        );
+        // Open/free-form schemas (SDK custom tools, schemaless MCP tools) keep `description` intact.
+        assert_eq!(
+            settle(&json!({"type": "object"}), &json!({"description": "ticket body"})),
+            None
         );
     }
 

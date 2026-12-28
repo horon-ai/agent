@@ -237,4 +237,13 @@ async fn ast_edit_handles_korean_paths_and_rejects_duplicate_paths_and_fifos() {
         .await
         .expect("ast_grep unsupported");
     assert!(unsupported.output.contains("(0 file(s)"), "{}", unsupported.output);
+
+    assert_eq!(
+        super::super::ast_tools::split_glob(r"src\**\*.rs"),
+        Some((r"src\", r"**\*.rs"))
+    );
+    assert_eq!(
+        super::super::ast_tools::split_glob(r"C:\repo\src\*.rs"),
+        Some((r"C:\repo\src\", "*.rs"))
+    );
 }

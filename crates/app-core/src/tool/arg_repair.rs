@@ -249,7 +249,7 @@ fn repair_with_prepared(prepared: &Prepared, input: Value) -> Repaired {
         };
     };
     let schema = &prepared.schema;
-    let settled = super::arg_names::settle(schema, &input);
+    let settled = super::arg_names::settle(&prepared.source, &input);
     // The common case: valid input needs no copy and no error walk.
     if settled.is_none() && validator.is_valid(&input) {
         return Repaired {
