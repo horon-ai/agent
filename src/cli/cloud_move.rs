@@ -141,14 +141,20 @@ impl Target {
         }
     }
 
+    /// The shell line that runs `horon-agent <args>` on the target, in `dir` when given.
+    pub(super) fn remote_command(&self, args: &[&str], dir: Option<&str>) -> String {
+        let quoted: Vec<String> = args.iter().map(|arg| shell_quote(arg)).collect();
+        let enter = dir.map_or_else(String::new, |dir| format!("cd {} && ", shell_quote(dir)));
+        format!(
+            "PATH=\"$HOME/.local/bin:$HOME/.cargo/bin:$PATH\"; export PATH; {enter}exec {} --no-update {}",
+            shell_quote(&self.remote_binary()),
+            quoted.join(" ")
+        )
+    }
+
     /// Run `horon-agent <args>` on the target, feeding `stdin` and returning stdout.
     pub(crate) fn run_remote(&self, host: &str, args: &[&str], stdin: Option<&Path>) -> Result<Vec<u8>> {
-        let binary = shell_quote(&self.remote_binary());
-        let quoted: Vec<String> = args.iter().map(|arg| shell_quote(arg)).collect();
-        let remote_cmd = format!(
-            "PATH=\"$HOME/.local/bin:$HOME/.cargo/bin:$PATH\"; export PATH; exec {binary} --no-update {}",
-            quoted.join(" ")
-        );
+        let remote_cmd = self.remote_command(args, None);
         let mut command = match self.transport.as_deref() {
             Some(transport) => {
                 let mut parts = transport.split_whitespace();
@@ -221,7 +227,10 @@ pub(crate) fn run_move(
     step("prepare", "checking the cloud host");
     target.preflight(&host)?;
     step("prepare", "snapshotting session, repo and environment");
-    let mut sess = session::Session::load(&session_id).with_context(|| format!("load session {session_id}"))?;
+    // The whole transcript travels, also what a summary has replaced.
+    let mut sess = session::Session::load(&session_id)
+        .and_then(|sess| sess.history_snapshot())
+        .with_context(|| format!("load session {session_id}"))?;
     let epoch = storage::read_session_lease(&session_id)
         .map(|lease| lease.epoch)
         .unwrap_or(0)
@@ -465,8 +474,7 @@ pub(crate) fn run_return(session_ref: Option<&str>, target: &Target, refs_only: 
             horon_agent_time::Timestamp::now().to_rfc3339(),
         ),
     );
-    install_session(&sess, stage)?;
-    storage::write_session_lease(&storage::SessionLease {
+    let arrived = storage::SessionLease {
         session_id: session_id.clone(),
         epoch,
         away_host: None,
@@ -474,7 +482,8 @@ pub(crate) fn run_return(session_ref: Option<&str>, target: &Target, refs_only: 
         last_sync_snapshot: manifest.repo.as_ref().map(|r| r.snapshot.clone()),
         last_sync_head: manifest.repo.as_ref().map(|r| r.head.clone()),
         updated_at: horon_agent_time::Timestamp::now().to_rfc3339(),
-    })?;
+    };
+    install_session(&mut sess, stage, &arrived)?;
     step("done", "session is local again");
     Ok(ReturnReport {
         session_id,
@@ -501,7 +510,7 @@ struct ReceiveReport {
 /// Stage an incoming move. Does not take ownership: `activate` does.
 pub(crate) fn run_receive() -> Result<()> {
     let inbox = inbox_dir()?;
-    std::fs::create_dir_all(&inbox)?;
+    horon_agent_platform::create_private_dir(&inbox, true)?;
     let staging = tempfile::Builder::new().prefix("recv-").tempdir_in(&inbox)?;
     let stage = staging.path();
     let tarball = stage.join("move.tar");
@@ -561,12 +570,11 @@ pub(crate) fn run_activate(session_id: &str, epoch: u64) -> Result<()> {
         bail!("no staged move for {session_id} at epoch {epoch}");
     }
     let manifest: MoveManifest = read_json(&dir.join("manifest.json"))?;
-    let sess: session::Session = read_json(&dir.join("session.json"))?;
+    let mut sess: session::Session = read_json(&dir.join("session.json"))?;
     if sess.migration_epoch != epoch {
         bail!("staged transcript epoch mismatch");
     }
-    install_session(&sess, &dir)?;
-    storage::write_session_lease(&storage::SessionLease {
+    let lease = storage::SessionLease {
         session_id: session_id.to_string(),
         epoch,
         away_host: None,
@@ -574,7 +582,8 @@ pub(crate) fn run_activate(session_id: &str, epoch: u64) -> Result<()> {
         last_sync_snapshot: manifest.repo.as_ref().map(|r| r.snapshot.clone()),
         last_sync_head: manifest.repo.as_ref().map(|r| r.head.clone()),
         updated_at: horon_agent_time::Timestamp::now().to_rfc3339(),
-    })?;
+    };
+    install_session(&mut sess, &dir, &lease)?;
     let _ = std::fs::remove_dir_all(&dir);
     eprintln!("activated {session_id} at epoch {epoch}");
     Ok(())
@@ -584,16 +593,23 @@ pub(crate) fn run_activate(session_id: &str, epoch: u64) -> Result<()> {
 pub(crate) fn run_export(session_id: &str, epoch: u64) -> Result<()> {
     let lease = storage::read_session_lease(session_id)
         .with_context(|| format!("session {session_id} is not a migrated session on this host"))?;
-    if !lease.is_here() {
+    // An export whose transcript never arrived can be asked for again.
+    let again = lease.away_host.as_deref() == Some("returned") && epoch == lease.epoch;
+    if !lease.is_here() && !again {
         bail!("session {session_id} does not live on this host");
     }
-    if epoch <= lease.epoch {
+    if epoch <= lease.epoch && !again {
         bail!("stale export epoch {epoch} (host is at {})", lease.epoch);
     }
     if storage::streaming_session_ids().contains(&session_id.to_string()) {
         bail!(
             "session {session_id} is mid-turn on the cloud host; wait for the turn to finish (or cancel it) and retry"
         );
+    }
+    // An earlier version left the transcript in a form that only its owner may
+    // convert.
+    if !again {
+        session::Session::load(session_id)?;
     }
     // Stop owning first so nothing new lands after the snapshot.
     storage::write_session_lease(&storage::SessionLease {
@@ -603,7 +619,7 @@ pub(crate) fn run_export(session_id: &str, epoch: u64) -> Result<()> {
         ..lease.clone()
     })?;
     let result = (|| -> Result<Vec<u8>> {
-        let sess = session::Session::load(session_id)?;
+        let sess = session::Session::load(session_id)?.history_snapshot()?;
         let staging = tempfile::Builder::new().prefix("horon-agent-cloud-export-").tempdir()?;
         let stage = staging.path();
         let working_dir = sess
@@ -955,7 +971,16 @@ fn merge_back(
     run_ok(fetch, "git fetch cloud bundle")?;
     let cloud_snapshot = remote.snapshot.clone();
 
-    if base_snapshot == Some(cloud_snapshot.as_str()) {
+    // Every snapshot is a commit of its own, so what it holds decides: the same
+    // files on the same commit.
+    let held = |snapshot: &str| {
+        git(
+            root,
+            &["rev-parse", &format!("{snapshot}^{{tree}}"), &format!("{snapshot}^")],
+        )
+        .ok()
+    };
+    if base_snapshot.is_some_and(|base| held(base).is_some_and(|base| Some(base) == held(&cloud_snapshot))) {
         return Ok(MergeOutcome::Unchanged);
     }
     if refs_only {
@@ -991,45 +1016,36 @@ fn merge_back(
         .context("cannot find a merge base with the cloud work")?;
     let staging = tempfile::tempdir()?;
     let ours = snapshot_worktree_tree(root, staging.path())?;
-    let merged = git(
-        root,
-        &[
+    // As two commits on top of `base`: only git 2.45 merges bare trees, and only
+    // git 2.40 takes a merge base by name.
+    let on_base = |tree: &str| {
+        let args = ["commit-tree", tree, "-p", &base, "-m", "horon-agent cloud return"];
+        git_env(root, &args, &identity_env(root))
+    };
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args([
+            "-c",
+            "core.quotepath=false",
             "merge-tree",
             "--write-tree",
             "--name-only",
-            "--no-messages",
-            &format!("--merge-base={base}"),
-            &ours,
-            &cloud_snapshot,
-        ],
-    );
-    let (tree, conflicts) = match merged {
-        Ok(out) => (out.lines().next().unwrap_or_default().to_string(), Vec::new()),
-        Err(_) => {
-            // merge-tree exits 1 on conflicts but still prints the tree.
-            let output = Command::new("git")
-                .arg("-C")
-                .arg(root)
-                .args([
-                    "merge-tree",
-                    "--write-tree",
-                    "--name-only",
-                    "--no-messages",
-                    &format!("--merge-base={base}"),
-                    &ours,
-                    &cloud_snapshot,
-                ])
-                .output()?;
-            let text = String::from_utf8_lossy(&output.stdout).to_string();
-            let mut lines = text.lines();
-            let tree = lines.next().unwrap_or_default().to_string();
-            let files: Vec<String> = lines.filter(|l| !l.is_empty()).map(str::to_string).collect();
-            if tree.is_empty() {
-                bail!("git merge-tree failed: {}", String::from_utf8_lossy(&output.stderr));
-            }
-            (tree, files)
-        }
-    };
+        ])
+        .args(["--no-messages", &on_base(&ours)?])
+        .arg(on_base(&format!("{cloud_snapshot}^{{tree}}"))?)
+        .output()?;
+    // Exit code 1 is a merge with conflicts, which still prints the tree.
+    if !matches!(output.status.code(), Some(0 | 1)) || output.stdout.is_empty() {
+        bail!(
+            "git merge-tree failed (it needs git 2.38 or newer): {}\nNothing here changed. Run the same command again, or add --refs-only to get the cloud work as a git ref without merging it",
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
+    }
+    let text = String::from_utf8_lossy(&output.stdout);
+    let mut lines = text.lines().filter(|line| !line.is_empty()).map(str::to_string);
+    let tree = lines.next().unwrap_or_default();
+    let conflicts: Vec<String> = lines.collect();
 
     if !conflicts.is_empty() {
         // Do not write conflict markers into the user's files automatically.
@@ -1086,8 +1102,8 @@ fn snapshot_worktree_tree(root: &Path, scratch: &Path) -> Result<String> {
 // ---------------------------------------------------------------------------
 
 pub(crate) fn run_cli(command: super::args::CloudCommand) -> Result<()> {
-    use super::args::CloudCommand as C;
-    let target_of = |t: super::args::CloudMoveTarget| Target {
+    use super::args::{CloudCommand as C, CloudMoveTarget};
+    let target_of = |t: CloudMoveTarget| Target {
         host: t.host,
         remote_binary: t.remote_binary,
         transport: t
@@ -1120,7 +1136,7 @@ pub(crate) fn run_cli(command: super::args::CloudCommand) -> Result<()> {
                 );
             }
             if attach && !report.dry_run {
-                exec_attach(&report.session_id, &report.host, report.repo_root.as_deref(), &target)?;
+                super::cloud_attach::exec(&report.session_id, &report.host, report.repo_root.as_deref(), &target)?;
             }
             Ok(())
         }
@@ -1194,29 +1210,14 @@ pub(crate) fn run_cli(command: super::args::CloudCommand) -> Result<()> {
         C::Attach { session } => {
             let (id, host) = away_host(session.as_deref())?;
             let root = storage::read_session_lease(&id).and_then(|l| l.repo_root);
-            exec_attach(&id, &host, root.as_deref(), &Target::default())
+            let target = target_of(CloudMoveTarget::default());
+            super::cloud_attach::exec(&id, &host, root.as_deref(), &target)
         }
         C::Receive { .. } => run_receive(),
         C::Activate { session, epoch } => run_activate(&session, epoch),
         C::Export { session, epoch } => run_export(&session, epoch),
         C::Doctor { target, json } => super::cloud_doctor::run(&target_of(target), json),
     }
-}
-
-/// Replace this process with a native SSH attach to the cloud session.
-fn exec_attach(session_id: &str, host: &str, repo_root: Option<&str>, target: &Target) -> Result<()> {
-    let exe = std::env::current_exe()?;
-    let mut command = Command::new(exe);
-    command.arg("--ssh").arg(host);
-    if let Some(binary) = &target.remote_binary {
-        command.arg("--ssh-binary").arg(binary);
-    }
-    if let Some(root) = repo_root {
-        command.arg("--remote-working-dir").arg(root);
-    }
-    command.arg("--resume").arg(session_id);
-    let error = horon_agent_platform::replace_process(&mut command);
-    bail!("failed to attach to `{host}`: {error}")
 }
 
 // ---------------------------------------------------------------------------
@@ -1238,43 +1239,38 @@ fn resolve_session_id(session_ref: Option<&str>) -> Result<String> {
     bail!("no session given: pass --session <id> (inside a horon-agent agent shell HORON_AGENT_SESSION_ID is used)")
 }
 
-fn install_session(sess: &session::Session, stage: &Path) -> Result<()> {
-    let path = session::session_path(&sess.id)?;
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    let journal = session::session_journal_path_from_snapshot(&path);
-    let _ = std::fs::remove_file(&journal);
-    // Older builds wrote a lock sidecar beside the journal, and a failed or
-    // moved install would leave one orphan per session in a directory nothing
-    // else prunes. This build has no journal writer, so no process can hold that
-    // lock and a plain removal is safe here.
-    if let Some(name) = journal.file_name() {
-        let lock = journal.with_file_name(format!("{}.lock", name.to_string_lossy()));
-        let _ = std::fs::remove_file(lock);
-    }
-    storage::write_json(&path, sess)?;
-    let todos = stage.join("todos.json");
-    if todos.is_file() {
-        let dest = todo_file(&sess.id)?;
-        if let Some(parent) = dest.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        std::fs::copy(&todos, dest)?;
-    }
-    let memory = stage.join("project_memory.json");
-    if memory.is_file()
-        && let Some(dir) = sess.working_dir.as_deref()
-    {
+/// Save a transcript that arrived in `stage`, with its todos and memory, and own
+/// the session here at `lease`.
+///
+/// Only the owner may save, so the lease is written first, and a failed save puts
+/// the earlier one back.
+fn install_session(sess: &mut session::Session, stage: &Path, lease: &storage::SessionLease) -> Result<()> {
+    install_file(&stage.join("todos.json"), &todo_file(&sess.id)?)?;
+    if let Some(dir) = sess.working_dir.as_deref() {
         let dest = crate::memory::project_memory_file(Path::new(dir))?;
         if !dest.exists() {
-            if let Some(parent) = dest.parent() {
-                std::fs::create_dir_all(parent)?;
-            }
-            std::fs::copy(&memory, dest)?;
+            install_file(&stage.join("project_memory.json"), &dest)?;
         }
     }
+    let previous = storage::read_session_lease(&sess.id);
+    storage::write_session_lease(lease)?;
+    if let Err(error) = sess.save_arrival() {
+        match previous {
+            Some(previous) => storage::write_session_lease(&previous)?,
+            None => storage::remove_session_lease(&sess.id),
+        }
+        return Err(error);
+    }
     Ok(())
+}
+
+fn install_file(from: &Path, to: &Path) -> Result<()> {
+    if from.is_file()
+        && let Some(parent) = to.parent()
+    {
+        horon_agent_platform::create_private_dir(parent, true)?;
+    }
+    copy_if_exists(from, to)
 }
 
 fn append_system_notice(sess: &mut session::Session, text: &str) {
@@ -1513,3 +1509,7 @@ fn step(phase: &str, detail: &str) {
         eprintln!("[cloud {phase}] {detail}");
     }
 }
+
+#[cfg(test)]
+#[path = "cloud_move_tests.rs"]
+mod tests;

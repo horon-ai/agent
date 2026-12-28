@@ -57,6 +57,9 @@ pub enum SessionLeaseBlock {
 impl std::fmt::Display for SessionLeaseBlock {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::MovedAway { host, .. } if host == "returned" => {
+                f.write_str("this session went back to the machine it came from; continue it there")
+            }
             Self::MovedAway { host, .. } => write!(
                 f,
                 "this session moved to `{host}`. Attach there with `horon-agent cloud attach`, or bring it back with `horon-agent cloud return`"
@@ -98,7 +101,7 @@ pub fn write_session_lease(lease: &SessionLease) -> anyhow::Result<()> {
     let path = lease_path(&lease.session_id)
         .ok_or_else(|| anyhow::anyhow!("invalid session id for lease: {}", lease.session_id))?;
     if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
+        horon_agent_platform::create_private_dir(parent, true)?;
     }
     let tmp = path.with_extension("json.tmp");
     std::fs::write(&tmp, serde_json::to_vec_pretty(lease)?)?;

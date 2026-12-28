@@ -1055,6 +1055,9 @@ pub(super) fn restore_agent_session_if_requested(
     resume_session: Option<&str>,
 ) -> Result<()> {
     if let Some(session_id) = resume_session {
+        if let Some(moved) = crate::storage::session_lease_block(session_id, u64::MAX) {
+            anyhow::bail!("{moved}");
+        }
         agent.restore_session_for_one_shot_run(session_id)?;
     }
     Ok(())

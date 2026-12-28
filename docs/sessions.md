@@ -44,6 +44,21 @@ An imported transcript is text only. It runs on your provider: the other agent's
 - Undo history does not survive a restart ([editing.md](editing.md)).
 - The session keeps its provider profile and model; `/model` changes them.
 
+## Moving a session to another machine
+
+`horon cloud move --session <id> --host <ssh alias>` hands a session to another machine, with its whole transcript, its
+todos and the project's git state (commits, uncommitted work and `.env` files). The project sits at the same path there.
+From then on only that machine may run turns; here the session answers with where it went.
+
+- `horon cloud doctor --host <alias>` checks the machine first. It needs `horon` and `git` there and an SSH login without a
+  prompt. `move --dry-run` copies and verifies without handing over.
+- `horon cloud attach` continues the session in this terminal, on its machine.
+- `horon cloud return` brings it back and merges the code three-way with what you changed here meanwhile (git 2.38 or
+  newer). Files both sides changed in the same place are named and left as they are here; the work of the other machine is at
+  `refs/horon-agent-cloud/<id>/cloud`. `--refs-only` fetches that ref without merging. A return that was interrupted can be
+  run again.
+- `horon cloud where` lists the sessions that were moved.
+
 ## Unattended sessions
 
 Sessions with no client attached (swarm workers, scheduled work) keep running in the daemon. When one stops for a decision:

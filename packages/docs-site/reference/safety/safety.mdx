@@ -671,13 +671,6 @@ failover keys in `ProviderConfig` (`crates/config-types/src/lib.rs`).
   journal is not read at runtime. A request whose resume had not finished at that point stays without a marker, so it
   can attempt one more resume. No path reads the legacy journal back as a marker source, in order not to revive the
   problem of a checkpoint swapping the journal.
-- **Installing a moved session deletes the legacy journal lock unconditionally.** The install path of `cloud move`
-  deletes the journal together with its lock sidecar. This build has no journal writer, so no process holds that
-  lock, which is why deleting without checking is right in this build. During a mixed period when an old build that
-  still writes the journal runs in the same home, however, that process may hold the lock. Deleting the file then
-  makes a third process create a new lock file and believe it took the same lock. The window is narrow (while the old
-  process runs during the move) and the outcome is just two owners believing they hold the lock, but it can happen
-  unless only this build runs in the environment.
 - **The budget guards' baseline is the 2026-11-05 tree.** The baseline files for `check_code_size.py`,
   `check_test_size.py`, `check_panics.py`, and `check_swallowed_errors.py` (`scripts/ci/*_budget.json`) were
   `--update`d to that day's tree when the repository moved to the public host. The large files this feature created

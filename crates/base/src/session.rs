@@ -49,6 +49,7 @@ use render::redact_json_value;
 mod resume_marker;
 mod storage_paths;
 mod streaming_guard;
+mod transfer;
 mod visibility;
 pub use crash::{
     CrashedSessionsInfo, detect_crashed_sessions, find_one_session, find_recent_crashed_sessions,
@@ -75,7 +76,6 @@ pub use render::{
     reasoning_line_markup, render_images, render_messages, render_messages_and_images,
     render_messages_and_images_with_compacted_history, split_rendered_reasoning, summarize_tool_calls,
 };
-pub use storage_paths::session_journal_path_from_snapshot;
 pub use storage_paths::{discard_session_original, session_exists, session_journal_path, session_path, store_paths};
 use storage_paths::{estimate_json_bytes, persist_vector_mode_label};
 pub use streaming_guard::StreamingGuard;

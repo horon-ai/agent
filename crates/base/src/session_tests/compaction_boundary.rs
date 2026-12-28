@@ -79,3 +79,67 @@ fn a_compaction_over_a_message_revised_later_still_lets_every_save_commit() -> R
     );
     Ok(())
 }
+
+#[test]
+fn a_compacted_session_keeps_every_message_on_the_way_to_another_machine_and_back() -> Result<()> {
+    let _lock = tests::lock_env();
+    let (_here_dir, here) = canonical_tempdir("horon-agent-transfer-here-")?;
+    let (_far_dir, far) = canonical_tempdir("horon-agent-transfer-far-")?;
+    let travel = |session: &Session| -> Result<Session> {
+        Ok(serde_json::from_slice(&serde_json::to_vec(
+            &session.history_snapshot()?,
+        )?)?)
+    };
+    let contents = |session: &Session| -> Result<Vec<String>> {
+        Ok(session
+            .history_messages()?
+            .iter()
+            .map(|m| m.content_preview())
+            .collect())
+    };
+    let id = "there_and_back";
+
+    let home = tests::EnvVarGuard::set("HORON_HOME", &here);
+    let mut session = Session::create_with_id(id.into(), None, None);
+    session.provider_key = Some("openai".into());
+    session.model = Some("test-model".into());
+    session.route_api_method = Some("openai-api".into());
+    for message in ["one", "two", "three", "four"] {
+        session.add_message(Role::User, text(message));
+    }
+    session.save()?;
+    session.compaction = Some(summary(2));
+    session.save()?;
+    drop(session);
+    let log = std::fs::read(Session::load(id)?.event_log_path()?)?;
+    let mut moved = travel(&Session::load(id)?)?;
+    drop(home);
+
+    let home = tests::EnvVarGuard::set("HORON_HOME", far.join("not-there-yet"));
+    moved.save_arrival()?;
+    drop(moved);
+    let mut session = Session::load(id)?;
+    assert_eq!(contents(&session)?, ["one", "two", "three", "four"]);
+    assert_eq!(
+        session.active_context().len(),
+        2,
+        "the summary still stands for the first two"
+    );
+    session.add_message(Role::User, text("five, far away"));
+    session.save()?;
+    let mut back = travel(&session)?;
+    drop(session);
+    drop(home);
+
+    let _home = tests::EnvVarGuard::set("HORON_HOME", &here);
+    back.save_arrival()?;
+    drop(back);
+    let session = Session::load(id)?;
+    assert_eq!(contents(&session)?, ["one", "two", "three", "four", "five, far away"]);
+    assert_eq!(session.active_context().len(), 3);
+    assert!(
+        std::fs::read(session.event_log_path()?)?.starts_with(&log),
+        "the log here only grows"
+    );
+    Ok(())
+}

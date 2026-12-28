@@ -3,6 +3,7 @@ pub mod add_dir;
 pub mod api_bridge;
 pub mod api_credentials;
 pub mod args;
+mod cloud_attach;
 pub mod cloud_doctor;
 pub mod cloud_move;
 pub mod commands;
