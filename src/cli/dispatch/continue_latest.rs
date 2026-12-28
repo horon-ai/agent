@@ -46,6 +46,9 @@ pub(super) fn latest_workspace_session(home: &Path, cwd: &Path, resumes_here: bo
     let rows = crate::cli::sessions::saved_sessions(&paths, resumes_here)?;
     rows.into_iter()
         .filter(|row| !row.archived)
+        // A reviewer, a worker or the advisor can end after the conversation it
+        // serves. The person never typed into it.
+        .filter(|row| !row.has_parent || row.branch)
         .filter(|row| {
             row.working_dir.as_deref().map(Path::new).is_some_and(|path| {
                 path == cwd || (path.is_absolute() && path.canonicalize().is_ok_and(|path| path == cwd))

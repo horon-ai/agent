@@ -197,7 +197,7 @@ impl Agent {
 ///
 /// The generation is a network call, so it needs a runtime, and the caller is
 /// synchronous: it may be a plain thread or a runtime worker. A scoped worker
-/// thread with its own current-thread runtime serves both without nesting
+/// thread on [`off_runtime`](crate::off_runtime) serves both without nesting
 /// runtimes, and a panic inside the worker becomes a provider error instead of
 /// unwinding into the caller.
 fn run_off_thread<F>(future: F) -> Result<HandoffDocument, HandoffError>
@@ -206,13 +206,9 @@ where
 {
     std::thread::scope(|scope| {
         let worker = scope.spawn(move || {
-            let runtime = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-                .map_err(|error| HandoffError::Provider {
-                    detail: format!("handoff runtime could not start: {error}"),
-                })?;
-            runtime.block_on(future)
+            crate::off_runtime::handle()
+                .map_err(|detail| HandoffError::Provider { detail })?
+                .block_on(future)
         });
         worker.join().unwrap_or_else(|_| {
             Err(HandoffError::Provider {

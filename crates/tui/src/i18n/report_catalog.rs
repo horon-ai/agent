@@ -94,6 +94,15 @@ const WORDS: &[(&str, [&str; 4])] = &[
         ],
     ),
     (
+        "No review starts by itself yet. /review starts one.",
+        [
+            "아직 리뷰가 저절로 시작되지는 않습니다. /review로 시작하세요.",
+            "レビューはまだ自動では始まりません。/review で始めてください。",
+            "目前审查不会自动开始。请用 /review 开始。",
+            "Ninguna revisión empieza sola todavía. /review inicia una.",
+        ],
+    ),
+    (
         "autoreview enabled",
         [
             "자동 리뷰 사용",

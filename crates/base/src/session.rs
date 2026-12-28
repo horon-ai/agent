@@ -903,12 +903,8 @@ impl Session {
         if self.additional_dirs() == directories {
             return false;
         }
-        if directories.is_empty() {
-            self.legacy_extensions.remove(ADDITIONAL_DIRS_EXTENSION);
-        } else {
-            self.legacy_extensions
-                .insert(ADDITIONAL_DIRS_EXTENSION.to_string(), serde_json::json!(directories));
-        }
+        let recorded = (!directories.is_empty()).then(|| serde_json::json!(directories));
+        self.set_extension(ADDITIONAL_DIRS_EXTENSION, recorded);
         if self.has_session_context_message() && !self.refresh_initial_session_context_message() {
             self.pending_additional_dirs_reminder =
                 Some(crate::prompt::additional_directories_line(&self.additional_dirs()));

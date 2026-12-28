@@ -204,10 +204,10 @@ fn spawn_supervisor(manifest: OvernightManifest, child: Session, provider: Arc<d
     if tokio::runtime::Handle::try_current().is_ok() {
         tokio::spawn(fut);
     } else {
-        std::thread::spawn(move || match tokio::runtime::Runtime::new() {
-            Ok(runtime) => runtime.block_on(fut),
-            Err(err) => crate::logging::error(&format!("Failed to start overnight supervisor runtime: {}", err)),
-        });
+        match crate::off_runtime::handle() {
+            Ok(handle) => drop(handle.spawn(fut)),
+            Err(err) => crate::logging::error(&format!("Failed to start overnight supervisor: {err}")),
+        }
     }
 }
 

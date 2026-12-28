@@ -57,6 +57,20 @@ impl Session {
         Ok(kept)
     }
 
+    /// Record that a person goes on in this child, so `--continue` may open it.
+    pub fn mark_branch(&mut self) {
+        self.set_extension(store::catalog::BRANCH_EXTENSION, Some(serde_json::json!(true)));
+    }
+
+    /// Set or remove one entry of the inert extension map.
+    pub(super) fn set_extension(&mut self, key: &str, value: Option<serde_json::Value>) {
+        let extensions = &mut self.legacy_extensions;
+        match value {
+            Some(value) => drop(extensions.insert(key.to_owned(), value)),
+            None => drop(extensions.remove(key)),
+        }
+    }
+
     pub(super) fn refresh_active_context(&mut self) -> Result<()> {
         let paths = self.event_state.paths.clone().context("session paths missing")?;
         let id = store::SessionId::parse(&self.id)?;

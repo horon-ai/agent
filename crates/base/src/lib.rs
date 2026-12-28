@@ -80,6 +80,7 @@ pub mod message;
 pub mod model_pricing;
 pub mod model_usage;
 pub mod monitor;
+pub mod off_runtime;
 pub mod open_url;
 pub mod output_style;
 pub mod packages;

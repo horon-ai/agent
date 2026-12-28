@@ -350,7 +350,8 @@ Rust 이벤트는 `RuntimeCommandResult { session_id, command, data, message }`
 - `subagents [list|show|create|edit|rename|delete|reset|set] …`: 하위 에이전트 역할과 실제로 적용될
   모델·추론 강도를 나열하거나, `horon agents`와 같은 저장소로 정의와 `[subagents.<name>]` 설정을
   관리한다. 바꾸면 세션의 역할 목록을 다시 수집한다.
-- `autoreview`, `autojudge`: 상태를 보여주고 명시적 on/off/toggle을 유지한다.
+- `autoreview`, `autojudge`: 상태를 보여주고 명시적 on/off/toggle을 유지한다. 리뷰는 아직
+  저절로 시작되지 않는다. `autoreview`는 선택만 저장하고 그렇게 알리며, 시작은 `review`가 한다.
 - `advisor`: 이 세션의 advisor가 도는지 보여 주고(`enabled`와 설정 기본값 `default_enabled`),
   `on`/`off`로 이 세션만 켜거나 끈다. 끄면 이 세션의 새 advisor 작업이 바로 멈춘다. 선택은
   실행 중인 세션에만 적용되며 `[advisor] enabled`나 다른 세션을 바꾸지 않는다.
@@ -780,7 +781,7 @@ NDJSON의 `tool_input`에는 제공자가 준 도구 호출 ID가 함께 나온�
 - 하위 명령 없이 인자 없는 `--resume`은 그 명령이 `horon-tui`로 넘어갈 수 있으면 작업
   디렉터리의 세션 목록을 터미널 클라이언트에서 열고, 그렇지 않으면 저장된 세션을 한 줄에
   하나씩 탭으로 구분해 모두 출력한다(`src/cli/dispatch.rs`).
-- `--continue`는 같은 실제 작업 디렉터리에서 가장 최근에 활동한 세션을 재개한다. `-C`로 작업 디렉터리를 지정할 수 있다. 보관된 세션은 제외한다. `--quiet`을 주지 않으면 표준 오류에 세션 ID를 표시한다. 조건에 맞는 세션이 없거나 `--resume` 또는 `--ssh`와 함께 쓰면 오류로 끝난다.
+- `--continue`는 같은 실제 작업 디렉터리에서 가장 최근에 활동한 세션을 재개한다. `-C`로 작업 디렉터리를 지정할 수 있다. 보관된 세션은 제외한다. 에이전트가 시작한 세션(리뷰어, 작업자, 조언자)도 제외하지만 fork와 handoff로 만든 세션은 포함한다. `--quiet`을 주지 않으면 표준 오류에 세션 ID를 표시한다. 조건에 맞는 세션이 없거나 `--resume` 또는 `--ssh`와 함께 쓰면 오류로 끝난다.
 
 ### 재개한 세션의 표시
 

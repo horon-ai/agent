@@ -343,15 +343,14 @@ pub fn trigger_final_extraction_with_dir(transcript: String, session_id: String,
 
     crate::memory_log::log_final_extraction(&session_id, transcript.len());
 
+    let extraction = run_final_extraction(transcript, session_id, working_dir);
     if let Ok(handle) = tokio::runtime::Handle::try_current() {
-        handle.spawn(run_final_extraction(transcript, session_id, working_dir));
+        handle.spawn(extraction);
     } else {
-        std::thread::spawn(
-            move || match tokio::runtime::Builder::new_current_thread().enable_all().build() {
-                Ok(runtime) => runtime.block_on(run_final_extraction(transcript, session_id, working_dir)),
-                Err(err) => crate::logging::info(&format!("Final extraction runtime startup failed: {}", err)),
-            },
-        );
+        match crate::off_runtime::handle() {
+            Ok(handle) => drop(handle.spawn(extraction)),
+            Err(err) => crate::logging::info(&format!("Final extraction: {err}")),
+        }
     }
 }
 

@@ -26,6 +26,8 @@ A repaired or rewound session keeps the branch it left. The bundle names the bra
 
 A session whose stored records are damaged is left out of `horon --resume` and `horon --continue`, and named on stderr. The others stay available.
 
+`horon --continue` opens your own conversations and the forks of them. It leaves out a session that an agent started, such as a reviewer or a worker; open one with `horon --resume <id>`.
+
 An imported transcript is text only. It runs on your provider: the other agent's model is kept only when the active profile lists it, and `-m` or `/model` picks another.
 
 ## Deleting

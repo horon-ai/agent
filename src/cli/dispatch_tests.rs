@@ -32,6 +32,18 @@ fn continue_selects_latest_unarchived_session_in_workspace() -> Result<()> {
             session.record_archive(true, "test")?;
         }
     }
+    // A child of an agent is not the person's conversation; a fork is.
+    let child = |id: &str, activity: i64, branch: bool| -> Result<()> {
+        let parent = Some("session_continue_latest".to_owned());
+        let mut session = session::Session::create_with_id(id.to_owned(), parent, None);
+        session.working_dir = Some(cwd.display().to_string());
+        session.last_active_at = Some(baseline + horon_agent_time::Duration::seconds(activity));
+        if branch {
+            session.mark_branch();
+        }
+        session.save()
+    };
+    child("session_continue_worker", 6000, false)?;
     // One damaged session must not hide the others.
     session::settle_derived_files();
     let log = home.join("sessions/session_continue_damaged/events.jsonl");
@@ -42,6 +54,8 @@ fn continue_selects_latest_unarchived_session_in_workspace() -> Result<()> {
             "session_continue_latest"
         );
     }
+    child("session_continue_fork", 2500, true)?;
+    assert_eq!(latest_workspace_session(&home, &cwd, false)?, "session_continue_fork");
     let empty = cwd.join("empty");
     assert_eq!(
         latest_workspace_session(&home, &empty, false).unwrap_err().to_string(),

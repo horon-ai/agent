@@ -6,11 +6,18 @@ use crate::*;
 use horon_agent_time::Timestamp;
 use serde::{Deserialize, Serialize};
 
+/// The metadata extension of a session with a parent that a person goes on in: a
+/// fork, a handoff or a recovered copy. Every other child belongs to an agent.
+pub const BRANCH_EXTENSION: &str = "branch";
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Summary {
     pub session_id: SessionId,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub has_parent: bool,
+    /// A child a person opened to go on in, such as a fork; see [`BRANCH_EXTENSION`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub branch: bool,
     pub head: EventId,
     pub title: Option<String>,
     pub custom_title: Option<String>,
@@ -112,7 +119,8 @@ impl CatalogEntry {
             Some(value) => Some(value.resolve(source, probe)?),
             None => None,
         };
-        let imported = metadata.legacy_extensions.get("legacy_index_display");
+        let extensions = &metadata.legacy_extensions;
+        let imported = extensions.get("legacy_index_display");
         let imported_text = |key: &str| {
             imported
                 .and_then(|row| row.get(key))
@@ -133,10 +141,7 @@ impl CatalogEntry {
             metadata.title.clone()
         }
         .or_else(|| self.first_prompt_title.clone());
-        let historical_activity = metadata
-            .legacy_extensions
-            .get("last_active_at_ms")
-            .and_then(serde_json::Value::as_i64);
+        let historical_activity = extensions.get("last_active_at_ms").and_then(serde_json::Value::as_i64);
         let local_path = paths.session_dir(&self.session_id)?.join("local-runtime.json");
         let recorded_activity = match std::fs::symlink_metadata(&local_path) {
             // A mirror that a crash left empty, or one an older build never
@@ -155,6 +160,7 @@ impl CatalogEntry {
         Ok(Summary {
             session_id: self.session_id.clone(),
             has_parent: metadata.parent_id.is_some(),
+            branch: extensions.contains_key(BRANCH_EXTENSION),
             head: self.head.clone(),
             metadata_updated_at: metadata.updated_at,
             last_active_at_ms,

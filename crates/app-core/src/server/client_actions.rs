@@ -599,6 +599,7 @@ fn clone_split_session(
         child.compaction = parent.compaction.clone();
     }
     child.inherit_cache_root(&parent);
+    child.mark_branch();
     child.system_prompt = parent.system_prompt.clone();
     child.working_dir = parent.working_dir.clone();
     child.model = parent.model.clone();
@@ -658,6 +659,7 @@ fn create_transfer_child_session(
     let todos = crate::todo::load_todos(parent_session_id).unwrap_or_default();
     let mut child = Session::create(Some(parent_session_id.to_string()), None);
     child.inherit_cache_root(parent);
+    child.mark_branch();
     child.replace_messages(Vec::new());
     child.compaction = compaction;
     child.system_prompt = parent.system_prompt.clone();

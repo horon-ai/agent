@@ -485,23 +485,19 @@ impl Agent {
 
 /// Run one generation to completion from a synchronous caller.
 ///
-/// Mirrors the handoff runner: a scoped worker thread with its own
-/// current-thread runtime, so a plain thread and a runtime worker can both call
-/// it without nesting runtimes, and a panic in the worker becomes a provider
-/// error instead of unwinding into the caller.
+/// Mirrors the handoff runner: a scoped worker thread on
+/// [`off_runtime`](crate::off_runtime), so a plain thread and a runtime worker
+/// can both call it without nesting runtimes, and a panic in the worker becomes
+/// a provider error instead of unwinding into the caller.
 fn run_off_thread<F>(future: F) -> Result<String, RewindSummaryError>
 where
     F: Future<Output = Result<String, RewindSummaryError>> + Send,
 {
     std::thread::scope(|scope| {
         let worker = scope.spawn(move || {
-            let runtime = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-                .map_err(|error| RewindSummaryError::Provider {
-                    detail: format!("rewind summary runtime could not start: {error}"),
-                })?;
-            runtime.block_on(future)
+            crate::off_runtime::handle()
+                .map_err(|detail| RewindSummaryError::Provider { detail })?
+                .block_on(future)
         });
         worker.join().unwrap_or_else(|_| {
             Err(RewindSummaryError::Provider {

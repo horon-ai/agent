@@ -2,7 +2,7 @@
 use crate::blobs::{Disk, checked_file, existing_or_new_file};
 use crate::cache_io::{Stamp, decode, encode, publish_derived};
 use crate::catalog_row::CatalogEntry;
-pub use crate::catalog_row::{SessionListing, SkippedEntry, Summary};
+pub use crate::catalog_row::{BRANCH_EXTENSION, SessionListing, SkippedEntry, Summary};
 use crate::checkpoint::SessionCache;
 use crate::*;
 use std::collections::BTreeMap;

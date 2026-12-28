@@ -120,6 +120,11 @@ const WITHOUT_EFFECT: &[(&str, &str, &str)] = &[
     ("ambient", "proactive_work", "the agent decides what a cycle works on"),
     ("ambient", "work_branch_prefix", "the agent names its branches itself"),
     (
+        "autoreview",
+        "enabled",
+        "no review starts by itself yet; /review starts one",
+    ),
+    (
         "provider",
         "anthropic_cache_ttl_1h",
         "the prompt cache lifetime is fixed",

@@ -315,11 +315,11 @@ pub fn lookup_harness(lang: Language, name: &str) -> Option<&'static str> {
         (L::Zh, "autojudge") => "开启或关闭自动 judge",
         (L::Es, "autojudge") => "activa o desactiva el judge automático",
 
-        (L::En, "autoreview") => "turn the automatic review on or off",
-        (L::Ko, "autoreview") => "자동 코드 리뷰를 켜거나 끕니다",
-        (L::Jp, "autoreview") => "自動レビューをオン・オフします",
-        (L::Zh, "autoreview") => "开启或关闭自动审查",
-        (L::Es, "autoreview") => "activa o desactiva la revisión automática",
+        (L::En, "autoreview") => "keep the automatic review choice (no review starts by itself yet)",
+        (L::Ko, "autoreview") => "자동 리뷰 선택을 저장합니다 (아직 저절로 시작되지는 않음)",
+        (L::Jp, "autoreview") => "自動レビューの選択を保存します（まだ自動では始まりません）",
+        (L::Zh, "autoreview") => "保存自动审查的选择（目前不会自动开始）",
+        (L::Es, "autoreview") => "guarda la elección de revisión automática (aún no empieza sola)",
 
         (L::En, "context") => "show what is filling the context window",
         (L::Ko, "context") => "컨텍스트 창을 차지하는 항목 구성을 표시합니다",

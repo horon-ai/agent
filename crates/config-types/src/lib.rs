@@ -748,13 +748,14 @@ impl Default for HooksConfig {
     }
 }
 
-/// Automatic end-of-turn code review configuration.
+/// Code review configuration.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct AutoReviewConfig {
-    /// Enable autoreview by default for new/resumed sessions (default: false)
+    /// The stored choice for automatic reviews (default: false). No review
+    /// starts by itself yet; `/review` starts one.
     pub enabled: bool,
-    /// Optional model override for autoreview reviewer sessions.
+    /// The model `/review` runs its reviewer session on.
     pub model: Option<String>,
 }
 

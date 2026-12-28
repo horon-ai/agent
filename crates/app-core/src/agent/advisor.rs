@@ -492,19 +492,18 @@ impl Agent {
         let worker_disabled = Arc::clone(&disabled);
         let worker_parent = parent_session_id.clone();
         // The blocking turn loop is not `Send` (it runs on an owned thread in the
-        // CLI and the swarm paths), so the advisor owns a dedicated thread with
-        // its own current-thread runtime instead of a spawned task. One thread
+        // CLI and the swarm paths), so the advisor owns a dedicated thread
+        // instead of a spawned task. It must not own a runtime too: a provider
+        // connection it opens would stall for every session once it is idle. One thread
         // also enforces "one advisor turn in flight" for free: later deltas wait
         // in the channel and are merged into the next turn.
         let worker_name = format!("advisor-{}", parent_session_id.chars().take(8).collect::<String>());
         let worker_child_session_id = child_session_id.clone();
         let spawned = std::thread::Builder::new().name(worker_name).spawn(move || {
-            let runtime = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
+            let runtime = match crate::off_runtime::handle() {
                 Ok(runtime) => runtime,
                 Err(error) => {
-                    logging::warn(&format!(
-                        "advisor runtime for session {worker_parent} could not start: {error}"
-                    ));
+                    logging::warn(&format!("advisor for session {worker_parent}: {error}"));
                     worker_disabled.store(true, Ordering::SeqCst);
                     advisor_sessions().remove(&worker_child_session_id);
                     return;

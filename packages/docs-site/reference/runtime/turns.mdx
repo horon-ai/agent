@@ -346,7 +346,8 @@ session's runtime host, including SSH and managed remote runtimes.
 - `subagents [list|show|create|edit|rename|delete|reset|set] …`: list subagent roles with their
   effective model and effort, or manage definitions and `[subagents.<name>]` settings through
   the same store as `horon agents`; a change refreshes the session's role roster.
-- `autoreview`, `autojudge`: show status and keep explicit on/off/toggle.
+- `autoreview`, `autojudge`: show status and keep explicit on/off/toggle. No review starts by
+  itself yet: `autoreview` only stores the choice and says so, and `review` starts one.
 - `advisor`: show whether this session's advisor runs (`enabled`, with the configured
   `default_enabled`), or turn it on or off for this session with `on`/`off`. Off stops new
   advisor work for this session at once. The choice lives with the running session and does
@@ -827,7 +828,7 @@ Passing `--resume` with no value on a bare launch (`horon --resume`) opens the t
 - A bare `--resume` with no subcommand opens the terminal client's session list for the working
   directory when the bare command would hand over to `horon-tui`; otherwise it prints every
   stored session, one tab-separated row each (`src/cli/dispatch.rs`).
-- `--continue` selects the most recently active non-archived session saved in the resolved working directory, including a directory selected with `-C`. It prints the session ID on stderr unless `--quiet` is set. It fails if no session qualifies and cannot be combined with `--resume` or `--ssh`.
+- `--continue` selects the most recently active non-archived session saved in the resolved working directory, including a directory selected with `-C`. A session an agent started (a reviewer, a worker, the advisor) does not qualify; a fork or a handoff does. It prints the session ID on stderr unless `--quiet` is set. It fails if no session qualifies and cannot be combined with `--resume` or `--ssh`.
 
 ### Displaying a resumed session
 

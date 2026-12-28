@@ -377,7 +377,10 @@ pub(crate) fn lines(report: &Report, look: &Look<'_>) -> Vec<Indented> {
             Row::Note { depth, text } => {
                 let pad = depth * LEVEL_INDENT;
                 let style = muted.add_modifier(Modifier::ITALIC);
-                lines.push(Indented::new(Line::from(Span::styled(text.clone(), style)), pad));
+                lines.push(Indented::new(
+                    Line::from(Span::styled(word(text).to_string(), style)),
+                    pad,
+                ));
             }
         }
     }
