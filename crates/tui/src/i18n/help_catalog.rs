@@ -856,6 +856,17 @@ pub fn keys_none(lang: Language, text: &str) -> String {
     }
 }
 
+/// In place of the answers while a window has the keys.
+pub fn close_to_answer(lang: Language) -> &'static str {
+    match lang {
+        Language::Ko => "위의 창을 닫으면 답할 수 있습니다",
+        Language::Jp => "上のウィンドウを閉じると回答できます",
+        Language::Zh => "关闭上面的窗口后即可作答",
+        Language::Es => "cierra la ventana de arriba para responder",
+        _ => "close the window above to answer",
+    }
+}
+
 /// Appended to the line about an unknown command.
 pub fn did_you_mean(lang: Language, name: &str) -> String {
     match lang {

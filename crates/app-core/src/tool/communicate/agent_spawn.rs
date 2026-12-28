@@ -389,7 +389,8 @@ pub(super) fn spawn_schema_properties(props: &mut serde_json::Map<String, Value>
 /// callers can tell custom definitions apart from built-in roles.
 pub(super) fn format_definitions(definitions: &[AgentDefinition]) -> String {
     if definitions.is_empty() {
-        return "No agent definitions found. Add Markdown files under .horon/agents/ or ~/.horon/agents/.".to_string();
+        let user = crate::storage::home_file("agents/");
+        return format!("No agent definitions found. Add Markdown files under .horon/agents/ or {user}.");
     }
     let mut out = format!("{} agent definition(s):\n", definitions.len());
     for definition in definitions {

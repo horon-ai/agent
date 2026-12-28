@@ -91,6 +91,15 @@ pub fn running_with_sandboxed_home() -> bool {
     }
 }
 
+/// How a message names `relative` in the home folder: `~/.horon/...`, or the
+/// whole path when `HORON_HOME` names another folder.
+pub fn home_file(relative: &str) -> String {
+    match std::env::var("HORON_HOME") {
+        Ok(home) => Path::new(&home).join(relative).display().to_string(),
+        Err(_) => format!("~/.horon/{relative}"),
+    }
+}
+
 pub fn logs_dir() -> Result<PathBuf> {
     Ok(horon_agent_dir()?.join("logs"))
 }

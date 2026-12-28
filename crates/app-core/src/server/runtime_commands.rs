@@ -517,9 +517,10 @@ fn skills_report(data: &Value) -> String {
     let mut report = String::from("## Loaded skills\n\n");
     let loaded = data["skills"].as_array().map(Vec::as_slice).unwrap_or(&[]);
     if loaded.is_empty() {
-        report.push_str(
-            "No skills loaded. Add skills under `~/.horon/skills/<name>/SKILL.md` or the workspace `.horon/skills`.\n",
-        );
+        report.push_str(&format!(
+            "No skills loaded. Add skills under `{}` or the workspace `.horon/skills`.\n",
+            crate::storage::home_file("skills/<name>/SKILL.md")
+        ));
     }
     for skill in loaded {
         let name = skill["name"].as_str().unwrap_or("");

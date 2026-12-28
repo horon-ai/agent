@@ -764,13 +764,14 @@ impl McpManagementTool {
         configured.sort();
 
         if servers.is_empty() && configured.is_empty() {
-            return Ok(ToolOutput::new(
+            let file = crate::storage::home_file("mcp.json");
+            return Ok(ToolOutput::new(format!(
                 "No MCP servers connected.\n\n\
                 To connect a server, use:\n\
-                {\"action\": \"connect\", \"server\": \"name\", \"command\": \"/path/to/server\", \"args\": []}\n\n\
-                Or add servers to ~/.horon/mcp.json or .horon/mcp.json and use {\"action\": \"reload\"}.\n\
+                {{\"action\": \"connect\", \"server\": \"name\", \"command\": \"/path/to/server\", \"args\": []}}\n\n\
+                Or add servers to {file} or .horon/mcp.json and use {{\"action\": \"reload\"}}.\n\
                 .claude/mcp.json is also supported for compatibility.",
-            )
+            ))
             .with_title("MCP: No servers"));
         }
 
@@ -1047,12 +1048,13 @@ impl McpManagementTool {
             if let Some(registry) = self.registry.as_ref().and_then(|registry| registry.upgrade()) {
                 registry.unregister_prefix("mcp__").await;
             }
-            return Ok(ToolOutput::new(
+            let file = crate::storage::home_file("mcp.json");
+            return Ok(ToolOutput::new(format!(
                 "No servers found in config.\n\n\
-                Add servers to ~/.horon/mcp.json (global) or .horon/mcp.json (project):\n\
-                {\n  \"servers\": {\n    \"server-name\": {\n      \"command\": \"/path/to/server\",\n      \"args\": [],\n      \"env\": {},\n      \"shared\": true\n    }\n  }\n}\n\n\
+                Add servers to {file} (global) or .horon/mcp.json (project):\n\
+                {{\n  \"servers\": {{\n    \"server-name\": {{\n      \"command\": \"/path/to/server\",\n      \"args\": [],\n      \"env\": {{}},\n      \"shared\": true\n    }}\n  }}\n}}\n\n\
                 .claude/mcp.json is also supported for compatibility."
-            ).with_title("MCP: Empty config"));
+            )).with_title("MCP: Empty config"));
         }
 
         // Unregister all existing MCP server tools before reload

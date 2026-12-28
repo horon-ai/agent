@@ -20,6 +20,11 @@ fn is_countdown(prompt: &Prompt) -> bool {
 }
 
 impl App {
+    /// Whether a window over the transcript takes the keys, a prompt's too.
+    pub(crate) fn window_open(&self) -> bool {
+        self.overlay.is_some() || self.picker.is_some() || self.side.is_some() || self.info.is_some()
+    }
+
     /// Whether `key` goes on with the draft instead of answering the prompt.
     ///
     /// A prompt can come up in the middle of a word. Until the typing pauses,

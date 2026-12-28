@@ -212,10 +212,10 @@ impl SkillTool {
                         install
                     ),
                     None => anyhow::anyhow!(
-                        "Skill '{}' is endorsed but not installed (source: {}). Install it into ~/.horon/skills/{}/SKILL.md, then run manage_skill reload_all.",
+                        "Skill '{}' is endorsed but not installed (source: {}). Install it into {}, then run manage_skill reload_all.",
                         name,
                         endorsed.source,
-                        name
+                        crate::storage::home_file(&format!("skills/{name}/SKILL.md"))
                     ),
                 }
             } else {
@@ -568,15 +568,17 @@ pub(crate) fn write_managed_skill_file(
 /// because a switch that is off is exactly why a skill the operator installed
 /// elsewhere does not appear here.
 fn skill_source_help() -> String {
+    use crate::storage::home_file;
     let mut help = String::from("Skills are loaded from, highest priority first:\n");
     for path in crate::skill::project_skill_paths() {
         help.push_str(&format!("- ./{path}/<skill-name>/SKILL.md (workspace)\n"));
     }
-    help.push_str("- ~/.horon/skills/<skill-name>/SKILL.md (user)\n");
+    help.push_str(&format!("- {} (user)\n", home_file("skills/<skill-name>/SKILL.md")));
     help.push_str("- ~/.claude/skills and installed Claude Code plugins ([skills] claude_user, off by default)\n");
     help.push_str("- ~/.agents/skills (user)\n");
     help.push_str("- ~/.codex/skills ([skills] codex_user, off by default)\n");
-    help.push_str("- ~/.horon/managed-skills ([tools] managed_skills, off by default)\n\n");
+    let managed = home_file("managed-skills");
+    help.push_str(&format!("- {managed} ([tools] managed_skills, off by default)\n\n"));
     help.push_str("A workspace skill wins over a user skill of the same name.\n\n");
     help
 }

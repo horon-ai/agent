@@ -81,7 +81,8 @@ fn server_rows(config: &McpConfig, policy: Option<&crate::hosting::HostingPolicy
 
 fn render_list(rows: &[Value]) -> String {
     if rows.is_empty() {
-        return "No MCP servers configured. Add servers to ~/.horon/mcp.json or .horon/mcp.json.\n".into();
+        let file = crate::storage::home_file("mcp.json");
+        return format!("No MCP servers configured. Add servers to {file} or .horon/mcp.json.\n");
     }
     let mut output = String::from("Configured MCP servers (not a connection check):\n");
     for row in rows {
