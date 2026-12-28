@@ -214,7 +214,7 @@ impl SkillTool {
                     None => anyhow::anyhow!(
                         "Skill '{}' is endorsed but not installed (source: {}). Install it into {}, then run manage_skill reload_all.",
                         name,
-                        endorsed.source,
+                        endorsed.display_source(),
                         crate::storage::home_file(&format!("skills/{name}/SKILL.md"))
                     ),
                 }
@@ -616,7 +616,7 @@ fn append_endorsed_skills(output: &mut String, installed: &std::collections::Has
             let status = if is_installed { "installed" } else { "not installed" };
             output.push_str(&format!("  - /{} [{}]\n", skill.name, status));
             output.push_str(&format!("      {}\n", skill.description));
-            output.push_str(&format!("      source: {}\n", skill.source));
+            output.push_str(&format!("      source: {}\n", skill.display_source()));
             if !is_installed && let Some(install) = skill.install {
                 output.push_str(&format!("      install: {}\n", install));
             }

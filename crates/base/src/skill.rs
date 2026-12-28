@@ -387,6 +387,17 @@ pub struct EndorsedSkill {
     pub install: Option<&'static str>,
 }
 
+impl EndorsedSkill {
+    /// Human/model-facing source description with `~/.horon/...` resolved to
+    /// `HORON_HOME` when overridden.
+    pub fn display_source(&self) -> std::borrow::Cow<'static, str> {
+        match self.source.strip_prefix("install into ~/.horon/") {
+            Some(relative) => std::borrow::Cow::Owned(format!("install into {}", crate::storage::home_file(relative))),
+            None => std::borrow::Cow::Borrowed(self.source),
+        }
+    }
+}
+
 /// Curated list of skills endorsed by horon-agent. Used by the `/skills` command to
 /// show users which recommended skills they have installed and which they are
 /// missing. This is the single source of truth for endorsed skills.

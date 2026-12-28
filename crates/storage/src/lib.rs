@@ -92,11 +92,13 @@ pub fn running_with_sandboxed_home() -> bool {
 }
 
 /// How a message names `relative` in the home folder: `~/.horon/...`, or the
-/// whole path when `HORON_HOME` names another folder.
+/// whole path when `HORON_HOME` is set.
 pub fn home_file(relative: &str) -> String {
-    match std::env::var("HORON_HOME") {
-        Ok(home) => Path::new(&home).join(relative).display().to_string(),
-        Err(_) => format!("~/.horon/{relative}"),
+    match std::env::var_os("HORON_HOME") {
+        Some(home) if !home.is_empty() && home.to_str().is_none_or(|s| !s.trim().is_empty()) => {
+            Path::new(&home).join(relative).display().to_string()
+        }
+        _ => format!("~/.horon/{relative}"),
     }
 }
 

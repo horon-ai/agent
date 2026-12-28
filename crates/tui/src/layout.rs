@@ -69,7 +69,7 @@ pub(crate) fn render(frame: &mut ratatui::Frame<'_>, app: &mut App) {
     } else {
         app.slash.empty().map(Popup::Empty)
     };
-    let hint = if popup.is_some() {
+    let hint = if popup.is_some() || app.prompt.is_some() || app.window_open() || app.replaying() {
         None
     } else {
         app.live_voice_hint()
@@ -100,6 +100,7 @@ pub(crate) fn render(frame: &mut ratatui::Frame<'_>, app: &mut App) {
     let fixed = base_reserved.saturating_add(MIN_TRANSCRIPT_ROWS);
     // Never let layout constraints clip the action or its permission scope.
     if let Some(prompts::Prompt::Approval(approval)) = &app.prompt
+        && !app.window_open()
         && fixed >= frame.area().height
     {
         // The card of a request whose call is unknown names only the tool: hiding
@@ -120,13 +121,7 @@ pub(crate) fn render(frame: &mut ratatui::Frame<'_>, app: &mut App) {
     // A structured question owns every key while open, so on a short pane it
     // takes the frame rather than letting the transcript and dock chop off its
     // options or answer hint.
-    if matches!(app.prompt, Some(prompts::Prompt::Ask(_)))
-        && app.side.is_none()
-        && app.info.is_none()
-        && app.picker.is_none()
-        && app.overlay.is_none()
-        && fixed >= frame.area().height
-    {
+    if matches!(app.prompt, Some(prompts::Prompt::Ask(_))) && !app.window_open() && fixed >= frame.area().height {
         frame.render_widget(Paragraph::new(prompt_rows), frame.area());
         return;
     }

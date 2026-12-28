@@ -371,3 +371,31 @@ fn narrow_short_ask_prompt_keeps_all_options_and_hint_visible() {
         rows.join("\n")
     );
 }
+
+#[test]
+fn waiting_prompt_keeps_ctrl_c_stop_over_completion_hint_and_short_overlay_does_not_deadlock() {
+    // 1. A dismissed slash draft (`/mod`) must not override `ctrl+c stop` on the bottom border.
+    let mut app = app();
+    app.pending_turn = true;
+    for ch in "/mod".chars() {
+        app.input.insert(ch);
+    }
+    app.slash.dismiss();
+    app.prompt = Some(crate::prompts::Prompt::approval("r1".into(), "bash".into()));
+    let mut terminal = Terminal::new(TestBackend::new(80, 24)).expect("test backend");
+    crate::draw(&mut terminal, &mut app).expect("draw");
+    let bottom: String = (0..80).map(|x| terminal.backend().buffer()[(x, 23)].symbol()).collect();
+    assert!(bottom.contains("ctrl+c stop"), "bottom border: {bottom}");
+    assert!(!bottom.contains("/model"), "completion hint leaked: {bottom}");
+
+    // 2. On a short terminal, an open overlay above an approval must remain visible
+    //    and must never set `input_blocked = true`.
+    let mut short_app = app;
+    short_app.info = Some(crate::overlays::info::InfoOverlay::new("Report", "overlay body"));
+    let mut short_term = Terminal::new(TestBackend::new(40, 8)).expect("short backend");
+    crate::draw(&mut short_term, &mut short_app).expect("draw short");
+    assert!(
+        !short_app.input_blocked,
+        "an open overlay must remain interactive on a short terminal"
+    );
+}

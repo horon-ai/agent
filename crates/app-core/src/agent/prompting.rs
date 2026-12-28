@@ -38,7 +38,7 @@ impl Agent {
             .map(|skill| {
                 serde_json::json!({
                     "name": skill.name, "description": skill.description, "category": skill.category,
-                    "source": skill.source, "install": skill.install, "installed": registry.contains(skill.name),
+                    "source": skill.display_source(), "install": skill.install, "installed": registry.contains(skill.name),
                 })
             })
             .collect();

@@ -269,3 +269,43 @@ fn a_star_in_the_tools_line_restricts_nothing() {
         );
     }
 }
+
+#[test]
+fn home_file_agent_def_error_and_endorsed_source_honor_horon_home() {
+    let sandbox = Sandbox::new();
+    let project = tempfile::tempdir().expect("project");
+
+    let err = resolve("nonexistent", Some(project.path()))
+        .expect_err("unknown agent")
+        .to_string();
+    assert!(
+        err.contains(&sandbox.home_agents().display().to_string()) && !err.contains("~/.horon/"),
+        "AgentDefinitionError must name HORON_HOME agents folder: {err}"
+    );
+
+    let opt = crate::skill::endorsed_skills()
+        .iter()
+        .find(|skill| skill.name == "optimization")
+        .expect("optimization endorsed");
+    let src = opt.display_source();
+    assert!(
+        src.contains(
+            &sandbox
+                ._dir
+                .path()
+                .join("skills/optimization/SKILL.md")
+                .display()
+                .to_string()
+        ) && !src.contains("~/.horon/"),
+        "endorsed display_source must honor HORON_HOME: {src}"
+    );
+
+    crate::env::remove_var("HORON_HOME");
+    assert_eq!(crate::storage::home_file("mcp.json"), "~/.horon/mcp.json");
+
+    crate::env::set_var("HORON_HOME", "");
+    assert_eq!(crate::storage::home_file("mcp.json"), "~/.horon/mcp.json");
+
+    crate::env::set_var("HORON_HOME", "   ");
+    assert_eq!(crate::storage::home_file("mcp.json"), "~/.horon/mcp.json");
+}

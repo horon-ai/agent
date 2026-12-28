@@ -246,10 +246,15 @@ pub(super) fn load_prompt_overlay_files_from_dir(working_dir: Option<&Path>) -> 
 
     if let Ok(global_overlay) = crate::storage::horon_agent_dir().map(|dir| dir.join("prompt-overlay.md"))
         && !same_canonical_path(&project_overlay, &global_overlay)
-        && let Some((content, size)) = load_file(&global_overlay, "Global Prompt Overlay (~/.horon/prompt-overlay.md)")
     {
-        total_chars += size;
-        contents.push(content);
+        let label = format!(
+            "Global Prompt Overlay ({})",
+            crate::storage::home_file("prompt-overlay.md")
+        );
+        if let Some((content, size)) = load_file(&global_overlay, &label) {
+            total_chars += size;
+            contents.push(content);
+        }
     }
 
     if contents.is_empty() {
@@ -289,13 +294,15 @@ pub(super) fn load_preferred_tools_files_from_dir(working_dir: Option<&Path>) ->
 
     if let Ok(global_preferred_tools) = crate::storage::horon_agent_dir().map(|dir| dir.join("preferred-tools.md"))
         && !same_canonical_path(&project_preferred_tools, &global_preferred_tools)
-        && let Some((content, size)) = load_file(
-            &global_preferred_tools,
-            "Global Preferred Tools (~/.horon/preferred-tools.md)",
-        )
     {
-        total_chars += size;
-        contents.push(content);
+        let label = format!(
+            "Global Preferred Tools ({})",
+            crate::storage::home_file("preferred-tools.md")
+        );
+        if let Some((content, size)) = load_file(&global_preferred_tools, &label) {
+            total_chars += size;
+            contents.push(content);
+        }
     }
 
     if contents.is_empty() {

@@ -170,7 +170,7 @@ pub fn install_endorsed(entry: &crate::skill::EndorsedSkill) -> Result<Installed
         anyhow::bail!(
             "The endorsed skill '{}' names the source \"{}\", which is not a git repository this action can install. {hint}",
             entry.name,
-            entry.source
+            entry.display_source()
         );
     };
     install(&repo, None, Some(entry.name))

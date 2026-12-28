@@ -8,6 +8,7 @@
 //! `RULES.md` is a sticky rule: it always applies, under the name `RULES` in
 //! the user's home and `RULES@project` in a workspace, so both can coexist.
 
+use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
 /// Whether an entry is a directory of rule files or one sticky `RULES.md`.
@@ -123,7 +124,7 @@ const ROWS: &[Row] = &[
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct SourcePath {
     pub(super) id: &'static str,
-    pub(super) label: &'static str,
+    pub(super) label: Cow<'static, str>,
     pub(super) path: PathBuf,
     pub(super) kind: EntryKind,
 }
@@ -147,10 +148,14 @@ pub(super) fn resolve(working_dir: Option<&Path>, omp_user: bool) -> Vec<SourceP
                 Base::AgentHome => crate::storage::horon_agent_dir().map(|home| home.join(entry.relative)),
                 Base::UserHome => crate::storage::user_home_path(entry.relative),
             };
+            let label = match entry.base {
+                Base::AgentHome => Cow::Owned(crate::storage::home_file(entry.relative)),
+                Base::Project | Base::UserHome => Cow::Borrowed(entry.label),
+            };
             match resolved {
                 Ok(path) => paths.push(SourcePath {
                     id: row.id,
-                    label: entry.label,
+                    label,
                     path,
                     kind: entry.kind,
                 }),

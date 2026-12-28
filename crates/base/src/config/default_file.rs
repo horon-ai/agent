@@ -900,7 +900,21 @@ prevent_sleep_while_streaming = true
 desktop_notifications = true
 
 	"##;
-        default_content.to_string()
+        let config_path = crate::storage::home_file("config.toml");
+        if config_path == "~/.horon/config.toml" {
+            return default_content.to_string();
+        }
+        let comment_path = |relative: &str| crate::storage::home_file(relative).replace(['\r', '\n'], " ");
+        let toml_plugin = comment_path("plugins/rtk-transform")
+            .replace('\\', "\\\\")
+            .replace('"', "\\\"");
+        default_content
+            .replace("~/.horon/config.toml", &comment_path("config.toml"))
+            .replace("~/.horon/managed-skills/", &comment_path("managed-skills/"))
+            .replace("~/.horon/skills", &comment_path("skills"))
+            .replace("~/.horon/rules", &comment_path("rules"))
+            .replace("~/.horon/mcp.json", &comment_path("mcp.json"))
+            .replace("~/.horon/plugins/rtk-transform", &toml_plugin)
     }
 }
 
@@ -912,7 +926,11 @@ mod tests {
     /// a config file that horon-agent itself cannot read. Parse it here.
     #[test]
     fn default_config_template_parses() {
+        let _guard = crate::storage::lock_test_env();
+        let prev = std::env::var_os("HORON_HOME");
+        crate::env::remove_var("HORON_HOME");
         let template = Config::default_config_file_contents();
+        assert!(template.contains("# Location: ~/.horon/config.toml"));
         let config = toml::from_str::<Config>(&template).expect("the shipped config template must parse");
         assert_eq!(config.tools.mcp_tools, McpToolsMode::Auto);
         assert_eq!(config.tools.mcp_tools_token_threshold, 8_000);
@@ -925,5 +943,17 @@ mod tests {
             ReasoningDisplayMode::Full,
             "the shipped user config must keep the full reasoning trace visible"
         );
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        crate::env::set_var("HORON_HOME", dir.path());
+        let overridden = Config::default_config_file_contents();
+        let expected = dir.path().join("config.toml").display().to_string();
+        assert!(overridden.contains(&expected), "overridden config path missing");
+        assert!(!overridden.contains("~/.horon/"), "hardcoded ~/.horon leaked");
+        toml::from_str::<Config>(&overridden).expect("overridden config template must still parse");
+        match prev {
+            Some(home) => crate::env::set_var("HORON_HOME", home),
+            None => crate::env::remove_var("HORON_HOME"),
+        }
     }
 }

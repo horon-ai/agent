@@ -182,13 +182,15 @@ impl std::fmt::Display for AgentDefinitionError {
             Self::Unknown { name, known } if known.is_empty() => write!(
                 formatter,
                 "Unknown agent '{name}': no agent definitions exist. \
-                 Add a .md file under .horon/agents/ or ~/.horon/agents/."
+                 Add a .md file under .horon/agents/ or {}.",
+                crate::storage::home_file("agents/")
             ),
             Self::Unknown { name, known } => write!(
                 formatter,
                 "Unknown agent '{name}'. Known agents: {}. \
-                 Add custom .md files under .horon/agents/ or ~/.horon/agents/.",
-                known.join(", ")
+                 Add custom .md files under .horon/agents/ or {}.",
+                known.join(", "),
+                crate::storage::home_file("agents/")
             ),
             Self::Unreadable { name, reason } => {
                 write!(formatter, "Agent definition '{name}' could not be read: {reason}")

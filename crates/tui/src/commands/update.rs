@@ -168,7 +168,15 @@ impl App {
                 crate::i18n::session(lang, crate::i18n::SessionKey::UpdateFinished).replace("{body}", &body),
             );
         } else if body.is_empty() {
-            self.warn(crate::i18n::session(lang, crate::i18n::SessionKey::UpdateFailedEmpty));
+            let msg = crate::i18n::session(lang, crate::i18n::SessionKey::UpdateFailedEmpty);
+            let msg = match std::env::var_os("HORON_HOME") {
+                Some(home) if !home.is_empty() && home.to_str().is_none_or(|s| !s.trim().is_empty()) => {
+                    let logs = std::path::Path::new(&home).join("logs").display().to_string();
+                    msg.replace("~/.horon/logs", &logs)
+                }
+                _ => msg.to_string(),
+            };
+            self.warn(msg);
         } else {
             self.warn(crate::i18n::session(lang, crate::i18n::SessionKey::UpdateFailedBody).replace("{body}", &body));
         }

@@ -387,9 +387,16 @@ mod multiline_tests {
         app.prompt = Some(Prompt::approval("r1".to_string(), "bash".to_string()));
         let text = |spans: Vec<Span<'static>>| -> String { spans.iter().map(|span| &*span.content).collect() };
         let card = |app: &App| -> String { rows(app, 80, 30).into_iter().map(|line| text(line.spans)).collect() };
-        let footer = |app: &App| text(crate::dock::frame::hint_chips(app, true, 60));
+        let footer = |app: &App, running: bool| text(crate::dock::frame::hint_chips(app, running, 60));
         assert!(card(&app).contains("y allow"), "{}", card(&app));
-        assert_eq!(footer(&app), "ctrl+c stop");
+        assert_eq!(footer(&app, true), "ctrl+c stop");
+        assert_eq!(footer(&app, false), "");
+
+        // Under a prompt with only a local shell running (no pending turn), ctrl+c
+        // would quit the client instead of stopping the shell, so do not advertise it.
+        app.local_shell = true;
+        assert_eq!(footer(&app, false), "");
+        app.local_shell = false;
 
         app.info = Some(crate::overlays::info::InfoOverlay::new("title", "text"));
         assert!(
@@ -397,6 +404,32 @@ mod multiline_tests {
             "{}",
             card(&app)
         );
-        assert_eq!(footer(&app), "");
+        assert_eq!(footer(&app, true), "");
+
+        // Ask cards behind an open overlay also tell the user to close the window first.
+        app.prompt = Some(Prompt::ask(
+            "a1".to_string(),
+            vec![AskQuestion {
+                id: Some("q1".to_string()),
+                header: None,
+                question: "Pick one".to_string(),
+                options: vec![AskOption {
+                    label: "yes".to_string(),
+                    description: None,
+                }],
+                multi: false,
+                recommended: None,
+            }],
+        ));
+        assert!(
+            card(&app).contains("close the window above to answer"),
+            "{}",
+            card(&app)
+        );
+
+        // Even with no prompt, an open overlay owns keys so dock-border chips stay empty.
+        app.prompt = None;
+        assert_eq!(footer(&app, true), "");
+        assert_eq!(footer(&app, false), "");
     }
 }

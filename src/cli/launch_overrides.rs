@@ -540,22 +540,30 @@ pub(crate) fn apply_discovery(launch: &LaunchOverrideArgs) -> Result<()> {
         .concat();
     if launch.no_rules {
         crate::env::set_var(NO_RULES_ENV, "1");
-        let mut sources = vec![(
-            ".horon/prompt-overlay.md",
-            Path::new(".horon/prompt-overlay.md").to_path_buf(),
-        )];
-        sources.push((
-            ".horon/preferred-tools.md",
-            Path::new(".horon/preferred-tools.md").to_path_buf(),
-        ));
+        let mut sources: Vec<(String, PathBuf)> = vec![
+            (
+                ".horon/prompt-overlay.md".to_string(),
+                Path::new(".horon/prompt-overlay.md").to_path_buf(),
+            ),
+            (
+                ".horon/preferred-tools.md".to_string(),
+                Path::new(".horon/preferred-tools.md").to_path_buf(),
+            ),
+        ];
         if let Ok(dir) = crate::storage::horon_agent_dir() {
-            sources.push(("~/.horon/prompt-overlay.md", dir.join("prompt-overlay.md")));
-            sources.push(("~/.horon/preferred-tools.md", dir.join("preferred-tools.md")));
+            sources.push((
+                crate::storage::home_file("prompt-overlay.md"),
+                dir.join("prompt-overlay.md"),
+            ));
+            sources.push((
+                crate::storage::home_file("preferred-tools.md"),
+                dir.join("preferred-tools.md"),
+            ));
         }
         let mut skipped = existing(&sources);
         skipped.extend(present_sources(None));
         if crate::config::config().features.foreign_rules {
-            skipped.push("imported foreign rules");
+            skipped.push("imported foreign rules".to_string());
         }
         if rule_patterns.is_empty() {
             report_skipped("--no-rules", &skipped);
@@ -608,15 +616,15 @@ fn apply_skill_filter(launch: &LaunchOverrideArgs) -> Result<()> {
     Ok(())
 }
 
-fn existing(sources: &[(&'static str, PathBuf)]) -> Vec<&'static str> {
+fn existing<S: AsRef<str>>(sources: &[(S, PathBuf)]) -> Vec<String> {
     sources
         .iter()
         .filter(|(_, path)| path.is_file())
-        .map(|(label, _)| *label)
+        .map(|(label, _)| label.as_ref().to_string())
         .collect()
 }
 
-fn report_skipped(flag: &str, skipped: &[&str]) {
+fn report_skipped(flag: &str, skipped: &[String]) {
     let list = if skipped.is_empty() {
         "nothing, because none of its files exist".to_string()
     } else {

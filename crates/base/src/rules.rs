@@ -289,7 +289,7 @@ pub fn effective_for_session(working_dir: Option<&Path>, is_subagent: bool) -> V
 }
 
 /// Display labels of rule sources that currently hold rule files for `working_dir`.
-pub fn present_sources(working_dir: Option<&Path>) -> Vec<&'static str> {
+pub fn present_sources(working_dir: Option<&Path>) -> Vec<String> {
     let omp_user = crate::config::config().rules.omp_user;
     sources::resolve(working_dir, omp_user)
         .into_iter()
@@ -297,6 +297,6 @@ pub fn present_sources(working_dir: Option<&Path>) -> Vec<&'static str> {
             sources::EntryKind::Dir => !sources::rule_files(&source.path).is_empty(),
             sources::EntryKind::Sticky(_) => source.path.is_file(),
         })
-        .map(|source| source.label)
+        .map(|source| source.label.into_owned())
         .collect()
 }
