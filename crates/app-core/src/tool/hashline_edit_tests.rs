@@ -405,7 +405,7 @@ async fn hashline_edit_refuses_fifo_and_dangling_symlink_move_destination() {
     if std::process::Command::new("mkfifo")
         .arg(&fifo)
         .status()
-        .is_ok_and(|status| status.success())
+        .is_ok_and(|status| status.success() && fifo.exists())
     {
         let fifo_err = EditTool::new()
             .execute(
