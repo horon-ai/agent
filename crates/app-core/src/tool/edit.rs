@@ -363,6 +363,55 @@ fn replace_parameters_schema() -> Value {
     })
 }
 
+/// Take the line numbers off an `old_string` copied from a listing, and count
+/// the lines it had them on.
+///
+/// `read` puts `N#tag:` before each line, and other agents `N` and a tab or an
+/// arrow. Text with the numbers is never in the file, unless the file is such a
+/// listing itself, and then it is left alone.
+fn strip_copied_line_numbers(edit: &mut EditOperation, content: &str) -> usize {
+    if !edit
+        .old_string
+        .trim_start()
+        .starts_with(|first: char| first.is_ascii_digit())
+        || content.contains(&edit.old_string)
+    {
+        return 0;
+    }
+    let (stripped, count) = super::write::strip_hashline_prefixes(&edit.old_string);
+    if count > 0 {
+        edit.old_string = stripped.into_owned();
+        return count;
+    }
+    let Some(old_string) = without_numbers(&edit.old_string).filter(|text| content.contains(text.as_str())) else {
+        return 0;
+    };
+    let count = old_string.split('\n').filter(|line| !line.trim().is_empty()).count();
+    edit.old_string = old_string;
+    if let Some(new_string) = without_numbers(&edit.new_string) {
+        edit.new_string = new_string;
+    }
+    count
+}
+
+/// `text` without the number, and the tab or arrow after it, that starts every
+/// line. `None` when a line has none.
+fn without_numbers(text: &str) -> Option<String> {
+    let lines: Option<Vec<&str>> = (text.split('\n'))
+        .map(|line| {
+            if line.trim().is_empty() {
+                return Some(line);
+            }
+            let rest = line
+                .trim_start()
+                .trim_start_matches(|digit: char| digit.is_ascii_digit());
+            let numbered = rest.len() < line.trim_start().len();
+            rest.strip_prefix(['\t', '→']).filter(|_| numbered)
+        })
+        .collect();
+    lines.map(|lines| lines.join("\n"))
+}
+
 /// An edit of nothing into something is how other agents make a file.
 fn no_file_to_edit(requested: &str, path: &Path, edits: &[EditOperation], ctx: Option<&ToolContext>) -> anyhow::Error {
     if edits.iter().all(|edit| edit.old_string.is_empty()) {
@@ -406,6 +455,9 @@ async fn execute_replace(input: Value, ctx: ToolContext) -> Result<ToolOutput> {
         return Err(anyhow::anyhow!(refusal));
     }
     let (content, notebook) = super::notebook::open(&path, content);
+    for edit in &mut edits {
+        stripped_prefix_lines += strip_copied_line_numbers(edit, &content);
+    }
 
     let tools = &crate::config::config().tools;
     let touches_bom = edits.iter().any(|edit| edit.old_string.contains('\u{feff}'));
@@ -887,6 +939,33 @@ mod tests {
             new_string: new.into(),
             replace_all: false,
         }
+    }
+
+    #[test]
+    fn line_numbers_copied_from_a_listing_are_taken_off() {
+        let content = "fn a() {\n    b(1);\n\n    c(2);\n}\n";
+        let settle = |old: &str, new: &str| {
+            let mut edit = op(old, new);
+            let count = strip_copied_line_numbers(&mut edit, content);
+            (edit.old_string, edit.new_string, count)
+        };
+        let plain = ("    b(1);\n\n    c(2);".to_string(), "    d();".to_string(), 2);
+        assert_eq!(settle("     2→    b(1);\n\n     4→    c(2);", "    d();"), plain);
+        assert_eq!(settle("2\t    b(1);\n\n4\t    c(2);", "2\t    d();"), plain);
+        let own = settle("     2#c680:    b(1);\n     3#0d91:\n     4#ab12:    c(2);", "    d();");
+        assert_eq!(own, ("    b(1);\n\n    c(2);".to_string(), "    d();".to_string(), 3));
+
+        for other in ["2→    zzz();", "    b(1);", "2 b(1);"] {
+            assert_eq!(settle(other, "x"), (other.to_string(), "x".to_string(), 0));
+        }
+        let table = "1\tone\n2\ttwo\n";
+        let mut edit = op("2\ttwo", "2\tzwei");
+        assert_eq!(
+            strip_copied_line_numbers(&mut edit, table),
+            0,
+            "a file of numbers and tabs"
+        );
+        assert_eq!(edit.new_string, "2\tzwei");
     }
 
     #[test]

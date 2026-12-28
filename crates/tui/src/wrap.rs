@@ -841,6 +841,11 @@ fn break_rows(cells: &[Cell], width: usize, indent: usize, mut row: impl FnMut(R
     count
 }
 
+/// Whether `span` is one bar of a block quote: a thin rail and a blank.
+pub(crate) fn is_quote_bar(span: &Span<'_>) -> bool {
+    matches!(span.content.as_ref(), "▏ " | "| ")
+}
+
 /// One row of cells, with adjacent cells of the same style in one span.
 ///
 /// `lead` columns are spent in front of the cells, which is where a continuation
@@ -850,8 +855,17 @@ fn row_of(cells: &[Cell], line: &Line<'static>, index: usize, lead: usize) -> Li
     #[cfg(test)]
     built::note();
     let mut spans: Vec<Span<'static>> = Vec::with_capacity(usize::from(lead > 0) + usize::from(!cells.is_empty()));
-    if lead > 0 {
-        spans.push(padding(lead));
+    let mut blank = lead;
+    // The bars of a quote stand in front of every row of it.
+    for bar in line.spans.iter().take_while(|span| is_quote_bar(span)) {
+        if blank < 2 {
+            break;
+        }
+        spans.push(bar.clone());
+        blank -= 2;
+    }
+    if blank > 0 {
+        spans.push(padding(blank));
     }
     let mut i = 0;
     while i < cells.len() {

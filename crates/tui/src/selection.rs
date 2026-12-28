@@ -307,6 +307,12 @@ fn push_sliced_columns(
         _ if railed => 1,
         _ => 0,
     };
+    // Rows of one quoted line repeat its bars.
+    let bars = row
+        .spans
+        .iter()
+        .take_while(|span| joined && crate::wrap::is_quote_bar(span));
+    let skipped = skipped.max(bars.count());
     let mut last_included = false;
     // The last span of a railed row is the padding of its face.
     let text = row.spans.len() - usize::from(railed && row.spans.len() > skipped);
@@ -390,6 +396,26 @@ pub(crate) fn paint(frame: &mut ratatui::Frame<'_>, app: &mut crate::app::App) {
 mod tests {
     use super::*;
     use ratatui::layout::Rect;
+
+    #[test]
+    fn a_wrapped_quote_is_copied_as_one_line_without_the_repeated_bar() {
+        let line = Line::from(vec!["▏ ".into(), "words that go on".into()]);
+        let rows = crate::wrap::wrap_indented(&line, 12, 2);
+        assert!(rows.len() > 1);
+        let mut selection = Selection::start(Point {
+            column: 0,
+            distance: rows.len() - 1,
+        });
+        selection.extend(
+            Point {
+                column: 11,
+                distance: 0,
+            },
+            None,
+        );
+        selection.finish();
+        assert_eq!(selection.text(&rows, 12, &["▌", "▏"]), "▏ words that go on");
+    }
 
     #[test]
     fn painting_selection_after_narrow_resize_or_inside_overlay_stays_in_bounds() {

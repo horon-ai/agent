@@ -29,7 +29,9 @@ fn span_with<'a>(line: &'a Line<'static>, content: &str) -> &'a Span<'static> {
 #[test]
 fn text_split_where_the_lines_settle_draws_the_same_as_the_text_whole() {
     let sample = "# Title\r\n\r\nwords with `code`\n- one\n- two\n\n| a | b |\n| - | - |\n| 1 | 2 |\nafter the table\n\n\
-        ```rust\nfn main() {\n\n}\n```\n```diagram\nA --> B\n```\n```chart\nbar\n```\n> quote\n---\n한글 문장\ntail";
+        ```rust\nfn main() {\n\n}\n```\n```diagram\nA --> B\n```\n```chart\nbar\n```\n> quote\n---\n한글 문장\n\
+        1. item\n   under it\n   - nested\n     under that\n\n     and on\n2. next\n\
+        > | a | b |\n> |---|---|\n> | 1 | 2 |\n> after\n> a | b\ntail";
     let theme = Theme::default();
     let symbols = SymbolPreset::Unicode.symbols();
     let options = Options {
@@ -553,4 +555,65 @@ fn bold_and_italic_together_leave_no_star() {
         .find(|span| span.content == "both")
         .expect("the word");
     assert!(styled.style.add_modifier.contains(Modifier::BOLD | Modifier::ITALIC));
+}
+
+#[test]
+fn a_line_written_under_a_list_item_is_drawn_under_its_text() {
+    let rows = unicode(
+        "1. one\n   under\n   - two\n     under\n\n     and on\n- [ ] box\n      deep\nafter\n  as typed\n",
+        40,
+    );
+    let drawn: Vec<String> = rows.iter().map(plain).collect();
+    assert_eq!(
+        drawn,
+        [
+            "1. one",
+            "   under",
+            "  • two",
+            "    under",
+            "",
+            "    and on",
+            "☐ box",
+            "  deep",
+            "after",
+            "  as typed"
+        ]
+    );
+}
+
+#[test]
+fn every_row_of_a_quote_has_its_bars() {
+    let rows = unicode("> - a quoted item that wraps\n>> deeper text that wraps as well\n", 18);
+    let drawn: Vec<String> = rows.iter().map(|row| plain(row).trim_end().to_string()).collect();
+    assert_eq!(
+        drawn,
+        [
+            "▏ • a quoted item",
+            "▏   that wraps",
+            "▏ ▏ deeper text",
+            "▏ ▏ that wraps as",
+            "▏ ▏ well"
+        ]
+    );
+    let ascii = rows_of("> words that go on", 12, SymbolPreset::Ascii, ColorDepth::None, false);
+    assert!(ascii.iter().all(|row| plain(row).starts_with("| ")), "{ascii:?}");
+}
+
+#[test]
+fn a_quoted_table_is_a_table_behind_the_bar() {
+    let rows = unicode(
+        "> before\n> | a | b |\n> |---|---|\n> | 1 | 2 |\n> a | b\n\n> x | y\n",
+        30,
+    );
+    let drawn: Vec<String> = rows.iter().map(|row| plain(row).trim_end().to_string()).collect();
+    assert!(
+        drawn
+            .iter()
+            .filter(|row| !row.is_empty())
+            .all(|row| row.starts_with("▏ ")),
+        "{drawn:?}"
+    );
+    assert!(drawn.iter().any(|row| row.contains("│ 1 │ 2 │")), "{drawn:?}");
+    assert!(!drawn.iter().any(|row| row.contains("---")), "{drawn:?}");
+    assert_eq!(drawn.last().unwrap(), "▏ x | y");
 }
