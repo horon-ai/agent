@@ -734,34 +734,21 @@ impl McpManager {
         tools.into_iter().map(|((server, _), tool)| (server, tool)).collect()
     }
 
-    /// Call a tool on a specific server.
-    ///
-    /// Connect-on-first-call: if the server is configured but not yet connected
-    /// (e.g. because we advertised its tools early from the on-disk schema cache
-    /// while the background connection was still settling), this connects it
-    /// first, bounded by `CONNECT_ON_CALL_TIMEOUT`. This is the latency we
-    /// deliberately deferred from spawn — paid only when a tool is actually
-    /// used, never blocking startup.
-    pub async fn call_tool(&self, server: &str, tool: &str, arguments: serde_json::Value) -> Result<ToolCallResult> {
+    /// Resolve the live [`McpHandle`] for `server`, connecting on first use (and
+    /// reconnecting once if the transport was already gone before send). Callers
+    /// holding an `RwLockReadGuard<McpManager>` should drop it before awaiting
+    /// [`McpHandle::call_tool`] so a slow server never stalls manager writes.
+    pub async fn resolve_tool_handle(&self, server: &str, tool: &str) -> Result<McpHandle> {
         if let Some(seconds) = self.watch.suspension_seconds(server) {
             anyhow::bail!(
                 "MCP server '{server}' is suspended after repeated connection failures; \
                  retry in {seconds}s or run the mcp tool with action=reload."
             );
         }
-
-        // Whether a live connection existed before this attempt. A call that
-        // started on a live handle may already have reached the server, so its
-        // failure is never replayed; only a server that was already gone can be
-        // reconnected and retried.
         if let Some(handle) = self.watch.handle_for(server).await {
-            return handle.call_tool(tool, arguments).await;
+            return Ok(handle);
         }
-        let handle = match self.connect_for_call(server, tool).await {
-            // One more attempt, and only for a connection that was lost: once
-            // there is a handle the call goes out exactly once, because
-            // replaying a call the server may already have executed is how
-            // duplicates happen.
+        match self.connect_for_call(server, tool).await {
             Err(error) if is_transport_failure(&error) => {
                 crate::logging::info(&format!(
                     "MCP: transport to '{server}' was gone before the request was sent; reconnecting once"
@@ -774,7 +761,12 @@ impl McpManager {
                 }
             }
             connected => connected,
-        }?;
+        }
+    }
+
+    /// Call a tool on a specific server, connecting on first use if needed.
+    pub async fn call_tool(&self, server: &str, tool: &str, arguments: serde_json::Value) -> Result<ToolCallResult> {
+        let handle = self.resolve_tool_handle(server, tool).await?;
         handle.call_tool(tool, arguments).await
     }
 

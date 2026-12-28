@@ -20,14 +20,21 @@ const NO_CONNECTED_SERVERS: &str =
 impl McpManagementTool {
     /// `resources`: list the resources of one server, or of every connected one.
     pub(super) async fn resources_action(&self, params: McpToolInput) -> Result<ToolOutput> {
-        let manager = self.manager.read().await;
-        let servers = listing_targets(&manager, params.server.as_deref()).await;
-        if servers.is_empty() {
-            return Ok(ToolOutput::new(NO_CONNECTED_SERVERS).with_title("MCP: Resources"));
-        }
+        let handles = {
+            let manager = self.manager.read().await;
+            let servers = listing_targets(&manager, params.server.as_deref()).await;
+            if servers.is_empty() {
+                return Ok(ToolOutput::new(NO_CONNECTED_SERVERS).with_title("MCP: Resources"));
+            }
+            let mut resolved = Vec::with_capacity(servers.len());
+            for server in servers {
+                let handle = manager.server_handle(&server).await?;
+                resolved.push((server, handle));
+            }
+            resolved
+        };
         let mut out = String::new();
-        for server in servers {
-            let handle = manager.server_handle(&server).await?;
+        for (server, handle) in handles {
             out.push_str(&format!("## {server}\n"));
             if !handle.supports_resources() {
                 out.push_str(&format!(
@@ -63,8 +70,10 @@ impl McpManagementTool {
             .uri
             .clone()
             .ok_or_else(|| anyhow::anyhow!("'uri' is required for action=read_resource"))?;
-        let manager = self.manager.read().await;
-        let handle = manager.server_handle(&server).await?;
+        let handle = {
+            let manager = self.manager.read().await;
+            manager.server_handle(&server).await?
+        };
         if !handle.supports_resources() {
             return Ok(ToolOutput::new(unsupported_capability_message("resources", &server))
                 .with_title(format!("MCP: {server}")));
@@ -76,14 +85,21 @@ impl McpManagementTool {
 
     /// `prompts`: list the prompts of one server, or of every connected one.
     pub(super) async fn prompts_action(&self, params: McpToolInput) -> Result<ToolOutput> {
-        let manager = self.manager.read().await;
-        let servers = listing_targets(&manager, params.server.as_deref()).await;
-        if servers.is_empty() {
-            return Ok(ToolOutput::new(NO_CONNECTED_SERVERS).with_title("MCP: Prompts"));
-        }
+        let handles = {
+            let manager = self.manager.read().await;
+            let servers = listing_targets(&manager, params.server.as_deref()).await;
+            if servers.is_empty() {
+                return Ok(ToolOutput::new(NO_CONNECTED_SERVERS).with_title("MCP: Prompts"));
+            }
+            let mut resolved = Vec::with_capacity(servers.len());
+            for server in servers {
+                let handle = manager.server_handle(&server).await?;
+                resolved.push((server, handle));
+            }
+            resolved
+        };
         let mut out = String::new();
-        for server in servers {
-            let handle = manager.server_handle(&server).await?;
+        for (server, handle) in handles {
             out.push_str(&format!("## {server}\n"));
             if !handle.supports_prompts() {
                 out.push_str(&format!("  {}\n\n", unsupported_capability_message("prompts", &server)));
@@ -116,8 +132,10 @@ impl McpManagementTool {
             .name
             .clone()
             .ok_or_else(|| anyhow::anyhow!("'name' is required for action=get_prompt"))?;
-        let manager = self.manager.read().await;
-        let handle = manager.server_handle(&server).await?;
+        let handle = {
+            let manager = self.manager.read().await;
+            manager.server_handle(&server).await?
+        };
         if !handle.supports_prompts() {
             return Ok(ToolOutput::new(unsupported_capability_message("prompts", &server))
                 .with_title(format!("MCP: {server}")));

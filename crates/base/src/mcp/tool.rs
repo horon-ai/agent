@@ -86,8 +86,13 @@ impl Tool for McpTool {
         }
         // The escape hatch is horon-agent's, not the server's: read it, never forward it.
         let accept_large_output = take_accept_large_output(&mut input);
-        let manager = self.manager.read().await;
-        let result = manager.call_tool(&self.server_name, &self.tool_def.name, input).await?;
+        let handle = {
+            let manager = self.manager.read().await;
+            manager
+                .resolve_tool_handle(&self.server_name, &self.tool_def.name)
+                .await?
+        };
+        let result = handle.call_tool(&self.tool_def.name, input).await?;
 
         let title = format!("mcp:{}:{}", self.server_name, self.tool_def.name);
         Ok(tool_output(result, title, accept_large_output))

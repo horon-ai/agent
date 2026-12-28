@@ -421,11 +421,11 @@ impl Tool for McpCallTool {
             return proxy.execute(arguments, ctx).await;
         }
 
-        let manager = self.manager.read().await;
-        let result = manager
-            .call_tool(&params.server, &params.tool, params.arguments)
-            .await?;
-        drop(manager);
+        let handle = {
+            let manager = self.manager.read().await;
+            manager.resolve_tool_handle(&params.server, &params.tool).await?
+        };
+        let result = handle.call_tool(&params.tool, params.arguments).await?;
 
         let title = format!("mcp:{}:{}", params.server, params.tool);
         Ok(crate::mcp::tool_output(result, title, accept_large_output))

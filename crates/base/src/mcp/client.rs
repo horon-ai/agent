@@ -1120,13 +1120,15 @@ impl McpClient {
                     .writer_tx
                     .send("{\"jsonrpc\":\"2.0\",\"method\":\"shutdown\"}\n".to_string())
                     .await;
-
                 tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-
                 child.stop();
             }
             Backend::Remote(connection) => connection.shutdown().await,
         }
+        let mut pending = self.handle.pending.lock().await;
+        self.handle.closed.store(true, Ordering::SeqCst);
+        pending.clear();
+        drop(pending);
         self.resources = None;
     }
 
