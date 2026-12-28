@@ -49,11 +49,11 @@ pub fn for_session(kind: Kind, working_dir: Option<&Path>) -> Vec<serde_json::Va
 /// Print a warning for each file of this kind on standard error.
 pub fn warn_on_stderr(kind: Kind) {
     for (path, why) in list(kind) {
-        eprintln!("warning: {} is not used: {why}", path.display());
+        eprintln!("warning: {} is not used, or not all of it: {why}", path.display());
     }
 }
 
-/// Record how reading `path` went.
+/// Record how reading `path` went. An error may also be about a part of it.
 pub(crate) fn note<T>(kind: Kind, path: &Path, result: &anyhow::Result<T>) {
     let mut files = files();
     match result {

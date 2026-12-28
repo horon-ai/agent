@@ -782,6 +782,7 @@ immune_turns = 3
 # input JSON on stdin (truncated copy in HORON_AGENT_HOOK_TOOL_INPUT). Exit 0 allows
 # the call; exit 2 blocks it and stderr is shown to the model as the error;
 # any other outcome (other exits, timeout, missing binary) fails open.
+# `config check` names a hook that cannot start.
 # pre_tool = "~/bin/horon-agent-tool-policy"
 #
 # Max milliseconds to wait for pre_tool before failing open (default: 5000).

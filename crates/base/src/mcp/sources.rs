@@ -264,10 +264,21 @@ fn parse(path: &Path, format: Format) -> Parsed {
     #[cfg(test)]
     PARSES.with(|parses| parses.set(parses.get() + 1));
     let result = match format {
-        Format::Mcp => McpConfig::load_from_file(path).map(|config| Parsed {
-            servers: config.servers,
-            projects: HashMap::new(),
-        }),
+        Format::Mcp => {
+            let read = McpConfig::load_from_file(path);
+            let incomplete = read.as_ref().map_or(None, incomplete_server);
+            let parsed = keep(
+                path,
+                read.map(|config| Parsed {
+                    servers: config.servers,
+                    projects: HashMap::new(),
+                }),
+            );
+            if let Some(why) = incomplete {
+                crate::unusable_files::note::<()>(crate::unusable_files::Kind::Mcp, path, &Err(why));
+            }
+            return parsed;
+        }
         Format::CodexToml => McpConfig::load_from_codex_toml(path).map(|config| Parsed {
             servers: config.servers,
             projects: HashMap::new(),
@@ -275,6 +286,18 @@ fn parse(path: &Path, format: Format) -> Parsed {
         Format::ClaudeJson => parse_claude_json(path),
     };
     keep(path, result)
+}
+
+/// An entry that says neither what to run nor where to connect. One of a type
+/// only another agent knows is not a mistake here.
+fn incomplete_server(config: &McpConfig) -> Option<anyhow::Error> {
+    let blank = |text: &str| text.trim().is_empty();
+    let mut names: Vec<&str> = (config.servers.iter())
+        .filter(|(_, server)| blank(&server.command) && server.url.as_deref().is_none_or(blank))
+        .map(|(name, _)| name.as_str())
+        .collect();
+    names.sort_unstable();
+    (!names.is_empty()).then(|| anyhow::anyhow!("no `command` or `url` for {}", names.join(", ")))
 }
 
 /// The parsed file, or an empty one in place of a file that failed.
@@ -344,5 +367,13 @@ mod unusable_tests {
         std::fs::write(&path, "{}").unwrap();
         parse(&path, Format::Mcp);
         assert_eq!(named(), None);
+
+        std::fs::write(
+            &path,
+            r#"{"mcpServers":{"one":{"command":"true"},"two":{"comand":"x"}}}"#,
+        )
+        .unwrap();
+        assert!(parse(&path, Format::Mcp).servers.contains_key("one"));
+        assert!(named().expect("the entry is named").1.ends_with("for two"));
     }
 }

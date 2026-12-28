@@ -275,6 +275,10 @@ Failing open is deliberate. A broken policy script should degrade to "no policy"
 instead of breaking every session. If you need fail-closed behavior, make the hook
 itself robust. The trust boundary is the hook, not horon-agent.
 
+A command that cannot start (no such program, not executable, an open quote)
+stops nothing without a sign of it. `horon config check` lists every hook with
+such a command as a `note`, and `horon run` warns about a `pre_tool` gate.
+
 ## Tool input transformers: `pre_tool_transform`
 
 A transformer is a synchronous external program that can validate and replace a

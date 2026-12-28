@@ -84,10 +84,14 @@ impl Config {
     }
 
     /// Settings in the config file that change nothing, each with what to know
-    /// instead. For a file [`Self::check_strict`] accepted.
+    /// instead, and hooks that cannot start. For a file [`Self::check_strict`]
+    /// accepted.
     pub fn settings_without_effect() -> anyhow::Result<Vec<String>> {
         let layer = Self::load_file_layer()?;
-        Ok(layer.map_or_else(Vec::new, |(_, document)| super::mode_values::without_effect(&document)))
+        Ok(layer.map_or_else(Vec::new, |(config, document)| {
+            let hooks = crate::hooks::startable::that_cannot_start(&config.hooks);
+            [super::mode_values::without_effect(&document), hooks].concat()
+        }))
     }
 
     fn validate_default_provider(config: &Self) -> anyhow::Result<()> {

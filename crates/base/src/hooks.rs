@@ -33,6 +33,7 @@
 
 pub mod post_tool_feedback;
 pub mod pre_request;
+pub mod startable;
 
 use serde_json::Value;
 use std::path::PathBuf;
