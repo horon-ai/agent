@@ -116,7 +116,7 @@ impl App {
         steer.belongs_to(self.session_id.as_deref())
     }
 
-    fn steer_index(&self, id: &str) -> Option<usize> {
+    pub(crate) fn steer_index(&self, id: &str) -> Option<usize> {
         self.steers.iter().position(|steer| steer.id == id)
     }
 
@@ -730,5 +730,36 @@ impl App {
         }
         self.turn_end = Some(asked.unwrap_or(WithdrawPurpose::Resend));
         self.sweep_steers();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use horon_agent_sdk::api::ApiEvent;
+
+    /// A message another window sent, which started a turn or joined a running one,
+    /// stands before its answer here too.
+    #[test]
+    fn a_message_of_another_window_is_shown() {
+        let (_sender, receiver) = std::sync::mpsc::channel();
+        let mut app = App::new("socket · session".to_string(), receiver);
+        let joined = |id: &str, text: Option<&str>| ApiEvent::SoftInterruptInjected {
+            session_id: "s1".into(),
+            client_ids: vec![id.into()],
+            point: "B".into(),
+            tools_skipped: None,
+            notice: None,
+            display_role: None,
+            text: text.map(str::to_string),
+        };
+        app.apply_event(&ApiEvent::PeerUserMessage {
+            session_id: "s1".into(),
+            text: "starts".into(),
+        });
+        app.apply_event(&joined("elsewhere", Some("joins")));
+        app.apply_event(&joined("older-daemon", None));
+        let user = |text: &str| crate::transcript::Item::User(text.to_string());
+        assert_eq!(app.transcript.items(), [user("starts"), user("joins")]);
     }
 }

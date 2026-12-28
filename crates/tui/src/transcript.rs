@@ -888,7 +888,7 @@ impl Transcript {
     }
 
     /// The decision already recorded for `request_id`, if any.
-    fn decided_decision(&self, request_id: &str) -> Option<Decision> {
+    pub(crate) fn decided_decision(&self, request_id: &str) -> Option<Decision> {
         self.decided
             .iter()
             .rev()

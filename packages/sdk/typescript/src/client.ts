@@ -159,6 +159,7 @@ const CONTROL_EVENT_KINDS: ReadonlySet<string> = new Set([
   "ask_requested",
   "run_needs_human_resume",
   "soft_interrupt_injected",
+  "peer_user_message",
   "soft_interrupts_cancelled",
   "tool_done",
   "background_tool_result",

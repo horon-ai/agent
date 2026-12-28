@@ -464,9 +464,14 @@ fn soft_interrupt_injected_closes_open_text_and_carries_ids() {
         if matches!(&text.event, ApiEvent::TextDone { .. })
             && serde_json::to_value(&interrupt.event).unwrap() == json!({
                 "ev": "soft_interrupt_injected", "session_id": "s1",
-                "client_ids": ["f1", "f2"], "point": "D"
+                "client_ids": ["f1", "f2"], "point": "D", "text": "first\n\nsecond"
             })),
         "{frames:?}"
+    );
+    let frames = state.legacy_event_to_api(&json!({"type": "peer_user_message", "content": "from elsewhere"}));
+    assert_eq!(
+        serde_json::to_value(&frames[0].event).unwrap(),
+        json!({"ev": "peer_user_message", "session_id": "s1", "text": "from elsewhere"})
     );
 
     for (point, role, expected_notice) in [
@@ -479,7 +484,7 @@ fn soft_interrupt_injected_closes_open_text_and_carries_ids() {
         }));
         assert!(
             matches!(&frames[..], [frame] if matches!(&frame.event,
-            ApiEvent::SoftInterruptInjected { client_ids, display_role, point: actual, notice, .. }
+            ApiEvent::SoftInterruptInjected { client_ids, display_role, point: actual, notice, text: None, .. }
                 if client_ids.is_empty() && display_role.as_deref() == Some(role)
                     && actual == point && notice.as_deref() == expected_notice)),
             "{frames:?}"

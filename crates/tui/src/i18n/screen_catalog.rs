@@ -117,6 +117,7 @@ pub enum ScreenKey {
     NoticeApprovalAllowed,
     /// Transcript confirmation after denying an approval.
     NoticeApprovalDenied,
+    AnotherClient,
     /// Transcript confirmation after answering an ask prompt; `{counted}` is the count phrase.
     NoticeAskAnswered,
     /// Singular answer count phrase for `NoticeAskAnswered`.
@@ -313,6 +314,7 @@ impl ScreenKey {
         Self::NoticeApprovalAllowedAlways,
         Self::NoticeApprovalAllowed,
         Self::NoticeApprovalDenied,
+        Self::AnotherClient,
         Self::NoticeAskAnswered,
         Self::AskAnswerCountOne,
         Self::AskAnswerCountMany,
@@ -692,6 +694,11 @@ pub const fn lookup(lang: Language, key: ScreenKey) -> Option<&'static str> {
         (L::Jp, K::NoticeApprovalDenied) => "{action} を拒否しました。呼び出しは実行されません",
         (L::Zh, K::NoticeApprovalDenied) => "已拒绝 {action}:该调用不会执行",
         (L::Es, K::NoticeApprovalDenied) => "rechazaste {action}: la llamada no se ejecutará",
+        (L::En, K::AnotherClient) => "another client",
+        (L::Ko, K::AnotherClient) => "다른 클라이언트",
+        (L::Jp, K::AnotherClient) => "別のクライアント",
+        (L::Zh, K::AnotherClient) => "其他客户端",
+        (L::Es, K::AnotherClient) => "otro cliente",
 
         (L::En, K::NoticeAskAnswered) => "you answered the ask tool ({counted}): the call resumes",
         (L::Ko, K::NoticeAskAnswered) => "질문에 답변했습니다({counted}). 호출을 재개합니다",

@@ -150,6 +150,7 @@ fn soft_interrupt_ids_requests_and_events_wire_shape() {
         tools_skipped: None,
         notice: None,
         display_role: None,
+        text: None,
     });
     assert_eq!(
         serde_json::to_string(&injected).unwrap(),

@@ -278,6 +278,7 @@ fn is_control_event(event: &ApiEvent) -> bool {
             | AskRequested { .. }
             | RunNeedsHumanResume { .. }
             | SoftInterruptInjected { .. }
+            | PeerUserMessage { .. }
             | SoftInterruptsCancelled { .. }
             | ToolDone { .. }
             | BackgroundToolResult { .. }

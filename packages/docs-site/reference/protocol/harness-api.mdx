@@ -7,7 +7,7 @@ The local harness API uses the same frames on Unix sockets and Windows named pip
 
 A client may read and write at the same time: the SDK client parks one thread in a read for the next frame while another writes a request, and the Windows pipe is opened for overlapped I/O so the pending read never holds the write behind it.
 
-The harness API is at **1.34** (`crates/harness-api/src/lib.rs`). Send one JSON object per line (64 MiB maximum including the newline), after the authorization line on TCP. Use major version `1` for `min_version` and `max_version` in `hello` and `v: 1` on every frame. Check `hello_ok.capabilities` on each connection before using optional features. Match replies by `reply_to` and skip unknown fields and event kinds.
+The harness API is at **1.35** (`crates/harness-api/src/lib.rs`). Send one JSON object per line (64 MiB maximum including the newline), after the authorization line on TCP. Use major version `1` for `min_version` and `max_version` in `hello` and `v: 1` on every frame. Check `hello_ok.capabilities` on each connection before using optional features. Match replies by `reply_to` and skip unknown fields and event kinds.
 
 ## Contents
 
@@ -1075,6 +1075,7 @@ All three requests are additive. A client that sends none of them keeps working,
 - A field with the wrong type, or a value the server does not know, is refused as `invalid_request` under the id of the request that has it.
 - A request that names a session takes `session_id`. A missing session answers `unknown_session` rather than an empty result, because "this session wrote nothing" and "no such session exists" are different facts.
 - A message sent while another client's turn runs waits for it. The end of that turn arrives as `turn_done` with `message_pending: true`; the turn of the waiting message follows and ends with a `turn_done` without the field.
+- When another client starts a turn, protocol 1.35 sends its message as `peer_user_message` with `session_id` and `text`, before the events of the turn. The client that sent the message does not get the event.
 - A connection is on one session. `create_session` and `attach_session` move it, and a request for the session it was on is `unknown_session` from the moment the move is sent. Use one connection for each session you run at the same time.
 - A client may attach while a turn runs. After the `attached` reply it receives the running response from its beginning, as ordinary `reasoning_delta`, `text_delta` and tool events, and then the live events. `get_history` holds everything before that response. No event of the turn comes before the reply, and `turn_done` arrives when the turn really ends.
 - `session_id` also accepts a unique leading prefix of at least 6 characters. A full id always wins, and an id the connection already knows is never rewritten. A prefix several sessions share answers `unknown_session` with up to 10 candidates in `details.accepted_ids` and `details.store_code` set to `ambiguous_session`; the code itself stays `unknown_session`, so a client built against an older build still decodes the frame. A prefix that matches nothing keeps the plain `unknown_session` answer.

@@ -1410,17 +1410,9 @@ pub(super) async fn handle_client(
                 if processing_message_id == Some(id) && v2_message.is_some() {
                     last_v2_message = v2_message;
                 }
-                // Other windows attached to this session only see the turn's
-                // stream events, never the message that started it. Tell them
-                // so the prompt (or auto-poke notice) shows up everywhere.
-                if processing_message_id == Some(id) && !peer_content.trim().is_empty() {
-                    super::state::fanout_peer_client_event(
-                        &swarm_members,
-                        &client_session_id,
-                        &client_connection_id,
-                        ServerEvent::PeerUserMessage {
-                            content: peer_content,
-                        },
+                if processing_message_id == Some(id) {
+                    super::peer_prompt::show(
+                        &swarm_members, &client_session_id, &client_connection_id, peer_content,
                     )
                     .await;
                 }
@@ -1499,6 +1491,7 @@ pub(super) async fn handle_client(
                     if let Some(handle) = prewarm_task.take() {
                         handle.abort();
                     }
+                    let peer_content = content.clone();
                     start_processing_message(
                         ProcessingMessage {
                             id,
@@ -1531,6 +1524,12 @@ pub(super) async fn handle_client(
                         },
                     )
                     .await;
+                    if processing_message_id == Some(id) {
+                        super::peer_prompt::show(
+                            &swarm_members, &client_session_id, &client_connection_id, peer_content,
+                        )
+                        .await;
+                    }
                     if !client_is_processing {
                         let mut connections = client_connections.write().await;
                         if let Some(info) = connections.get_mut(&client_connection_id) {

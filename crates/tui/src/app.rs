@@ -880,16 +880,21 @@ impl App {
                 client_ids,
                 point,
                 notice,
+                text,
                 ..
             } => {
                 if let Some(notice) = notice {
                     self.transcript.push_notice(notice.clone());
                 }
                 // The ids are the proof the model read this client's steers.
-                if !client_ids.is_empty() {
+                if client_ids.iter().any(|id| self.steer_index(id).is_some()) {
                     self.steers_injected(client_ids, point);
+                } else if let Some(text) = text {
+                    // Another window's message: its answer follows here too.
+                    self.transcript.push_user(text.clone());
                 }
             }
+            ApiEvent::PeerUserMessage { text, .. } => self.transcript.push_user(text.clone()),
             ApiEvent::MessageAccepted { .. } => {}
             ApiEvent::BackgroundOutput { session_id, text } => {
                 // Process output belongs to the session that ran the job. The
@@ -954,7 +959,8 @@ impl App {
                     }
                 }
                 // A decision made on another surface settles the row the same
-                // way one made here does.
+                // way one made here does. The one made here is said already.
+                let said = self.transcript.decided_decision(request_id).is_some();
                 self.transcript
                     .decide_request(request_id, if *approved { Decision::Allowed } else { Decision::Denied });
                 self.scroll.reflow();
@@ -963,8 +969,14 @@ impl App {
                 } else {
                     crate::i18n::UiKey::NoticeApprovalDenied
                 };
-                self.transcript
-                    .push_notice(crate::i18n::ui(self.language, key).replace("{via}", via));
+                let via = match via.as_str() {
+                    "api_client" => crate::i18n::screen(self.language, crate::i18n::ScreenKey::AnotherClient),
+                    other => other,
+                };
+                if !said {
+                    self.transcript
+                        .push_notice(crate::i18n::ui(self.language, key).replace("{via}", via));
+                }
             }
             ApiEvent::AskRequested { ask_id, questions, .. } => {
                 self.show_prompt(Prompt::ask(ask_id.clone(), questions.clone()));

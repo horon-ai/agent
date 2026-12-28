@@ -2442,6 +2442,7 @@ fn event_session(event: &ApiEvent) -> Option<&str> {
         | KvCacheMiss { session_id, .. }
         | TurnDone { session_id, .. }
         | SoftInterruptInjected { session_id, .. }
+        | PeerUserMessage { session_id, .. }
         | TurnStopped { session_id, .. }
         | BackgroundProgress { session_id, .. }
         | BackgroundOutput { session_id, .. }

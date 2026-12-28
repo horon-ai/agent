@@ -8,7 +8,7 @@
  */
 
 export const API_VERSION_MAJOR = 1;
-export const API_VERSION_MINOR = 34;
+export const API_VERSION_MINOR = 35;
 
 export const A2UI_VERSION_V1_0 = "1.0" as const;
 export const A2UI_VERSION_V0_9 = "v0.9" as const;
@@ -1108,7 +1108,14 @@ export type ApiEvent =
       tools_skipped?: number;
       notice?: string;
       display_role?: string;
+      /** Protocol 1.35. What the model reads, for messages that carry an id. */
+      text?: string;
     }
+  /**
+   * Protocol 1.35. Another client of the session started a turn with this
+   * message. The sender does not get the event.
+   */
+  | { ev: "peer_user_message"; session_id: string; text: string }
   /** Reply to a filtered `cancel_soft_interrupts`. Decided atomically against delivery. */
   | { ev: "soft_interrupts_cancelled"; cancelled: string[]; not_queued: string[] }
   /** Reply to `background_tool`. */
@@ -1403,6 +1410,7 @@ export const KNOWN_EVENT_KINDS = [
   "kv_cache_miss",
   "turn_done",
   "soft_interrupt_injected",
+  "peer_user_message",
   "soft_interrupts_cancelled",
   "background_tool_result",
   "turn_stopped",

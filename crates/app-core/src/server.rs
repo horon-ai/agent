@@ -73,6 +73,7 @@ mod live_turn;
 /// same code with the agent a turn would hand it.
 pub mod package_commands;
 pub mod package_control;
+mod peer_prompt;
 mod provider_control;
 pub(crate) mod reload;
 pub(crate) mod reload_recovery;

@@ -15,7 +15,7 @@
 
 For a local client, start `horon api-bridge` or use the SDK’s `launch` entry point. A local `connect` expects a listening bridge. Use `--api-socket` for the bridge endpoint. The global `--socket` selects the daemon behind it. For a host that needs the separate `horon rpc` protocol, see [rpc.md](rpc.md).
 
-The SDK handles framing. A raw client sends one JSON object per line (64 MiB maximum including the newline). On TCP, send the bearer line first. For protocol 1.34, negotiate major version `1` and check `hello_ok.capabilities` before using optional features.
+The SDK handles framing. A raw client sends one JSON object per line (64 MiB maximum including the newline). On TCP, send the bearer line first. For protocol 1.35, negotiate major version `1` and check `hello_ok.capabilities` before using optional features.
 
 ```json
 {"v":1,"id":1,"req":"hello","min_version":1,"max_version":1,"client":"example/1"}
@@ -49,6 +49,7 @@ Create, resume and delete sessions; send messages and soft interrupts; receive s
 | Run several sessions at the same time | One connection for each: a connection is on one session, and a create or an attach moves it. A request for another session is `unknown_session` |
 | Attach while a turn runs | After the reply come the running response from its beginning and then the live events; `turn_done` comes when the turn ends |
 | Send a message while another client's turn runs | It waits. The end of the other turn arrives as `turn_done` with `message_pending: true`; the turn of your message follows with its own `turn_done`. `run()` returns that one |
+| Another client starts a turn in your session | `peer_user_message` with its `text` comes before the events of the turn. The sender does not get it |
 | Delete a session a client is attached to | Refused as open; delete it after detaching (a reconnect grace of about 30 s applies) |
 | A session id that stored nothing | `unknown session` |
 | Read a stored session without attaching | `peek_session` returns its last messages; `get_history_page` pages through all of them |

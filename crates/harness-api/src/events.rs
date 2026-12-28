@@ -264,7 +264,16 @@ pub enum ApiEvent {
         /// Absent for user messages.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         display_role: Option<String>,
+        /// Protocol 1.35. What the model reads, for messages that carry an id:
+        /// a client that sent none of `client_ids` has no other copy.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
     },
+
+    /// Protocol 1.35. Another client of the session started a turn with this
+    /// message. The sender does not get the event; everyone else sees the
+    /// question before its answer.
+    PeerUserMessage { session_id: String, text: String },
 
     /// Reply to `CancelSoftInterrupts` with `client_ids`.
     SoftInterruptsCancelled {

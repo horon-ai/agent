@@ -226,13 +226,18 @@ fn status_words_and_approval_notices_follow_active_ui_language() {
         summary: None,
         message_pending: false,
     });
-    app.apply_event(&ApiEvent::ApprovalResolved {
-        session_id: "s1".into(),
-        request_id: "r1".into(),
-        approved: true,
-        via: "tui".into(),
-        resolved_by: "user".into(),
-    });
+    // One decided here is said by the answer itself, not again by its echo.
+    app.transcript
+        .decide_request("r2", crate::transcript::Decision::Allowed);
+    for (request_id, via) in [("r1", "tui"), ("r2", "api_client"), ("r3", "api_client")] {
+        app.apply_event(&ApiEvent::ApprovalResolved {
+            session_id: "s1".into(),
+            request_id: request_id.into(),
+            approved: true,
+            via: via.into(),
+            resolved_by: "user".into(),
+        });
+    }
     let notices: Vec<&str> = app
         .transcript
         .items()
@@ -242,7 +247,14 @@ fn status_words_and_approval_notices_follow_active_ui_language() {
             _ => None,
         })
         .collect();
-    assert_eq!(notices, ["도구 호출 승인이 필요합니다", "tui에서 승인됨"]);
+    assert_eq!(
+        notices,
+        [
+            "도구 호출 승인이 필요합니다",
+            "tui에서 승인됨",
+            "다른 클라이언트에서 승인됨"
+        ]
+    );
 
     app.session_status = Some("attached".into());
     let rendered = crate::statusline::render(

@@ -2281,6 +2281,10 @@ impl BridgeState {
             // an error frame. Relayed as a real error so a client is not told
             // "done" about work that never happened.
             "compact_result" => compact_handoff::result_reply(self, event),
+            "peer_user_message" => vec![ServerFrame::event(ApiEvent::PeerUserMessage {
+                session_id: session(self),
+                text: event["content"].as_str().unwrap_or("").to_string(),
+            })],
             "session_renamed" => {
                 let session_id = event["session_id"]
                     .as_str()
@@ -2616,7 +2620,7 @@ impl BridgeState {
                 // Daemon-originated injections (background task results,
                 // system notes) are also turn boundaries an embedder may care
                 // about, so forward every injection, not only id-bearing ones.
-                let client_ids = event["client_ids"]
+                let client_ids: Vec<String> = event["client_ids"]
                     .as_array()
                     .map(|ids| ids.iter().filter_map(|id| id.as_str().map(str::to_string)).collect())
                     .unwrap_or_default();
@@ -2625,8 +2629,13 @@ impl BridgeState {
                 let mut frames = self.finish_text();
                 self.observed_turn_active = true;
                 self.activity_version += 1;
+                let text = event["content"]
+                    .as_str()
+                    .filter(|_| !client_ids.is_empty())
+                    .map(str::to_string);
                 frames.push(ServerFrame::event(ApiEvent::SoftInterruptInjected {
                     session_id: session(self),
+                    text,
                     client_ids,
                     point: event["point"].as_str().unwrap_or("").to_string(),
                     tools_skipped: event["tools_skipped"].as_u64().map(|n| n as u32),
