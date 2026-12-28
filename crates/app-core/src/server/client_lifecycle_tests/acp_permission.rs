@@ -487,3 +487,173 @@ async fn interactive_client_blocks_for_decision_and_allow_always_persists_tool_g
     }
     crate::config::Config::invalidate_cache();
 }
+
+#[tokio::test]
+#[expect(
+    clippy::await_holding_lock,
+    reason = "HORON_HOME is process-global; tests serialize env access under lock_test_env"
+)]
+async fn non_acp_owner_disconnect_fails_over_live_approval_to_surviving_sibling_client() {
+    let _lock = crate::storage::lock_test_env();
+    let home = tempfile::tempdir().expect("isolated agent home");
+    let runtime = tempfile::tempdir().expect("isolated runtime dir");
+    let work = home.path().join("work");
+    std::fs::create_dir_all(&work).unwrap();
+    let prev_home = std::env::var_os("HORON_HOME");
+    let prev_runtime = std::env::var_os("HORON_AGENT_RUNTIME_DIR");
+    std::fs::write(home.path().join("config.toml"), "[tools]\napproval_mode = \"write\"\n").unwrap();
+    crate::env::set_var("HORON_HOME", home.path());
+    crate::env::set_var("HORON_AGENT_RUNTIME_DIR", runtime.path());
+    crate::config::invalidate_config_cache();
+
+    let run = async {
+        let provider = ScriptedToolProvider::default();
+        let provider_template: Arc<dyn Provider> = Arc::new(provider.clone());
+        let sessions: SessionAgents = Arc::new(RwLock::new(HashMap::new()));
+        let global_session_id = Arc::new(RwLock::new(String::new()));
+        let client_count = Arc::new(RwLock::new(0usize));
+        let client_connections = Arc::new(RwLock::new(HashMap::new()));
+        let swarm_members = Arc::new(RwLock::new(HashMap::new()));
+        let swarms_by_id = Arc::new(RwLock::new(HashMap::new()));
+        let plan_proposals = Arc::new(RwLock::new(HashMap::new()));
+        let swarm_plans = Arc::new(RwLock::new(HashMap::new()));
+        let swarm_coordinators = Arc::new(RwLock::new(HashMap::new()));
+        let file_touch = FileTouchService::new();
+        let event_history = Arc::new(RwLock::new(std::collections::VecDeque::new()));
+        let event_counter = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let (swarm_event_tx, _) = broadcast::channel(8);
+        let (global_event_tx, _) = broadcast::channel(8);
+        let global_is_processing = Arc::new(RwLock::new(false));
+        let shutdown_signals = Arc::new(RwLock::new(HashMap::new()));
+        let soft_interrupt_queues: SessionInterruptQueues = Arc::new(RwLock::new(HashMap::new()));
+        let mcp_pool = Arc::new(crate::mcp::SharedMcpPool::from_default_config());
+
+        let connect = || {
+            let (server_stream, client_stream) = crate::transport::Stream::pair().expect("socket pair");
+            let task = tokio::spawn(handle_client(
+                server_stream,
+                Arc::clone(&sessions),
+                global_event_tx.clone(),
+                provider_template.clone(),
+                global_is_processing.clone(),
+                global_session_id.clone(),
+                client_count.clone(),
+                Arc::clone(&client_connections),
+                swarm_members.clone(),
+                swarms_by_id.clone(),
+                plan_proposals.clone(),
+                swarm_plans.clone(),
+                swarm_coordinators.clone(),
+                file_touch.clone(),
+                event_history.clone(),
+                event_counter.clone(),
+                swarm_event_tx.clone(),
+                "horon-agent-test".to_string(),
+                "test".to_string(),
+                mcp_pool.clone(),
+                shutdown_signals.clone(),
+                soft_interrupt_queues.clone(),
+                AwaitMembersRuntime::default(),
+                SwarmMutationRuntime::default(),
+                Duration::ZERO,
+            ));
+            (task, client_stream)
+        };
+
+        let (task_a, stream_a) = connect();
+        let (reader_a, mut writer_a) = stream_a.into_split();
+        let mut reader_a = BufReader::new(reader_a);
+        send_line(
+            &mut writer_a,
+            json!({
+                "type": "subscribe",
+                "id": 1,
+                "working_dir": work,
+                "supports_permission_requests": true,
+            }),
+        )
+        .await;
+        until_without_prompt(&mut reader_a, |event| matches!(event, ServerEvent::Done { id: 1 })).await;
+        let session_id = sessions
+            .read()
+            .await
+            .keys()
+            .next()
+            .expect("subscribed session")
+            .clone();
+
+        // Sibling non-ACP interactive client B attaches to the same session.
+        let (task_b, stream_b) = connect();
+        let (reader_b, mut writer_b) = stream_b.into_split();
+        let mut reader_b = BufReader::new(reader_b);
+        send_line(
+            &mut writer_b,
+            json!({
+                "type": "subscribe",
+                "id": 2,
+                "target_session_id": session_id,
+                "supports_permission_requests": true,
+            }),
+        )
+        .await;
+        until_without_prompt(&mut reader_b, |event| matches!(event, ServerEvent::Done { id: 2 })).await;
+
+        let marker = work.join("dual-failover.marker");
+        provider.push_tool_call(
+            "call-dual-failover",
+            "bash",
+            json!({"command": format!("touch '{}'", marker.display()), "intent": "qa"}),
+        );
+        send_line(&mut writer_a, json!({"type": "message", "id": 10, "content": "run bash"})).await;
+
+        let pending_b = until_without_prompt(&mut reader_b, |event| {
+            matches!(event, ServerEvent::ApprovalPending { .. })
+        })
+        .await;
+        let ServerEvent::ApprovalPending { request_id, .. } = pending_b else {
+            unreachable!()
+        };
+        assert!(!marker.exists());
+
+        // Turn owner A disconnects mid-approval; surviving sibling B approves.
+        drop(writer_a);
+        drop(reader_a);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(
+            crate::tool::ambient::shared_safety_system()
+                .decision_for(&request_id)
+                .is_none(),
+            "disconnecting owner A must not deny approval while sibling B is attached"
+        );
+
+        send_line(
+            &mut writer_b,
+            json!({"type": "permission_decision", "id": 11, "request_id": request_id, "decision": "allow"}),
+        )
+        .await;
+        until_without_prompt(&mut reader_b, |event| matches!(event, ServerEvent::Done { id: 10 })).await;
+        assert!(marker.exists(), "sibling B's approval must execute the waiting tool");
+
+        sessions.write().await.clear();
+        drop(writer_b);
+        drop(reader_b);
+        for task in [task_a, task_b] {
+            tokio::time::timeout(Duration::from_secs(10), task)
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap();
+        }
+    };
+    run.await;
+
+    match prev_home {
+        Some(v) => crate::env::set_var("HORON_HOME", v),
+        None => crate::env::remove_var("HORON_HOME"),
+    }
+    match prev_runtime {
+        Some(v) => crate::env::set_var("HORON_AGENT_RUNTIME_DIR", v),
+        None => crate::env::remove_var("HORON_AGENT_RUNTIME_DIR"),
+    }
+    crate::config::Config::invalidate_cache();
+}

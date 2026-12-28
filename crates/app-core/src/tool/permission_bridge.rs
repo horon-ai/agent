@@ -94,6 +94,7 @@ pub(crate) struct PermissionBridge {
 
 struct Installed {
     token: u64,
+    detached: bool,
     bridge: Arc<PermissionBridge>,
 }
 
@@ -142,19 +143,29 @@ fn install_with_mode(
         state: Mutex::new(State::default()),
         waiters_changed: Notify::new(),
     });
+    let active_turn_owner = acp_session::turn_owner(session_id);
     let replaced: Vec<Installed> = {
         let mut installed = lock();
         let entries = installed.entry(session_id.to_string()).or_default();
         let mut prior = Vec::new();
         let mut idx = 0;
         while idx < entries.len() {
-            if entries[idx].bridge.connection_id == connection_id {
+            if !entries[idx].detached && entries[idx].bridge.connection_id == connection_id {
                 prior.push(entries.remove(idx));
+            } else if entries[idx].detached
+                && entries[idx].bridge.state().pending.is_empty()
+                && active_turn_owner.as_deref() != Some(entries[idx].bridge.connection_id.as_str())
+            {
+                entries.remove(idx);
             } else {
                 idx += 1;
             }
         }
-        entries.push(Installed { token, bridge });
+        entries.push(Installed {
+            token,
+            detached: false,
+            bridge,
+        });
         prior
     };
     for previous in replaced {
@@ -163,43 +174,106 @@ fn install_with_mode(
     token
 }
 
-/// Withdraw an installation and deny everything still waiting on it.
+/// Withdraw an installation and deny waiters when no surviving interactive sibling
+/// can resolve them.
 ///
 /// Only the token's own installation is withdrawn, so an older connection
-/// finishing its disconnect cannot take away a newer or sibling one. A waiting
-/// call is denied rather than left parked on an editor that is gone.
+/// finishing its disconnect cannot take away a newer or sibling one. ACP editor
+/// installations (`emit_acp_request == true`) always deny waiting calls on
+/// disconnect (`acp_disconnected`). Non-ACP interactive installations (`horon-tui`
+/// / SDK) keep pending approvals alive when another live interactive client stays
+/// attached to the same session, and deny them immediately once the last live
+/// interactive client leaves.
 pub(crate) fn clear(session_id: &str, token: u64) {
-    let removed = {
+    let active_turn_owner = acp_session::turn_owner(session_id);
+    let to_close: Vec<Arc<PermissionBridge>> = {
         let mut installed = lock();
-        let mut taken = None;
+        let mut closing = Vec::new();
         if let Some(entries) = installed.get_mut(session_id) {
             if let Some(pos) = entries.iter().position(|entry| entry.token == token) {
-                taken = Some(entries.remove(pos));
+                if entries[pos].bridge.emit_acp_request {
+                    closing.push(entries.remove(pos).bridge);
+                } else {
+                    let has_live_interactive_sibling = entries.iter().enumerate().any(|(idx, entry)| {
+                        idx != pos
+                            && !entry.detached
+                            && !entry.bridge.emit_acp_request
+                            && !entry.bridge.tx.is_closed()
+                    });
+                    if has_live_interactive_sibling {
+                        let keep_detached = !entries[pos].bridge.state().pending.is_empty()
+                            || active_turn_owner.as_deref() == Some(entries[pos].bridge.connection_id.as_str());
+                        if keep_detached {
+                            entries[pos].detached = true;
+                        } else {
+                            closing.push(entries.remove(pos).bridge);
+                        }
+                    } else {
+                        closing.push(entries.remove(pos).bridge);
+                        let mut idx = 0;
+                        while idx < entries.len() {
+                            if entries[idx].detached && !entries[idx].bridge.emit_acp_request {
+                                closing.push(entries.remove(idx).bridge);
+                            } else {
+                                idx += 1;
+                            }
+                        }
+                    }
+                }
             }
+            entries.retain(|entry| {
+                !entry.detached
+                    || !entry.bridge.state().pending.is_empty()
+                    || active_turn_owner.as_deref() == Some(entry.bridge.connection_id.as_str())
+            });
             if entries.is_empty() {
                 installed.remove(session_id);
             }
         }
-        taken
+        closing
     };
-    if let Some(installed) = removed {
-        installed.bridge.close();
+    for bridge in to_close {
+        bridge.close();
     }
 }
 
 /// The bridge for `session_id`, or `None` when the running turn belongs to
 /// another connection (or none is running).
 pub(crate) fn for_session(session_id: &str) -> Option<Arc<PermissionBridge>> {
-    let bridges: Vec<Arc<PermissionBridge>> = lock()
-        .get(session_id)
-        .map(|entries| entries.iter().map(|entry| Arc::clone(&entry.bridge)).collect())?;
-    bridges.into_iter().rev().find(|bridge| {
-        if bridge.emit_acp_request {
+    let active_turn_owner = acp_session::turn_owner(session_id);
+    let entries: Vec<(bool, Arc<PermissionBridge>)> = lock().get(session_id).map(|entries| {
+        entries
+            .iter()
+            .map(|entry| (entry.detached, Arc::clone(&entry.bridge)))
+            .collect()
+    })?;
+    if let Some(owner_bridge) = entries.iter().rev().find_map(|(detached, bridge)| {
+        if *detached {
+            return None;
+        }
+        let owns = if bridge.emit_acp_request {
             acp_session::turn_owned_by(session_id, &bridge.connection_id)
         } else {
             acp_session::connection_owns_turn(session_id, &bridge.connection_id)
-        }
-    })
+        };
+        owns.then(|| Arc::clone(bridge))
+    }) {
+        return Some(owner_bridge);
+    }
+    // Fail over subsequent approvals in a detached interactive turn whose
+    // original non-ACP owner disconnected while a live interactive sibling
+    // stayed attached. Plain connections without a bridge never enter here.
+    let detached_interactive_owner = active_turn_owner.as_deref().is_some_and(|owner| {
+        entries
+            .iter()
+            .any(|(detached, bridge)| *detached && !bridge.emit_acp_request && bridge.connection_id == owner)
+    });
+    if detached_interactive_owner {
+        return entries.into_iter().rev().find_map(|(detached, bridge)| {
+            (!detached && !bridge.emit_acp_request && !bridge.tx.is_closed()).then_some(bridge)
+        });
+    }
+    None
 }
 
 /// Whether a tool call in `session_id` is waiting for an editor's answer.
@@ -224,9 +298,48 @@ pub(crate) fn bridge_for_connection(session_id: &str, connection_id: &str) -> Op
         entries
             .iter()
             .rev()
-            .find(|entry| entry.bridge.connection_id == connection_id)
+            .find(|entry| !entry.detached && entry.bridge.connection_id == connection_id)
             .map(|entry| Arc::clone(&entry.bridge))
     })
+}
+
+/// The bridge to notify for a `Request::PermissionDecision` from `connection_id`.
+///
+/// Uses the connection's own bridge first; when an interactive non-ACP turn
+/// owner disconnected while a sibling interactive client stayed attached, routes
+/// decisions for that detached bridge's pending or recently decided requests to
+/// it so approval wakes immediately and duplicate answers stay rejected.
+pub(crate) fn bridge_for_decision(
+    session_id: &str,
+    connection_id: &str,
+    request_id: &str,
+) -> Option<Arc<PermissionBridge>> {
+    let entries: Vec<(bool, Arc<PermissionBridge>)> = lock().get(session_id).map(|entries| {
+        entries
+            .iter()
+            .map(|entry| (entry.detached, Arc::clone(&entry.bridge)))
+            .collect()
+    })?;
+    let own = entries
+        .iter()
+        .rev()
+        .find(|(detached, bridge)| !detached && bridge.connection_id == connection_id)
+        .map(|(_, bridge)| Arc::clone(bridge));
+    if let Some(bridge) = own.as_ref()
+        && bridge.knows_request(request_id)
+    {
+        return Some(Arc::clone(bridge));
+    }
+    if own.as_ref().is_some_and(|bridge| !bridge.emit_acp_request)
+        && let Some(detached) = entries
+            .iter()
+            .rev()
+            .find(|(detached, bridge)| *detached && !bridge.emit_acp_request && bridge.knows_request(request_id))
+            .map(|(_, bridge)| Arc::clone(bridge))
+    {
+        return Some(detached);
+    }
+    own
 }
 
 /// What the bridge knows about a request the editor is answering.
@@ -243,6 +356,11 @@ pub(crate) enum EditorAnswer {
 impl PermissionBridge {
     fn state(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn knows_request(&self, request_id: &str) -> bool {
+        let state = self.state();
+        state.pending.contains_key(request_id) || state.decided.iter().any(|id| id == request_id)
     }
 
     #[cfg(test)]

@@ -2491,8 +2491,11 @@ pub(super) async fn handle_client(
                 request_id,
                 decision,
             } => {
-                let bridge =
-                    crate::tool::permission_bridge::bridge_for_connection(&client_session_id, &client_connection_id);
+                let bridge = crate::tool::permission_bridge::bridge_for_decision(
+                    &client_session_id,
+                    &client_connection_id,
+                    &request_id,
+                );
                 handle_permission_decision(id, request_id, decision, &client_event_tx, bridge.as_deref());
             }
 

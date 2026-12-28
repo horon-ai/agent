@@ -459,3 +459,153 @@ async fn second_client_attach_and_detach_keeps_first_clients_approval_bridge() {
     assert_eq!(output2.output, "ran");
     assert_eq!(fixture.shell_runs.load(Ordering::SeqCst), 2);
 }
+
+#[tokio::test]
+async fn non_acp_owner_disconnect_keeps_pending_approval_alive_for_surviving_sibling_and_fails_over_next_call() {
+    let _lock = crate::storage::lock_test_env();
+    let _home = Home::new();
+    std::fs::write(
+        std::env::var("HORON_HOME").unwrap() + "/config.toml",
+        "[tools]\napproval_mode = \"write\"\n",
+    )
+    .unwrap();
+    crate::config::invalidate_config_cache();
+
+    let session = "pb-non-acp-failover";
+    let registry = Registry::empty();
+    let shell_runs = Arc::new(AtomicUsize::new(0));
+    registry
+        .register(
+            "bash".to_string(),
+            Arc::new(CountingTool {
+                name: "bash",
+                effects: ToolEffects::write().union(ToolEffects::process()),
+                runs: Arc::clone(&shell_runs),
+            }),
+        )
+        .await;
+
+    let (tx_a, _rx_a) = mpsc::unbounded_channel();
+    let (tx_b, _rx_b) = mpsc::unbounded_channel();
+    let token_a = install_interactive(session, "conn-tui-a", tx_a);
+    let token_b = install_interactive(session, "conn-tui-b", tx_b);
+    let _turn = acp_session::claim_turn(session, Some("conn-tui-a"));
+
+    let ctx = |call: &str| ToolContext {
+        session_id: session.to_string(),
+        message_id: "pb-failover".to_string(),
+        tool_call_id: call.to_string(),
+        working_dir: None,
+        stdin_request_tx: None,
+        graceful_shutdown_signal: None,
+        execution_mode: ToolExecutionMode::AgentTurn,
+    };
+
+    let reg1 = registry.clone();
+    let task1 = tokio::spawn(async move { reg1.execute("bash", json!({"command": "echo one"}), ctx("c1")).await });
+
+    // Wait for Tool #1 to queue its pending request on Client A's bridge.
+    let req1 = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if let Some(id) = Registry::open_approval_requests()
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .iter()
+                .find(|(k, _)| k.contains(session))
+                .map(|(_, id)| id.clone())
+            {
+                return id;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("first call must queue an approval");
+
+    // Client A disconnects while Client B remains attached.
+    clear(session, token_a);
+    drop(_rx_a);
+    tokio::task::yield_now().await;
+
+    assert!(
+        !task1.is_finished(),
+        "disconnecting non-ACP owner with live sibling must not immediately deny the pending approval"
+    );
+    assert!(
+        awaiting_answer(session),
+        "session must still report awaiting_answer while surviving sibling can decide"
+    );
+    assert!(
+        crate::tool::ambient::shared_safety_system().decision_for(&req1).is_none(),
+        "no acp_disconnected denial may be recorded while sibling is alive"
+    );
+
+    // Surviving sibling B answers req1 through `bridge_for_decision`.
+    let decision_bridge = bridge_for_decision(session, "conn-tui-b", &req1)
+        .expect("sibling B must resolve detached owner's pending bridge");
+    assert_eq!(decision_bridge.begin_editor_answer(&req1), EditorAnswer::Pending);
+    crate::safety::record_permission_via_file(&req1, true, "api_client", None).unwrap();
+    decision_bridge.finish_editor_answer(&req1, true, "api_client");
+
+    let output1 = finished(task1).await.expect("approved call must execute");
+    assert_eq!(output1.output, "ran");
+    assert_eq!(shell_runs.load(Ordering::SeqCst), 1);
+
+    // Duplicate answer from sibling B on the same request is rejected as AlreadyDecided.
+    let dup_bridge = bridge_for_decision(session, "conn-tui-b", &req1).expect("detached bridge remembers decided");
+    assert_eq!(dup_bridge.begin_editor_answer(&req1), EditorAnswer::AlreadyDecided);
+
+    // A second tool call in the SAME detached turn fails over to sibling B's bridge,
+    // and disconnecting sibling B (the last interactive client) denies it promptly.
+    let reg2 = registry.clone();
+    let task2 = tokio::spawn(async move { reg2.execute("bash", json!({"command": "echo two"}), ctx("c2")).await });
+    let req2 = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if let Some(id) = Registry::open_approval_requests()
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .iter()
+                .find(|(k, id)| k.contains(session) && id.as_str() != req1)
+                .map(|(_, id)| id.clone())
+            {
+                return id;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("second call must block on surviving sibling's bridge");
+
+    clear(session, token_b);
+    let err2 = finished(task2)
+        .await
+        .expect_err("disconnecting the last live interactive client must deny waiting calls")
+        .to_string();
+    assert!(err2.contains("lost its editor connection"), "{err2}");
+    assert_eq!(recorded(&req2).decided_via, DISCONNECTED_VIA);
+    assert_eq!(shell_runs.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn acp_owner_disconnect_still_denies_even_with_non_acp_sibling_attached() {
+    let _lock = crate::storage::lock_test_env();
+    let _home = Home::new();
+    let mut fixture = Fixture::new("pb-acp-strict", true, Some(ApprovalMode::Write), Some(CONN)).await;
+
+    let (tx_tui, _rx_tui) = mpsc::unbounded_channel();
+    let tui_token = install_interactive(&fixture.session, "conn-tui-sibling", tx_tui);
+
+    let task = fixture.spawn_shell("call-acp-drop", "ls");
+    let (request_id, ..) = fixture.next_request().await;
+
+    clear(&fixture.session, fixture.bridge_token.take().expect("acp bridge"));
+    let message = finished(task)
+        .await
+        .expect_err("ACP editor disconnect must still deny immediately")
+        .to_string();
+    assert!(message.contains("lost its editor connection"), "{message}");
+    assert_eq!(recorded(&request_id).decided_via, DISCONNECTED_VIA);
+    assert_eq!(fixture.shell_runs.load(Ordering::SeqCst), 0);
+
+    clear(&fixture.session, tui_token);
+}
