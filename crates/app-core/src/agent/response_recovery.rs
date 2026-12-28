@@ -103,6 +103,8 @@ impl Agent {
         // Anthropic pauses long server-tool turns (web search) with
         // `pause_turn`; resending the conversation resumes them.
         Self::is_pause_turn_stop_reason(&reason)
+            // Gemini reached the output limit of one request.
+            || reason == "continuation"
             || reason.contains("incomplete")
             || reason.contains("max_output_tokens")
             || reason.contains("max_tokens")
@@ -257,8 +259,9 @@ impl Agent {
             return Ok(false);
         }
         // A paused server-tool turn is resumed by the incomplete-response path,
-        // which must not see an injected user message first.
-        if stop_reason.is_some_and(Self::is_pause_turn_stop_reason) {
+        // which must not see an injected user message first, and a call that got
+        // lost is asked for again rather than a final answer.
+        if stop_reason.is_some_and(Self::is_pause_turn_stop_reason) || Self::is_stranded_tool_use_stop(stop_reason) {
             return Ok(false);
         }
         if self.turn_state.empty_post_tool_continuations() >= Self::MAX_EMPTY_POST_TOOL_CONTINUATION_ATTEMPTS {
@@ -357,33 +360,39 @@ impl Agent {
     /// incomplete response and ask for a continuation instead.
     pub(crate) fn is_stranded_tool_use_stop(stop_reason: Option<&str>) -> bool {
         stop_reason
-            .map(str::trim)
-            .map(|reason| reason.eq_ignore_ascii_case("tool_use"))
-            .unwrap_or(false)
+            .map(|reason| reason.trim().to_ascii_lowercase())
+            .is_some_and(|reason| {
+                // Gemini's words for a call it could not read, also inside the
+                // reason a gateway words itself.
+                reason == "tool_use"
+                    || reason.contains("malformed_function_call")
+                    || reason.contains("unexpected_tool_call")
+            })
     }
 
     pub(crate) fn maybe_continue_stranded_tool_use(&mut self, stop_reason: Option<&str>) -> Result<bool> {
-        if !Self::is_stranded_tool_use_stop(stop_reason) {
+        let Some(stop_reason) = stop_reason.filter(|reason| Self::is_stranded_tool_use_stop(Some(reason))) else {
             return Ok(false);
-        }
+        };
         if self.turn_state.incomplete_continuations() >= Self::MAX_INCOMPLETE_CONTINUATION_ATTEMPTS {
             logging::warn(&format!(
-                "Provider reported stop_reason='tool_use' with no parsed tool call after {} continuation attempts; ending turn",
+                "Provider reported stop_reason='{stop_reason}' with no parsed tool call after {} continuation attempts; ending turn",
                 self.turn_state.incomplete_continuations()
             ));
             return Ok(false);
         }
         let attempts = self.turn_state.record_incomplete_continuation();
         logging::warn(&format!(
-            "Provider reported stop_reason='tool_use' but no tool call was parsed; requesting continuation (attempt {}/{})",
+            "Provider reported stop_reason='{stop_reason}' but no tool call was parsed; requesting continuation (attempt {}/{})",
             attempts,
             Self::MAX_INCOMPLETE_CONTINUATION_ATTEMPTS
         ));
         self.add_message(
             Role::User,
             vec![ContentBlock::Text {
-                text: "[System reminder: your previous response ended with stop_reason \"tool_use\" but no tool call arrived. Nothing was executed. Re-issue the tool call you intended, do not repeat completed work, and continue the task.]"
-                    .to_string(),
+                text: format!(
+                    "[System reminder: your previous response ended with stop_reason \"{stop_reason}\" but no tool call arrived. Nothing was executed. Re-issue the tool call you intended, do not repeat completed work, and continue the task.]"
+                ),
                 cache_control: None,
             }],
         );
@@ -863,6 +872,25 @@ mod malformed_tool_call_recovery_tests {
             assert_eq!(correction_reminders(&agent).len(), 4, "streaming={streaming}");
             assert_eq!(null_tool_use_count(&agent), 4, "streaming={streaming}");
             assert_eq!(error_tool_result_count(&agent), 4, "streaming={streaming}");
+        }
+    }
+
+    /// Gemini drops a call it cannot read and only says so in the stop reason.
+    #[tokio::test]
+    async fn a_call_the_provider_lost_is_asked_for_again() {
+        let _sandbox = crate::auth::test_sandbox::AuthTestSandbox::new().unwrap();
+        for streaming in [false, true] {
+            let lost = vec![StreamEvent::MessageEnd {
+                stop_reason: Some("malformed_function_call".to_string()),
+            }];
+            let (mut agent, _session_ids, exec_log) =
+                scripted_agent(vec![lost, valid_round("v1", true, None), final_text_round()]).await;
+            run_scripted_turn(&mut agent, streaming).await.expect("turn completes");
+            assert_eq!(
+                *exec_log.lock().unwrap(),
+                vec![json!({"value": true})],
+                "streaming={streaming}"
+            );
         }
     }
 }

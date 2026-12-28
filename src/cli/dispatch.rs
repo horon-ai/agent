@@ -665,15 +665,21 @@ async fn run_default_command(args: Args) -> Result<()> {
         .await;
     }
 
-    if server_running && explicit_provider_or_model {
-        output::stderr_info("Server already running; provider/model flags only apply when starting a new server.");
+    // A daemon started below runs the named model itself. A running one does not
+    // know it, and a stored session comes back with the model it last used.
+    let session_model = if server_running || args.resume.is_some() {
+        super::launch_overrides::session_model_spec(
+            &args.provider,
+            args.model.as_deref(),
+            args.provider_profile.as_deref(),
+        )?
+    } else {
+        None
+    };
+    if server_running && explicit_provider_or_model && session_model.is_none() {
         output::stderr_info(format!(
-            "Current server settings control `/model`. Restart server to apply: --provider {}{}",
-            args.provider.as_arg_value(),
-            args.model
-                .as_ref()
-                .map(|m| format!(" --model {}", m))
-                .unwrap_or_default()
+            "Server already running; --provider only applies when starting a new server. Restart server to apply: --provider {}",
+            args.provider.as_arg_value()
         ));
     }
 
@@ -703,7 +709,9 @@ async fn run_default_command(args: Args) -> Result<()> {
     // installed beside this executable, this process becomes that client, with
     // a resumed session passed along; every other shape (a pipe, `HORON_NO_TUI`,
     // no sibling) keeps the headless message so scripts and CI still see it.
-    super::tui_handoff::run(handoff, (&args).into())
+    let mut launch = super::tui_handoff::ClientLaunch::from(&args);
+    launch.model = session_model.as_deref();
+    super::tui_handoff::run(handoff, launch)
 }
 
 pub(crate) async fn server_is_running() -> bool {

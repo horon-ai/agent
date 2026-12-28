@@ -24,7 +24,7 @@ horon-tui - terminal client for the horon-agent harness
 Usage: horon-tui [--socket <path>] [--session <id> | --resume] [--cwd <dir>]
                  [--add-dir <dir>]... [--config <file>]... [--gallery[=<scene>]]
                  [--language <auto|en|ko|jp|zh|es>] [--timezone <tz>]
-                 [--model-preset <name>]
+                 [--model-preset <name>] [--model <name>]
                  [--plan] [--goal <objective> --goal-budget <tokens>]
                  [--motion <full|reduced|static>]
                  [--spinner-interval <ms>] [--max-fps <n>]
@@ -41,6 +41,8 @@ Options:
   --goal-budget <tokens>    Set the new goal's token ceiling
   --model-preset <name>     Apply a model preset from [model_presets] to the
                             session before anything else
+  --model <name>            Switch the session to this model, as /model does;
+                            wins over the preset
   --cwd <dir>               Working directory for a newly created session
   --add-dir <dir>           Extra workspace directory for the session; must
                             exist, and repeats add several (repeatable)

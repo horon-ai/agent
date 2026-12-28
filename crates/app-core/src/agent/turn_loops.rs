@@ -1473,7 +1473,9 @@ impl Agent {
                         }
                     }
                 }
-                if self.maybe_continue_incomplete_response(stop_reason.as_deref())? {
+                if self.maybe_continue_incomplete_response(stop_reason.as_deref())?
+                    || self.maybe_continue_stranded_tool_use(stop_reason.as_deref())?
+                {
                     continue;
                 }
                 if self.goes_on_with_edit_errors(&mut in_flight).await || self.maybe_continue_run()? {

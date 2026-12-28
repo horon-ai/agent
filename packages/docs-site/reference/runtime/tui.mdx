@@ -32,7 +32,7 @@ The client reaches the daemon through the harness API bridge, and starts that br
 The client takes its own arguments:
 
 ```text
-horon-tui [--socket <path>] [--session <id> | --resume] [--cwd <dir>] [--add-dir <dir>]... [--config <file>]... [--gallery[=<scene>]] [--model-preset <name>]
+horon-tui [--socket <path>] [--session <id> | --resume] [--cwd <dir>] [--add-dir <dir>]... [--config <file>]... [--gallery[=<scene>]] [--model-preset <name>] [--model <name>]
            [--language <auto|en|ko|jp|zh|es>] [--timezone <auto|IANA>] [--motion <mode>] [--spinner-interval <ms>] [--max-fps <n>] [--hide-thinking] [--no-title]
 ```
 
@@ -47,6 +47,7 @@ The three motion flags are per-launch overrides: they outrank every settings fil
 | `--add-dir <dir>` | Extra workspace directory for the session, repeatable; each must exist and is resolved and de-duplicated, and `/dirs` lists them |
 | `--config <file>` | Extra settings file, repeatable |
 | `--model-preset <name>` | Apply `[model_presets.<name>]` to the session before anything else |
+| `--model <name>` | Switch the session to this model, as `/model` does; wins over the preset |
 | `--timezone`, `--tz <tz>` | IANA timezone for this launch (`auto` or e.g. `Asia/Seoul`, `America/New_York`, `UTC`) |
 | `--gallery[=<scene>]` | Open an offline preview of the terminal renderer |
 | `--language <lang>` | Override UI and agent language for this launch: `auto` (detect OS locale; fallback `en`) or `en`, `ko`, `jp`, `zh`, `es` (aliases `ja -> jp`, `cn -> zh`) |

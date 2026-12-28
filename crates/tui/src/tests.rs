@@ -362,8 +362,18 @@ fn a_frame_drawn_on_a_terminal_is_one_synchronized_update_of_the_same_screen() {
 
 #[test]
 fn model_preset_flag_applies_the_preset_before_the_goal_starts() {
-    let args = Args::parse(["--goal", "ship", "--goal-budget", "100", "--model-preset=focus"].map(String::from))
-        .expect("arguments");
+    let args = Args::parse(
+        [
+            "--goal",
+            "ship",
+            "--goal-budget",
+            "100",
+            "--model=m",
+            "--model-preset=focus",
+        ]
+        .map(String::from),
+    )
+    .expect("arguments");
     let commands = args.startup_commands();
     assert_eq!(
         commands.first(),
@@ -372,5 +382,6 @@ fn model_preset_flag_applies_the_preset_before_the_goal_starts() {
             arguments: vec!["apply".into(), "focus".into()],
         })
     );
-    assert_eq!(commands.len(), 2);
+    assert_eq!(commands.get(1), Some(&crate::sdk_bridge::Command::Model("m".into())));
+    assert_eq!(commands.len(), 3);
 }

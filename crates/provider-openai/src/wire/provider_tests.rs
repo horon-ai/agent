@@ -594,6 +594,65 @@ async fn gemini_tool_round_trip_addresses_the_output_by_function_name() {
     .expect("round trip finishes within the deadline");
 }
 
+/// A history from another model holds calls without a signature and maybe an
+/// image type Gemini cannot read; either one makes it refuse every request.
+#[test]
+fn gemini_reads_a_history_from_another_model() {
+    use super::gemini::build_generate_content_request;
+
+    let call = |id: &str| ContentBlock::ToolUse {
+        id: id.to_string(),
+        name: "read".to_string(),
+        input: json!({}),
+        thought_signature: None,
+    };
+    let message = |role, content| Message {
+        role,
+        content,
+        timestamp: None,
+        tool_duration_ms: None,
+    };
+    let history = [
+        Message::user("look"),
+        message(Role::Assistant, vec![call("a"), call("b")]),
+        message(
+            Role::User,
+            vec![ContentBlock::Image {
+                media_type: "image/gif".to_string(),
+                data: "R0lG".to_string(),
+            }],
+        ),
+    ];
+    let body = |model, effort| build_generate_content_request(model, &history, &[], "", Some(effort), None);
+
+    let newer = body("gemini-4-argon", "xhigh");
+    let calls = &newer["contents"][1]["parts"];
+    assert_eq!(calls[0]["thoughtSignature"], json!("skip_thought_signature_validator"));
+    assert_eq!(calls[1].get("thoughtSignature"), None);
+    let image = &newer["contents"][2]["parts"][0];
+    assert!(
+        image["text"].as_str().is_some_and(|text| text.contains("image/gif")),
+        "{image}"
+    );
+
+    let older = body("models/gemini-2.5-pro", "high");
+    assert_eq!(older["contents"][1]["parts"][0].get("thoughtSignature"), None);
+
+    // The levels each model documents.
+    for (model, effort, level) in [
+        ("gemini-4-argon", "xhigh", "HIGH"),
+        ("gemini-4-argon", "minimal", "LOW"),
+        ("gemini-3.8-flash", "minimal", "LOW"),
+        ("gemini-3.6-flash", "minimal", "MINIMAL"),
+        ("gemini-3.6-flash", "xhigh", "HIGH"),
+        ("gemini-helium", "minimal", "MINIMAL"),
+        ("gemini-4-neon", "xhigh", "XHIGH"),
+    ] {
+        let sent = &body(model, effort)["generationConfig"]["thinkingConfig"]["thinkingLevel"];
+        assert_eq!(sent, &json!(level), "{model} {effort}");
+    }
+}
+
 // ---------------------------------------------------------------------------
 // (d) `extra_body` wins over a field the builder generated, on every wire
 

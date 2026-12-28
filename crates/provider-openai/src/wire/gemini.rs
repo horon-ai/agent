@@ -53,6 +53,16 @@ pub const THINKING_BUDGET_MEDIUM: u64 = 8192;
 /// `thinkingBudget` for effort `high` (and above) on a Gemini 2.5 model.
 pub const THINKING_BUDGET_HIGH: u64 = 24_576;
 
+/// Stands in for the signature of a call another model made.
+///
+/// Gemini 3 and later refuse a request whose current turn holds a function call
+/// without a signature, which is what a turn handed over from another model
+/// looks like. The API documents this value for such a history.
+const FOREIGN_CALL_SIGNATURE: &str = "skip_thought_signature_validator";
+
+/// Image types the API reads.
+const IMAGE_MIME_TYPES: [&str; 5] = ["image/png", "image/jpeg", "image/webp", "image/heic", "image/heif"];
+
 /// `finishReason` value that means "the model has not stopped yet".
 const FINISH_REASON_UNSPECIFIED: &str = "FINISH_REASON_UNSPECIFIED";
 /// `blockReason` value that means "the prompt was not filtered".
@@ -80,7 +90,7 @@ pub fn build_generate_content_request(
         );
     }
 
-    let contents = build_contents(messages);
+    let contents = build_contents(messages, signs_calls(model));
     if !contents.is_empty() {
         request.insert("contents".to_string(), Value::Array(contents));
     }
@@ -97,12 +107,55 @@ pub fn build_generate_content_request(
     Value::Object(request)
 }
 
+/// Whether `model` signs its function calls and checks the signatures, as every
+/// generation from 3 on does. A name without a number, such as
+/// `gemini-helium`, belongs to a later one.
+fn signs_calls(model: &str) -> bool {
+    let stem = stem(model);
+    let Some(version) = stem.strip_prefix("gemini-") else {
+        return false;
+    };
+    let digits = version.find(|c: char| !c.is_ascii_digit()).unwrap_or(version.len());
+    !version[..digits].parse::<u32>().is_ok_and(|major| major < 3)
+}
+
+/// The effort words `model` tells apart.
+///
+/// The documentation names the models that refuse `MINIMAL` or `XHIGH`; a model
+/// it does not name is offered every level.
+pub fn efforts(model: &str) -> Vec<&'static str> {
+    let stem = stem(model);
+    let no_minimal = ["gemini-3.8", "gemini-4-argon", "gemini-4-neon"]
+        .iter()
+        .any(|prefix| stem.starts_with(prefix))
+        || (stem.starts_with("gemini-3") && stem.contains("-pro"));
+    let no_xhigh = ["gemini-2.5", "gemini-3", "gemini-4-argon"]
+        .iter()
+        .any(|prefix| stem.starts_with(prefix));
+    let mut efforts = vec!["minimal", "low", "medium", "high", "xhigh"];
+    efforts.retain(|effort| !(no_minimal && *effort == "minimal" || no_xhigh && *effort == "xhigh"));
+    efforts
+}
+
+/// `model` in lower case and without the `models/` prefix.
+fn stem(model: &str) -> String {
+    let model = model.trim().to_ascii_lowercase();
+    model.strip_prefix("models/").unwrap_or(&model).to_string()
+}
+
 /// The `contents` array: one entry per non-empty turn, merged by role.
-fn build_contents(messages: &[Message]) -> Vec<Value> {
+fn build_contents(messages: &[Message], signs_calls: bool) -> Vec<Value> {
     let names = tool_call_names(messages);
     let mut contents: Vec<Value> = Vec::with_capacity(messages.len());
     for message in messages {
-        let parts = convert_parts(message, &names);
+        let mut parts = convert_parts(message, &names);
+        // Only the first call of a step carries a signature.
+        if signs_calls
+            && let Some(call) = parts.iter_mut().find(|part| part.get("functionCall").is_some())
+            && call.get("thoughtSignature").is_none()
+        {
+            call["thoughtSignature"] = json!(FOREIGN_CALL_SIGNATURE);
+        }
         if parts.is_empty() {
             continue;
         }
@@ -158,6 +211,13 @@ fn convert_parts(message: &Message, names: &HashMap<String, String>) -> Vec<Valu
                 if let Some(summary) = a2ui.a2ui_model_summary() {
                     parts.push(json!({ "text": summary }));
                 }
+            }
+            // One image the API cannot read makes it refuse every request that
+            // still holds the image.
+            ContentBlock::Image { media_type, .. } if !IMAGE_MIME_TYPES.contains(&media_type.as_str()) => {
+                parts.push(json!({
+                    "text": format!("[{media_type} image not sent: this model reads PNG, JPEG, WebP, HEIC and HEIF]")
+                }));
             }
             ContentBlock::Image { media_type, data } => {
                 parts.push(json!({ "inlineData": { "mimeType": media_type, "data": data } }));
@@ -295,12 +355,7 @@ fn declares_properties(schema: &Value) -> bool {
 /// sending one to a model that does not think is an error rather than a hint.
 fn thinking_config(model: &str, effort: Option<&str>) -> Option<Value> {
     let effort = effort?.trim().to_ascii_lowercase();
-    let stem = model
-        .trim()
-        .to_ascii_lowercase()
-        .strip_prefix("models/")
-        .map(str::to_string)
-        .unwrap_or_else(|| model.trim().to_ascii_lowercase());
+    let stem = stem(model);
 
     if stem.starts_with("gemini-2.5") {
         let budget = match effort.as_str() {
@@ -313,12 +368,13 @@ fn thinking_config(model: &str, effort: Option<&str>) -> Option<Value> {
         return Some(json!({ "thinkingBudget": budget, "includeThoughts": true }));
     }
 
+    let efforts = efforts(model);
     let level = match effort.as_str() {
-        "minimal" => "MINIMAL",
-        "low" => "LOW",
+        "minimal" if efforts.contains(&"minimal") => "MINIMAL",
+        "minimal" | "low" => "LOW",
         "medium" => "MEDIUM",
-        "high" => "HIGH",
-        "xhigh" | "max" => "XHIGH",
+        "xhigh" | "max" if efforts.contains(&"xhigh") => "XHIGH",
+        "high" | "xhigh" | "max" => "HIGH",
         _ => return None,
     };
     Some(json!({ "thinkingLevel": level, "includeThoughts": true }))

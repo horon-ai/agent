@@ -169,6 +169,9 @@ pub(crate) struct ClientLaunch<'a> {
     pub(crate) language: Option<crate::config::LanguageSetting>,
     pub(crate) timezone: Option<crate::config::TimezoneSetting>,
     pub(crate) model_preset: Option<&'a str>,
+    /// The model the session has to be switched to, when neither a daemon this
+    /// launch started nor a new session brings it.
+    pub(crate) model: Option<&'a str>,
 }
 
 impl<'a> From<&'a super::args::Args> for ClientLaunch<'a> {
@@ -181,6 +184,7 @@ impl<'a> From<&'a super::args::Args> for ClientLaunch<'a> {
             language: args.language,
             timezone: args.timezone,
             model_preset: args.launch.model_preset.as_deref(),
+            model: None,
         }
     }
 }
@@ -229,6 +233,7 @@ fn client_args(cwd: Option<&Path>, launch: ClientLaunch<'_>) -> Vec<std::ffi::Os
         language,
         timezone,
         model_preset,
+        model,
     } = launch;
     let mut args = Vec::new();
     match resume {
@@ -270,6 +275,10 @@ fn client_args(cwd: Option<&Path>, launch: ClientLaunch<'_>) -> Vec<std::ffi::Os
         args.push("--model-preset".into());
         args.push(model_preset.into());
     }
+    if let Some(model) = model {
+        args.push("--model".into());
+        args.push(model.into());
+    }
     args
 }
 
@@ -298,6 +307,7 @@ mod tests {
                 ClientLaunch {
                     resume: Some("sess-42"),
                     model_preset: Some("focus"),
+                    model: Some("claude:opus"),
                     ..ClientLaunch::default()
                 }
             ),
@@ -308,6 +318,8 @@ mod tests {
                 std::ffi::OsString::from("/work/project"),
                 std::ffi::OsString::from("--model-preset"),
                 std::ffi::OsString::from("focus"),
+                std::ffi::OsString::from("--model"),
+                std::ffi::OsString::from("claude:opus"),
             ]
         );
     }

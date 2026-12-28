@@ -34,7 +34,7 @@ use crate::wire::anthropic::{
     AnthropicCachePolicy, AnthropicCacheRetention, AnthropicParser, EXTENDED_CACHE_TTL_BETA, apply_cache_breakpoints,
     build_messages_request, supports_long_cache_retention,
 };
-use crate::wire::gemini::{GeminiParser, build_generate_content_request};
+use crate::wire::gemini::{self, GeminiParser, build_generate_content_request};
 use crate::wire::responses::{ResponsesParser, build_responses_request};
 use crate::wire::sse::WireSseStream;
 use crate::wire::turns;
@@ -74,9 +74,6 @@ const OFFICIAL_OPENAI_HOST: &str = "api.openai.com";
 
 /// Prefix of the identity stamped on Anthropic native thinking blocks.
 const ANTHROPIC_NATIVE_PREFIX: &str = "anthropic-compatible";
-
-/// Effort levels the Gemini `generateContent` wire exposes.
-const GEMINI_SELECTABLE_EFFORTS: &[&str] = &["minimal", "low", "medium", "high", "xhigh"];
 
 /// Resolves the `prompt_cache_retention` value for a model id.
 ///
@@ -975,14 +972,14 @@ impl Provider for OpenAiCompatibleProvider {
     /// The two OpenAI wires take the shared OpenAI ladder. Anthropic's ladder is
     /// derived from what the model's caps allow, so a model with no reasoning
     /// control reports none instead of offering levels its request would refuse.
-    /// Gemini has its own five-level scale.
+    /// Gemini has its own scale, and not every model takes both ends of it.
     fn available_efforts(&self) -> Vec<&'static str> {
         match self.wire {
             WireProtocol::ChatCompletions | WireProtocol::Responses => {
                 horon_agent_provider_core::OPENAI_SELECTABLE_EFFORTS.to_vec()
             }
             WireProtocol::AnthropicMessages => anthropic_efforts(&self.model()),
-            WireProtocol::GeminiGenerateContent => GEMINI_SELECTABLE_EFFORTS.to_vec(),
+            WireProtocol::GeminiGenerateContent => gemini::efforts(&self.model()),
         }
     }
 
