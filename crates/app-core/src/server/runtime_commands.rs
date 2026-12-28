@@ -44,9 +44,6 @@ pub(super) fn boolean_action(args: &[String], current: bool, toggle_empty: bool)
     }
 }
 
-/// No turn starts a review. `on` is kept, and must not read as one that works.
-const NO_REVIEW_BY_ITSELF: &str = "No review starts by itself yet. /review starts one.";
-
 fn status_only(args: &[String]) -> Result<()> {
     match args {
         [] => Ok(()),
@@ -316,7 +313,6 @@ pub(super) async fn execute(
             json!({
                 "enabled": agent.autoreview_enabled().unwrap_or(config.autoreview.enabled),
                 "default_enabled": config.autoreview.enabled,
-                "hint": NO_REVIEW_BY_ITSELF,
             })
         }
         RuntimeCommand::Advisor => {

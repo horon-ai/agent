@@ -47,11 +47,27 @@ impl JsonRpcNotification {
 #[derive(Debug, Clone, Deserialize)]
 pub struct JsonRpcResponse {
     pub jsonrpc: String,
+    #[serde(default, deserialize_with = "answered_id")]
     pub id: Option<u64>,
     #[serde(default)]
     pub result: Option<Value>,
     #[serde(default)]
     pub error: Option<JsonRpcError>,
+}
+
+/// The request an answer is for. A few servers send the number back as text or
+/// as `1.0`; their answer is still for that request, which would otherwise wait
+/// until it times out.
+fn answered_id<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<u64>, D::Error> {
+    Ok(match Option::<Value>::deserialize(deserializer)? {
+        Some(Value::String(text)) => Some(text.trim().parse().map_err(serde::de::Error::custom)?),
+        Some(id) => id.as_u64().or_else(|| {
+            id.as_f64()
+                .filter(|id| id.fract() == 0.0 && *id >= 0.0)
+                .map(|id| id as u64)
+        }),
+        None => None,
+    })
 }
 
 /// JSON-RPC error

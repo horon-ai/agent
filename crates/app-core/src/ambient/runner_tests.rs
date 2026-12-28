@@ -94,3 +94,43 @@ fn a_cycle_runs_on_the_model_the_config_names_or_not_at_all() {
     let refused = model(Some("chaep"), Some("tiny")).expect_err("a misspelled profile");
     assert!(refused.contains("chaep"), "{refused}");
 }
+
+#[test]
+fn a_cycle_ends_when_the_daily_budget_is_used_up() {
+    let _guard = crate::storage::lock_test_env();
+    let temp = tempfile::tempdir().expect("isolated home");
+    let _home = EnvVarGuard::set_path("HORON_HOME", temp.path());
+    std::fs::write(temp.path().join("config.toml"), "[ambient]\napi_daily_budget = 1000\n").expect("config");
+    crate::config::invalidate_config_cache();
+    let answers = StreamingTestProvider::default();
+    for _ in 0..3 {
+        answers.queue_response(vec![
+            StreamEvent::TextDelta("Nothing to do.".to_string()),
+            StreamEvent::TokenUsage {
+                input_tokens: Some(900),
+                output_tokens: Some(200),
+                cache_read_input_tokens: None,
+                cache_creation_input_tokens: None,
+            },
+            StreamEvent::MessageEnd { stop_reason: None },
+        ]);
+    }
+    let provider: Arc<dyn Provider> = Arc::new(answers.clone());
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("test runtime");
+    let runner = AmbientRunnerHandle::new(Arc::new(crate::safety::SafetySystem::new()));
+    let result = runtime.block_on(runner.run_cycle(&provider)).expect("a cycle");
+    // The first answer used it up, so the continuation was never sent.
+    assert!(
+        result.summary.contains("daily budget of 1000 tokens (1100 used"),
+        "{}",
+        result.summary
+    );
+    assert!(matches!(result.status, crate::ambient::CycleStatus::Interrupted));
+    assert_eq!(answers.responses.lock().unwrap().len(), 2);
+    let stop = super::daily_stop().expect("no next cycle either");
+    assert!(stop.until > horon_agent_time::Timestamp::now());
+    crate::config::invalidate_config_cache();
+}

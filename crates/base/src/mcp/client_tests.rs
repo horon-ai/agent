@@ -307,3 +307,15 @@ fn mcp_tool_execute_releases_manager_read_lock_during_slow_call() {
         );
     });
 }
+
+#[test]
+fn an_answer_whose_number_came_back_as_text_finds_its_request() {
+    let id = |id: &str| {
+        let line = format!(r#"{{"jsonrpc":"2.0","id":{id},"result":{{}}}}"#);
+        serde_json::from_str::<crate::mcp::JsonRpcResponse>(&line).unwrap().id
+    };
+    assert_eq!(
+        ["7", "\"7\"", "7.0", "null", "-1", "7.5"].map(id),
+        [Some(7), Some(7), Some(7), None, None, None]
+    );
+}

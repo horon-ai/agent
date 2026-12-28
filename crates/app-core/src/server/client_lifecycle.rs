@@ -3915,8 +3915,12 @@ async fn start_processing_message(
         // turn's task still waits for the agent this task keeps until the idle
         // state is out (close), so its `running` cannot precede this turn's
         // idle.
+        let succeeded = result.is_ok();
         let _ = done_tx.send((id, result, completion_report));
         let _ = tx.send(terminal_event);
+        if succeeded {
+            super::autoreview::after_turn(&mut agent).await;
+        }
         foreground.close(agent).await;
     }));
 }

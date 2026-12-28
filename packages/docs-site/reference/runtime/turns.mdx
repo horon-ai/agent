@@ -346,8 +346,10 @@ session's runtime host, including SSH and managed remote runtimes.
 - `subagents [list|show|create|edit|rename|delete|reset|set] …`: list subagent roles with their
   effective model and effort, or manage definitions and `[subagents.<name>]` settings through
   the same store as `horon agents`; a change refreshes the session's role roster.
-- `autoreview`, `autojudge`: show status and keep explicit on/off/toggle. No review starts by
-  itself yet: `autoreview` only stores the choice and says so, and `review` starts one.
+- `autoreview`, `autojudge`: show status and keep explicit on/off/toggle. With
+  `autoreview` on, a turn you started that changed files with the file tools is followed by a
+  `review` of those files. Its report comes to the session and starts no turn. One review runs
+  at a time per session: what changes meanwhile is part of the next one.
 - `advisor`: show whether this session's advisor runs (`enabled`, with the configured
   `default_enabled`), or turn it on or off for this session with `on`/`off`. Off stops new
   advisor work for this session at once. The choice lives with the running session and does

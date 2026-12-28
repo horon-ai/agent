@@ -9,6 +9,7 @@ use crate::message::{Message, StreamEvent, ToolDefinition};
 use crate::provider::Provider;
 use anyhow::{Context, Result, anyhow};
 use futures::StreamExt;
+use horon_agent_provider_core::SimpleCompletionUsage;
 use serde_json::{Value, json};
 use std::sync::Arc;
 use std::time::Duration;
@@ -79,10 +80,11 @@ pub async fn complete_text_with_provider(
     system: &str,
     user_prompt: &str,
 ) -> Result<String> {
-    let (text, _) = provider
+    let (text, usage) = provider
         .complete_simple_with_usage(user_prompt, system)
         .await
         .context("Memory text completion failed")?;
+    crate::side_usage::record(provider.as_ref(), &usage);
     Ok(text)
 }
 
@@ -119,6 +121,7 @@ pub async fn complete_tool_json_with_provider(
     let mut tool_args_by_id: std::collections::HashMap<String, String> = std::collections::HashMap::new();
     let mut unnamed_tool_args = String::new();
     let mut text_buf = String::new();
+    let mut usage = SimpleCompletionUsage::default();
 
     while let Some(event) = stream.next().await {
         match event? {
@@ -146,9 +149,21 @@ pub async fn complete_tool_json_with_provider(
                     text_buf = format!("{stripped}{new_text}");
                 }
             }
+            StreamEvent::TokenUsage {
+                input_tokens,
+                output_tokens,
+                cache_read_input_tokens,
+                cache_creation_input_tokens,
+            } => usage.observe(
+                input_tokens,
+                output_tokens,
+                cache_read_input_tokens,
+                cache_creation_input_tokens,
+            ),
             _ => {}
         }
     }
+    crate::side_usage::record(provider.as_ref(), &usage);
 
     if let Some(id) = matched_tool_id
         && let Some(raw) = tool_args_by_id.get(&id)

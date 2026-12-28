@@ -1,6 +1,7 @@
 mod model_preset;
 
 use super::*;
+use anyhow::Context as _;
 
 impl Agent {
     pub(super) fn capture_compaction_route(&mut self) {
@@ -103,23 +104,23 @@ impl Agent {
     /// charge it to the run's spend ledger.
     pub(super) fn set_last_usage(&mut self, usage: TokenUsage) {
         self.last_usage = usage;
-        if !crate::spend_cap::is_active() {
+        let paid_by_ambient = self.is_paid_by_ambient();
+        if !crate::spend_cap::is_active() && !paid_by_ambient {
             return;
         }
         let source_key = self.pricing_source_key();
         let model = self.provider_model();
         let usage = &self.last_usage;
-        crate::spend_cap::settle(
-            &format!("{model} on route {source_key}"),
-            crate::provider::pricing::metered_usage_cost_usd(
-                &source_key,
-                &model,
-                usage.input_tokens,
-                usage.output_tokens,
-                usage.cache_read_input_tokens.unwrap_or(0),
-                usage.cache_creation_input_tokens.unwrap_or(0),
-            ),
+        let (read, written) = (
+            usage.cache_read_input_tokens.unwrap_or(0),
+            usage.cache_creation_input_tokens.unwrap_or(0),
         );
+        let (input, output) = (usage.input_tokens, usage.output_tokens);
+        let cost = crate::provider::pricing::metered_usage_cost_usd(&source_key, &model, input, output, read, written);
+        crate::spend_cap::settle(&format!("{model} on route {source_key}"), cost);
+        if paid_by_ambient && let Err(error) = crate::ambient::budget::settle(input + output + read + written, cost) {
+            logging::warn(&format!("Ambient spending was not written down: {error:#}"));
+        }
     }
 
     /// The route the agent's requests are priced under. A direct profile has its
@@ -149,7 +150,24 @@ impl Agent {
     /// request once the run's spend ceiling is reached.
     pub(super) fn begin_request(&mut self) -> Result<()> {
         self.last_status_detail = None;
-        crate::spend_cap::admit()
+        self.admit_request()
+    }
+
+    /// Refuse a request that the run's ceiling or ambient mode's budget no
+    /// longer covers.
+    pub(super) fn admit_request(&self) -> Result<()> {
+        crate::spend_cap::admit()?;
+        if !self.is_paid_by_ambient() {
+            return Ok(());
+        }
+        let limits = crate::ambient::budget::Limits::configured();
+        self.verify_spend_cap_route(limits.usd)
+            .context("[ambient] daily_budget_usd (api_daily_budget limits tokens instead)")?;
+        crate::ambient::budget::admit(limits)
+    }
+
+    fn is_paid_by_ambient(&self) -> bool {
+        crate::ambient::budget::pays_for(&self.session.id, self.session.parent_id.as_deref())
     }
 
     /// Reject `--max-cost` upfront when running against a non-local, authenticated

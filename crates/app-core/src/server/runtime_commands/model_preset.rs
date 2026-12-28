@@ -6,10 +6,19 @@ use serde_json::{Value, json};
 use crate::agent::Agent;
 use crate::config::Config;
 
-const USAGE: &str = "Usage: /modelpreset [list | preview <name> | apply <name> | off | save <name> | delete <name> | default <name|off>]";
+const USAGE: &str = "Usage: /modelpreset [<name> | list | preview <name> | apply <name> | off | save <name> | delete <name> | default <name|off>]";
+
+/// The words that need a name after them.
+const VERBS: [&str; 5] = ["preview", "apply", "save", "delete", "default"];
 
 pub(super) fn execute(agent: &mut Agent, args: &[String]) -> Result<(Value, String)> {
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
+    // A name on its own applies the preset, as `/model <name>` does.
+    let named = |name: &str| Config::load().model_presets.contains_key(name);
+    let words = match words.as_slice() {
+        [name] if !matches!(*name, "list" | "off") && named(name) => vec!["apply", name],
+        _ => words,
+    };
     match words.as_slice() {
         [] | ["list"] => Ok(list(agent)),
         [action @ ("preview" | "apply"), name] => {
@@ -73,6 +82,7 @@ pub(super) fn execute(agent: &mut Agent, args: &[String]) -> Result<(Value, Stri
             };
             Ok((json!({"default": chosen}), message))
         }
+        [name] if !VERBS.contains(name) => bail!("Unknown model preset: {name}\n{USAGE}"),
         _ => bail!("{USAGE}"),
     }
 }

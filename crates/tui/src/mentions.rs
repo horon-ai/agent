@@ -8,7 +8,8 @@
 //! A path mention starts with `@` (a path inside the session's workspace) or
 //! `~/` (a path under the home directory), after the start of a line or a
 //! space. `@` with a bare word searches every file and folder of the workspace
-//! by fuzzy match; a token with a `/` in it lists that folder instead. A name
+//! by fuzzy match; a token with a `/` in it lists that folder instead, or, when
+//! the folder has nothing for it, the folders of that name deeper down. A name
 //! with a space in it is written quoted, as `@"dir name/file"` or `"~/dir
 //! name/"`, and an open quote before the caret keeps the token going across
 //! the space.
@@ -30,7 +31,7 @@ pub(crate) const TOKEN_WINDOW: usize = 256;
 /// Entries one folder listing reads before it stops.
 const MAX_LISTING: usize = 4096;
 /// Paths the workspace walk keeps.
-const MAX_WALK: usize = 20_000;
+const MAX_WALK: usize = 200_000;
 /// Folders the workspace walk descends below the root.
 const MAX_DEPTH: usize = 16;
 /// Rows a path list offers.
@@ -208,8 +209,14 @@ pub(crate) struct Index {
 }
 
 impl Index {
+    /// The walk of `root`: the one in `kept`, or a new one left there.
+    fn of<'a>(root: &Path, kept: &'a mut Option<Self>) -> &'a Self {
+        kept.take_if(|index| index.root != root);
+        kept.get_or_insert_with(|| Self::build(root))
+    }
+
     /// Walk `root`, skipping what `.gitignore` and hidden names leave out.
-    pub(crate) fn build(root: &Path) -> Self {
+    fn build(root: &Path) -> Self {
         let mut paths = Vec::new();
         let walk = ignore::WalkBuilder::new(root)
             .hidden(true)
@@ -244,25 +251,30 @@ impl Index {
         }
     }
 
-    /// The workspace this index was read from.
-    pub(crate) fn root(&self) -> &Path {
-        &self.root
-    }
-
     /// The paths matching `query`, best first: a hit in the file name before
     /// one spread along the path, then the shorter path.
     fn matches(&self, query: &str) -> Vec<String> {
         let query = &*composed(query);
+        self.best(|path| path_score(query, &composed(path)))
+    }
+
+    /// The paths below a folder called `folder`, wherever in the workspace it
+    /// is, that match `fragment`; the folder itself when nothing follows it.
+    fn below(&self, folder: &str, fragment: &str) -> Vec<String> {
+        let folder = format!("/{}/", composed(folder).to_lowercase());
+        let fragment = &*composed(fragment);
+        self.best(|path| {
+            let spelled = format!("/{}", composed(path).to_lowercase());
+            let (_, rest) = spelled.split_once(&folder)?;
+            path_score(fragment, rest)
+        })
+    }
+
+    fn best(&self, score: impl Fn(&str) -> Option<i32>) -> Vec<String> {
         let mut scored: Vec<(i32, &str)> = self
             .paths
             .iter()
-            .filter_map(|path| {
-                let spelled = composed(path);
-                match crate::fuzzy::score(query, file_name(&spelled)) {
-                    Some(score) => Some((score.saturating_add(NAME_BONUS), path.as_str())),
-                    None => crate::fuzzy::score(query, &spelled).map(|score| (score, path.as_str())),
-                }
-            })
+            .filter_map(|path| Some((score(path)?, path.as_str())))
             .collect();
         let cmp = |(left_score, left): &(i32, &str), (right_score, right): &(i32, &str)| {
             right_score
@@ -279,37 +291,41 @@ impl Index {
     }
 }
 
-/// Whether a path token searches the workspace walk rather than listing one
-/// folder: a bare word after `@`. A leading dot asks for hidden names, which
-/// the walk leaves out, so it lists the workspace instead.
-pub(crate) fn searches(token: &Token) -> bool {
-    token.root == Root::Workspace
-        && !token.query.is_empty()
-        && !token.query.contains('/')
-        && !token.query.starts_with('.')
+/// How well `path` matches: a hit in the file name before one spread along it.
+fn path_score(query: &str, path: &str) -> Option<i32> {
+    match crate::fuzzy::score(query, file_name(path)) {
+        Some(score) => Some(score.saturating_add(NAME_BONUS)),
+        None => crate::fuzzy::score(query, path),
+    }
 }
 
 /// The rows a path token offers.
 ///
 /// `root` is the folder the token is rooted in: the workspace for `@`, the home
-/// directory for `~/`. A query with a `/` lists the folder it names, a token
-/// that [`searches`] reads `index`, the workspace walk, and anything else lists
-/// the root itself.
+/// directory for `~/`. A query with a `/` lists the folder it names. What that
+/// folder does not hold, and a bare word after `@`, is looked for in `index`,
+/// the workspace walk, which is read here the first time it is needed. A
+/// leading dot asks for hidden names, which the walk leaves out.
 pub(crate) fn path_matches(
     token: &Token,
     root: &Path,
-    index: Option<&Index>,
+    index: &mut Option<Index>,
     lang: horon_agent_tool_types::Language,
 ) -> Vec<Entry> {
-    let paths = match token.query.rsplit_once('/') {
-        Some((folder, fragment)) => listing(root, folder, fragment),
-        None if searches(token) => match index {
-            Some(index) => index.matches(&token.query),
-            // The caller walks the workspace before a search; without a walk
-            // there is nothing to search yet.
-            None => Vec::new(),
-        },
-        None => listing(root, "", &token.query),
+    let query = token.query.as_str();
+    let searched = token.root == Root::Workspace && !query.is_empty() && !query.starts_with('.');
+    let paths = match query.rsplit_once('/') {
+        Some((folder, fragment)) => {
+            let listed = listing(root, folder, fragment);
+            let empty_folder = fragment.is_empty() && root.join(folder).is_dir();
+            if listed.is_empty() && searched && !empty_folder {
+                Index::of(root, index).below(folder, fragment)
+            } else {
+                listed
+            }
+        }
+        None if searched => Index::of(root, index).matches(query),
+        None => listing(root, "", query),
     };
     paths.into_iter().map(|path| path_entry(path, lang)).collect()
 }
@@ -483,6 +499,41 @@ mod tests {
     }
 
     #[test]
+    fn a_folder_is_found_by_name_below_the_root() {
+        let dir = tempfile::TempDir::new().expect("temp dir");
+        for path in [
+            "src/ui/Forms/Button.tsx",
+            "src/ui/Forms/deep/Badge.tsx",
+            "docs/button.md",
+            "empty/x",
+        ] {
+            let path = dir.path().join(path);
+            std::fs::create_dir_all(path.parent().expect("folder")).expect("folder");
+            std::fs::write(path, "x").expect("file");
+        }
+        std::fs::remove_file(dir.path().join("empty/x")).expect("empty the folder");
+        let mut index = None;
+        let mut offered = |query: &str| -> Vec<String> {
+            let chars: Vec<char> = format!("@{query}").chars().collect();
+            let token = token_at_chars(&chars, 0, true).expect("a path token");
+            path_matches(&token, dir.path(), &mut index, Language::En)
+                .into_iter()
+                .map(|entry| entry.name)
+                .collect()
+        };
+        assert_eq!(offered("forms/but"), ["src/ui/Forms/Button.tsx"]);
+        assert_eq!(offered("Forms/")[0], "src/ui/Forms/");
+        assert_eq!(offered("ui/Forms/badge"), ["src/ui/Forms/deep/Badge.tsx"]);
+        // The folder at the root is there, and holds it further down.
+        assert_eq!(offered("src/button"), ["src/ui/Forms/Button.tsx"]);
+        assert_eq!(offered("docs/but"), ["docs/button.md"]);
+        // Nothing is made up for a package name or an empty folder.
+        for none in ["types/node", "orms/but", "empty/", "../but"] {
+            assert_eq!(offered(none), [""; 0], "{none}");
+        }
+    }
+
+    #[test]
     fn path_mention_descriptions_preserve_english_and_localize_korean() {
         let dir = tempfile::TempDir::new().expect("temp dir");
         std::fs::create_dir(dir.path().join("docs")).expect("folder");
@@ -495,7 +546,7 @@ mod tests {
             end: 1,
             query: String::new(),
         };
-        let en = path_matches(&token, dir.path(), None, Language::En);
+        let en = path_matches(&token, dir.path(), &mut None, Language::En);
         assert!(
             en.iter().any(|e| e.name == "docs/" && e.description == "folder"),
             "{en:?}"
@@ -505,7 +556,7 @@ mod tests {
             "{en:?}"
         );
 
-        let ko = path_matches(&token, dir.path(), None, Language::Ko);
+        let ko = path_matches(&token, dir.path(), &mut None, Language::Ko);
         assert!(
             ko.iter().any(|e| e.name == "docs/" && e.description == "폴더"),
             "{ko:?}"

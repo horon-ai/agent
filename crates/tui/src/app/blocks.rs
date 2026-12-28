@@ -248,8 +248,8 @@ impl App {
 
     /// The files and folders a path mention offers.
     ///
-    /// The workspace is walked once, on the first bare word after `@`, and the
-    /// walk is kept while the mention stays open.
+    /// The workspace is walked once, on the first search, and the walk is kept
+    /// while the mention stays open.
     fn path_matches(&mut self, token: &crate::mentions::Token) -> Vec<crate::commands::Entry> {
         let root = match token.root {
             crate::mentions::Root::Workspace => self.cwd.as_deref(),
@@ -258,10 +258,7 @@ impl App {
         let Some(root) = root.map(std::path::PathBuf::from) else {
             return Vec::new();
         };
-        if crate::mentions::searches(token) && self.mention_index.as_ref().is_none_or(|index| index.root() != root) {
-            self.mention_index = Some(crate::mentions::Index::build(&root));
-        }
-        crate::mentions::path_matches(token, &root, self.mention_index.as_ref(), self.language)
+        crate::mentions::path_matches(token, &root, &mut self.mention_index, self.language)
     }
 
     /// Take the row the popup has selected.

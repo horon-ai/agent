@@ -988,3 +988,70 @@ fn unsolicited_history_push_translates_to_history_event() {
         other => panic!("expected ApiEvent::History push, got {other:?}"),
     }
 }
+
+#[test]
+fn one_session_is_described_without_listing_the_others() {
+    let home = ScopedHoronAgentHome::new("one-session");
+    let mut session = horon_agent_base::session::Session::create_with_id("one".into(), None, Some("Title".into()));
+    session.working_dir = Some("/work".into());
+    session.save().expect("save the session");
+    horon_agent_base::session::settle_derived_files();
+    // A listing takes this lock, waits for it and gives up.
+    let catalog = std::fs::File::create(home.path.join("sessions/.catalog.lock")).expect("the catalog lock");
+    catalog.lock().expect("hold the catalog");
+
+    let metadata = BridgeState::resolve_session_metadata("one").expect("the session's metadata");
+    assert_eq!(metadata.working_dir.as_deref(), Some("/work"));
+    assert_eq!(metadata.display_title().as_deref(), Some("Title"));
+    assert!(BridgeState::resolve_session_metadata("another").is_none());
+}
+
+#[test]
+fn files_are_found_before_the_first_prompt_and_by_whole_letters() {
+    let home = ScopedHoronAgentHome::new("unsaved-files");
+    let project = home.path.join("project");
+    std::fs::create_dir_all(project.join("Docs")).expect("project folder");
+    // `글.md` as macOS programs store it.
+    let stored = "Docs/\u{1100}\u{1173}\u{11af}.md";
+    std::fs::write(project.join(stored), "needle").expect("a file");
+
+    let mut state = state_with_session();
+    state.session_dirs.insert("s1".into(), project.display().to_string());
+    let found = only_reply_event(state.api_request_to_legacy(&json!({
+        "req": "find_files", "id": 1, "session_id": "s1", "query": "docs/글"
+    })));
+    assert!(
+        matches!(&found, ApiEvent::Files { paths, .. } if paths == &[stored]),
+        "{found:?}"
+    );
+    let read = only_reply_event(state.api_request_to_legacy(&json!({
+        "req": "read_file", "id": 2, "session_id": "s1", "path": stored
+    })));
+    assert!(
+        matches!(&read, ApiEvent::FileContent { content, .. } if content == "needle"),
+        "{read:?}"
+    );
+}
+
+#[test]
+fn a_compaction_is_told_with_what_it_freed() {
+    let said = |event: serde_json::Value| {
+        let frames = state_with_session().legacy_event_to_api(&event);
+        match frames.into_iter().next().map(|frame| frame.event) {
+            Some(ApiEvent::BackgroundOutput { text, .. }) => text,
+            other => panic!("expected a notice, got {other:?}"),
+        }
+    };
+    assert_eq!(
+        said(json!({"type": "compaction", "trigger": "background", "pre_tokens": 169_500, "post_tokens": 40_000})),
+        "Summarized the earlier conversation to make room (about 170k → 40k tokens)"
+    );
+    assert_eq!(
+        said(json!({"type": "compaction", "trigger": "openai_native"})),
+        "Summarized the earlier conversation to make room"
+    );
+    assert_eq!(
+        said(json!({"type": "compaction", "trigger": "hard_compact", "pre_tokens": 199_000, "post_tokens": 30_000})),
+        "Left out the oldest messages to make room, without a summary (about 199k → 30k tokens)"
+    );
+}

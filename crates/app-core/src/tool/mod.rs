@@ -114,7 +114,7 @@ pub(crate) use tool_names::{tool_name_is_allowed, tool_name_is_disabled};
 mod toolbox;
 pub(crate) use self::toolbox::{session_can_reach, take_direct_requests};
 pub(crate) use a2ui::A2UI_TOOL;
-mod undo;
+pub(crate) mod undo;
 mod user_response;
 pub(crate) mod wake_note;
 mod webfetch;

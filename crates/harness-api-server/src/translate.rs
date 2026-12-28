@@ -16,6 +16,7 @@ mod runtime_identity;
 mod search_artifacts;
 mod session_delete;
 mod session_fork;
+mod session_index;
 mod session_title;
 mod simple_kind;
 mod stored_tail;
@@ -35,6 +36,7 @@ pub(crate) use support::horon_agent_home_test_lock;
 pub use support::legacy_event_may_block;
 
 use crate::background_progress::parse_background_notification;
+use horon_agent_core::names::composed;
 use horon_agent_harness_api::{
     ApiEvent, ErrorCode, HistoryMessage, ModelRouteInfo, ServerFrame, SessionInfo, TextMatch,
 };
@@ -52,8 +54,8 @@ const DEFAULT_FILE_BYTES: u64 = 1024 * 1024;
 const MAX_FILE_BYTES: u64 = 8 * 1024 * 1024;
 const DEFAULT_FIND_LIMIT: usize = 200;
 const MAX_FIND_LIMIT: usize = 2_000;
-const MAX_WALK_FILES: usize = 20_000;
-const MAX_WALK_ENTRIES: usize = 50_000;
+const MAX_WALK_FILES: usize = 200_000;
+const MAX_WALK_ENTRIES: usize = 400_000;
 const MAX_SEARCH_BYTES: u64 = 64 * 1024 * 1024;
 
 pub(crate) use crate::message_content::history_message;
@@ -1005,7 +1007,7 @@ impl BridgeState {
                     .as_u64()
                     .unwrap_or(DEFAULT_FILE_BYTES)
                     .min(MAX_FILE_BYTES);
-                match Self::read_session_file(session_id, relative, max) {
+                match self.read_session_file(session_id, relative, max) {
                     Ok((content, size, truncated)) => vec![Outbound::Reply(ServerFrame::reply(
                         api_id,
                         ApiEvent::FileContent {
@@ -1026,7 +1028,7 @@ impl BridgeState {
                     .as_u64()
                     .unwrap_or(DEFAULT_FIND_LIMIT as u64)
                     .min(MAX_FIND_LIMIT as u64) as usize;
-                match Self::find_session_files(session_id, query, limit) {
+                match self.find_session_files(session_id, query, limit) {
                     Ok(paths) => vec![Outbound::Reply(ServerFrame::reply(
                         api_id,
                         ApiEvent::Files {
@@ -1045,7 +1047,7 @@ impl BridgeState {
                     .as_u64()
                     .unwrap_or(DEFAULT_FIND_LIMIT as u64)
                     .min(MAX_FIND_LIMIT as u64) as usize;
-                match Self::search_session_text(session_id, query, under, limit) {
+                match self.search_session_text(session_id, query, under, limit) {
                     Ok(matches) => vec![Outbound::Reply(ServerFrame::reply(
                         api_id,
                         ApiEvent::TextMatches {
@@ -1062,7 +1064,7 @@ impl BridgeState {
             "file_status" => {
                 let session_id = request["session_id"].as_str().unwrap_or_default();
                 let relative = request["path"].as_str().unwrap_or_default();
-                match Self::session_file_status(session_id, relative) {
+                match self.session_file_status(session_id, relative) {
                     Ok((exists, kind, size, modified_ms)) => {
                         vec![Outbound::Reply(ServerFrame::reply(
                             api_id,
@@ -2367,6 +2369,10 @@ impl BridgeState {
                     None => vec![],
                 }
             }
+            "compaction" => crate::background_progress::compaction_notice(event, &session(self))
+                .map(ServerFrame::event)
+                .into_iter()
+                .collect(),
             "effective_settings" => return effective_settings::reply(self, event),
             "runtime_state" => {
                 let id = event["id"].as_u64().unwrap_or(0);
@@ -2912,14 +2918,10 @@ impl BridgeState {
     /// need are written in the small header and trailer. Reading bounded windows
     /// avoids parsing every transcript message just to populate the sidebar.
     fn resolve_session_metadata(session_id: &str) -> Option<PersistedSessionMetadata> {
-        if let Some(entry) = Self::recent_session_index_entries()
-            .ok()?
-            .iter()
-            .find(|entry| entry.session_id == session_id)
-        {
-            return Some(PersistedSessionMetadata::from(entry));
+        match Self::session_index_entry(session_id) {
+            Ok(Some(entry)) => Some(PersistedSessionMetadata::from(&entry)),
+            _ => Self::resolve_legacy_session_metadata(session_id),
         }
-        Self::resolve_legacy_session_metadata(session_id)
     }
 
     fn resolve_legacy_session_metadata(session_id: &str) -> Option<PersistedSessionMetadata> {
@@ -3141,61 +3143,6 @@ impl BridgeState {
             .find_map(|entry| entry.append_messages.0)
     }
 
-    fn recent_session_index_entries() -> Result<Vec<RecentSessionIndexEntry>, store::StoreError> {
-        let Some(home) = Self::horon_agent_home() else {
-            return Ok(Vec::new());
-        };
-        let home = if home.exists() { home.canonicalize()? } else { home };
-        let paths = store::SessionPaths::new(home.join("sessions"));
-        store::legacy::require_index_migration(&paths)?;
-        if !paths.root().exists() {
-            return Ok(Vec::new());
-        }
-        // Legacy-only directories predate the private event layout. Keep their
-        // bounded compatibility reader; only event directories enter the catalog.
-        let has_events = std::fs::read_dir(paths.root())?
-            .any(|entry| entry.is_ok_and(|entry| entry.path().join("events.jsonl").exists()));
-        if !has_events {
-            return Ok(Vec::new());
-        }
-        // One directory the private-path check refuses must not fail the whole
-        // picker: the listing keeps going and the operator gets the path and mode
-        // to repair from the log.
-        let listing = store::catalog::list_with_skipped(&paths, store::ReadProbe::default())?;
-        for skipped in &listing.skipped {
-            horon_agent_base::logging::warn(&skipped.warning());
-        }
-        Ok(listing
-            .rows
-            .into_iter()
-            .map(|row| {
-                let id = row.session_id.as_str();
-                let live_todo = ["", "-plan"]
-                    .iter()
-                    .any(|suffix| home.join(format!("todos/{id}{suffix}.json")).exists());
-                let todo_title = if live_todo {
-                    let snapshot = horon_agent_todo_policy::store::load_snapshot(&home, id);
-                    horon_agent_todo_policy::derive_session_title(&snapshot.todos, &snapshot.plan)
-                } else {
-                    row.todo_title
-                };
-                RecentSessionIndexEntry {
-                    session_id: id.to_owned(),
-                    has_parent: row.has_parent,
-                    working_dir: row.working_dir,
-                    generated_title: row.generated_title,
-                    custom_title: row.custom_title,
-                    todo_title,
-                    saved: row.saved,
-                    save_label: row.save_label,
-                    updated_at_ms: row.metadata_updated_at.timestamp_millis(),
-                    last_active_at_ms: row.last_active_at_ms,
-                    archived: row.archived,
-                }
-            })
-            .collect())
-    }
-
     fn stored_session_ids(indexed: &BTreeMap<String, RecentSessionIndexEntry>) -> Vec<String> {
         let mut ids: BTreeSet<String> = indexed.keys().cloned().collect();
         if let Some(home) = Self::horon_agent_home()
@@ -3380,8 +3327,11 @@ impl BridgeState {
         horon_agent_platform::paths::user_config_dir("horon-agent")
     }
 
-    fn session_root(session_id: &str) -> Result<std::path::PathBuf, (ErrorCode, String)> {
+    /// The folder a session works in. A session nobody has prompted yet is not
+    /// stored, so its folder is the one it was opened with.
+    fn session_root(&self, session_id: &str) -> Result<std::path::PathBuf, (ErrorCode, String)> {
         let root = Self::resolve_working_dir(session_id)
+            .or_else(|| self.session_dirs.get(session_id).cloned())
             .ok_or((ErrorCode::UnknownSession, "session has no working directory".into()))?;
         std::fs::canonicalize(root).map_err(|error| {
             (
@@ -3391,7 +3341,12 @@ impl BridgeState {
         })
     }
 
-    fn safe_session_path(session_id: &str, relative: &str) -> Result<std::path::PathBuf, (ErrorCode, String)> {
+    fn safe_session_path(&self, session_id: &str, relative: &str) -> Result<std::path::PathBuf, (ErrorCode, String)> {
+        Self::safe_path(&self.session_root(session_id)?, relative)
+    }
+
+    /// `relative` inside the canonical `root`, refused when it leads out of it.
+    fn safe_path(root: &std::path::Path, relative: &str) -> Result<std::path::PathBuf, (ErrorCode, String)> {
         if relative.is_empty() || std::path::Path::new(relative).is_absolute() {
             return Err((
                 ErrorCode::InvalidRequest,
@@ -3404,12 +3359,11 @@ impl BridgeState {
         {
             return Err((ErrorCode::InvalidRequest, "path may not contain `..`".into()));
         }
-        let root = Self::session_root(session_id)?;
         let candidate = root.join(relative);
         if candidate.exists() {
             let canonical =
                 std::fs::canonicalize(&candidate).map_err(|error| (ErrorCode::InvalidRequest, error.to_string()))?;
-            if !canonical.starts_with(&root) {
+            if !canonical.starts_with(root) {
                 return Err((
                     ErrorCode::InvalidRequest,
                     "path escapes the session working directory".into(),
@@ -3427,7 +3381,7 @@ impl BridgeState {
         }
         let canonical =
             std::fs::canonicalize(ancestor).map_err(|error| (ErrorCode::InvalidRequest, error.to_string()))?;
-        if !canonical.starts_with(&root) {
+        if !canonical.starts_with(root) {
             return Err((
                 ErrorCode::InvalidRequest,
                 "path escapes the session working directory".into(),
@@ -3437,11 +3391,12 @@ impl BridgeState {
     }
 
     fn read_session_file(
+        &self,
         session_id: &str,
         relative: &str,
         max: u64,
     ) -> Result<(String, u64, bool), (ErrorCode, String)> {
-        let path = Self::safe_session_path(session_id, relative)?;
+        let path = self.safe_session_path(session_id, relative)?;
         let metadata = path
             .metadata()
             .map_err(|error| (ErrorCode::InvalidRequest, error.to_string()))?;
@@ -3507,12 +3462,17 @@ impl BridgeState {
         files
     }
 
-    fn find_session_files(session_id: &str, query: &str, limit: usize) -> Result<Vec<String>, (ErrorCode, String)> {
+    fn find_session_files(
+        &self,
+        session_id: &str,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<String>, (ErrorCode, String)> {
         if limit == 0 {
             return Ok(Vec::new());
         }
-        let root = Self::session_root(session_id)?;
-        let needle = query.to_ascii_lowercase();
+        let root = self.session_root(session_id)?;
+        let needle = composed(query).to_lowercase();
         // Scan a bounded project-wide set before applying the name filter.
         // Stopping at `limit * 10` made a query incorrectly return no results
         // whenever the matching directory happened to sort later in a large
@@ -3521,13 +3481,14 @@ impl BridgeState {
             .into_iter()
             .filter_map(|path| {
                 let relative = path.strip_prefix(&root).ok()?.to_string_lossy().replace('\\', "/");
-                relative.to_ascii_lowercase().contains(&needle).then_some(relative)
+                composed(&relative).to_lowercase().contains(&needle).then_some(relative)
             })
             .take(limit)
             .collect())
     }
 
     fn search_session_text(
+        &self,
         session_id: &str,
         query: &str,
         under: Option<&str>,
@@ -3539,9 +3500,9 @@ impl BridgeState {
         if limit == 0 {
             return Ok(Vec::new());
         }
-        let root = Self::session_root(session_id)?;
+        let root = self.session_root(session_id)?;
         let search_root = match under {
-            Some(relative) => Self::safe_session_path(session_id, relative)?,
+            Some(relative) => self.safe_session_path(session_id, relative)?,
             None => root.clone(),
         };
         let files = if search_root.is_file() {
@@ -3583,8 +3544,8 @@ impl BridgeState {
         Ok(matches)
     }
 
-    fn session_file_status(session_id: &str, relative: &str) -> SessionFileStatusResult {
-        let path = Self::safe_session_path(session_id, relative)?;
+    fn session_file_status(&self, session_id: &str, relative: &str) -> SessionFileStatusResult {
+        let path = self.safe_session_path(session_id, relative)?;
         let Ok(meta) = path.metadata() else {
             return Ok((false, "missing".into(), None, None));
         };

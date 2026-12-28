@@ -499,7 +499,10 @@ pub async fn generate_structured_summary(
             .complete_summary(&prompt, SUMMARY_SYSTEM_PROMPT, limits.max_output_tokens)
             .await
         {
-            Ok(answer) => answer,
+            Ok(answer) => {
+                crate::side_usage::record(provider, &answer.1);
+                answer
+            }
             Err(err) => {
                 let detail = err.to_string();
                 if is_overflow_error(&detail) {

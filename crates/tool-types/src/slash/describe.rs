@@ -314,11 +314,11 @@ pub fn lookup_harness(lang: Language, name: &str) -> Option<&'static str> {
         (L::Zh, "autojudge") => "开启或关闭自动 judge",
         (L::Es, "autojudge") => "activa o desactiva el judge automático",
 
-        (L::En, "autoreview") => "keep the automatic review choice (no review starts by itself yet)",
-        (L::Ko, "autoreview") => "자동 리뷰 선택을 저장합니다 (아직 저절로 시작되지는 않음)",
-        (L::Jp, "autoreview") => "自動レビューの選択を保存します（まだ自動では始まりません）",
-        (L::Zh, "autoreview") => "保存自动审查的选择（目前不会自动开始）",
-        (L::Es, "autoreview") => "guarda la elección de revisión automática (aún no empieza sola)",
+        (L::En, "autoreview") => "review the files after each turn that changed some",
+        (L::Ko, "autoreview") => "파일을 고친 턴이 끝날 때마다 그 파일을 리뷰합니다",
+        (L::Jp, "autoreview") => "ファイルを変更したターンの後に、そのファイルをレビューします",
+        (L::Zh, "autoreview") => "每次修改文件的回合结束后审查这些文件",
+        (L::Es, "autoreview") => "revisa los archivos tras cada turno que los cambió",
 
         (L::En, "context") => "show what is filling the context window",
         (L::Ko, "context") => "컨텍스트 창을 차지하는 항목 구성을 표시합니다",

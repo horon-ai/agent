@@ -226,6 +226,7 @@ pub async fn judge_with(
             .complete_simple_with_usage(&prompt, JudgeRequest::SYSTEM)
             .await
             .map_err(backend_error)?;
+        crate::side_usage::record(judge_provider.as_ref(), &usage);
         Ok::<_, JudgeError>((judge_provider.model(), reply, usage))
     };
 

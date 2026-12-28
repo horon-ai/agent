@@ -72,6 +72,14 @@ async fn saving_keeps_the_current_choices_and_default_and_delete_manage_them() {
     assert_eq!(saved.subagents["worker"].effort.as_deref(), Some("low"));
     assert_eq!(run(&mut agent, "list").unwrap().0["active"], "mine");
 
+    // A name on its own is `apply <name>`.
+    let shown = |result: anyhow::Result<_>| format!("{result:?}");
+    let applied = shown(run(&mut agent, "apply mine"));
+    assert_eq!(shown(run(&mut agent, "mine")), applied);
+    let unknown = shown(run(&mut agent, "ghost"));
+    assert!(unknown.contains("Unknown model preset: ghost"), "{unknown}");
+    assert!(shown(run(&mut agent, "apply")).contains("Usage: /modelpreset"));
+
     run(&mut agent, "default mine").unwrap();
     assert_eq!(Config::load().agents.model_preset.as_deref(), Some("mine"));
     assert!(run(&mut agent, "default ghost").is_err());

@@ -119,7 +119,7 @@ and a session a running daemon has open is refused. An id with nothing stored pr
 | `horon completions bash\|zsh\|fish` | Prints a shell completion script for `horon` on stdout. |
 | `horon changelog [VERSION] [--json]` | Show release notes for a version without updating (read-only). |
 | `horon usage [--json]` | Usage limits for connected providers. |
-| `horon stats [--from YYYY-MM-DD] [--through YYYY-MM-DD] [--json]` | Report stored local token usage by UTC date, provider and model. |
+| `horon stats [--from YYYY-MM-DD] [--through YYYY-MM-DD] [--json]` | Report stored local token usage by UTC date, provider and model. Requests outside a conversation count too: summaries, titles, memory and judges. |
 | `horon tokens [TEXT \| --file PATH]` | Estimate tokens in UTF-8 text locally without calling a provider (`alias: toks`). |
 | `horon api-credentials issue\|rotate\|revoke\|list` | Manage bearer tokens accepted by `api-bridge --api-bind`. |
 | `horon package install\|list\|verify\|disable\|remove` | Install and manage user-installed extension and plugin packages (`verify` checks all published catalog records against recorded hashes and takes no `<id>`). |
@@ -138,7 +138,7 @@ and a session a running daemon has open is refused. An id with nothing stored pr
 | `horon cloud move\|return\|where\|attach\|doctor` | Move a live session to a cloud host, check compatibility (`doctor`), bring its work back, and manage transferred sessions. Hidden commands (`receive`, `activate`, `export`) are the remote ends of those moves and are not shown by `--help`. |
 | `horon pair [--list] [--revoke <name>]` | Pairing codes for the iOS and web clients. |
 | `horon permissions` | List the permission requests that wait for an answer, with how to answer them. |
-| `horon ambient status\|log\|trigger\|stop` | Show ambient mode, read its activity log, trigger one cycle by hand, or stop it. `status` and `log` read the saved state when no server takes debug commands; `trigger` and `stop` need a server with `[display] debug_socket = true`. `enabled = false` under `[ambient]` ends ambient mode for good. |
+| `horon ambient status\|log\|trigger\|stop` | Show ambient mode, read its activity log, trigger one cycle by hand, or stop it. `status` and `log` read the saved state when no server takes debug commands; `trigger` and `stop` need a server with `[display] debug_socket = true`. `enabled = false` under `[ambient]` ends ambient mode for good. `api_daily_budget` (tokens) and `daily_budget_usd` there limit what it uses in 24 hours, and `status` shows how much that is. |
 | `horon debug <command> [arg]` | Talk to a running daemon over the debug socket, which `[display] debug_socket = true` opens. |
 
 ## Editors (ACP)

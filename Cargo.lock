@@ -2084,6 +2084,7 @@ dependencies = [
  "horon-agent-app-core",
  "horon-agent-background-types",
  "horon-agent-base",
+ "horon-agent-core",
  "horon-agent-harness-api",
  "horon-agent-perf-counters",
  "horon-agent-platform",
