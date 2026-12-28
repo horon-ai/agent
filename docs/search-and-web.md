@@ -63,7 +63,7 @@ Opens pages in a real browser and shows them as text: Chrome, Chromium, Edge or 
 | --- | --- |
 | `open` (`url`, `size` such as `390x844`, `visible`) | A web address, `localhost:3000` or `file:///path`. The answer is the page's text, with a mark such as `[e12]` on everything that can be used |
 | `click`, `type` (`text`, `submit`, `keep`), `press` (`key`), `select` (`text`), `scroll` (`to`) | Act on `target`, a mark or a CSS selector. The answer shows only the lines that changed |
-| `look` (`target`) | The page again, or one part of it |
+| `look` (`target`) | The page again, or one part of it. A text over 600 characters is cut in the page and whole in its part |
 | `wait` (`text` or `target`, `gone`) | Until something is there, or no longer is |
 | `evaluate` (`script`) | JavaScript in the page; the last value is the answer |
 | `screenshot` (`target`, `full_page`) | A picture, for layout and colours |
@@ -72,6 +72,8 @@ Opens pages in a real browser and shows them as text: Chrome, Chromium, Edge or 
 
 - Clicks and keys are real input events. A click on something that is covered, disabled or hidden says so instead of doing nothing.
 - An action waits until the page has been still for a moment, at most `timeout_secs` (default 15, up to 120). Errors of the page are shown with the action that caused them.
+- A file that an address or a click would download is named and not saved.
+- A page whose scripts never end answers nothing; `open` puts a new page in its place.
 - `visible: true` opens a window, so that you can sign in or take part; the session goes on in it.
 - `confirm` and `prompt` dialogs are dismissed unless `accept_dialogs` is set.
 - Everything except `look`, `wait`, `screenshot` and `messages` asks for approval like `bash`. With `[sandbox]` on the tool is refused, because a browser cannot be confined to the workspace.

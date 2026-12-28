@@ -20,10 +20,8 @@
     return name;
   };
 
-  const squeeze = (text, limit) => {
-    const flat = text.replace(/\s+/g, " ").trim();
-    return flat.length > limit ? `${flat.slice(0, limit - 1)}…` : flat;
-  };
+  const clip = (text, limit) => (text.length > limit ? `${text.slice(0, limit - 1)}…` : text);
+  const squeeze = (text, limit) => clip(text.replace(/\s+/g, " ").trim(), limit);
 
   const IGNORED = new Set(["script", "style", "noscript", "template", "head", "meta", "link", "canvas", "svg", "video", "audio", "object"]);
   const USABLE = new Set([
@@ -166,6 +164,10 @@
     let size = 0;
     let dropped = 0;
     let text = "";
+    // Whether `text` came from where line breaks and indents are shown.
+    let kept = false;
+    // A part that was asked for is shown whole.
+    const cut = target ? limit : TEXT_CHARS;
     const put = (line) => {
       if (dropped || size + line.length > limit) {
         dropped += 1;
@@ -175,14 +177,26 @@
       lines.push(line);
     };
     const flush = (prefix = "") => {
-      const flat = squeeze(text.replace(/( \| )+$/, ""), TEXT_CHARS);
+      const line = text.replace(/( \| )+$/, "");
+      const flat = kept ? clip(line.trimEnd(), cut) : squeeze(line, cut);
       text = "";
+      kept = false;
       if (flat && flat !== "|") put(prefix + flat);
     };
 
     const visit = (node, quiet) => {
       if (node.nodeType === Node.TEXT_NODE) {
-        if (!quiet && styleOf(node.parentElement || document.body).visibility === "visible") text += node.data;
+        const style = styleOf(node.parentElement || document.body);
+        if (quiet || style.visibility !== "visible") return;
+        if (!/^(pre|break-spaces)/.test(style.whiteSpace)) {
+          text += node.data;
+          return;
+        }
+        for (const [index, line] of node.data.split("\n").entries()) {
+          if (index) flush();
+          kept ||= !text.trim();
+          text += line;
+        }
         return;
       }
       if (node.nodeType !== Node.ELEMENT_NODE) return;

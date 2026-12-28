@@ -18,6 +18,8 @@ const PAGE: &str = include_str!("page.js");
 const ANSWER: Duration = Duration::from_secs(20);
 /// How long a browser that was told to end may take before it is killed.
 const FAREWELL: Duration = Duration::from_secs(3);
+/// A page that takes longer than this for nothing at all is stuck.
+const STUCK: Duration = Duration::from_secs(3);
 /// A page that has not changed for this long is done with what was asked of it.
 const QUIET: Duration = Duration::from_millis(100);
 /// How long a page that never stops changing is waited for.
@@ -180,7 +182,12 @@ impl Browser {
         browser.name = text(&version["product"]);
         // A page must not write files, whatever is pressed on it.
         browser
-            .call(None, "Browser.setDownloadBehavior", json!({"behavior": "deny"}), ANSWER)
+            .call(
+                None,
+                "Browser.setDownloadBehavior",
+                json!({"behavior": "deny", "eventsEnabled": true}),
+                ANSWER,
+            )
             .await?;
         let wanted = json!({"autoAttach": true, "waitForDebuggerOnStart": true, "flatten": true});
         browser.call(None, "Target.setAutoAttach", wanted, ANSWER).await?;
@@ -254,7 +261,13 @@ impl Browser {
                 .await;
         }
         self.begin();
-        let session = self.session()?;
+        let mut session = self.session()?;
+        let alive = json!({"expression": "1"});
+        if let Err(error) = self.call(Some(&session), "Runtime.evaluate", alive, STUCK).await
+            && !moved(&error)
+        {
+            session = self.replace(&session).await?;
+        }
         let answer = match self
             .call(Some(&session), "Page.navigate", json!({"url": url}), limit)
             .await
@@ -267,9 +280,41 @@ impl Browser {
             Err(error) => return Err(error),
         };
         if let Some(why) = answer["errorText"].as_str().filter(|why| !why.is_empty()) {
-            bail!("{url} did not open: {why}");
+            // A file is announced beside the answer, not before it.
+            if why == "net::ERR_ABORTED" {
+                self.until(Instant::now() + QUIET * 5, |shared| !shared.news.is_empty())
+                    .await;
+            }
+            let news: String = self.take_news().iter().map(|news| format!(". {news}")).collect();
+            bail!("{url} did not open: {why}{news}");
         }
         self.settle(limit).await
+    }
+
+    /// A new page in place of one whose scripts never end: no address can be
+    /// opened in it any more.
+    async fn replace(&self, stuck: &str) -> Result<String> {
+        let target = {
+            let shared = locked(&self.link.shared);
+            let page = shared.pages.iter().find(|page| page.session == stuck);
+            page.map(|page| page.frame.clone())
+        };
+        let made = json!({"url": "about:blank"});
+        self.call(None, "Target.createTarget", made, ANSWER).await?;
+        let another = |shared: &Shared| shared.pages.last().is_some_and(|page| page.session != stuck);
+        self.until(Instant::now() + ANSWER, another).await;
+        let session = self.session()?;
+        if session == stuck {
+            bail!("the page is stuck and no other could be opened; use close, then open");
+        }
+        locked(&self.link.shared).news = vec!["The page before was stuck and was closed.".to_string()];
+        if let Some(target) = target {
+            // It ends when it can; nobody waits for it.
+            let id = self.link.next.fetch_add(1, Ordering::Relaxed);
+            self.link
+                .post(id, None, "Target.closeTarget", &json!({"targetId": target}));
+        }
+        Ok(session)
     }
 
     /// Go back to the page before this one.
@@ -597,6 +642,9 @@ impl Browser {
             };
             match answer.await {
                 Err(error) if again && moved(&error) => again = false,
+                Err(error) if error.to_string().starts_with(LATE) => {
+                    bail!("{error}; its scripts may never end, and open leaves it")
+                }
                 Err(error) => return Err(error),
                 Ok(mut answer) => match answer["error"].as_str() {
                     Some(why) => bail!("{why}"),
@@ -797,9 +845,9 @@ impl Link {
                 self.tell(&session, "Runtime.runIfWaitingForDebugger", &json!({}));
             }
             "Target.detachedFromTarget" => {
-                let known = shared.pages.len();
+                let used = shared.pages.last().map(|page| page.session.clone());
                 shared.pages.retain(|page| params["sessionId"] != page.session);
-                if shared.pages.len() < known {
+                if used.is_some_and(|used| params["sessionId"] == used) {
                     let left = if shared.pages.is_empty() {
                         "The page was closed; no page is open."
                     } else {
@@ -807,6 +855,12 @@ impl Link {
                     };
                     shared.news.push(left.to_string());
                 }
+            }
+            "Browser.downloadWillBegin" => {
+                let name = clipped(&text(&params["suggestedFilename"]), 200);
+                shared.news.push(format!(
+                    "That is a file to download (\"{name}\"), and this browser saves none."
+                ));
             }
             "Page.frameNavigated" if params["frame"]["parentId"].is_null() => {
                 if let Some(page) = shared.page(session) {

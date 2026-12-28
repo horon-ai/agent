@@ -53,6 +53,11 @@ const FIELDS: &str = r#"<!doctype html><title>Fields</title>
 <textarea id=long>one</textarea><div id=rich contenteditable>rich</div>
 <div style="height:5000px"></div><p>The end</p>"#;
 
+const CODE: &str = "<!doctype html><title>Code</title>
+<pre>fn main() {\n    <b>let</b> x = 1;\n\n}</pre><p id=long></p><a href=/file>Get it</a>
+<button onclick='for(;;){}'>Freeze</button>
+<script>long.textContent = 'word '.repeat(300) + 'end'</script>";
+
 /// Serves the pages above until the test ends.
 async fn site() -> String {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("a port");
@@ -75,6 +80,8 @@ async fn site() -> String {
                     "/nested" => ("200 OK", NESTED),
                     "/events" => ("200 OK", EVENTS),
                     "/fields" => ("200 OK", FIELDS),
+                    "/code" => ("200 OK", CODE),
+                    "/file" => ("200 OK\r\nContent-Disposition: attachment; filename=\"a.csv\"", "1,2"),
                     "/slow" => ("200 OK", ""),
                     _ => ("404 Not Found", "nothing"),
                 };
@@ -354,6 +361,31 @@ async fn text_keys_scripts_and_pictures() {
     browser.press("Enter").await.expect("a key");
     assert!(browser.settle(WAIT).await.expect("the next page"));
     assert_eq!(seen(&browser).await.title, "Done");
+    browser.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn lines_are_kept_files_are_named_and_a_stuck_page_is_left() {
+    let Some((browser, site)) = at("/code").await else {
+        return;
+    };
+    let page = seen(&browser).await.text;
+    assert!(page.starts_with("fn main() {\n    let x = 1;\n}\nword word"), "{page}");
+    assert!(page.contains('…') && !page.contains("end"), "{page}");
+    let part = browser.look(Some("#long"), 10_000).await.expect("one part").text;
+    assert!(part.ends_with("word end"), "{part}");
+
+    let file = why(browser.open(&format!("{site}/file"), WAIT).await);
+    assert!(file.contains("a file to download (\"a.csv\")"), "{file}");
+
+    // The click is answered at the earliest when the script ends, which is never.
+    let pressed = tokio::time::timeout(Duration::from_secs(2), browser.click("button")).await;
+    if pressed.is_ok() {
+        drop(tokio::time::timeout(Duration::from_secs(1), browser.settle(WAIT)).await);
+    }
+    assert!(browser.open(&format!("{site}/form"), WAIT).await.expect("a page"));
+    assert_eq!(browser.take_news(), ["The page before was stuck and was closed."]);
+    assert_eq!(seen(&browser).await.title, "Sign up");
     browser.close().await;
 }
 
