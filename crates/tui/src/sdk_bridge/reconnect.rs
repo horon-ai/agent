@@ -219,5 +219,14 @@ mod tests {
 
         // After GIVE_UP (90s), reconnect stops.
         assert_eq!(next_attempt(GIVE_UP, Some(MAX_DELAY), true), None);
+
+        // Explicit custom/forwarded `--socket` endpoints are not local to this
+        // machine's locks/markers and must preserve the 30s dial-only window.
+        let forwarded = Dial::of(&horon_agent_sdk::ConnectOptions {
+            socket_path: Some(std::path::PathBuf::from("/nonexistent/forwarded-api.sock")),
+            ensure_runtime: true,
+            ..horon_agent_sdk::ConnectOptions::default()
+        });
+        assert!(!forwarded.runtime_is_dead());
     }
 }

@@ -132,15 +132,22 @@ pub fn instance_lock_is_held(path: &Path) -> bool {
     let Ok(file) = std::fs::OpenOptions::new().read(true).open(path) else {
         return false;
     };
-    // SAFETY: `file` owns a valid descriptor for the duration of the call.
-    let taken = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0;
-    if taken {
-        // SAFETY: `file` holds the lock just acquired above; unlock before close
-        // without unlinking so a concurrent owner is never disturbed.
-        let _unlocked = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_UN) };
-        false
-    } else {
-        true
+    // Probe with a shared non-blocking lock so concurrent probes never collide
+    // with one another, while a live owner holding `LOCK_EX` still reports
+    // `WouldBlock`. Retry on `EINTR` and treat only `WouldBlock` as held.
+    loop {
+        // SAFETY: `file` owns a valid descriptor for the duration of the call.
+        if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_SH | libc::LOCK_NB) } == 0 {
+            // SAFETY: `file` holds the lock just acquired above; unlock before
+            // close without unlinking so a concurrent owner is never disturbed.
+            let _unlocked = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_UN) };
+            return false;
+        }
+        let error = io::Error::last_os_error();
+        if error.kind() == io::ErrorKind::Interrupted {
+            continue;
+        }
+        return error.kind() == io::ErrorKind::WouldBlock;
     }
 }
 
@@ -316,15 +323,23 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("horon-agent-ipc-lock-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("temp dir");
         let path = dir.join("owner.lock");
+        assert!(!instance_lock_is_held(&path), "an absent lock is not held");
+        assert!(!path.exists(), "probing an absent lock must not create it");
 
         let first = lock_instance_file(&path).expect("lock");
         assert!(first.is_some(), "the first owner must take the lock");
+        assert!(instance_lock_is_held(&path), "a live lock must report held");
         assert!(
             lock_instance_file(&path).expect("lock").is_none(),
             "a second owner must be refused while the first is alive"
         );
 
         drop(first);
+        std::fs::write(&path, b"").expect("stale lock file");
+        assert!(
+            !instance_lock_is_held(&path),
+            "an unlocked stale lock file must not report held"
+        );
         assert!(
             lock_instance_file(&path).expect("lock relock").is_some(),
             "a released lock must be available again"

@@ -71,15 +71,35 @@ pub fn local_runtime_dead(api_socket: Option<&Path>) -> bool {
     }
 }
 
+fn resolved_socket_identity(path: &Path) -> PathBuf {
+    let absolute = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        match std::env::current_dir() {
+            Ok(cwd) => cwd.join(path),
+            Err(_) => path.to_path_buf(),
+        }
+    };
+    match (absolute.parent(), absolute.file_name()) {
+        (Some(parent), Some(file_name)) => match std::fs::canonicalize(parent) {
+            Ok(canonical_parent) => canonical_parent.join(file_name),
+            Err(_) => absolute,
+        },
+        _ => absolute,
+    }
+}
+
 fn daemon_lock_path(daemon: &Path, runtime_dir: &Path) -> PathBuf {
-    if daemon == runtime_dir.join("horon-agent.sock") {
+    let shared = runtime_dir.join("horon-agent.sock");
+    if resolved_socket_identity(daemon) == resolved_socket_identity(&shared) {
         return runtime_dir.join("horon-agent-daemon.lock");
     }
-    let filename = daemon
+    let resolved = resolved_socket_identity(daemon);
+    let filename = resolved
         .file_name()
         .and_then(|name| name.to_str())
         .unwrap_or("horon-agent.sock");
-    daemon.with_file_name(format!("{filename}.daemon.lock"))
+    resolved.with_file_name(format!("{filename}.daemon.lock"))
 }
 
 fn reload_handoff_active(marker_path: &Path, max_age: Duration) -> bool {
@@ -99,11 +119,12 @@ fn reload_handoff_active(marker_path: &Path, max_age: Duration) -> bool {
     let Ok(marker) = serde_json::from_slice::<ReloadMarker>(&bytes) else {
         return age <= UNREADABLE_MARKER_GRACE;
     };
-    match marker.phase.as_str() {
-        "starting" => marker.pid != 0 && horon_agent_platform::is_process_running(marker.pid),
-        "socket_ready" => true,
-        _ => false,
-    }
+    // `socket_ready` is written only after the reloaded daemon has already
+    // bound its socket and stays on disk afterward; treating it as an active
+    // handoff would stall recovery for 30s if the daemon and bridge die shortly
+    // after a reload. Only an in-flight `starting` reload owned by a live PID
+    // suppresses relaunch.
+    marker.phase == "starting" && marker.pid != 0 && horon_agent_platform::is_process_running(marker.pid)
 }
 
 #[cfg(test)]
@@ -168,13 +189,14 @@ mod tests {
         std::fs::write(&marker_path, live_marker.to_string()).expect("write live reload marker");
         assert!(!local_runtime_dead(None));
 
-        // 4. Socket-ready reload marker -> NOT dead (daemon just came up).
+        // 4. Leftover socket_ready reload marker after a completed reload must
+        // NOT mask a subsequent daemon+bridge death (the marker stays on disk).
         let ready_marker = serde_json::json!({
             "phase": "socket_ready",
             "pid": std::process::id(),
         });
         std::fs::write(&marker_path, ready_marker.to_string()).expect("write ready reload marker");
-        assert!(!local_runtime_dead(None));
+        assert!(local_runtime_dead(None));
 
         // 5. Failed reload marker -> dead again (safe to relaunch immediately).
         let failed_marker = serde_json::json!({
@@ -193,8 +215,14 @@ mod tests {
         drop(bridge_lock);
         assert!(local_runtime_dead(None));
 
-        // 7. Held daemon lock while daemon socket is not accepting -> NOT dead (starting/reloading).
+        // 7. Held daemon lock while daemon socket is not accepting -> NOT dead
+        // (including when HORON_AGENT_SOCKET spells the shared socket via an
+        // equivalent parent path such as a `..` segment or symlink).
         if horon_agent_platform::ipc::daemon_lock_file_is_used() {
+            let sub = run_dir.join("sub");
+            std::fs::create_dir_all(&sub).expect("create sub");
+            let aliased_socket = sub.join("..").join("horon-agent.sock");
+            let _alias_env = ScopedEnv::set(&[("HORON_AGENT_SOCKET", Some(&aliased_socket))]);
             let daemon_lock = horon_agent_platform::ipc::lock_instance_file(&run_dir.join("horon-agent-daemon.lock"))
                 .expect("lock daemon")
                 .expect("acquired daemon lock");

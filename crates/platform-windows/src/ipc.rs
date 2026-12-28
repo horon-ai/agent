@@ -612,13 +612,12 @@ pub fn instance_lock_is_held(path: &Path) -> bool {
 
     const ERROR_ACCESS_DENIED: i32 = 5;
     const ERROR_SHARING_VIOLATION: i32 = 32;
+    // FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE: allows concurrent
+    // read probes while still failing with ERROR_SHARING_VIOLATION whenever
+    // `lock_instance_file` holds the file with `share_mode(0)`.
+    const SHARE_ALL: u32 = 0x1 | 0x2 | 0x4;
 
-    match std::fs::OpenOptions::new()
-        .write(true)
-        .truncate(false)
-        .share_mode(0)
-        .open(path)
-    {
+    match std::fs::OpenOptions::new().read(true).share_mode(SHARE_ALL).open(path) {
         Ok(_) => false,
         Err(error)
             if matches!(

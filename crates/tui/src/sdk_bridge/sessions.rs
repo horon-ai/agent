@@ -153,8 +153,12 @@ impl Dial {
     /// Whether the local runtime is observably dead (no listener, no held
     /// instance lock, and no active daemon reload), so reconnect can launch it
     /// without waiting out the full reload window.
+    ///
+    /// Explicit `--socket` or `HORON_AGENT_API_SOCKET` endpoints (`!self.local`)
+    /// may be SSH-forwarded to another machine whose locks and reload markers
+    /// are not local, so they preserve the full dial-only reload window.
     pub(super) fn runtime_is_dead(&self) -> bool {
-        self.ensure_runtime && horon_agent_sdk::local_runtime_dead(self.socket_path.as_deref())
+        self.local && self.ensure_runtime && horon_agent_sdk::local_runtime_dead(self.socket_path.as_deref())
     }
 }
 
