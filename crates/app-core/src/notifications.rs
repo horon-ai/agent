@@ -318,7 +318,9 @@ pub fn install_default_decision_notifier() {
     if DEFAULT_DECISION_NOTIFIER.set(()).is_ok() {
         register_decision_notifier_sink(Arc::new(ConfiguredNotifications));
         crate::safety::register_decision_notifier(Arc::new(|decision: &crate::safety::Decision| {
-            crate::plan_mode::observe_decision(&decision.request_id, decision.approved);
+            if !decision.is_unanswered_expiry() {
+                crate::plan_mode::observe_decision(&decision.request_id, decision.approved);
+            }
         }));
     }
 }

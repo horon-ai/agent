@@ -51,7 +51,7 @@ fn write(session_id: &str) -> Result<()> {
 
 /// Record the session's plan mode as it stands after a `/plan` command.
 pub fn save(session_id: &str) {
-    if crate::tool::session_is_memory_only(session_id) {
+    if crate::tool::session_is_memory_only(session_id) || super::is_run_scoped(session_id) {
         return;
     }
     if let Err(error) = write(session_id) {
@@ -61,7 +61,10 @@ pub fn save(session_id: &str) {
 
 /// Follow a change of state in a record that `/plan on` started.
 pub(super) fn update(session_id: &str) {
-    if path(session_id).is_ok_and(|path| path.exists()) {
+    if crate::tool::session_is_memory_only(session_id) || super::is_run_scoped(session_id) {
+        return;
+    }
+    if path(session_id).is_ok_and(|path| path.exists() || path.with_extension("bak").exists()) {
         save(session_id);
     }
 }
@@ -71,16 +74,36 @@ pub(super) fn update(session_id: &str) {
 /// A record that cannot be read keeps the session read-only: the user turned
 /// plan mode on, and `/plan off` still ends it.
 pub(crate) fn restore(session_id: &str) {
-    let Ok(path) = path(session_id) else { return };
-    if state_for(session_id) != PlanState::Off || !path.exists() || !crate::config::config().tools.plan_mode {
+    if !crate::config::config().tools.plan_mode
+        || crate::tool::session_is_memory_only(session_id)
+        || state_for(session_id) != PlanState::Off
+    {
         return;
     }
+    let Ok(path) = path(session_id) else { return };
+    let backup = path.with_extension("bak");
+    let source = if path.exists() {
+        path
+    } else if backup.exists() {
+        backup
+    } else {
+        return;
+    };
     let mut state = PlanState::Planning;
-    match crate::storage::read_json::<Kept>(&path) {
+    match crate::storage::read_json::<Kept>(&source) {
         Ok(kept) => {
-            state = PlanState::parse(&kept.state).unwrap_or(state);
+            state = match PlanState::parse(&kept.state) {
+                // A persisted record exists only while plan mode is active;
+                // never open writes on an unexpected "off" or deadlock on a
+                // pending-approval record missing its pending plan.
+                Some(PlanState::Off) | None => PlanState::Planning,
+                Some(PlanState::PendingApproval) if kept.pending.is_none() => PlanState::Planning,
+                Some(valid) => valid,
+            };
             let id = session_id.to_string();
-            if let Some(plan) = kept.pending {
+            if state == PlanState::PendingApproval
+                && let Some(plan) = kept.pending
+            {
                 pending_plans()
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
@@ -102,6 +125,7 @@ pub(crate) fn restore(session_id: &str) {
     // The request may have been answered while no server ran.
     if let Some(plan) = pending_plan(session_id)
         && let Some(decision) = crate::tool::ambient::shared_safety_system().decision_for(&plan.request_id)
+        && !decision.is_unanswered_expiry()
     {
         observe_decision(&plan.request_id, decision.approved);
     }

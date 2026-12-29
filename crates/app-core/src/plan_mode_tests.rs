@@ -352,3 +352,176 @@ fn plan_command_reports_clear_off_state_accepts_reject_reason_and_localizes_kore
     clear_state(session);
     drop(home);
 }
+
+#[test]
+fn read_only_plan_commands_preserve_record_when_plan_mode_disabled() {
+    let _env = crate::storage::lock_test_env();
+    let _home = IsolatedHome::new();
+    let config = crate::config::Config::path().expect("config path");
+    std::fs::create_dir_all(config.parent().expect("config dir")).expect("create config dir");
+    std::fs::write(&config, "[tools]\nplan_mode = true\n").expect("write enabled config");
+    crate::config::Config::invalidate_cache();
+
+    let session = "session_plan_readonly_preserve";
+    clear_state(session);
+    command(session, &["on".to_string()]).expect("on");
+    save(session);
+    let record = crate::storage::horon_agent_dir()
+        .expect("home")
+        .join("plan-mode")
+        .join(format!("{session}.json"));
+    assert!(record.exists(), "record must exist after /plan on");
+
+    // Disable plan mode and simulate server restart: restore ignores the record.
+    std::fs::write(&config, "[tools]\nplan_mode = false\n").expect("write disabled config");
+    crate::config::Config::invalidate_cache();
+    clear_state(session);
+    restore(session);
+    assert_eq!(state_for(session), PlanState::Off);
+
+    // Read-only `/plan` and `/plan status` must not delete the stored record.
+    for args in [
+        Vec::<String>::new(),
+        vec!["status".to_string()],
+        vec!["show".to_string()],
+    ] {
+        command(session, &args).expect("read-only /plan command");
+        assert!(
+            !command_mutates_state(&args),
+            "read-only /plan args {args:?} must not mark state mutated"
+        );
+    }
+    assert!(record.exists(), "read-only /plan status must preserve disk record");
+
+    // Re-enabling plan mode restores the preserved session state.
+    std::fs::write(&config, "[tools]\nplan_mode = true\n").expect("re-enable plan_mode");
+    crate::config::Config::invalidate_cache();
+    clear_state(session);
+    restore(session);
+    assert_eq!(state_for(session), PlanState::Planning);
+
+    // Explicit `/plan off` mutates state and deletes the record.
+    let off_args = vec!["off".to_string()];
+    assert!(command_mutates_state(&off_args));
+    command(session, &off_args).expect("off");
+    save(session);
+    assert!(!record.exists(), "/plan off must remove disk record");
+    clear_state(session);
+}
+
+#[test]
+fn run_scoped_plan_mode_does_not_overwrite_persisted_session_record() {
+    let _env = crate::storage::lock_test_env();
+    let _home = IsolatedHome::new();
+    let config = crate::config::Config::path().expect("config path");
+    std::fs::create_dir_all(config.parent().expect("config dir")).expect("create config dir");
+    std::fs::write(&config, "[tools]\nplan_mode = true\n").expect("write config");
+    crate::config::Config::invalidate_cache();
+
+    let session = "session_plan_run_scoped";
+    clear_state(session);
+    command(session, &["on".to_string()]).expect("on");
+    save(session);
+    record_submission(
+        session,
+        SubmittedPlan {
+            request_id: "req-run-scoped-orig".to_string(),
+            text: "approved plan".to_string(),
+            files: vec!["src/lib.rs".to_string()],
+        },
+    );
+    set_state(session, PlanState::PendingApproval);
+    approve_pending_plan(session).expect("approve");
+    assert_eq!(state_for(session), PlanState::Approved);
+
+    // Simulate `horon run --resume <session> --plan`: transitions happen in memory
+    // only and must not demote or overwrite the persisted approved record.
+    clear_state(session);
+    restore(session);
+    assert_eq!(state_for(session), PlanState::Approved);
+    mark_run_scoped(session);
+    command(session, &["on".to_string()]).expect("one-shot --plan");
+    assert_eq!(state_for(session), PlanState::Planning);
+    record_submission(
+        session,
+        SubmittedPlan {
+            request_id: "req-run-scoped-temp".to_string(),
+            text: "ephemeral run plan".to_string(),
+            files: Vec::new(),
+        },
+    );
+    set_state(session, PlanState::PendingApproval);
+    save(session);
+
+    // Next session restore sees the original approved plan intact.
+    clear_state(session);
+    restore(session);
+    assert_eq!(state_for(session), PlanState::Approved);
+    assert_eq!(approved_plan(session).as_deref(), Some("approved plan"));
+    assert_eq!(pending_plan(session), None);
+    clear_state(session);
+}
+
+#[test]
+fn unanswered_expiry_keeps_pending_plan_and_restore_recovers_backup_and_malformed_states() {
+    let _env = crate::storage::lock_test_env();
+    let _home = IsolatedHome::new();
+    let config = crate::config::Config::path().expect("config path");
+    std::fs::create_dir_all(config.parent().expect("config dir")).expect("create config dir");
+    std::fs::write(&config, "[tools]\nplan_mode = true\n").expect("write config");
+    crate::config::Config::invalidate_cache();
+    crate::notifications::install_default_decision_notifier();
+
+    let session = "session_plan_expiry_and_bak";
+    clear_state(session);
+    command(session, &["on".to_string()]).expect("on");
+    save(session);
+    record_submission(
+        session,
+        SubmittedPlan {
+            request_id: "req-plan-gc-expired".to_string(),
+            text: "1. ship fix".to_string(),
+            files: vec!["src/main.rs".to_string()],
+        },
+    );
+    set_state(session, PlanState::PendingApproval);
+
+    // Ambient GC expiry records an unanswered denial; the pending plan must stay
+    // reviewable and approvable across restart.
+    crate::tool::ambient::shared_safety_system()
+        .record_decision("req-plan-gc-expired", false, "ambient_runner_gc", None)
+        .expect("record unanswered expiry");
+    clear_state(session);
+    restore(session);
+    assert_eq!(state_for(session), PlanState::PendingApproval);
+    assert_eq!(
+        pending_plan(session).expect("pending plan survives GC expiry").text,
+        "1. ship fix"
+    );
+
+    // Windows backup-only crash window: primary missing, `.bak` present.
+    let dir = crate::storage::horon_agent_dir().expect("home").join("plan-mode");
+    let primary = dir.join(format!("{session}.json"));
+    let backup = dir.join(format!("{session}.bak"));
+    std::fs::rename(&primary, &backup).expect("move primary to .bak");
+    clear_state(session);
+    restore(session);
+    assert_eq!(state_for(session), PlanState::PendingApproval);
+    assert_eq!(
+        pending_plan(session).expect("plan recovered from .bak").text,
+        "1. ship fix"
+    );
+
+    // Partial `pending_approval` missing its pending plan and unexpected `off`
+    // record must fail closed to read-only `Planning` without deadlocking.
+    std::fs::remove_file(&backup).expect("remove .bak");
+    for raw in [r#"{"state":"pending_approval"}"#, r#"{"state":"off"}"#] {
+        std::fs::write(&primary, raw).expect("write malformed state");
+        clear_state(session);
+        restore(session);
+        assert_eq!(state_for(session), PlanState::Planning, "failed for {raw}");
+        assert_eq!(pending_plan(session), None, "failed for {raw}");
+    }
+
+    clear_state(session);
+}

@@ -172,12 +172,13 @@ pub(crate) fn register(
 ) -> crate::tool::SessionToolPolicyRegistration {
     let registration =
         crate::tool::register_session_tool_policy(&session.id, allowed_tools.clone(), disabled_tools.clone());
-    crate::plan_mode::restore(&session.id);
     if is_limited(session) {
         crate::tool::mark_session_consult_policy(&session.id);
     }
     if session.is_memory_only() {
         crate::tool::register_session_memory_only(&session.id, true);
+    } else {
+        crate::plan_mode::restore(&session.id);
     }
     registration
 }
