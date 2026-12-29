@@ -5,7 +5,7 @@ fn words(text: &str) -> Vec<String> {
 }
 
 fn parsed(text: &str) -> Loop {
-    Loop::parse(&words(text)).expect(text)
+    Loop::parse(&words(text), Language::En).expect(text)
 }
 
 #[test]
@@ -29,13 +29,16 @@ fn only_the_first_words_are_options() {
     assert_eq!(wanted.prompt, "tail the log for 10m and count x3");
     // The terminal client leaves a line break in front of the word after it.
     let lines = ["5m", "\nfix", "these:", "\n-", "one"].map(str::to_owned);
-    assert_eq!(Loop::parse(&lines).expect("a loop").prompt, "fix these: \n- one");
+    assert_eq!(
+        Loop::parse(&lines, Language::En).expect("a loop").prompt,
+        "fix these: \n- one"
+    );
 }
 
 #[test]
 fn a_loop_that_runs_too_often_or_never_is_refused() {
     for text in ["30s check", "8d check", "10m", "x0 check", "10m x3"] {
-        assert!(Loop::parse(&words(text)).is_err(), "{text}");
+        assert!(Loop::parse(&words(text), Language::En).is_err(), "{text}");
     }
 }
 
@@ -129,9 +132,9 @@ fn a_loop_stopped_while_it_waits_for_its_session_stays_stopped() {
 fn stop_with_unknown_non_sched_id_errors_instead_of_starting_a_new_loop() {
     let _home = home();
     let err = command("ses_typo", &words("stop typo_id")).expect_err("unknown id must error");
-    assert!(err.to_string().contains("No loop typo_id"), "{err}");
+    assert!(err.to_string().contains("typo_id"), "{err}");
     let extra = command("ses_typo", &words("stop id_1 id_2")).expect_err("extra stop args must error");
-    assert!(extra.to_string().contains("Usage: /loop"), "{extra}");
+    assert!(extra.to_string().contains("/loop stop [id]"), "{extra}");
     let (listed, _) = run("ses_typo", "list");
     assert_eq!(listed["loops"], json!([]));
 }

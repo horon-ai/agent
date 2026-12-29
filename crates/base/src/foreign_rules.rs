@@ -80,9 +80,12 @@ struct Chunk {
     single_newline: bool,
 }
 
-/// Discovery order: `.cursor/rules/*.mdc`, `.cursorrules`, `.clinerules` (file
+/// How many folders deep a rule may lie, so a stray tree is not walked whole.
+const RULE_FOLDER_DEPTH: usize = 6;
+
+/// Discovery order: `.cursor/rules/**/*.mdc`, `.cursorrules`, `.clinerules` (file
 /// or directory of markdown), `.github/copilot-instructions.md`,
-/// `.github/instructions/*.instructions.md`, `.windsurfrules`,
+/// `.github/instructions/**/*.instructions.md`, `.windsurfrules`,
 /// `.windsurf/rules/*`, `GEMINI.md`; directory contents sort by file name.
 ///
 /// Deduplication keeps the first rule whose body and scope both match. Rules
@@ -215,7 +218,7 @@ fn rulebook_chunks(rules: &[ForeignRule]) -> Vec<Chunk> {
 pub fn discover(root: &Path) -> Vec<ForeignRule> {
     let mut rules = Vec::new();
 
-    for path in sorted_files(&root.join(".cursor/rules"), Some(".mdc")) {
+    for path in sorted_files_below(&root.join(".cursor/rules"), ".mdc") {
         push(&mut rules, root, &path, "Cursor rule");
     }
 
@@ -237,7 +240,7 @@ pub fn discover(root: &Path) -> Vec<ForeignRule> {
         "GitHub Copilot instructions",
     );
 
-    for path in sorted_files(&root.join(".github/instructions"), Some(".instructions.md")) {
+    for path in sorted_files_below(&root.join(".github/instructions"), ".instructions.md") {
         push(&mut rules, root, &path, "GitHub Copilot instructions");
     }
 
@@ -352,6 +355,24 @@ fn sorted_files(dir: &Path, suffix: Option<&str>) -> Vec<PathBuf> {
     files
 }
 
+/// Like [`sorted_files`], with the folders below `dir`: Cursor and Copilot let a
+/// project group its rules in folders. A linked folder is not entered.
+fn sorted_files_below(dir: &Path, suffix: &str) -> Vec<PathBuf> {
+    fn collect(dir: &Path, suffix: &str, depth: usize, files: &mut Vec<PathBuf>) {
+        files.extend(sorted_files(dir, Some(suffix)));
+        let entries = std::fs::read_dir(dir).into_iter().flatten().flatten();
+        for entry in entries.filter(|_| depth > 0) {
+            if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                collect(&entry.path(), suffix, depth - 1, files);
+            }
+        }
+    }
+    let mut files = Vec::new();
+    collect(dir, suffix, RULE_FOLDER_DEPTH, &mut files);
+    files.sort();
+    files
+}
+
 fn relative_path(root: &Path, path: &Path) -> String {
     path.strip_prefix(root)
         .unwrap_or(path)
@@ -409,7 +430,31 @@ fn scope_of(fields: &[(String, serde_yaml::Value)]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{field_of, globs_of, scope_of, split_frontmatter};
+    use super::{discover, field_of, globs_of, scope_of, split_frontmatter};
+
+    #[test]
+    fn rules_grouped_in_folders_are_found() {
+        let root = tempfile::tempdir().unwrap();
+        for path in [
+            ".cursor/rules/style.mdc",
+            ".cursor/rules/web/react/hooks.mdc",
+            ".cursor/rules/web/notes.txt",
+            ".github/instructions/api/errors.instructions.md",
+        ] {
+            let path = root.path().join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, format!("body of {}", path.display())).unwrap();
+        }
+        let found: Vec<String> = discover(root.path()).into_iter().map(|rule| rule.path).collect();
+        assert_eq!(
+            found,
+            [
+                ".cursor/rules/style.mdc",
+                ".cursor/rules/web/react/hooks.mdc",
+                ".github/instructions/api/errors.instructions.md"
+            ]
+        );
+    }
 
     #[test]
     fn the_globs_of_other_agents_are_read_in_each_of_their_forms() {

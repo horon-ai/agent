@@ -1,7 +1,9 @@
 //! Runtime-backed slash command execution. No command becomes an agent prompt.
 use crate::agent::Agent;
+use crate::i18n::in_language;
 use anyhow::{Result, bail};
 use horon_agent_harness_api::RuntimeCommand;
+use horon_agent_tool_types::Language;
 use serde_json::{Value, json};
 
 pub(super) mod mcp;
@@ -357,18 +359,19 @@ pub(super) async fn execute(
         }
         RuntimeCommand::Loop => return super::session_resources::loop_command::command(agent.session_id(), args),
         RuntimeCommand::Goal => {
-            const USAGE: &str = "Usage: /goal <token-budget> <objective>, such as `/goal 500k make every test pass`; /goal shows the goal";
+            let lang = crate::i18n::effective_language_for_session(agent.session_id());
+            let usage = || goal_usage(lang);
             let working_dir = agent.working_dir().map(std::path::Path::new);
             let goal = match args {
                 [] => match crate::goal::load_attached_goal(agent.session_id(), working_dir)? {
                     Some(goal) => goal,
-                    None => bail!("This session has no goal. {USAGE}"),
+                    None => bail!("{} {}", no_goal(lang), usage()),
                 },
                 [budget, title @ ..] => match token_budget(budget) {
                     Some(budget) if !title.is_empty() => {
                         crate::goal::start_session_goal(agent.session_id(), working_dir, title.join(" "), budget)?
                     }
-                    _ => bail!("{USAGE}"),
+                    _ => bail!(usage()),
                 },
             };
             return Ok((serde_json::to_value(&goal)?, crate::goal::render_goal_detail(&goal)));
@@ -395,11 +398,19 @@ pub(super) async fn execute(
                 if action == "add" {
                     agent.add_additional_dir(target)?;
                 } else if !agent.remove_additional_dir(target)? {
-                    bail!("{target} is not one of this session's additional directories. `/dirs` lists them.");
+                    bail!(in_language!(
+                        crate::i18n::effective_language_for_session(agent.session_id()),
+                        "{target} is not one of this session's additional directories. `/dirs` lists them.",
+                        "{target}은(는) 이 세션의 추가 디렉터리가 아닙니다. `/dirs`로 목록을 볼 수 있습니다.",
+                        "{target} はこのセッションの追加ディレクトリではありません。`/dirs` で一覧できます。",
+                        "{target} 不是此会话的附加目录。使用 `/dirs` 查看列表。",
+                        "{target} no es un directorio adicional de esta sesión. `/dirs` los lista.",
+                    ));
                 }
             }
             let data = json!({"working_dir": agent.working_dir(), "additional_dirs": agent.additional_dirs()});
-            return Ok((data, dirs_report(agent.working_dir(), &agent.additional_dirs())));
+            let lang = crate::i18n::effective_language_for_session(agent.session_id());
+            return Ok((data, dirs_report(lang, agent.working_dir(), &agent.additional_dirs())));
         }
         RuntimeCommand::Transport => {
             let provider = agent.provider_handle();
@@ -498,21 +509,69 @@ fn role_args(args: &[String], default_label: &str) -> Result<(Option<String>, St
     Ok((model, label, args[index..].join(" ")))
 }
 
+fn no_goal(lang: Language) -> String {
+    in_language!(
+        lang,
+        "This session has no goal.",
+        "이 세션에는 목표가 없습니다.",
+        "このセッションには目標がありません。",
+        "此会话没有目标。",
+        "Esta sesión no tiene ningún objetivo.",
+    )
+}
+
+fn goal_usage(lang: Language) -> String {
+    in_language!(
+        lang,
+        "Usage: /goal <token-budget> <objective>, such as `/goal 500k make every test pass`; /goal shows the goal",
+        "사용법: /goal <토큰 예산> <목표>. 예: `/goal 500k 모든 테스트를 통과시켜`. /goal은 지금 목표를 보여 줍니다",
+        "使い方: /goal <トークン予算> <目標>。例: `/goal 500k すべてのテストを通す`。/goal で現在の目標を表示",
+        "用法：/goal <token 预算> <目标>，例如 `/goal 500k 让所有测试通过`；/goal 显示当前目标",
+        "Uso: /goal <presupuesto-de-tokens> <objetivo>, por ejemplo `/goal 500k que pasen todas las pruebas`; /goal muestra el objetivo",
+    )
+}
+
 /// The `/dirs` listing: the session's working directory, then its extra roots.
-fn dirs_report(working_dir: Option<&str>, directories: &[String]) -> String {
-    let mut report = String::from("## Workspace directories\n\n");
-    if let Some(working_dir) = working_dir {
-        report.push_str(&format!("- `{working_dir}` (working directory)\n"));
+fn dirs_report(lang: Language, working_dir: Option<&str>, directories: &[String]) -> String {
+    let mut report = in_language!(
+        lang,
+        "## Workspace directories\n\n",
+        "## 워크스페이스 디렉터리\n\n",
+        "## ワークスペースディレクトリ\n\n",
+        "## 工作区目录\n\n",
+        "## Directorios del workspace\n\n",
+    );
+    if let Some(dir) = working_dir {
+        report.push_str(&in_language!(
+            lang,
+            "- `{dir}` (working directory)\n",
+            "- `{dir}` (작업 디렉터리)\n",
+            "- `{dir}` (作業ディレクトリ)\n",
+            "- `{dir}`（工作目录）\n",
+            "- `{dir}` (directorio de trabajo)\n",
+        ));
     }
     for directory in directories {
         report.push_str(&format!("- `{directory}`\n"));
     }
     if directories.is_empty() {
-        report.push_str("No additional directories.\n");
+        report.push_str(&in_language!(
+            lang,
+            "No additional directories.\n",
+            "추가한 디렉터리가 없습니다.\n",
+            "追加ディレクトリはありません。\n",
+            "没有附加目录。\n",
+            "No hay directorios adicionales.\n",
+        ));
     }
-    report.push_str(
+    report.push_str(&in_language!(
+        lang,
         "\nAdd one with `/dirs add <path>` or remove one with `/dirs remove <path>`; a root is workspace context, not an approval grant.\n",
-    );
+        "\n`/dirs add <경로>`로 추가하고 `/dirs remove <경로>`로 뺍니다. 추가해도 승인이 필요한 작업은 그대로 승인을 받습니다.\n",
+        "\n`/dirs add <パス>` で追加し、`/dirs remove <パス>` で外します。追加しても承認は省かれません。\n",
+        "\n使用 `/dirs add <路径>` 添加，`/dirs remove <路径>` 移除；添加目录并不等于授予批准。\n",
+        "\nAgrega uno con `/dirs add <ruta>` o quítalo con `/dirs remove <ruta>`; agregarlo no concede aprobaciones.\n",
+    ));
     report
 }
 

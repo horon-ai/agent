@@ -1,4 +1,6 @@
+use crate::i18n::in_language;
 use horon_agent_time::{Duration as TimeDelta, Timestamp};
+use horon_agent_tool_types::Language;
 use serde::{Deserialize, Serialize};
 
 pub(crate) mod budget;
@@ -97,10 +99,28 @@ impl Repeat {
 
     /// `every 10m, 5 to go`.
     pub fn describe(&self) -> String {
+        self.describe_in(Language::En)
+    }
+
+    pub(crate) fn describe_in(&self, lang: Language) -> String {
         let every = prompt::format_duration_rough(TimeDelta::seconds(self.every_secs));
         match self.runs_left {
-            Some(runs) => format!("every {every}, {runs} to go"),
-            None => format!("every {every}"),
+            Some(runs) => in_language!(
+                lang,
+                "every {every}, {runs} to go",
+                "{every}마다, {runs}번 남음",
+                "{every}ごと、残り {runs} 回",
+                "每 {every}，还剩 {runs} 次",
+                "cada {every}, quedan {runs}",
+            ),
+            None => in_language!(
+                lang,
+                "every {every}",
+                "{every}마다",
+                "{every}ごと",
+                "每 {every}",
+                "cada {every}"
+            ),
         }
     }
 }

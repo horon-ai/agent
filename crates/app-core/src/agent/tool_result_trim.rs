@@ -9,7 +9,9 @@
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
+use crate::i18n::in_language;
 use horon_agent_message_types::{ContentBlock, Message};
+use horon_agent_tool_types::Language;
 
 /// Smallest accepted size limit: below this a trim would keep too little to be useful.
 pub const MIN_MAX_CHARS: usize = 200;
@@ -172,6 +174,7 @@ impl crate::agent::Agent {
     pub(crate) fn trim_command(&mut self, args: &[String]) -> anyhow::Result<(serde_json::Value, String)> {
         use anyhow::bail;
         let session_id = self.session_id().to_owned();
+        let lang = crate::i18n::effective_language_for_session(&session_id);
         let action = args.first().map(|arg| arg.trim().to_ascii_lowercase());
         let limit =
             match args.get(1) {
@@ -197,16 +200,7 @@ impl crate::agent::Agent {
                 let stats = preview(&self.provider_messages(), policy);
                 Ok((
                     serde_json::json!({"active": current.map(|policy| policy.max_chars), "preview": {"max_chars": policy.max_chars, "results": stats.results, "chars_removed": stats.chars_removed}}),
-                    format!(
-                        "{} The next requests would carry {} fewer characters across {} old tool result(s) over {} characters. Recent messages and error results are kept whole. Use `/trim apply` to turn it on.",
-                        match current {
-                            Some(active) => format!("The trim is on at {} characters.", active.max_chars),
-                            None => "The trim is off.".to_owned(),
-                        },
-                        stats.chars_removed,
-                        stats.results,
-                        policy.max_chars
-                    ),
+                    status_text(lang, current, policy, &stats),
                 ))
             }
             Some("apply") => {
@@ -215,26 +209,79 @@ impl crate::agent::Agent {
                 let stats = preview(&self.provider_messages(), policy);
                 Ok((
                     serde_json::json!({"active": policy.max_chars, "preview": {"max_chars": policy.max_chars, "results": stats.results, "chars_removed": stats.chars_removed}}),
-                    format!(
-                        "Trim on: tool results over {} characters are shortened in later requests. The stored history keeps the originals.",
-                        policy.max_chars
-                    ),
+                    applied_text(lang, policy),
                 ))
             }
             Some("off") => {
                 let was_on = clear_policy(&session_id);
-                Ok((
-                    serde_json::json!({"active": null}),
-                    if was_on {
-                        "Trim off."
-                    } else {
-                        "The trim was already off."
-                    }
-                    .to_owned(),
-                ))
+                Ok((serde_json::json!({"active": null}), off_text(lang, was_on)))
             }
             Some(other) => bail!("Unknown /trim action '{other}'. Expected status, preview, apply, or off."),
         }
+    }
+}
+
+fn status_text(lang: Language, current: Option<TrimPolicy>, policy: TrimPolicy, stats: &TrimStats) -> String {
+    let state = match current.map(|active| active.max_chars) {
+        Some(limit) => in_language!(
+            lang,
+            "The trim is on at {limit} characters.",
+            "트리밍이 {limit}자 기준으로 켜져 있습니다.",
+            "トリムは {limit} 文字でオンです。",
+            "裁剪已开启，上限为 {limit} 个字符。",
+            "El recorte está activo a partir de {limit} caracteres.",
+        ),
+        None => in_language!(
+            lang,
+            "The trim is off.",
+            "트리밍이 꺼져 있습니다.",
+            "トリムはオフです。",
+            "裁剪已关闭。",
+            "El recorte está desactivado.",
+        ),
+    };
+    let (removed, results, limit) = (stats.chars_removed, stats.results, policy.max_chars);
+    in_language!(
+        lang,
+        "{state} The next requests would carry {removed} fewer characters across {results} old tool result(s) over {limit} characters. Recent messages and error results are kept whole. Use `/trim apply` to turn it on.",
+        "{state} 켜면 {limit}자를 넘는 오래된 도구 결과 {results}개에서 {removed}자가 다음 요청부터 빠집니다. 최근 메시지와 오류 결과는 그대로 둡니다. 켜려면 `/trim apply`를 쓰세요.",
+        "{state} オンにすると、{limit} 文字を超える古いツール結果 {results} 件から {removed} 文字が次のリクエストから省かれます。最近のメッセージとエラー結果はそのままです。オンにするには `/trim apply` を使います。",
+        "{state} 开启后，后续请求会从 {results} 个超过 {limit} 个字符的旧工具结果中省去 {removed} 个字符。最近的消息和错误结果保持完整。使用 `/trim apply` 开启。",
+        "{state} Las próximas solicitudes llevarían {removed} caracteres menos en {results} resultado(s) antiguos de más de {limit} caracteres. Los mensajes recientes y los errores se conservan enteros. Usa `/trim apply` para activarlo.",
+    )
+}
+
+fn applied_text(lang: Language, policy: TrimPolicy) -> String {
+    let limit = policy.max_chars;
+    in_language!(
+        lang,
+        "Trim on: tool results over {limit} characters are shortened in later requests. The stored history keeps the originals.",
+        "트리밍을 켰습니다. {limit}자를 넘는 도구 결과를 다음 요청부터 줄여 보냅니다. 저장된 기록은 원본 그대로입니다.",
+        "トリムをオンにしました。{limit} 文字を超えるツール結果は以後のリクエストで短くなります。保存された履歴は元のままです。",
+        "已开启裁剪：后续请求会缩短超过 {limit} 个字符的工具结果。保存的历史保留原文。",
+        "Recorte activado: los resultados de más de {limit} caracteres se acortan en las próximas solicitudes. El historial guardado conserva los originales.",
+    )
+}
+
+fn off_text(lang: Language, was_on: bool) -> String {
+    if was_on {
+        in_language!(
+            lang,
+            "Trim off.",
+            "트리밍을 껐습니다.",
+            "トリムをオフにしました。",
+            "已关闭裁剪。",
+            "Recorte desactivado.",
+        )
+    } else {
+        in_language!(
+            lang,
+            "The trim was already off.",
+            "트리밍은 이미 꺼져 있습니다.",
+            "トリムはすでにオフです。",
+            "裁剪本来就是关闭的。",
+            "El recorte ya estaba desactivado.",
+        )
     }
 }
 

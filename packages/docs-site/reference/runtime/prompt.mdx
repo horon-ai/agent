@@ -124,7 +124,7 @@ The guard reads only prose and never calls a model. Text is judged one complete 
 
 ### Other agents' rule files (rulebook mode)
 
-`[features] foreign_rules = true` reads `.cursor/rules/*.mdc`, `.cursorrules`, `.clinerules`,
+`[features] foreign_rules = true` reads `.cursor/rules/**/*.mdc`, `.cursorrules`, `.clinerules`,
 Copilot instructions, Windsurf rules, and `GEMINI.md`. The default `foreign_rules_mode = "inline"`
 puts every body into the system prompt.
 These files are read on every request, not captured with the session snapshot, and the structural

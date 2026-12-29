@@ -11,6 +11,21 @@ use std::sync::{LazyLock, RwLock};
 static SESSION_LANGUAGE_OVERRIDES: LazyLock<RwLock<HashMap<String, LanguageSetting>>> =
     LazyLock::new(|| RwLock::new(HashMap::new()));
 
+/// Fill in the text of `$lang`, as `format!` does. The English text is the one
+/// that scripts and the model read, so it is not a translation.
+macro_rules! in_language {
+    ($lang:expr, $en:literal, $ko:literal, $jp:literal, $zh:literal, $es:literal $(,)?) => {
+        match $lang {
+            horon_agent_tool_types::Language::En => format!($en),
+            horon_agent_tool_types::Language::Ko => format!($ko),
+            horon_agent_tool_types::Language::Jp => format!($jp),
+            horon_agent_tool_types::Language::Zh => format!($zh),
+            horon_agent_tool_types::Language::Es => format!($es),
+        }
+    };
+}
+pub(crate) use in_language;
+
 /// Set or clear a per-session language override.
 pub fn set_session_language_override(session_id: &str, setting: Option<LanguageSetting>) {
     let mut guard = SESSION_LANGUAGE_OVERRIDES

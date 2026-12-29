@@ -295,8 +295,17 @@ fn repeat_every(minutes: u32, target: &ScheduleTarget) -> Result<Repeat> {
 
 /// How a task repeats, with the end in the session's timezone.
 pub(crate) fn describe_repeat(repeat: &Repeat, session_id: &str) -> String {
+    let lang = crate::i18n::effective_language_for_session(session_id);
+    let every = repeat.describe_in(lang);
     let until = timezone::format_scheduled_time(repeat.until, Some(session_id));
-    format!("{}, until {until}", repeat.describe())
+    crate::i18n::in_language!(
+        lang,
+        "{every}, until {until}",
+        "{every}, {until}까지",
+        "{every}、{until} まで",
+        "{every}，直到 {until}",
+        "{every}, hasta {until}",
+    )
 }
 
 fn format_schedule_target(target: &ScheduleTarget) -> String {

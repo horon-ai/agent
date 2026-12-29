@@ -5,24 +5,46 @@
 //! without the session's agent, so a loop can be stopped while its turn runs.
 
 use crate::ambient::{AmbientManager, Priority, Repeat, ScheduleRequest, ScheduleTarget, ScheduledItem};
+use crate::i18n::in_language;
 use anyhow::{Result, bail};
 use horon_agent_time::{Duration, Timestamp};
+use horon_agent_tool_types::Language;
 use serde_json::{Value, json};
 
-const USAGE: &str =
-    "Usage: /loop [every] [xN] <prompt>, such as `/loop 10m x6 check the deploy`; /loop lists; /loop stop [id]";
+fn usage(lang: Language) -> String {
+    in_language!(
+        lang,
+        "Usage: /loop [every] [xN] <prompt>, such as `/loop 10m x6 check the deploy`; /loop lists; /loop stop [id]",
+        "사용법: /loop [간격] [x횟수] <지시>. 예: `/loop 10m x6 배포 확인해`. /loop는 목록, /loop stop [id]는 중지",
+        "使い方: /loop [間隔] [x回数] <指示>。例: `/loop 10m x6 デプロイを確認`。/loop で一覧、/loop stop [id] で停止",
+        "用法：/loop [间隔] [x次数] <指令>，例如 `/loop 10m x6 检查部署`；/loop 列出；/loop stop [id] 停止",
+        "Uso: /loop [intervalo] [xN] <texto>, por ejemplo `/loop 10m x6 revisa el despliegue`; /loop las lista; /loop stop [id]",
+    )
+}
+
+fn none_runs(lang: Language) -> String {
+    in_language!(
+        lang,
+        "No loop runs in this session.",
+        "이 세션에서 도는 반복이 없습니다.",
+        "このセッションで実行中のループはありません。",
+        "此会话没有正在运行的循环。",
+        "No hay ninguna repetición en esta sesión.",
+    )
+}
 
 /// How often a loop runs that names no interval.
 const DEFAULT_EVERY: Duration = Duration::minutes(10);
 
 pub(in crate::server) fn command(session_id: &str, args: &[String]) -> Result<(Value, String)> {
+    let lang = crate::i18n::effective_language_for_session(session_id);
     match args {
         [] => list(session_id),
         [verb] if matches!(verb.as_str(), "list" | "status") => list(session_id),
         [verb] if is_stop(verb) => stop(session_id, None),
         [verb, id] if is_stop(verb) => stop(session_id, Some(id)),
-        [verb, ..] if is_stop(verb) => bail!("{USAGE}"),
-        _ => start(session_id, &Loop::parse(args)?),
+        [verb, ..] if is_stop(verb) => bail!(usage(lang)),
+        _ => start(session_id, &Loop::parse(args, lang)?),
     }
 }
 
@@ -38,7 +60,7 @@ struct Loop {
 }
 
 impl Loop {
-    fn parse(mut args: &[String]) -> Result<Self> {
+    fn parse(mut args: &[String], lang: Language) -> Result<Self> {
         let mut every = None;
         let mut times = None;
         while let [word, rest @ ..] = args {
@@ -58,10 +80,17 @@ impl Loop {
         }
         let every = every.unwrap_or(DEFAULT_EVERY);
         if args.is_empty() || times == Some(0) {
-            bail!("{USAGE}");
+            bail!(usage(lang));
         }
         if !(Repeat::SHORTEST..=Repeat::LIFETIME).contains(&every) {
-            bail!("A loop repeats every 1 minute to 7 days");
+            bail!(in_language!(
+                lang,
+                "A loop repeats every 1 minute to 7 days",
+                "반복 간격은 1분에서 7일 사이여야 합니다",
+                "ループの間隔は 1 分から 7 日までです",
+                "循环间隔须在 1 分钟到 7 天之间",
+                "Una repetición va de cada 1 minuto a cada 7 días",
+            ));
         }
         Ok(Self {
             every,
@@ -110,11 +139,18 @@ fn start(session_id: &str, wanted: &Loop) -> Result<(Value, String)> {
     let started = loops
         .iter()
         .find(|item| item.id == id)
-        .map_or_else(|| id.clone(), |item| describe(item));
+        .map_or_else(|| id.clone(), |item| describe(item, session_id));
     crate::tool::ambient::nudge_schedule_runner();
     Ok((
         json!({"started": id, "loops": data(&loops)}),
-        format!("Started {started}"),
+        in_language!(
+            crate::i18n::effective_language_for_session(session_id),
+            "Started {started}",
+            "시작함: {started}",
+            "開始しました: {started}",
+            "已开始：{started}",
+            "Iniciada: {started}",
+        ),
     ))
 }
 
@@ -122,9 +158,10 @@ fn list(session_id: &str) -> Result<(Value, String)> {
     let manager = AmbientManager::new()?;
     let loops = of_session(&manager, session_id);
     let message = if loops.is_empty() {
-        format!("No loop runs in this session.\n{USAGE}")
+        let lang = crate::i18n::effective_language_for_session(session_id);
+        format!("{}\n{}", none_runs(lang), usage(lang))
     } else {
-        let lines: Vec<String> = loops.iter().map(|item| describe(item)).collect();
+        let lines: Vec<String> = loops.iter().map(|item| describe(item, session_id)).collect();
         lines.join("\n")
     };
     Ok((json!({"loops": data(&loops)}), message))
@@ -140,10 +177,28 @@ fn stop(session_id: &str, id: Option<&str>) -> Result<(Value, String)> {
     for id in &stopped {
         manager.cancel_schedule(id)?;
     }
+    let lang = crate::i18n::effective_language_for_session(session_id);
     let message = match (stopped.is_empty(), id) {
-        (false, _) => format!("Stopped {}. A turn that is running goes on.", stopped.join(", ")),
-        (true, Some(id)) => bail!("No loop {id} runs in this session"),
-        (true, None) => "No loop runs in this session.".to_owned(),
+        (false, _) => {
+            let ids = stopped.join(", ");
+            in_language!(
+                lang,
+                "Stopped {ids}. A turn that is running goes on.",
+                "{ids} 반복을 멈췄습니다. 지금 진행 중인 턴은 계속됩니다.",
+                "{ids} を停止しました。実行中のターンは続きます。",
+                "已停止 {ids}。正在运行的回合会继续。",
+                "Se detuvo {ids}. El turno en curso continúa.",
+            )
+        }
+        (true, Some(id)) => bail!(in_language!(
+            lang,
+            "No loop {id} runs in this session",
+            "이 세션에서 도는 반복 중에 {id}이(가) 없습니다",
+            "このセッションにループ {id} はありません",
+            "此会话中没有循环 {id}",
+            "No hay ninguna repetición {id} en esta sesión",
+        )),
+        (true, None) => none_runs(lang),
     };
     Ok((
         json!({"stopped": stopped, "loops": data(&of_session(&manager, session_id))}),
@@ -194,7 +249,7 @@ fn data(loops: &[&ScheduledItem]) -> Vec<Value> {
         .collect()
 }
 
-fn describe(item: &ScheduledItem) -> String {
+fn describe(item: &ScheduledItem, session_id: &str) -> String {
     let mut lines = item.context.lines();
     let first = lines.next().map_or("", str::trim_end);
     let more = if lines.next().is_some() { " …" } else { "" };
@@ -202,7 +257,7 @@ fn describe(item: &ScheduledItem) -> String {
         Some(repeat) => format!(
             "{} ({}): {first}{more}",
             item.id,
-            crate::tool::ambient::describe_repeat(repeat, &item.created_by_session),
+            crate::tool::ambient::describe_repeat(repeat, session_id),
         ),
         None => format!("{}: {first}{more}", item.id),
     }

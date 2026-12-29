@@ -3,9 +3,11 @@
 
 use super::Agent;
 use crate::config::MemoryBackendKind;
+use crate::i18n::in_language;
 use crate::memory_backends::{self, SessionMemoryContext};
 use crate::message::{ContentBlock, Message, Role};
 use anyhow::{Result, bail};
+use horon_agent_tool_types::Language;
 use serde_json::{Value, json};
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -597,6 +599,7 @@ impl Agent {
     /// and direct REPL `/memory`.
     pub async fn handle_memory_command(&mut self, args: &[String]) -> Result<(Value, String)> {
         let first = args.first().map(|s| s.trim().to_ascii_lowercase());
+        let lang = crate::i18n::effective_language_for_session(self.session_id());
         match first.as_deref() {
             // Built-in Horon toggle & status subcommands
             Some("status") | Some("show") => {
@@ -607,13 +610,7 @@ impl Agent {
                     "activity": self.debug_memory_profile(),
                     "pipeline_active": crate::memory_agent::is_active(),
                 });
-                let msg = format!(
-                    "Memory: {} (backend: {}, session: {})",
-                    if backend == MemoryBackendKind::Off { "off" } else { "on" },
-                    backend.as_str(),
-                    if self.memory_enabled() { "allowed" } else { "disabled" }
-                );
-                return Ok((data, msg));
+                return Ok((data, status_text(lang, backend, self.memory_enabled())));
             }
             Some("on") | Some("enable") => {
                 keep_managed_memory(true)?;
@@ -625,7 +622,7 @@ impl Agent {
                         "activity": self.debug_memory_profile(),
                         "pipeline_active": crate::memory_agent::is_active(),
                     }),
-                    format!("Memory enabled for this session (backend: {}).", backend.as_str()),
+                    switched_text(lang, Some(backend)),
                 ));
             }
             Some("off") | Some("disable") => {
@@ -639,7 +636,7 @@ impl Agent {
                         "activity": self.debug_memory_profile(),
                         "pipeline_active": crate::memory_agent::is_active(),
                     }),
-                    "Memory disabled for this session.".to_string(),
+                    switched_text(lang, None),
                 ));
             }
             Some("toggle") => {
@@ -659,11 +656,7 @@ impl Agent {
                         "activity": self.debug_memory_profile(),
                         "pipeline_active": crate::memory_agent::is_active(),
                     }),
-                    format!(
-                        "Memory {} for this session (backend: {}).",
-                        if next { "enabled" } else { "disabled" },
-                        backend.as_str()
-                    ),
+                    switched_text(lang, next.then_some(backend)),
                 ));
             }
             Some("extract") => {
@@ -688,7 +681,14 @@ impl Agent {
                 );
                 return Ok((
                     json!({ "scheduled": true }),
-                    "Memory extraction scheduled, not yet completed.".to_string(),
+                    in_language!(
+                        lang,
+                        "Memory extraction scheduled, not yet completed.",
+                        "메모리 추출을 예약했습니다. 아직 끝나지 않았습니다.",
+                        "メモリの抽出を予約しました。まだ完了していません。",
+                        "已安排记忆提取，尚未完成。",
+                        "Extracción de memoria programada; aún no ha terminado.",
+                    ),
                 ));
             }
             Some("config") => {
@@ -730,7 +730,17 @@ impl Agent {
                             "backend": backend.as_str(),
                             "available": ["off", "sharpshooter", "mnemopi", "local", "hindsight", "wiki"],
                         }),
-                        format!("Active memory backend: {}", backend.as_str()),
+                        {
+                            let backend = backend.as_str();
+                            in_language!(
+                                lang,
+                                "Active memory backend: {backend}",
+                                "사용 중인 메모리 백엔드: {backend}",
+                                "使用中のメモリバックエンド: {backend}",
+                                "当前记忆后端：{backend}",
+                                "Backend de memoria activo: {backend}",
+                            )
+                        },
                     ));
                 }
                 let (persist, target_raw) =
@@ -761,14 +771,7 @@ impl Agent {
                         "backend": kind.as_str(),
                         "persisted": persist,
                     }),
-                    if persist {
-                        format!(
-                            "Switched memory backend to '{}' and saved to config.toml.",
-                            kind.as_str()
-                        )
-                    } else {
-                        format!("Switched session memory backend to '{}'.", kind.as_str())
-                    },
+                    backend_chosen_text(lang, kind, persist),
                 ));
             }
             _ => {}
@@ -788,7 +791,14 @@ impl Agent {
                     .map(|(text, _)| text)
             });
             let msg = summary.clone().unwrap_or_else(|| {
-                "Memory payload is empty (memory backend off, disabled, or no memory available).".to_string()
+                in_language!(
+                    lang,
+                    "Memory payload is empty (memory backend off, disabled, or no memory available).",
+                    "아직 저장된 메모리가 없습니다.",
+                    "保存されたメモリはまだありません。",
+                    "还没有保存的记忆。",
+                    "Todavía no hay memoria guardada.",
+                )
             });
             return Ok((
                 json!({
@@ -812,6 +822,78 @@ impl Agent {
             self.locked_tools = None;
         }
         Ok((reply.data, reply.message))
+    }
+}
+
+fn status_text(lang: Language, backend: MemoryBackendKind, allowed: bool) -> String {
+    let on = backend != MemoryBackendKind::Off;
+    let backend = backend.as_str();
+    let [state, session] = match lang {
+        Language::En => [
+            if on { "on" } else { "off" },
+            if allowed { "allowed" } else { "disabled" },
+        ],
+        Language::Ko => [if on { "켜짐" } else { "꺼짐" }, if allowed { "사용" } else { "꺼 둠" }],
+        Language::Jp => [if on { "オン" } else { "オフ" }, if allowed { "許可" } else { "無効" }],
+        Language::Zh => [if on { "开" } else { "关" }, if allowed { "允许" } else { "已关闭" }],
+        Language::Es => [
+            if on { "activada" } else { "desactivada" },
+            if allowed { "permitida" } else { "desactivada" },
+        ],
+    };
+    in_language!(
+        lang,
+        "Memory: {state} (backend: {backend}, session: {session})",
+        "메모리: {state} (백엔드: {backend}, 이 세션: {session})",
+        "メモリ: {state} (バックエンド: {backend}、このセッション: {session})",
+        "记忆：{state}（后端：{backend}，此会话：{session}）",
+        "Memoria: {state} (backend: {backend}, sesión: {session})",
+    )
+}
+
+/// What a session did with its memory: on with a backend, or off.
+fn switched_text(lang: Language, on: Option<MemoryBackendKind>) -> String {
+    let Some(backend) = on else {
+        return in_language!(
+            lang,
+            "Memory disabled for this session.",
+            "이 세션의 메모리를 껐습니다.",
+            "このセッションのメモリを無効にしました。",
+            "已关闭此会话的记忆。",
+            "Memoria desactivada en esta sesión.",
+        );
+    };
+    let backend = backend.as_str();
+    in_language!(
+        lang,
+        "Memory enabled for this session (backend: {backend}).",
+        "이 세션의 메모리를 켰습니다 (백엔드: {backend}).",
+        "このセッションのメモリを有効にしました (バックエンド: {backend})。",
+        "已开启此会话的记忆（后端：{backend}）。",
+        "Memoria activada en esta sesión (backend: {backend}).",
+    )
+}
+
+fn backend_chosen_text(lang: Language, backend: MemoryBackendKind, saved: bool) -> String {
+    let backend = backend.as_str();
+    if saved {
+        in_language!(
+            lang,
+            "Switched memory backend to '{backend}' and saved to config.toml.",
+            "메모리 백엔드를 '{backend}'(으)로 바꾸고 config.toml에 저장했습니다.",
+            "メモリバックエンドを '{backend}' に切り替え、config.toml に保存しました。",
+            "已将记忆后端切换为“{backend}”并保存到 config.toml。",
+            "Backend de memoria cambiado a '{backend}' y guardado en config.toml.",
+        )
+    } else {
+        in_language!(
+            lang,
+            "Switched session memory backend to '{backend}'.",
+            "이 세션의 메모리 백엔드를 '{backend}'(으)로 바꿨습니다.",
+            "このセッションのメモリバックエンドを '{backend}' に切り替えました。",
+            "已将此会话的记忆后端切换为“{backend}”。",
+            "Backend de memoria de la sesión cambiado a '{backend}'.",
+        )
     }
 }
 
