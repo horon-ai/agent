@@ -71,6 +71,58 @@ fn continue_selects_latest_unarchived_session_in_workspace() -> Result<()> {
         error.contains("session move session_continue_fork . --apply"),
         "{error}"
     );
+
+    // An empty or relative stored working_dir must never produce a bogus `None == None`
+    // move hint when `--continue` runs at a filesystem root or matching leaf name.
+    let save_with_dir = |id: &str, dir: String, activity: i64| -> Result<()> {
+        let mut session = session::Session::create_with_id(id.to_owned(), None, None);
+        session.working_dir = Some(dir);
+        session.add_message(
+            Role::User,
+            vec![ContentBlock::Text {
+                text: "saved conversation".to_owned(),
+                cache_control: None,
+            }],
+        );
+        session.last_active_at = Some(baseline + horon_agent_time::Duration::seconds(activity));
+        session.save()
+    };
+    save_with_dir("session_continue_empty_dir", String::new(), 9000)?;
+    save_with_dir("session_continue_relative", "empty".to_owned(), 9500)?;
+    let root_path = std::path::Path::new("/");
+    let root_err = latest_workspace_session(&home, root_path, false)
+        .unwrap_err()
+        .to_string();
+    assert!(!root_err.contains("session move"), "{root_err}");
+    let empty_err = latest_workspace_session(&home, &empty, false).unwrap_err().to_string();
+    assert!(!empty_err.contains("session move"), "{empty_err}");
+
+    // A session saved with an uncanonicalized parent path (such as a symlinked
+    // parent on Unix or non-verbatim path on Windows) still produces the move
+    // hint after the folder is renamed and `cwd` is canonicalized.
+    let real_parent = other.path().join("real-parent");
+    std::fs::create_dir_all(&real_parent)?;
+    let renamed_sibling = real_parent.join("sibling-after-rename");
+    std::fs::create_dir_all(&renamed_sibling)?;
+    let link_parent = other.path().join("parent-link");
+    let uncanonical_parent =
+        if horon_agent_platform::fs::symlink_file(&real_parent, &link_parent).is_ok() && link_parent.is_dir() {
+            link_parent
+        } else {
+            real_parent.join(".")
+        };
+    save_with_dir(
+        "session_continue_symlink_parent",
+        uncanonical_parent.join("missing-before-rename").display().to_string(),
+        9900,
+    )?;
+    let linked_err = latest_workspace_session(&home, &renamed_sibling.canonicalize()?, false)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        linked_err.contains("session move session_continue_symlink_parent . --apply"),
+        "{linked_err}"
+    );
     Ok(())
 }
 

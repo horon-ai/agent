@@ -10,17 +10,19 @@ pub(super) fn resolve(args: &mut Args) -> Result<()> {
     // command hands the id to a server.
     let resumes_here = matches!(args.command, Some(Command::Run { .. }));
     find(args, resumes_here)?;
-    if let Some(id) = args.resume.as_deref().filter(|id| !id.is_empty())
+    if resumes_here && let Some(id) = args.resume.as_deref() {
+        store::resume_once::name(&store::SessionId::parse(id)?);
+    }
+    if !args.continue_latest
+        && let Some(id) = args.resume.as_deref().filter(|id| !id.is_empty())
         && let Ok(Some(dir)) = crate::session::Session::lightweight_working_directory(id)
+        && !dir.trim().is_empty()
         && !Path::new(&dir).is_dir()
     {
         output::stderr_info(format!(
             "The folder of this session, {dir}, is gone. {}",
             move_hint(id, "<new folder>")
         ));
-    }
-    if resumes_here && let Some(id) = args.resume.as_deref() {
-        store::resume_once::name(&store::SessionId::parse(id)?);
     }
     Ok(())
 }
@@ -79,9 +81,23 @@ pub(super) fn latest_workspace_session(home: &Path, cwd: &Path, resumes_here: bo
         return Ok(row.session_id.as_str().to_owned());
     }
     // This folder under its old name: a sibling that is gone, or one of the same
-    // name elsewhere.
+    // name elsewhere. Canonicalize the old parent when it still exists so a
+    // stored uncanonicalized path (Windows `C:\...` vs `\\?\C:\...`, or a
+    // symlinked parent on Unix) still matches `cwd.parent()`.
+    let same_parent = |path: &Path| {
+        let (Some(old_parent), Some(cwd_parent)) = (path.parent(), cwd.parent()) else {
+            return false;
+        };
+        old_parent == cwd_parent || old_parent.canonicalize().is_ok_and(|parent| parent == cwd_parent)
+    };
+    let same_name = |path: &Path| {
+        matches!(
+            (path.file_name(), cwd.file_name()),
+            (Some(old_name), Some(cwd_name)) if old_name == cwd_name
+        )
+    };
     let was_here = |path: &Path| {
-        (path.parent() == cwd.parent() || path.file_name() == cwd.file_name()) && !path.try_exists().unwrap_or(true)
+        path.is_absolute() && (same_parent(path) || same_name(path)) && !path.try_exists().unwrap_or(true)
     };
     Err(no_session(latest_in(&was_here).map(|row| {
         format!(

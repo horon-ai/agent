@@ -65,14 +65,6 @@ pub fn turn_failure(lang: Language, message: &str) -> Cow<'_, str> {
 
 /// The kind of failure, the HTTP status and what the server said.
 fn read(message: &str) -> Option<(Kind, Option<&str>, &str)> {
-    // 28 is what Linux and macOS call a full disk, 112 is Windows.
-    if message.starts_with("store error [")
-        && ["(os error 28)", "(os error 112)"]
-            .iter()
-            .any(|code| message.contains(code))
-    {
-        return Some((Kind::DiskFull, None, ""));
-    }
     if message.starts_with("The model ended its turn without any visible output") {
         return Some((Kind::Empty, None, ""));
     }
@@ -108,7 +100,20 @@ fn read(message: &str) -> Option<(Kind, Option<&str>, &str)> {
     if let Some(rest) = after(" stream returned an error: ") {
         return Some((Kind::Server, None, rest));
     }
-    after(" stream error: ").map(|rest| (Kind::Cut, None, rest))
+    if let Some(rest) = after(" stream error: ") {
+        return Some((Kind::Cut, None, rest));
+    }
+    // 28 is what Linux and macOS call a full disk; 112 (and the explicit
+    // handle-full message for 39) is Windows. Match both bare and wrapped
+    // `StoreError::Io` chains (e.g. `save_ahead`, `resume_commit`, restore).
+    if (message.starts_with("store error [internal:io]") || message.contains(": store error [internal:io]"))
+        && ["(os error 28)", "(os error 112)", "The disk is full. (os error 39)"]
+            .iter()
+            .any(|code| message.contains(code))
+    {
+        return Some((Kind::DiskFull, None, ""));
+    }
+    None
 }
 
 fn is_limit_message(message: &str) -> bool {
@@ -235,13 +240,21 @@ mod tests {
             turn_failure(Language::Ko, cut),
             "모델 서버의 답이 중간에 끊겼습니다: connection reset\n/retry로 이 턴을 이어서 실행할 수 있습니다."
         );
-        let full = "store error [internal:io] io error: No space left on device (os error 28)";
-        let shown = turn_failure(Language::Ko, full);
-        assert!(
-            shown.contains("디스크가 꽉 차서") && !shown.contains("os error"),
-            "{shown}"
-        );
-        assert!(turn_failure(Language::En, full).contains("Free some space"));
+        for full in [
+            "store error [internal:io] io error: No space left on device (os error 28)",
+            "store error [internal:io] io error: There is not enough space on the disk. (os error 112)",
+            "an earlier commit of this session is not durable: store error [internal:io] io error: No space left on device (os error 28)",
+            "resumed session s1 is not durable yet; retry: store error [internal:io] io error: No space left on device (os error 28)",
+        ] {
+            let shown = turn_failure(Language::Ko, full);
+            assert!(
+                shown.contains("디스크가 꽉 차서") && !shown.contains("os error") && !shown.contains("/retry"),
+                "{shown}"
+            );
+            assert!(turn_failure(Language::En, full).contains("Free some space"), "{full}");
+        }
+        let not_disk_full = "store error [internal:io] io error: Directory not empty (os error 39)";
+        assert_eq!(turn_failure(Language::Ko, not_disk_full), not_disk_full);
         let eof = "OpenAI Responses stream ended before the response finished (no response.completed event)";
         assert_eq!(
             turn_failure(Language::Ko, eof),
