@@ -464,7 +464,13 @@ mod tests {
             column: 0,
             distance: unquoted_rows.len() - 1,
         });
-        sel.extend(Point { column: 24, distance: 0 }, None);
+        sel.extend(
+            Point {
+                column: 24,
+                distance: 0,
+            },
+            None,
+        );
         sel.finish();
         assert_eq!(
             sel.text(&unquoted_rows, 25, &["▌", "▏"]),
@@ -489,7 +495,13 @@ mod tests {
             column: 0,
             distance: qp_rows.len() - 1,
         });
-        sel.extend(Point { column: 26, distance: 0 }, None);
+        sel.extend(
+            Point {
+                column: 26,
+                distance: 0,
+            },
+            None,
+        );
         sel.finish();
         assert_eq!(
             sel.text(&qp_rows, 27, &["▌", "▏"]),
@@ -514,7 +526,13 @@ mod tests {
             column: 0,
             distance: railed_rows.len() - 1,
         });
-        sel.extend(Point { column: 13, distance: 0 }, None);
+        sel.extend(
+            Point {
+                column: 13,
+                distance: 0,
+            },
+            None,
+        );
         sel.finish();
         assert_eq!(sel.text(&railed_rows, 14, &["▌", "▏"]), "▏ words that go on");
     }

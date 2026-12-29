@@ -383,8 +383,8 @@ fn strip_copied_line_numbers(edit: &mut EditOperation, content: &str) -> usize {
         edit.old_string = stripped.into_owned();
         return count;
     }
-    let Some((sep, old_string)) = without_numbers(&edit.old_string, None)
-        .filter(|(_, text)| matches_at_line_start(content, text.as_str()))
+    let Some((sep, old_string)) =
+        without_numbers(&edit.old_string, None).filter(|(_, text)| matches_at_line_start(content, text.as_str()))
     else {
         return 0;
     };
@@ -398,9 +398,7 @@ fn strip_copied_line_numbers(edit: &mut EditOperation, content: &str) -> usize {
 
 fn contains_or_crlf(content: &str, needle: &str) -> bool {
     content.contains(needle)
-        || (!needle.contains('\r')
-            && content.contains("\r\n")
-            && content.contains(&needle.replace('\n', "\r\n")))
+        || (!needle.contains('\r') && content.contains("\r\n") && content.contains(&needle.replace('\n', "\r\n")))
 }
 
 fn matches_at_line_start(content: &str, needle: &str) -> bool {
@@ -411,9 +409,7 @@ fn matches_at_line_start(content: &str, needle: &str) -> bool {
                 .any(|(at, _)| at == 0 || haystack.as_bytes()[at - 1] == b'\n' || haystack[..at] == *"\u{feff}")
     };
     at_start(content, needle)
-        || (!needle.contains('\r')
-            && content.contains("\r\n")
-            && at_start(content, &needle.replace('\n', "\r\n")))
+        || (!needle.contains('\r') && content.contains("\r\n") && at_start(content, &needle.replace('\n', "\r\n")))
 }
 
 /// `text` without the number, and the single separator (`\t` or `→`) after it,
@@ -1026,10 +1022,7 @@ mod tests {
         let crlf_listing = "    2#c680:    b(1);\r\n    3#ab12:    c(2);\r\n";
         let mut literal_crlf = op("    2#c680:    b(1);\n    3#ab12:    c(2);", "    2#c680:    d();");
         assert_eq!(strip_copied_line_numbers(&mut literal_crlf, crlf_listing), 0);
-        assert_eq!(
-            literal_crlf.old_string,
-            "    2#c680:    b(1);\n    3#ab12:    c(2);"
-        );
+        assert_eq!(literal_crlf.old_string, "    2#c680:    b(1);\n    3#ab12:    c(2);");
     }
 
     #[test]
