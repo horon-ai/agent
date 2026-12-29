@@ -61,6 +61,7 @@ impl Session {
     /// its role, where its shell is, and what its user chose with a command.
     /// The model is not part of it, since a caller may pick another one.
     pub fn inherit_choices(&mut self, parent: &Session) {
+        self.consult |= parent.consult;
         self.role_tools = parent.role_tools.clone();
         self.memory_off = parent.memory_off;
         self.memory_backend = parent.memory_backend;

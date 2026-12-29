@@ -618,15 +618,19 @@ fn clone_split_session(
     // forked agent so it treats the next prompt as fresh work instead of
     // continuing (and duplicating) the parent's current turn.
     child.append_fork_notice(parent_session_id, parent.display_name());
-    crate::i18n::inherit_session_language(parent_session_id, &child.id);
-    crate::persona_session::inherit_session_persona(parent_session_id, &child.id, crate::persona::RenderMode::Full);
     child.save()?;
+    inherit_live_session_state(parent_session_id, &child);
+    let name = child.display_name().to_string();
+    Ok((child.id.clone(), name))
+}
+
+fn inherit_live_session_state(parent_session_id: &str, child: &Session) {
+    crate::i18n::inherit_session_language(parent_session_id, &child.id);
+    crate::timezone::inherit_session_timezone(parent_session_id, &child.id);
+    crate::persona_session::inherit_session_persona(parent_session_id, &child.id, crate::persona::RenderMode::Full);
     if !child.consult {
         crate::plan_mode::inherit(parent_session_id, &child.id);
     }
-
-    let name = child.display_name().to_string();
-    Ok((child.id.clone(), name))
 }
 
 /// Clone the parent's messages that came before `boundary_message_id`.
@@ -680,10 +684,8 @@ fn create_transfer_child_session(
     child.status = crate::session::SessionStatus::Closed;
     // Copied before the child is saved, so a handoff never loses it.
     crate::spawn_context::copy(parent_session_id, &child.id)?;
-    crate::i18n::inherit_session_language(parent_session_id, &child.id);
-    crate::persona_session::inherit_session_persona(parent_session_id, &child.id, crate::persona::RenderMode::Full);
     child.save()?;
-    crate::plan_mode::inherit(parent_session_id, &child.id);
+    inherit_live_session_state(parent_session_id, &child);
     crate::todo::save_todos(&child.id, &todos)?;
     Ok((child.id.clone(), child.display_name().to_string()))
 }

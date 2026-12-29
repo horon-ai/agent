@@ -525,3 +525,97 @@ fn unanswered_expiry_keeps_pending_plan_and_restore_recovers_backup_and_malforme
 
     clear_state(session);
 }
+
+#[test]
+fn plan_mode_inherit_respects_policy_downgrades_pending_and_avoids_memory_leaks() {
+    let _env = crate::storage::lock_test_env();
+    let _home = IsolatedHome::new();
+    let config = crate::config::Config::path().expect("config path");
+    std::fs::create_dir_all(config.parent().expect("config dir")).expect("create config dir");
+    std::fs::write(&config, "[tools]\nplan_mode = true\n").expect("write enabled config");
+    crate::config::Config::invalidate_cache();
+
+    let parent = "session_plan_inherit_parent";
+    let child_pending = "session_plan_inherit_child_pending";
+    let child_approved = "session_plan_inherit_child_approved";
+    let child_disabled = "session_plan_inherit_child_disabled";
+    let child_run_scoped = "session_plan_inherit_child_run_scoped";
+    let child_damaged = "session_plan_inherit_child_damaged";
+    let run_parent = "session_plan_inherit_run_parent";
+    let all = [
+        parent,
+        child_pending,
+        child_approved,
+        child_disabled,
+        child_run_scoped,
+        child_damaged,
+        run_parent,
+    ];
+    for id in all {
+        clear_state(id);
+    }
+
+    // 1. Cold parent in PendingApproval on disk -> child gets Planning on disk
+    //    without polluting global live maps for either parent or child.
+    command(parent, &["on".to_string()]).expect("on");
+    save(parent);
+    record_submission(
+        parent,
+        SubmittedPlan {
+            request_id: "req-inherit-pending".to_string(),
+            text: "1. plan step".to_string(),
+            files: Vec::new(),
+        },
+    );
+    set_state(parent, PlanState::PendingApproval);
+    clear_state(parent);
+
+    inherit(parent, child_pending);
+    assert_eq!(
+        state_for(parent),
+        PlanState::Off,
+        "cold parent must stay out of live map"
+    );
+    assert_eq!(pending_plan(parent), None);
+    assert_eq!(
+        state_for(child_pending),
+        PlanState::Off,
+        "unattached child must stay out of live map"
+    );
+    restore(child_pending);
+    assert_eq!(state_for(child_pending), PlanState::Planning);
+    assert_eq!(pending_plan(child_pending), None, "pending plan stays with the parent");
+
+    // 2. Approved parent on disk does not lock child into Planning.
+    restore(parent);
+    approve_pending_plan(parent).expect("approve");
+    clear_state(parent);
+    inherit(parent, child_approved);
+    restore(child_approved);
+    assert_eq!(state_for(child_approved), PlanState::Off);
+
+    // 3. Damaged parent plan-mode record fails closed to Planning on child.
+    let plan_dir = crate::storage::horon_agent_dir().expect("home").join("plan-mode");
+    std::fs::write(plan_dir.join(format!("{parent}.json")), "{").expect("damage parent record");
+    inherit(parent, child_damaged);
+    restore(child_damaged);
+    assert_eq!(state_for(child_damaged), PlanState::Planning);
+
+    // 4. Run-scoped (`horon run --plan`) parent never persists plan mode onto a child.
+    mark_run_scoped(run_parent);
+    set_state(run_parent, PlanState::Planning);
+    inherit(run_parent, child_run_scoped);
+    restore(child_run_scoped);
+    assert_eq!(state_for(child_run_scoped), PlanState::Off);
+
+    // 5. Disabled `[tools] plan_mode = false` skips inheritance even with live parent state.
+    std::fs::write(&config, "[tools]\nplan_mode = false\n").expect("write disabled config");
+    crate::config::Config::invalidate_cache();
+    set_state(parent, PlanState::Planning);
+    inherit(parent, child_disabled);
+    assert!(!plan_dir.join(format!("{child_disabled}.json")).exists());
+
+    for id in all {
+        clear_state(id);
+    }
+}

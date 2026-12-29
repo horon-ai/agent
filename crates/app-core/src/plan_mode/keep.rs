@@ -69,13 +69,62 @@ pub(super) fn update(session_id: &str) {
     }
 }
 
+fn parent_is_read_only(parent_id: &str) -> bool {
+    let live = state_for(parent_id);
+    if live != PlanState::Off {
+        return live.is_read_only();
+    }
+    let Ok(path) = path(parent_id) else {
+        return false;
+    };
+    let backup = path.with_extension("bak");
+    let source = if path.exists() {
+        path
+    } else if backup.exists() {
+        backup
+    } else {
+        return false;
+    };
+    match crate::storage::read_json::<Kept>(&source) {
+        Ok(kept) => match PlanState::parse(&kept.state) {
+            Some(PlanState::Approved) => false,
+            Some(PlanState::PendingApproval) => !kept.pending.as_ref().is_some_and(|plan| {
+                crate::tool::ambient::shared_safety_system()
+                    .decision_for(&plan.request_id)
+                    .is_some_and(|decision| !decision.is_unanswered_expiry() && decision.approved)
+            }),
+            Some(PlanState::Planning) | Some(PlanState::Off) | None => true,
+        },
+        Err(error) => {
+            crate::logging::warn(&format!("plan mode of session {parent_id} is unreadable: {error:#}"));
+            true
+        }
+    }
+}
+
 /// A session branched off one that only plans may not write either. A plan that
 /// waits for an answer stays with the parent, whose user is asked.
+///
+/// The record is written directly to disk rather than inserted into the live
+/// in-memory map, so unattached branches do not leak process-global state and
+/// attaching an agent restores `Planning` through [`restore`].
 pub(crate) fn inherit(parent_id: &str, child_id: &str) {
-    restore(parent_id);
-    if state_for(parent_id).is_read_only() {
-        super::set_state(child_id, PlanState::Planning);
-        save(child_id);
+    if !crate::config::config().tools.plan_mode
+        || super::is_run_scoped(parent_id)
+        || crate::tool::session_is_memory_only(child_id)
+    {
+        return;
+    }
+    if !parent_is_read_only(parent_id) {
+        return;
+    }
+    let kept = Kept {
+        state: PlanState::Planning.as_str().to_string(),
+        pending: None,
+        approved: None,
+    };
+    if let Err(error) = path(child_id).and_then(|path| crate::storage::write_json(&path, &kept)) {
+        crate::logging::warn(&format!("plan mode of session {child_id} is not on disk: {error:#}"));
     }
 }
 

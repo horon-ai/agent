@@ -36,7 +36,6 @@
       "ambient::resume_tests::crash_tests",
       "ambient::runner::runner_tests::live_delivery",
       "approval_grants::tests",
-      "server::client_actions::tests",
       "server::client_lifecycle::tests",
       "server::client_lifecycle::tests::acp_permission",
       "server::client_lifecycle::tests::acp_v2_events",

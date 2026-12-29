@@ -473,6 +473,9 @@ impl AmbientRunnerHandle {
         };
         child.status = crate::session::SessionStatus::Closed;
         child.save()?;
+        crate::i18n::inherit_session_language(parent_session_id, &child.id);
+        crate::timezone::inherit_session_timezone(parent_session_id, &child.id);
+        crate::persona_session::inherit_session_persona(parent_session_id, &child.id, crate::persona::RenderMode::Full);
 
         let child_session_id = child.id.clone();
         let child_is_debug = child.is_debug;

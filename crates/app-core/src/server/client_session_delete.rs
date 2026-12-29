@@ -269,6 +269,7 @@ pub(super) async fn handle_delete_session(
 
     match result {
         Ok(removed) => {
+            crate::plan_mode::clear_state(&session_id);
             crate::session_list_cache::invalidate();
             crate::logging::event_info(
                 "SESSION_LIFECYCLE",

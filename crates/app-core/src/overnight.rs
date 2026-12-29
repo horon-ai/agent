@@ -90,6 +90,15 @@ pub fn start_overnight_run(options: OvernightStartOptions) -> Result<OvernightLa
         child.status = SessionStatus::Closed;
     }
     child.save()?;
+    if !options.use_current_session {
+        crate::i18n::inherit_session_language(&options.parent_session.id, &coordinator_session_id);
+        crate::timezone::inherit_session_timezone(&options.parent_session.id, &coordinator_session_id);
+        crate::persona_session::inherit_session_persona(
+            &options.parent_session.id,
+            &coordinator_session_id,
+            crate::persona::RenderMode::Full,
+        );
+    }
 
     if !options.use_current_session
         && let Ok(todos) = crate::todo::load_todos(&options.parent_session.id)
