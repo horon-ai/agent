@@ -47,6 +47,7 @@ pub(crate) mod generate_image;
 mod generated_guard;
 mod git_guard;
 mod goal;
+mod gone_dir;
 mod hashline_edit;
 mod home_paths;
 mod horon_agent_docs;
@@ -1943,8 +1944,8 @@ impl Registry {
             return Err(ToolRejected(crate::plan_mode::block_message(resolved_name)).into());
         }
         lost_secret::refuse(&input, approval_effects, &ctx.session_id)?;
-        // Approval mode checked before `pre_tool` so calls that must ask are
-        // never dispatched to external hooks first.
+        gone_dir::refuse(resolved_name, &input, approval_effects, &ctx)?;
+        // Approval comes before `pre_tool`: a call that must ask reaches no hook.
         let refusal = if policy_on_self {
             let tools_cfg = &crate::config::config().tools;
             let approval_mode = run_approval::stricter(

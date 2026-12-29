@@ -55,6 +55,30 @@ impl Provider for MockProvider {
     }
 }
 
+/// The write tools create missing parent directories, which would bring a
+/// project folder back that the user has renamed.
+#[tokio::test]
+#[allow(clippy::await_holding_lock)]
+async fn a_write_does_not_bring_a_renamed_project_folder_back() {
+    let _env = crate::storage::lock_test_env();
+    let place = tempfile::tempdir().unwrap();
+    let gone = place.path().join("old-name");
+    let registry = Registry::new(Arc::new(MockProvider)).await;
+    let write = |path: String| {
+        let input = serde_json::json!({"file_path": path, "content": "hi"});
+        registry.execute("write", input, mcp_test_context(&gone))
+    };
+    let absolute = gone.join("src/a.txt").to_string_lossy().into_owned();
+    for path in ["a.txt".to_string(), absolute] {
+        let refused = write(path).await.unwrap_err().to_string();
+        assert!(refused.contains("horon session move"), "{refused}");
+    }
+    assert!(!gone.exists());
+    let elsewhere = place.path().join("new-name/a.txt");
+    write(elsewhere.to_string_lossy().into_owned()).await.unwrap();
+    assert!(elsewhere.exists());
+}
+
 fn mcp_test_context(working_dir: &std::path::Path) -> ToolContext {
     ToolContext {
         session_id: "mcp-registry-lifetime".to_string(),
