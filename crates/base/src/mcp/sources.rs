@@ -307,7 +307,9 @@ pub(super) fn keep_mcp(path: &Path, read: anyhow::Result<Entries>) -> Servers {
     let mut entries = keep(path, read);
     entries.problems.extend(incomplete_server(&entries.servers));
     if !entries.problems.is_empty() {
-        let why = anyhow::anyhow!(entries.problems.join("; "));
+        let summary = entries.problems.join("; ");
+        crate::logging::warn(&format!("MCP: skipping a part of {}: {summary}", path.display()));
+        let why = anyhow::anyhow!(summary);
         crate::unusable_files::note::<()>(crate::unusable_files::Kind::Mcp, path, &Err(why));
     }
     entries.servers
@@ -418,6 +420,35 @@ mod unusable_tests {
             .expect("project-local incomplete server must be recorded")
             .1;
         assert!(local_note.contains("broken"), "{local_note}");
+
+        // `~/.claude.json` also keeps healthy sibling servers in both global and project maps.
+        let claude_path = dir.path().join(".claude.json");
+        std::fs::write(
+            &claude_path,
+            r#"{
+                "mcpServers": {
+                    "ok_global": {"command": "npx", "env": {"PORT": 8080}},
+                    "bad_global": {"command": "npx", "args": "-y srv"}
+                },
+                "projects": {
+                    "/repo": {
+                        "mcpServers": {
+                            "ok_proj": {"httpUrl": "https://proj.example/mcp"},
+                            "bad_proj": "not-an-object"
+                        }
+                    }
+                }
+            }"#,
+        )
+        .unwrap();
+        let claude_parsed = parse_claude_json(&claude_path).unwrap();
+        assert!(claude_parsed.servers.contains_key("ok_global"));
+        assert!(!claude_parsed.servers.contains_key("bad_global"));
+        assert_eq!(
+            claude_parsed.projects["/repo"]["ok_proj"].url.as_deref(),
+            Some("https://proj.example/mcp")
+        );
+        assert!(!claude_parsed.projects["/repo"].contains_key("bad_proj"));
 
         // Disabled external source probe must never pollute unusable_files.
         let broken_ext = dir.path().join("broken_claude.json");

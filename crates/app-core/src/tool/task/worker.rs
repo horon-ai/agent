@@ -172,6 +172,9 @@ impl Child {
         if let Some(requested) = &self.plan.requested {
             fields.insert("requested_agent".into(), requested.clone().into());
         }
+        if let Some(note) = self.plan.role.unread_note() {
+            fields.insert("definition_note".into(), note.into());
+        }
         fields.insert(
             "configured_model".into(),
             selection.model.clone().map_or(Value::Null, Value::from),

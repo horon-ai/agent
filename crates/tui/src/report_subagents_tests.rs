@@ -122,3 +122,30 @@ fn a_long_value_wraps_under_its_value_column() {
 fn an_answer_without_role_data_keeps_the_daemons_words() {
     assert!(Report::from_answer(RuntimeCommand::Subagents, &json!({}), LIST_MESSAGE).is_none());
 }
+
+#[test]
+fn role_notes_from_daemon_data_are_rendered_under_the_role() {
+    let data = json!({
+        "name": "reviewer", "source": "user", "path": "/x/reviewer.md", "builtin": false,
+        "description": "Reviews a change",
+        "tools": ["read", "Glob"],
+        "notes": [
+            "Not read from the header: disallowedTools. No tool is taken away by it: list the tools it may use under `tools`.",
+            "\"Glob\" gives a `task` subagent nothing: it has no such tool"
+        ],
+        "model": null, "model_from": "parent",
+        "effort": null, "effort_from": "parent",
+    });
+    let report = Report::from_answer(RuntimeCommand::Subagents, &data, "reviewer (user): Reviews a change").unwrap();
+    let rows = drawn(&report, 120, Language::En);
+    assert!(
+        rows.iter()
+            .any(|row| row.contains("Not read from the header: disallowedTools")),
+        "{rows:?}"
+    );
+    assert!(
+        rows.iter()
+            .any(|row| row.contains("\"Glob\" gives a `task` subagent nothing")),
+        "{rows:?}"
+    );
+}

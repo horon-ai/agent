@@ -44,6 +44,8 @@ struct Role {
     effort_from: Option<String>,
     /// `None` when the role may use every tool.
     tools: Option<Vec<String>>,
+    /// Warnings about header keys or tools that have no effect here.
+    notes: Vec<String>,
     /// Present only when one role was shown.
     prompt: Option<String>,
 }
@@ -89,6 +91,18 @@ impl Role {
                 .get("tools")
                 .and_then(Value::as_array)
                 .map(|tools| tools.iter().filter_map(Value::as_str).map(str::to_string).collect()),
+            notes: value
+                .get("notes")
+                .and_then(Value::as_array)
+                .map_or_else(Vec::new, |items| {
+                    items
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(str::trim)
+                        .filter(|note| !note.is_empty())
+                        .map(str::to_string)
+                        .collect()
+                }),
             prompt: value.get("prompt").and_then(Value::as_str).map(str::to_string),
         })
     }
@@ -118,6 +132,7 @@ pub(crate) fn lines(view: &Roles, look: &Look<'_>) -> Vec<Indented> {
     let strong = Style::default().fg(look.theme.core.text).add_modifier(Modifier::BOLD);
     let muted = Style::default().fg(look.theme.core.muted);
     let plain = Style::default().fg(look.theme.core.text);
+    let warning = Style::default().fg(look.theme.core.warning);
 
     let labels = [
         i18n::ui(lang, UiKey::RolesModel),
@@ -192,6 +207,12 @@ pub(crate) fn lines(view: &Roles, look: &Look<'_>) -> Vec<Indented> {
             out.push(Indented::new(
                 Line::from(vec![label_span(labels[2]), Span::styled(tools.join(", "), plain)]),
                 value_column,
+            ));
+        }
+        for note in &role.notes {
+            out.push(Indented::new(
+                Line::from(vec![Span::raw(" ".repeat(INDENT)), Span::styled(note.clone(), warning)]),
+                INDENT,
             ));
         }
         if let Some(prompt) = role

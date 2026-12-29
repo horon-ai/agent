@@ -107,4 +107,47 @@ mod tests {
             assert_eq!(definition.notes(), Vec::<String>::new(), "{}", definition.name);
         }
     }
+
+    #[test]
+    fn edit_and_rename_keep_unread_header_keys() {
+        use super::super::store::{self, Changes, Roots, Scope};
+
+        let dir = tempfile::tempdir().unwrap();
+        let roots = Roots {
+            project: None,
+            home: dir.path().to_path_buf(),
+        };
+        let agents_dir = dir.path().join("agents");
+        std::fs::create_dir_all(&agents_dir).unwrap();
+        std::fs::write(
+            agents_dir.join("review.md"),
+            "---\nname: review\ndescription: Checks code\ntools: [read]\ndisallowedTools: Write\ncolor: blue\n---\nCheck it.\n",
+        )
+        .unwrap();
+
+        store::edit(
+            &roots,
+            "review",
+            Scope::User,
+            Changes {
+                description: Some("Checks code closely".into()),
+                ..Changes::default()
+            },
+        )
+        .unwrap();
+        let edited = roots.discover().into_iter().find(|d| d.name == "review").unwrap();
+        assert_eq!(edited.description.as_deref(), Some("Checks code closely"));
+        assert!(edited.unread.contains_key("disallowedTools"));
+        assert!(edited.unread.contains_key("color"));
+
+        store::rename(&roots, "review", "audit").unwrap();
+        let renamed = roots.discover().into_iter().find(|d| d.name == "audit").unwrap();
+        assert!(renamed.unread.contains_key("disallowedTools"));
+        assert!(renamed.unread.contains_key("color"));
+        assert!(
+            renamed
+                .unread_note()
+                .is_some_and(|note| note.contains("disallowedTools") && !note.contains("color"))
+        );
+    }
 }

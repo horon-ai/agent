@@ -102,7 +102,11 @@ async fn probe(name: &str, server: &McpServerConfig, working_dir: Option<&Path>)
                 .downcast_ref::<std::io::Error>()
                 .is_some_and(|io| io.kind() == std::io::ErrorKind::NotFound)
             {
-                "Check that the configured executable exists."
+                if server.is_stdio() && server.command.trim().contains(char::is_whitespace) {
+                    "Check that the configured executable exists. If `command` includes arguments, put them in `args`."
+                } else {
+                    "Check that the configured executable exists."
+                }
             } else if server.is_stdio() {
                 "Check that its executable is installed and its working directory is readable."
             } else {
