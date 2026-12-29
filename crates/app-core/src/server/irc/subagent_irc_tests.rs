@@ -215,33 +215,32 @@ async fn task_tool_child_sends_irc_to_parent_and_wait_wakes_on_message() {
     // Confirm parent wait on active child directly via `IrcBus::wait`.
     let bus_again = local_peers::active_bus_for(&parent_id).expect("bus");
     let child_id = "task-child-waiter";
-    let sender_bus = Arc::clone(&bus_again);
-    let parent_target = parent_id.clone();
-    tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(40)).await;
-        let _ = sender_bus
-            .send(SendRequest {
-                from: Arc::from(child_id),
-                to: parent_target,
-                body: "direct child ping".to_string(),
-                reply_to: None,
-                progress: false,
-                wake_relay: false,
-                nonce: None,
-                hop: 0,
-            })
-            .await;
-    });
-    let outcome = bus_again
-        .wait(
-            &parent_id,
-            WaitFilter {
-                from: None,
-                direct_only: true,
-            },
-            Duration::from_secs(2),
-            std::future::pending(),
-        )
+    let wait_fut = bus_again.wait(
+        &parent_id,
+        WaitFilter {
+            from: None,
+            direct_only: true,
+        },
+        Duration::from_secs(2),
+        std::future::pending(),
+    );
+    tokio::pin!(wait_fut);
+    // Park the wait future on its registered waiter before sending, removing any timer race.
+    let first_poll =
+        std::future::poll_fn(|cx| std::task::Poll::Ready(std::future::Future::poll(wait_fut.as_mut(), cx))).await;
+    assert!(first_poll.is_pending(), "wait must park after registering its waiter");
+    let _ = bus_again
+        .send(SendRequest {
+            from: Arc::from(child_id),
+            to: parent_id.clone(),
+            body: "direct child ping".to_string(),
+            reply_to: None,
+            progress: false,
+            wake_relay: false,
+            nonce: None,
+            hop: 0,
+        })
         .await;
+    let outcome = wait_fut.await;
     assert!(matches!(outcome, WaitOutcome::Message(msg) if msg.body.as_ref() == "direct child ping"));
 }

@@ -611,6 +611,9 @@ fn clone_split_session(
     // be copied into a wider child: the classification only ever narrows.
     child.consult = consult || parent.consult;
     child.inherit_choices(&parent);
+    if boundary.is_some() {
+        child.shell_dir = None;
+    }
     // The parent agent keeps ownership of any in-flight request; tell the
     // forked agent so it treats the next prompt as fresh work instead of
     // continuing (and duplicating) the parent's current turn.

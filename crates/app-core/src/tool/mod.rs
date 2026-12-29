@@ -158,6 +158,7 @@ fn build_allows(name: &str) -> bool {
 /// rows; this releases only the in-memory handles.
 pub(crate) fn forget_session_caches(session_id: &str) {
     monitor::forget_session(session_id);
+    bash::shell_dir::forget(session_id);
     ask_bridge::forget_session(session_id);
     browser::forget_session(session_id);
     read_state::forget_session(session_id);

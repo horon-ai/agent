@@ -287,3 +287,71 @@ fn persistent_monitor_command_stops_at_its_exit_and_still_reports_it() {
         "an ended command does not ask to be rearmed"
     );
 }
+
+#[test]
+fn command_watcher_rearm_after_grace_timeout_clears_stale_readers_and_queue() {
+    let dir = temp_root();
+    let marker = dir.path().join("ran").to_string_lossy().replace('\\', "/");
+    let spool_dir = dir.path().join("spool");
+    let command = format!(
+        "if [ ! -f '{marker}' ]; then touch '{marker}'; echo first; (sleep 1; echo orphan-from-run-1) & exit 0; else echo second; fi"
+    );
+    let mut watcher = CommandWatcher::prepare(
+        &MonitorSpec::command(command),
+        Box::new(FileSpool::new(spool_dir).expect("spool")),
+    )
+    .expect("prepare watcher");
+
+    watcher
+        .start("ses_monitor_rearm_grace", &PermissiveCommandPolicy)
+        .expect("start run 1");
+    let mut run1_exited = false;
+    for _ in 0..300 {
+        let changes = watcher.poll();
+        if changes.iter().any(|change| change.kind == ChangeKind::Exited) {
+            run1_exited = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(
+        run1_exited,
+        "run 1 must finish via reader grace even while a grandchild holds stdout"
+    );
+
+    // Rearm immediately while run 1's orphan subshell is still alive and holding run 1's pipe.
+    watcher
+        .start("ses_monitor_rearm_grace", &PermissiveCommandPolicy)
+        .expect("start run 2");
+    let mut run2_changes = Vec::new();
+    let mut run2_exited = false;
+    for _ in 0..300 {
+        let changes = watcher.poll();
+        if changes.iter().any(|change| change.kind == ChangeKind::Exited) {
+            run2_exited = true;
+        }
+        run2_changes.extend(changes);
+        if run2_exited {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(run2_exited, "run 2 must exit cleanly after rearm");
+
+    // Wait past the orphan subshell's delayed write and confirm it never leaks into run 2's queue.
+    std::thread::sleep(Duration::from_millis(700));
+    run2_changes.extend(watcher.poll());
+    let run2_text: String = run2_changes
+        .iter()
+        .map(|change| format!("{} {}", change.summary, change.detail))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        run2_text.contains("second"),
+        "run 2 must report its own output: {run2_text}"
+    );
+    assert!(
+        !run2_text.contains("orphan-from-run-1"),
+        "run 1's orphaned reader must not inject output into run 2: {run2_text}"
+    );
+}

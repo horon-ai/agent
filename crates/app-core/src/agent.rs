@@ -555,7 +555,7 @@ impl Agent {
             .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "acp" | "rpc"));
         memory_runtime::keep_allowed_choice(&mut session);
         tool_result_trim::adopt(&mut session);
-        crate::tool::bash::shell_dir::adopt(&session);
+        crate::tool::bash::shell_dir::adopt(&mut session);
         let initial_memory_enabled = memory_runtime::resolved_memory_enabled(&session, memory_cfg);
         // Resolve through the session context, not the config alone: a trusted
         // `.horon/memory.toml` pins the backend for this checkout, and the tool
@@ -1492,6 +1492,10 @@ impl Agent {
 
     pub(crate) fn set_working_dir_for_pending_context(&mut self, working_dir: Option<String>) {
         if working_dir.is_some() {
+            if self.session.working_dir != working_dir {
+                self.session.shell_dir = None;
+                crate::tool::bash::shell_dir::forget(&self.session.id);
+            }
             self.session.working_dir = working_dir;
             self.refresh_static_prompt_sources();
             self.unlock_tools();

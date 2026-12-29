@@ -234,6 +234,7 @@ pub(super) fn move_session(
                 bail!("session {id} has a live writer; end it before moving its working directory");
             }
             session.working_dir = Some(record.previous_working_dir.clone());
+            session.shell_dir = None;
             session.save()?;
             write_record_for_worktree(home, &MoveRecord { moved: false, ..record }, Some(&stored.file_path))?;
             lines.push("moved back.".into());
@@ -287,6 +288,7 @@ pub(super) fn move_session(
         None,
     )?;
     session.working_dir = Some(created.path.clone());
+    session.shell_dir = None;
     if let Err(error) = session.save() {
         write_record_for_worktree(
             home,

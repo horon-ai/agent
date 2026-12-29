@@ -181,6 +181,7 @@ async fn trim_choice_persists_before_first_message_resyncs_on_rewind_fork_and_cl
 /// The model has seen its own `cd`, so a session goes on where its shell was.
 #[test]
 fn the_shell_of_a_session_goes_on_where_it_was_until_the_session_moves() {
+    use crate::session::ShellDir;
     use crate::tool::bash::shell_dir;
     let _lock = crate::storage::lock_test_env();
     let home = tempfile::tempdir().unwrap();
@@ -189,40 +190,101 @@ fn the_shell_of_a_session_goes_on_where_it_was_until_the_session_moves() {
     crate::config::Config::invalidate_cache();
     let mut agent = Agent::new(Arc::new(BoundSavedAccountProvider), Registry::empty());
     let id = agent.session_id().to_string();
-    let text = "hi".to_string();
-    let hi = ContentBlock::Text {
-        text,
-        cache_control: None,
+    let text = |s: &str| {
+        vec![ContentBlock::Text {
+            text: s.to_string(),
+            cache_control: None,
+        }]
     };
-    agent.add_message(Role::User, vec![hi]);
+    agent.add_message(Role::User, text("hi"));
     agent.set_working_dir("/work");
     shell_dir::remember(&id, "/work/sub".into());
     agent.save_session().unwrap();
     drop(agent);
+    assert_eq!(shell_dir::of(&id), None, "dropping the owner releases shell_dir");
 
     let reopen = || {
-        shell_dir::forget(&id);
         let stored = Session::load(&id).unwrap();
         Agent::new_with_session(Arc::new(BoundSavedAccountProvider), Registry::empty(), stored, None)
     };
-    let mut agent = reopen();
+    let agent = reopen();
     assert_eq!(shell_dir::of(&id), Some("/work/sub".into()));
     let mut fork = Session::create(None, None);
     fork.inherit_choices(&agent.session);
     assert_eq!(fork.shell_dir, agent.session.shell_dir);
 
+    // A successor for the same session keeps its shell_dir when the older agent drops.
+    let successor = reopen();
+    drop(agent);
+    assert_eq!(shell_dir::of(&id), Some("/work/sub".into()));
+    drop(successor);
+
     // Another project, by the client and by an edit of the stored session.
+    let mut agent = reopen();
     agent.set_working_dir("/elsewhere");
     assert_eq!(shell_dir::of(&id), None);
+    assert_eq!(agent.session.shell_dir, None);
     agent.set_working_dir("/work");
     shell_dir::remember(&id, "/work/sub".into());
     agent.save_session().unwrap();
     drop(agent);
+
+    // Stale in-memory shell_dir must be cleared on reopen under a moved working_dir
+    // and must never be persisted under the new root.
+    shell_dir::remember(&id, "/work/sub".into());
     let mut stored = Session::load(&id).unwrap();
     stored.working_dir = Some("/moved".into());
     stored.save().unwrap();
-    drop(reopen());
+    let mut moved = reopen();
     assert_eq!(shell_dir::of(&id), None);
+    assert_eq!(moved.session.shell_dir, None);
+    moved.save_session().unwrap();
+    assert_eq!(Session::load(&id).unwrap().shell_dir, None);
+    drop(moved);
+
+    // A tampered relative shell_dir is rejected and cleared by adopt.
+    let mut tampered = Session::load(&id).unwrap();
+    tampered.working_dir = Some("/work".into());
+    tampered.shell_dir = Some(ShellDir {
+        root: "/work".into(),
+        dir: ".".into(),
+    });
+    let cleaned = Agent::new_with_session(Arc::new(BoundSavedAccountProvider), Registry::empty(), tampered, None);
+    assert_eq!(shell_dir::of(&id), None);
+    assert_eq!(cleaned.session.shell_dir, None);
+    drop(cleaned);
+
+    // `/rewind`, `undo_rewind`, and `/clear` resync shell_dir without clobbering disk.
+    let mut rw = Agent::new(Arc::new(BoundSavedAccountProvider), Registry::empty());
+    let rw_id = rw.session_id().to_string();
+    rw.set_working_dir("/work");
+    rw.add_message(Role::User, text("first"));
+    rw.add_message(Role::Assistant, text("answer one"));
+    rw.save_session().unwrap();
+    shell_dir::remember(&rw_id, "/work/later".into());
+    rw.add_message(Role::User, text("second"));
+    rw.add_message(Role::Assistant, text("answer two"));
+    rw.save_session().unwrap();
+    assert_eq!(shell_dir::of(&rw_id), Some("/work/later".into()));
+
+    rw.rewind_to_message(1).unwrap();
+    assert_eq!(shell_dir::of(&rw_id), None);
+    assert_eq!(rw.session.shell_dir, None);
+    assert_eq!(Session::load(&rw_id).unwrap().shell_dir, None);
+
+    rw.undo_rewind().unwrap();
+    assert_eq!(shell_dir::of(&rw_id), Some("/work/later".into()));
+    assert_eq!(
+        rw.session.shell_dir,
+        Some(ShellDir {
+            root: "/work".into(),
+            dir: "/work/later".into(),
+        })
+    );
+
+    rw.clear_session_branch().unwrap();
+    assert_eq!(shell_dir::of(&rw_id), None);
+    assert_eq!(rw.session.shell_dir, None);
 }
 
 #[tokio::test]

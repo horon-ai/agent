@@ -51,6 +51,7 @@ pub(crate) fn run_session_move_command(session_ref: &str, target: &Path, apply: 
     };
     if report.applied {
         stored.working_dir = Some(to_text);
+        stored.shell_dir = None;
         stored.save()?;
     }
     if json {

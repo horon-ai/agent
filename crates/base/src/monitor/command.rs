@@ -412,6 +412,8 @@ impl CommandWatcher {
             .map_err(|error| MonitorError::io(format!("cannot start the watched command: {error}")))?;
         let pid = child.id();
 
+        self.queue = Arc::new(LineQueue::default());
+        self.readers.clear();
         if let Some(stdout) = child.stdout.take() {
             self.readers
                 .push(spawn_reader(stdout, CommandStream::Stdout, Arc::clone(&self.queue)));
@@ -474,6 +476,8 @@ impl CommandWatcher {
     fn finish(&mut self, status: std::process::ExitStatus, changes: &mut Vec<MonitorChange>) {
         self.child = None;
         self.drain_queued_output(changes);
+        self.readers.clear();
+        self.exiting = None;
         self.resources = None;
         self.exit = status.code();
         changes.push(
@@ -498,6 +502,8 @@ impl CommandWatcher {
             let _ = child.kill();
             let _ = child.wait();
         }
+        self.readers.clear();
+        self.exiting = None;
         self.resources = None;
         self.readers.clear();
     }

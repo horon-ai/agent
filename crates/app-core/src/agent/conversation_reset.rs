@@ -12,6 +12,8 @@ impl Agent {
     pub(crate) fn clear_session_branch(&mut self) -> Result<()> {
         self.note_transcript_mutation(crate::compaction::jobs::CancelReason::Clear);
         super::rewind_summary::bump_rewind_generation(&self.session.id);
+        self.session.shell_dir = None;
+        crate::tool::bash::shell_dir::forget(&self.session.id);
         self.session.clear_event_branch()?;
         self.refresh_agents_md_snapshot();
         self.reset_runtime_state_for_session_change();
@@ -142,6 +144,7 @@ impl Agent {
     fn resync_memory_after_head_change(&mut self) {
         super::memory_runtime::keep_allowed_choice(&mut self.session);
         super::tool_result_trim::adopt(&mut self.session);
+        crate::tool::bash::shell_dir::adopt(&mut self.session);
         self.memory_enabled = super::memory_runtime::resolved_memory_enabled(&self.session, crate::config::config());
         self.recompute_memory_tool_policy();
         self.sync_memory_context_registration();

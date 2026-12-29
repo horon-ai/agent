@@ -92,6 +92,7 @@ impl Drop for SessionToolPolicyRegistration {
             eval::forget_session(&self.session_id);
             crate::extensions::package_snapshot::forget_session(&self.session_id);
             crate::agent::tool_result_trim::clear_policy(&self.session_id);
+            super::bash::shell_dir::forget(&self.session_id);
         }
     }
 }
