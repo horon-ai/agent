@@ -616,4 +616,15 @@ fn a_quoted_table_is_a_table_behind_the_bar() {
     assert!(drawn.iter().any(|row| row.contains("│ 1 │ 2 │")), "{drawn:?}");
     assert!(!drawn.iter().any(|row| row.contains("---")), "{drawn:?}");
     assert_eq!(drawn.last().unwrap(), "▏ x | y");
+
+    // A quoted heading containing a pipe flushes the preceding quoted table rather than joining it.
+    let with_heading = unicode("> | a | b |\n> |---|---|\n> | 1 | 2 |\n> ## A | B\n", 30);
+    let heading_lines: Vec<String> = with_heading.iter().map(|row| plain(row).trim_end().to_string()).collect();
+    assert_eq!(heading_lines.last().unwrap(), "▏ A | B");
+
+    // Continuation lines with pipes or following an unindented fenced line stay aligned under nested list items.
+    let continued = unicode("1. one\n   - two\n     run a | b\n     ```\ncol0\n     ```\n     still under\n", 40);
+    let continued_lines: Vec<String> = continued.iter().map(plain).collect();
+    assert!(continued_lines.contains(&"    run a | b".to_string()), "{continued_lines:?}");
+    assert_eq!(continued_lines.last().unwrap(), "    still under");
 }

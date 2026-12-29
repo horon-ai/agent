@@ -842,7 +842,7 @@ fn break_rows(cells: &[Cell], width: usize, indent: usize, mut row: impl FnMut(R
 }
 
 /// Whether `span` is one bar of a block quote: a thin rail and a blank.
-pub(crate) fn is_quote_bar(span: &Span<'_>) -> bool {
+fn is_quote_bar(span: &Span<'_>) -> bool {
     matches!(span.content.as_ref(), "▏ " | "| ")
 }
 

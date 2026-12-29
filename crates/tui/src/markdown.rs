@@ -198,7 +198,7 @@ pub(crate) fn render_settling(text: &str, theme: &Theme, symbols: Symbols, width
         // Everything before this line is read, and a line follows a break. With
         // no fence open and no table buffered nothing before it is read again,
         // unless it continues a list item.
-        if raw.starts_with(|first: char| !first.is_whitespace()) {
+        if fence.is_none() && raw.starts_with(|first: char| !first.is_whitespace()) {
             items.clear();
         }
         if fence.is_none() && table_buf.lines.is_empty() && items.is_empty() {
@@ -331,7 +331,11 @@ pub(crate) fn render_settling(text: &str, theme: &Theme, symbols: Symbols, width
         }
         if let Some((depth, text)) = quote(body) {
             let (inner, start) = leading(text);
-            if start.contains('|') && fence_info(start).is_none() && list_marker(start).is_none() {
+            if start.contains('|')
+                && fence_info(start).is_none()
+                && list_marker(start).is_none()
+                && heading(start).is_none()
+            {
                 table_buf.push(depth, (0, text), &tctx, &mut rows);
                 continue;
             }
@@ -364,14 +368,14 @@ pub(crate) fn render_settling(text: &str, theme: &Theme, symbols: Symbols, width
             rows.extend(parts.map(|part| with_indent(hang, inline(part, palette.text, &palette, 0))));
             continue;
         }
+        // A line written under an item's text is drawn under it.
+        let item = items.iter().rev().find(|(column, _)| *column <= indent);
+        let indent = item.map_or(indent, |(column, hang)| hang + indent - column);
         if body.contains('|') {
             table_buf.push(0, (indent, body), &tctx, &mut rows);
             continue;
         }
         flush_table(&mut table_buf, true, &tctx, &mut rows);
-        // A line written under an item's text is drawn under it.
-        let item = items.iter().rev().find(|(column, _)| *column <= indent);
-        let indent = item.map_or(indent, |(column, hang)| hang + indent - column);
         // Syntax the renderer does not claim stays as typed.
         for part in split_breaks(body) {
             rows.push(with_indent(indent, inline(part, palette.text, &palette, 0)));
@@ -542,19 +546,20 @@ fn flush_table(buf: &mut TableBuf<'_>, settled: bool, ctx: &TableCtx<'_>, rows: 
                     buf.clear();
                     return;
                 }
-            }
-            let rendered = crate::chart::render_table_rows(&parsed, ctx.theme, ctx.symbols, ctx.width);
-            if *depth == 0 && !rendered.is_empty() {
-                rows.extend(rendered);
-                if ctx.options.charts
-                    && let Some(spec) = crate::chart::plan_table_chart(&parsed)
-                    && let Some(chart_out) = crate::chart::render_chart(&spec, ctx.theme, ctx.symbols, ctx.width)
-                {
-                    rows.push(Indented::plain(Line::default()));
-                    rows.extend(chart_out);
+            } else {
+                let rendered = crate::chart::render_table_rows(&parsed, ctx.theme, ctx.symbols, ctx.width);
+                if !rendered.is_empty() {
+                    rows.extend(rendered);
+                    if ctx.options.charts
+                        && let Some(spec) = crate::chart::plan_table_chart(&parsed)
+                        && let Some(chart_out) = crate::chart::render_chart(&spec, ctx.theme, ctx.symbols, ctx.width)
+                    {
+                        rows.push(Indented::plain(Line::default()));
+                        rows.extend(chart_out);
+                    }
+                    buf.clear();
+                    return;
                 }
-                buf.clear();
-                return;
             }
         }
     }
