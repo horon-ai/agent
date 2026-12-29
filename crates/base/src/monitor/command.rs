@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 /// Where a monitor spools output it cannot keep inline.
 pub trait SpoolSink: Send {
@@ -323,6 +324,10 @@ impl LineQueue {
     }
 }
 
+/// How long an ended command's last output may take to arrive. A machine under
+/// load can run the readers well after the exit is seen.
+const READER_GRACE: Duration = Duration::from_millis(500);
+
 /// A command that runs at most once per explicit start.
 ///
 /// There is no supervisor loop and no ping/pong: the child runs to exit, its
@@ -338,8 +343,8 @@ pub struct CommandWatcher {
     output: BoundedOutput,
     child: Option<Child>,
     pid: Option<u32>,
-    /// The child ended, but a reader may still hold its last lines.
-    exiting: bool,
+    /// When the child was seen ended while a reader still held its last lines.
+    exiting: Option<Instant>,
     exit: Option<i32>,
     /// Counts the running child toward its session's resources.
     resources: Option<crate::session_processes::ProcessTicket>,
@@ -359,7 +364,7 @@ impl CommandWatcher {
             output: BoundedOutput::new(spool),
             child: None,
             pid: None,
-            exiting: false,
+            exiting: None,
             exit: None,
             resources: None,
         })
@@ -417,7 +422,7 @@ impl CommandWatcher {
         }
         self.child = Some(child);
         self.pid = Some(pid);
-        self.exiting = false;
+        self.exiting = None;
         self.resources = Some(crate::session_processes::register(
             session_id,
             pid,
@@ -431,18 +436,19 @@ impl CommandWatcher {
     /// Take everything the child produced since the last poll.
     ///
     /// The exit is the last change of a run, so it waits for the readers to hand
-    /// over what the child wrote, but only until the next poll: a process the
+    /// over what the child wrote, but only for [`READER_GRACE`]: a process the
     /// command left behind can hold the pipes open for good.
     pub fn poll(&mut self) -> Vec<MonitorChange> {
         let mut changes = Vec::new();
         let ended = self.child.as_mut().and_then(|child| child.try_wait().ok().flatten());
         let read = self.readers.iter().all(std::thread::JoinHandle::is_finished);
+        if ended.is_some() && self.exiting.is_none() {
+            self.exiting = Some(Instant::now());
+        }
+        let waited = self.exiting.is_some_and(|since| since.elapsed() >= READER_GRACE);
         match ended {
-            Some(status) if read || self.exiting => self.finish(status, &mut changes),
-            ended => {
-                self.exiting = ended.is_some();
-                self.drain_queued_output(&mut changes);
-            }
+            Some(status) if read || waited => self.finish(status, &mut changes),
+            _ => self.drain_queued_output(&mut changes),
         }
         changes
     }

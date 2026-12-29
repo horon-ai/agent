@@ -439,6 +439,10 @@ file. The model reads a path with `read` if it needs the contents.
 | A URL-only `data` entry | Error. The tool never fetches a second host. |
 | Call runs past 180 s | Error. An image is slow, so the bound is generous, but it exists. |
 
+## Where a `bash` call starts
+
+A `bash` call starts in the directory the last one ended in, and the first one in the session's working directory. The directory is stored with the session (`crates/app-core/src/tool/bash/shell_dir.rs`), so it is still the same after a daemon restart, a resume, a fork or `run --continue`. A session that works in another directory from now on starts there again, and so does one whose directory is gone. `[tools] bash_session_cwd = false` pins every call to the working directory.
+
 ## Login files and the daemon's commands
 
 A daemon that launchd, a service manager or a desktop app started has nothing of what the user's shell sets up, often not even their `PATH`. So it starts its `bash` commands with what a login shell ends up with (`crates/app-core/src/tool/bash/login_state.rs`). One login shell reads the files and reports its variables, functions, aliases and options. What differs from a plain shell goes into the environment of each command, and what only a shell can hold into `$HORON_HOME/state/login-shell.bash`, which bash reads first because `BASH_ENV` names it.

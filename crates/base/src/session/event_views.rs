@@ -58,12 +58,13 @@ impl Session {
     }
 
     /// Take over what holds for as long as a conversation goes on: the tools of
-    /// its role, and the memory and trim its user chose.
+    /// its role, the memory and trim its user chose, and where its shell is.
     pub fn inherit_choices(&mut self, parent: &Session) {
         self.role_tools = parent.role_tools.clone();
         self.memory_off = parent.memory_off;
         self.memory_backend = parent.memory_backend;
         self.trim_chars = parent.trim_chars;
+        self.shell_dir = parent.shell_dir.clone();
     }
 
     /// Record that a person goes on in this child, so `--continue` may open it.

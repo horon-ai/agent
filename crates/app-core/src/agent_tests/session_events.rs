@@ -98,6 +98,53 @@ async fn the_trim_of_a_session_outlives_the_server_and_goes_with_a_fork() {
     assert_eq!(limit(&id), None);
 }
 
+/// The model has seen its own `cd`, so a session goes on where its shell was.
+#[test]
+fn the_shell_of_a_session_goes_on_where_it_was_until_the_session_moves() {
+    use crate::tool::bash::shell_dir;
+    let _lock = crate::storage::lock_test_env();
+    let home = tempfile::tempdir().unwrap();
+    let _restore = Restore(std::env::var_os("HORON_HOME"));
+    crate::env::set_var("HORON_HOME", home.path());
+    crate::config::Config::invalidate_cache();
+    let mut agent = Agent::new(Arc::new(BoundSavedAccountProvider), Registry::empty());
+    let id = agent.session_id().to_string();
+    let text = "hi".to_string();
+    let hi = ContentBlock::Text {
+        text,
+        cache_control: None,
+    };
+    agent.add_message(Role::User, vec![hi]);
+    agent.set_working_dir("/work");
+    shell_dir::remember(&id, "/work/sub".into());
+    agent.save_session().unwrap();
+    drop(agent);
+
+    let reopen = || {
+        shell_dir::forget(&id);
+        let stored = Session::load(&id).unwrap();
+        Agent::new_with_session(Arc::new(BoundSavedAccountProvider), Registry::empty(), stored, None)
+    };
+    let mut agent = reopen();
+    assert_eq!(shell_dir::of(&id), Some("/work/sub".into()));
+    let mut fork = Session::create(None, None);
+    fork.inherit_choices(&agent.session);
+    assert_eq!(fork.shell_dir, agent.session.shell_dir);
+
+    // Another project, by the client and by an edit of the stored session.
+    agent.set_working_dir("/elsewhere");
+    assert_eq!(shell_dir::of(&id), None);
+    agent.set_working_dir("/work");
+    shell_dir::remember(&id, "/work/sub".into());
+    agent.save_session().unwrap();
+    drop(agent);
+    let mut stored = Session::load(&id).unwrap();
+    stored.working_dir = Some("/moved".into());
+    stored.save().unwrap();
+    drop(reopen());
+    assert_eq!(shell_dir::of(&id), None);
+}
+
 #[tokio::test]
 async fn renderer_rewind_undo_and_restart_keep_original_events() {
     let _lock = crate::storage::lock_test_env();

@@ -13,6 +13,7 @@ use super::turn_execution::resume_probe;
 use crate::logging;
 use crate::message::ToolCall;
 use crate::session::Session;
+use crate::tool::bash::shell_dir;
 use anyhow::Result;
 use horon_agent_session_store::{StoreError, StoreErrorCode};
 use std::collections::HashSet;
@@ -156,6 +157,7 @@ impl Agent {
     /// that commit: it writes the whole session, including the mutation that
     /// asked for it, and fires `session_start` once.
     pub(crate) fn save_session(&mut self) -> Result<()> {
+        shell_dir::store(&mut self.session);
         if self.pending_resume.is_some() {
             return self.finish_resume_persistence();
         }
@@ -171,6 +173,7 @@ impl Agent {
     /// changes anything runs after [`Self::save_before_calls`], and the turn ends
     /// with [`Self::confirm_conversation`].
     pub(crate) fn save_session_ahead(&mut self) -> Result<()> {
+        shell_dir::store(&mut self.session);
         if self.pending_resume.is_some() {
             // A `session_start` hook acts outside the session on the strength of
             // this commit, so with one configured the disk confirms it first.

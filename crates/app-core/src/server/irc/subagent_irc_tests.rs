@@ -210,6 +210,8 @@ async fn task_tool_child_sends_irc_to_parent_and_wait_wakes_on_message() {
         _ => panic!("wait on a task job must wake on child IRC message: {wait_meta}"),
     }
     drop(hold_tx);
+    // What is queued for the parent ends its next wait as well.
+    parent_queue.lock().expect("parent queue").clear();
     // Confirm parent wait on active child directly via `IrcBus::wait`.
     let bus_again = local_peers::active_bus_for(&parent_id).expect("bus");
     let child_id = "task-child-waiter";

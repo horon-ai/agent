@@ -167,6 +167,15 @@ fn provider_route_digest(model: Option<&str>, route_api_method: Option<&str>) ->
     hash
 }
 
+/// A directory the shell of a session was left in.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, Deserialize)]
+pub struct ShellDir {
+    /// The working directory of the session then. Under another one the shell
+    /// starts over.
+    pub root: String,
+    pub dir: String,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct Session {
     pub id: String,
@@ -295,6 +304,9 @@ pub struct Session {
     /// The size over which `/trim apply` shortens old tool results in requests.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trim_chars: Option<usize>,
+    /// Where the last command of the session's shell ended.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shell_dir: Option<ShellDir>,
     /// Whether this is a debug/test session (created via debug socket)
     #[serde(default)]
     pub is_debug: bool,
@@ -720,6 +732,7 @@ impl Session {
             memory_off: false,
             memory_backend: None,
             trim_chars: None,
+            shell_dir: None,
             is_debug,
             saved: false,
             save_label: None,
@@ -797,6 +810,7 @@ impl Session {
             memory_off: false,
             memory_backend: None,
             trim_chars: None,
+            shell_dir: None,
             is_debug,
             saved: false,
             save_label: None,

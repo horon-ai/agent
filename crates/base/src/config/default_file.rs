@@ -331,7 +331,7 @@ checkpoint = true
 irc = true
 # Let `bash` start the next call in the directory the previous command ended in.
 # On by default: an agent that must prefix every command with `cd` misreads its
-# own working directory. Set false to pin every call to the session directory.
+# own working directory. A session opened again goes on there. Set false to pin every call to the session directory.
 bash_session_cwd = true
 # Give every `bash` child a non-interactive environment: pagers and editors
 # resolve to no-ops, `CI=true` asks tools for plain output, and package

@@ -384,6 +384,7 @@ impl Session {
             ("memory_off", self.memory_off.then_some(Value::Bool(true))),
             ("memory_backend", self.memory_backend.map(|backend| json!(backend))),
             ("trim_chars", self.trim_chars.map(Value::from)),
+            ("shell_dir", self.shell_dir.as_ref().map(|dir| json!(dir))),
             ("role_tools", self.role_tools.as_ref().map(|role| json!(role))),
         ];
         for (key, limit) in limits {

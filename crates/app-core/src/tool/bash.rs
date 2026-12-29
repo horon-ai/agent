@@ -10,12 +10,11 @@ use async_trait::async_trait;
 use horon_agent_time::Timestamp;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::collections::HashMap;
 use std::fs::OpenOptions;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, LazyLock, Mutex, OnceLock};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
@@ -26,6 +25,7 @@ mod live_output;
 mod login_state;
 mod notify;
 mod shell_command;
+pub(crate) mod shell_dir;
 use live_output::PromotedCommand;
 pub(super) use shell_command::set_child_environment;
 use shell_command::{build_detached_shell_wrapper, build_shell_command, configure_background_command_stdio};
@@ -740,27 +740,6 @@ fn bash_minimizer_enabled() -> bool {
 #[cfg(test)]
 static BASH_MINIMIZER_TEST_OVERRIDE: Mutex<Option<bool>> = Mutex::new(None);
 
-static BASH_SESSION_CWDS: OnceLock<Mutex<HashMap<String, PathBuf>>> = OnceLock::new();
-
-fn bash_session_cwds() -> &'static Mutex<HashMap<String, PathBuf>> {
-    BASH_SESSION_CWDS.get_or_init(|| Mutex::new(HashMap::new()))
-}
-
-fn remember_bash_session_cwd(session_id: &str, dir: PathBuf) {
-    let mut cwds = bash_session_cwds()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    cwds.insert(session_id.to_string(), dir);
-}
-
-fn bash_session_cwd(session_id: &str) -> Option<PathBuf> {
-    bash_session_cwds()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .get(session_id)
-        .cloned()
-}
-
 fn bash_session_cwd_enabled() -> bool {
     // The state-capture suffix is POSIX shell syntax, so the memory stays off
     // where the platform's shell is not POSIX.
@@ -813,7 +792,7 @@ fn resolve_bash_start_dir(explicit: Option<&str>, ctx: &ToolContext, session_cwd
         return Ok(Some(PathBuf::from(dir)));
     }
     if session_cwd
-        && let Some(dir) = bash_session_cwd(&ctx.session_id)
+        && let Some(dir) = shell_dir::of(&ctx.session_id)
         && dir.is_dir()
     {
         return Ok(Some(dir));
@@ -852,7 +831,7 @@ impl BashCwdCapture {
         };
         let reported = PathBuf::from(reported.trim());
         if reported.is_dir() {
-            remember_bash_session_cwd(session_id, reported);
+            shell_dir::remember(session_id, reported);
         }
     }
 
