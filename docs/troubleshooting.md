@@ -9,6 +9,8 @@ Find the message or symptom, then follow the fix. Each row links to the page wit
 | `horon` prints a reason and exits `1` | Not a terminal, `HORON_NO_TUI` set, or no `horon-tui` beside the binary | Run in a terminal, unset the variable, or install the client ([install.md](install.md)) |
 | `terminal too small` | Less than 20×6 cells | Enlarge the window |
 | The server still reports the previous version after `horon update` | Open clients, reconnecting sessions or unfinished work keep the current server running | Keep working. The server switches automatically once idle. Older servers use the new version on their next start. |
+| `Horon cannot open <folder>: it belongs to another user` | A run with `sudo` wrote into your home | Run the `chown` command the message names. Run `horon` without `sudo` |
+| `unsafe or non-private path` | A copied or restored `sessions` folder that others can read, or that you cannot write | `chmod 700` the folder the message names |
 | A warning that the daemon belongs to another data home | Two homes share one explicit `HORON_AGENT_RUNTIME_DIR` or socket, or the daemon is from an older version | Give each home its own, or restart the older daemon ([configuration.md](configuration.md)) |
 | The status line says `disconnected` after a manual reload | The server restarted | The client retries for up to 90 seconds. If it stays disconnected, run `horon` again. To keep sessions connected during an upgrade, use `horon update` or `horon server reload --when-idle`. |
 | `the work in progress stopped with the server` | The server crashed or was stopped during a turn. A reload continues the turn by itself | Send a message such as `continue`. The conversation up to the last finished step is kept |
@@ -23,7 +25,7 @@ Find the message or symptom, then follow the fix. Each row links to the page wit
 | `Unknown provider profile` | Match `default_provider` / `--provider-profile` to a table name |
 | `the request goes through the proxy in HTTPS_PROXY` | That proxy cannot be reached or refuses the host; correct the variable or list the host in `NO_PROXY` ([providers.md](providers.md#behind-a-company-network)) |
 | `invalid peer certificate: UnknownIssuer` | Trust the company certificate ([providers.md](providers.md#behind-a-company-network)) |
-| The agent says your `AGENTS.md` or a rule could not be read | Save the file it names as UTF-8 |
+| A turn that failed on a server error or a dropped answer | `/retry` in horon-tui runs the turn on from where it stopped |
 | 401 / 403 / 404 / model not found | See the table in [providers.md](providers.md) |
 | `an image in the conversation could not be processed` | A broken image is stored in the session; start a new session. New reads refuse corrupt PNG/JPEG before sending ([read-addresses.md](read-addresses.md)) |
 | `Unsupported ... model` when spawning a child | Pass `model` as `<profile>:<id>` ([swarm.md](swarm.md)) |
@@ -54,6 +56,7 @@ Find the message or symptom, then follow the fix. Each row links to the page wit
 | Older messages are missing after resume | They were compacted; `read history://current` |
 | `undo` has nothing to revert | Undo history does not survive a restart |
 | A project MCP server is missing | Trust the workspace ([mcp.md](mcp.md)) |
+| The agent says your `AGENTS.md` or a rule could not be read | Save the file it names as UTF-8 |
 | A run stopped waiting for a decision | `horon runtime-state show` / `horon approvals resolve` ([sessions.md](sessions.md)) |
 
 ## Gathering evidence

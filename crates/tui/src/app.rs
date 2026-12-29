@@ -828,6 +828,7 @@ impl App {
                 self.apply_turn_done(*pending_soft_interrupts, *message_pending);
             }
             ApiEvent::TurnStopped { reason, message, .. } => {
+                let shown = crate::i18n::turn_failure(self.language, message);
                 // Nothing more arrives for the text the turn was writing.
                 self.transcript.text_done();
                 self.transcript
@@ -864,10 +865,10 @@ impl App {
                 if matches!(reason, TurnStopReason::Interrupted) {
                     self.transcript
                         .push_notice(crate::i18n::interrupted(self.language, message));
-                } else if !matches!(self.transcript.items().last(), Some(crate::transcript::Item::Warning(previous)) if previous == message)
+                } else if !matches!(self.transcript.items().last(), Some(crate::transcript::Item::Warning(previous)) if *previous == shown)
                 {
                     // A provider error may already have printed this turn's stop reason.
-                    self.warn(message.clone());
+                    self.warn(shown);
                 }
                 self.stopped_warning = if matches!(reason, TurnStopReason::Interrupted) {
                     None
@@ -1086,11 +1087,12 @@ impl App {
                 }
             }
             ApiEvent::Error { message, .. } => {
+                let shown = crate::i18n::turn_failure(self.language, message);
                 // Only the stop and done events close a turn. An error can also
                 // follow the stop, separated from its warning by the usage footer.
                 let previous = self.stopped_warning.take().and_then(|i| self.transcript.items().get(i));
-                if !matches!(previous, Some(crate::transcript::Item::Warning(text)) if text == message) {
-                    self.warn(message.clone());
+                if !matches!(previous, Some(crate::transcript::Item::Warning(text)) if *text == shown) {
+                    self.warn(shown);
                 }
                 self.unsolicited_error();
             }

@@ -13,6 +13,7 @@
 //! schema declares a numeric or boolean type.
 
 use serde::{Deserialize, Deserializer, de};
+use serde_json::Value;
 use std::fmt;
 
 struct U32OrString;
@@ -289,4 +290,25 @@ where
     D: Deserializer<'de>,
 {
     deserializer.deserialize_any(BoolOrString)
+}
+/// A list, the JSON text of one, or its only item.
+///
+/// For a list the schema a session shows may not name, such as `edits`: the
+/// general repair of arguments cannot know there what it should be.
+pub fn opt_list_or_its_text<'de, D, T>(deserializer: D) -> Result<Option<Vec<T>>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: de::DeserializeOwned,
+{
+    let mut sent = Value::deserialize(deserializer)?;
+    if let Value::String(text) = &sent
+        && let Ok(parsed) = serde_json::from_str::<Value>(text)
+        && (parsed.is_array() || parsed.is_object())
+    {
+        sent = parsed;
+    }
+    if sent.is_object() {
+        sent = Value::Array(vec![sent]);
+    }
+    serde_json::from_value(sent).map_err(de::Error::custom)
 }

@@ -227,6 +227,33 @@ pub fn restricted_path_match(path: &Path, working_dir: Option<&Path>) -> Option<
     restricted_candidates_match(configured, &candidates)
 }
 
+/// Whether a walk left something out for `[tools] restricted_paths`.
+///
+/// An answer that only says "nothing" reads as nothing being there, so it says
+/// this too. The names stay out of it.
+#[derive(Default)]
+pub struct Withheld(std::sync::atomic::AtomicBool);
+
+impl Withheld {
+    /// Whether `path` is one to leave out.
+    pub fn covers(&self, path: &Path, working_dir: Option<&Path>) -> bool {
+        let covered = restricted_path_match(path, working_dir).is_some();
+        if covered {
+            self.0.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        covered
+    }
+
+    /// The line that ends the answer, or nothing.
+    pub fn note(&self) -> &'static str {
+        if self.0.load(std::sync::atomic::Ordering::Relaxed) {
+            "\nFiles that match `restricted_paths` were left out; name one by its path to ask for it."
+        } else {
+            ""
+        }
+    }
+}
+
 /// Match `candidates` against `configured` restricted path patterns, returning
 /// the first pattern that matches (or the first unparseable pattern, failing
 /// closed so a typo never disables restrictions).

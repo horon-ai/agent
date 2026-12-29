@@ -172,6 +172,7 @@ impl Tool for AstGrepTool {
             .map(|name| resolve_lang(Some(name), Path::new("")))
             .transpose()?;
 
+        let withheld = crate::restricted_paths::Withheld::default();
         let mut files = Vec::new();
         let mut seen_files: std::collections::HashSet<PathBuf> = std::collections::HashSet::new();
         for (root, only) in &roots {
@@ -193,7 +194,7 @@ impl Tool for AstGrepTool {
             } else if meta.is_dir() {
                 for walked in files_under(root, only.clone()) {
                     if super::path_policy::enforce_path("read", &walked, &ctx).is_ok()
-                        && crate::approval_grants::restricted_path_match(&walked, ctx.working_dir.as_deref()).is_none()
+                        && !withheld.covers(&walked, ctx.working_dir.as_deref())
                     {
                         let identity =
                             super::path_policy::resolve_target_realpath(&walked).unwrap_or_else(|_| walked.clone());
@@ -255,9 +256,10 @@ impl Tool for AstGrepTool {
                 .map(|path| ctx.resolve_path(Path::new(path)).display().to_string())
                 .collect();
             return Ok(ToolOutput::new(format!(
-                "No matches for `{}` in {} ({scanned} file(s) of a supported language scanned).",
+                "No matches for `{}` in {} ({scanned} file(s) of a supported language scanned).{}",
                 params.pattern,
-                searched.join(", ")
+                searched.join(", "),
+                withheld.note()
             )));
         }
 
