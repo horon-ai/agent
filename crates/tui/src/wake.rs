@@ -26,10 +26,10 @@ impl<T> Waking<T> {
 
     /// Queue `item` and wake the reader.
     pub fn send(&self, item: T) -> Result<(), SendError<T>> {
-        self.queue
-            .as_ref()
-            .expect("Waking queue exists until Drop")
-            .send(item)?;
+        let Some(queue) = self.queue.as_ref() else {
+            return Err(SendError(item));
+        };
+        queue.send(item)?;
         self.reader.unpark();
         Ok(())
     }

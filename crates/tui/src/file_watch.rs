@@ -153,7 +153,7 @@ mod imp {
 
         pub(super) fn wake(&self) {
             let byte = 1u8;
-            unsafe { libc::write(self.wake_write, (&byte as *const u8).cast(), 1) };
+            unsafe { libc::write(self.wake_write, std::ptr::from_ref(&byte).cast(), 1) };
         }
     }
 
@@ -161,7 +161,7 @@ mod imp {
         fn drop(&mut self) {
             self.wake();
             if let Some(worker) = self.worker.take() {
-                let _ = worker.join();
+                drop(worker.join());
             }
             unsafe { libc::close(self.wake_write) };
         }
@@ -271,7 +271,7 @@ mod imp {
 
         let mut removed_any = false;
         if refresh_existing {
-            for wd in watches.drain().map(|(_, wd)| wd) {
+            for (_, wd) in watches.drain() {
                 unsafe { libc::inotify_rm_watch(inotify_fd, wd) };
                 removed_any = true;
             }
@@ -289,7 +289,7 @@ mod imp {
         if removed_any {
             // Discard kernel-synthesized `IN_IGNORED` notifications from the
             // watches removed above so they never cause an extra wakeup.
-            let _ = drain_inotify(inotify_fd);
+            drop(drain_inotify(inotify_fd));
         }
 
         let mut all_ok = true;
@@ -313,21 +313,18 @@ mod imp {
 
     fn collect_inotify_paths(targets: &WatchSet) -> HashSet<PathBuf> {
         let mut out = HashSet::new();
-        let mut push_existing = |path: &Path| {
-            if let Some(existing) = nearest_existing_dir_or_self(path) {
-                out.insert(existing);
-            }
-        };
         for file in &targets.files {
             if file.exists() {
                 out.insert(file.clone());
             }
-            if let Some(parent) = file.parent() {
-                push_existing(parent);
+            if let Some(existing) = file.parent().and_then(nearest_existing_dir_or_self) {
+                out.insert(existing);
             }
         }
         for dir in &targets.dirs {
-            push_existing(dir);
+            if let Some(existing) = nearest_existing_dir_or_self(dir) {
+                out.insert(existing);
+            }
         }
         out
     }
@@ -391,10 +388,16 @@ mod imp {
                 unsafe { libc::close(kq) };
                 return None;
             }
-            let worker = thread::Builder::new()
+            let worker = match thread::Builder::new()
                 .name("tui-watch".into())
                 .spawn(move || run_loop(kq, shared))
-                .ok()?;
+            {
+                Ok(worker) => worker,
+                Err(_) => {
+                    unsafe { libc::close(kq) };
+                    return None;
+                }
+            };
             Some(Self {
                 kq,
                 worker: Some(worker),
@@ -418,7 +421,7 @@ mod imp {
         fn drop(&mut self) {
             self.wake();
             if let Some(worker) = self.worker.take() {
-                let _ = worker.join();
+                drop(worker.join());
             }
             unsafe { libc::close(self.kq) };
         }

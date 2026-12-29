@@ -65,6 +65,7 @@ mod headless;
 mod heap_release;
 pub mod hosted_tenant;
 mod idle_hibernation;
+mod idle_monitors;
 pub(crate) mod irc;
 mod lifecycle;
 mod live_response;
@@ -665,26 +666,6 @@ mod hosted_tenant_tests;
 
 /// Exit code when server shuts down due to idle timeout
 pub const EXIT_IDLE_TIMEOUT: i32 = 44;
-
-/// Wakes the power-inhibitor task when any session enters or leaves a streaming
-/// state, so the inhibitor uses zero wakeups while all sessions are idle.
-static POWER_ACTIVITY: std::sync::OnceLock<tokio::sync::Notify> = std::sync::OnceLock::new();
-
-pub(super) fn notify_power_activity() {
-    if let Some(notify) = POWER_ACTIVITY.get() {
-        notify.notify_waiters();
-    }
-}
-
-/// Wakes the swarm task-staleness monitor when a swarm plan item enters a
-/// running state, so it uses zero wakeups when no swarm task is running.
-static SWARM_TASK_ACTIVITY: std::sync::OnceLock<tokio::sync::Notify> = std::sync::OnceLock::new();
-
-pub(super) fn notify_swarm_task_activity() {
-    if let Some(notify) = SWARM_TASK_ACTIVITY.get() {
-        notify.notify_waiters();
-    }
-}
 
 /// Server state
 pub struct Server {
@@ -1350,39 +1331,7 @@ impl Server {
             });
         }
 
-        let stale_swarm_members = Arc::clone(&self.swarm_state.members);
-        let stale_swarms_by_id = Arc::clone(&self.swarm_state.swarms_by_id);
-        let stale_swarm_plans = Arc::clone(&self.swarm_state.plans);
-        let stale_swarm_coordinators = Arc::clone(&self.swarm_state.coordinators);
-        let swarm_task_notify = SWARM_TASK_ACTIVITY.get_or_init(tokio::sync::Notify::new);
-        tokio::spawn(async move {
-            let sweep_period = crate::server::swarm::swarm_task_sweep_interval();
-            loop {
-                let notified = swarm_task_notify.notified();
-                tokio::pin!(notified);
-                notified.as_mut().enable();
-                let has_running = {
-                    let plans = stale_swarm_plans.read().await;
-                    plans.values().any(|plan| {
-                        plan.items
-                            .iter()
-                            .any(|item| matches!(item.status.as_str(), "running" | "running_stale"))
-                    })
-                };
-                if !has_running {
-                    notified.await;
-                    continue;
-                }
-                tokio::time::sleep(sweep_period).await;
-                refresh_swarm_task_staleness(
-                    &stale_swarm_members,
-                    &stale_swarms_by_id,
-                    &stale_swarm_plans,
-                    &stale_swarm_coordinators,
-                )
-                .await;
-            }
-        });
+        idle_monitors::spawn_swarm_task_staleness_monitor(self.swarm_state.clone());
 
         // Stalled-worker watchdog (#1703): flag running workers that went
         // silent with no tool in flight and notify their owner once.
@@ -1428,7 +1377,7 @@ impl Server {
         // Keep the machine awake while any session is actively streaming/processing.
         // This watches the same "running" member signal Waybar surfaces as
         // "N streaming" and toggles a best-effort OS power inhibitor accordingly.
-        Self::spawn_power_inhibitor(Arc::clone(&self.swarm_state.members));
+        idle_monitors::spawn_power_inhibitor(Arc::clone(&self.swarm_state.members));
 
         // Initialize the wiki memory sidecar early only when this process resolves
         // to it: `off` and the pluggable backends must not start a wiki sidecar
@@ -1875,80 +1824,6 @@ impl Server {
                 let _ = registry.save().await;
             }
         });
-    }
-
-    /// Spawn the background loop that keeps the machine awake while any session
-    /// is actively streaming/processing.
-    ///
-    /// The shared daemon owns every session, so a single inhibitor here covers
-    /// all of them. We poll the swarm-member map (the authoritative "running"
-    /// signal that also drives Waybar's "N streaming" indicator) on a short
-    /// interval and reconcile a best-effort OS power inhibitor against it. The
-    /// inhibitor blocks automatic system sleep; Linux also blocks lid-switch
-    /// handling. Windows still honors explicit lid/power-button actions from the
-    /// active power plan. The display can turn off. When no session is running,
-    /// the guard is released so normal power management resumes immediately.
-    fn spawn_power_inhibitor(swarm_members: Arc<RwLock<HashMap<String, SwarmMember>>>) {
-        // Reconcile interval. Short enough that the inhibitor engages promptly
-        // when a turn starts and releases promptly when work finishes, but cheap
-        // (a read lock + a scan) so it adds no meaningful load.
-        const RECONCILE_INTERVAL: Duration = Duration::from_secs(5);
-
-        let mut inhibitor = crate::power_inhibit::PowerInhibitor::new();
-        if !inhibitor.is_available() {
-            // Disabled via the legacy env escape hatch, or unsupported platform.
-            crate::logging::info(
-                "power_inhibit: unavailable (unsupported platform or HORON_AGENT_DISABLE_POWER_INHIBIT set); not monitoring",
-            );
-            return;
-        }
-
-        crate::logging::info("power_inhibit: monitoring active sessions to prevent sleep while streaming");
-
-        let activity = POWER_ACTIVITY.get_or_init(tokio::sync::Notify::new);
-        tokio::spawn(async move {
-            let mut last_active: Option<bool> = None;
-            loop {
-                // Register before inspecting `swarm_members` so a turn starting
-                // concurrently cannot leave the inhibitor parked idle.
-                let notified = activity.notified();
-                tokio::pin!(notified);
-                notified.as_mut().enable();
-
-                // Re-evaluate the config each wake so toggling it at runtime
-                // takes effect without restarting the daemon.
-                let power = &crate::config::config().power;
-                let enabled = power.prevent_sleep_while_streaming;
-
-                let active = enabled && Self::any_session_streaming(&swarm_members).await;
-                if last_active != Some(active) {
-                    crate::logging::info(&format!(
-                        "power_inhibit: {} (streaming sessions {})",
-                        if active { "engaging" } else { "releasing" },
-                        if active { "present" } else { "absent" },
-                    ));
-                    last_active = Some(active);
-                }
-                inhibitor.set_active(active);
-
-                if active {
-                    tokio::select! {
-                        () = &mut notified => {}
-                        () = tokio::time::sleep(RECONCILE_INTERVAL) => {}
-                    }
-                } else {
-                    notified.await;
-                }
-            }
-        });
-    }
-
-    /// Whether at least one session is currently in the "running" state, i.e.
-    /// actively streaming/processing a turn. This is the same signal that drives
-    /// the Waybar "N streaming" indicator.
-    async fn any_session_streaming(swarm_members: &Arc<RwLock<HashMap<String, SwarmMember>>>) -> bool {
-        let members = swarm_members.read().await;
-        members.values().any(|member| member.status == "running")
     }
 
     /// Monitor the global Bus for FileTouch events and detect conflicts
