@@ -652,6 +652,27 @@ pub fn restore_tool_input(mut input: Value, session_id: &str) -> Value {
     input
 }
 
+/// A placeholder in `input` that stands for a value this session no longer
+/// holds. Values live in memory only, so a session opened again knows those of
+/// the environment and of what it reads from then on.
+pub fn lost_placeholder(input: &Value, session_id: &str) -> Option<String> {
+    let minted = |body: &str| {
+        let base = body.rsplit_once(':').map(|(_, base)| base.as_bytes());
+        base.is_some_and(|base| base.len() == 12 && base.iter().all(|byte| PLACEHOLDER_BASE_ALPHABET.contains(byte)))
+    };
+    match input {
+        Value::String(text) if is_placeholder(text) => session_vault_with(session_id, |vault| {
+            let bodies = text.split("«SECRET:").skip(1).filter_map(|rest| rest.split_once('»'));
+            let mut used = bodies.filter(|(body, _)| minted(body));
+            used.find_map(|(body, _)| Some(format!("«SECRET:{body}»")).filter(|used| !vault.reverse.contains_key(used)))
+        })
+        .flatten(),
+        Value::Array(entries) => entries.iter().find_map(|entry| lost_placeholder(entry, session_id)),
+        Value::Object(fields) => fields.values().find_map(|entry| lost_placeholder(entry, session_id)),
+        _ => None,
+    }
+}
+
 /// Restore the input, then let `gate` decide on the restored payload.
 ///
 /// The order is the reason this function exists: a gate that reviews
@@ -941,6 +962,19 @@ pub fn reset_session_vault(session_id: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_placeholder_the_session_has_no_value_for_is_lost() {
+        let id = "lost-placeholder";
+        let _vault = register_session_vault(id);
+        let secret = format!("{}{}", "AKIA", "ABCDEFGHIJKLMNOP");
+        let known = mask_for_history(&secret, id, SecretsMode::Obfuscate);
+        let other = "«SECRET:aws:AAAABBBBCCCC»";
+        let lost = |text: &str| lost_placeholder(&serde_json::json!({"edits": [{"text": text}]}), id);
+        assert_eq!(lost(&known), None);
+        assert_eq!(lost("the shape is «SECRET:<label>:<base>»"), None);
+        assert_eq!(lost(&format!("{known} {other}")).as_deref(), Some(other));
+    }
 
     #[test]
     fn restore_returns_the_original_bytes() {

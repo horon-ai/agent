@@ -31,6 +31,7 @@ impl Agent {
         crate::tool::bash::shell_dir::adopt(&session);
         self.memory_enabled = super::memory_runtime::resolved_memory_enabled(&session, crate::config::config());
         let limited = is_limited(&self.session) || is_limited(&session);
+        self._secret_vault_registration = crate::secrets::register_session_vault(&session.id);
         self.install_restored_session(session);
         if !limited {
             return;

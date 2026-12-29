@@ -178,6 +178,58 @@ async fn trim_choice_persists_before_first_message_resyncs_on_rewind_fork_and_cl
     assert_eq!(limit(&child_id), Some(850));
 }
 
+/// A resumed session hides credentials and gives them back to its tools as a
+/// new one does. What it read before it was closed is gone, and then a call
+/// must not act on the placeholder.
+#[tokio::test]
+#[allow(clippy::await_holding_lock)]
+async fn a_resumed_session_never_writes_the_placeholder_of_a_hidden_value() {
+    let _lock = crate::storage::lock_test_env();
+    let home = tempfile::tempdir().unwrap();
+    let _restore = Restore(std::env::var_os("HORON_HOME"));
+    crate::env::set_var("HORON_HOME", home.path());
+    let config = "[tools]\nsecrets_mode = \"obfuscate\"\n";
+    std::fs::write(home.path().join("config.toml"), config).unwrap();
+    crate::config::Config::invalidate_cache();
+    let provider: Arc<dyn Provider> = Arc::new(BoundSavedAccountProvider);
+    let mut stored = Session::create(None, None);
+    let text = "hi".to_string();
+    let hi = ContentBlock::Text {
+        text,
+        cache_control: None,
+    };
+    stored.add_message(Role::User, vec![hi]);
+    stored.save().unwrap();
+    let registry = Registry::new(provider.clone()).await;
+    let mut agent = Agent::new(provider, registry.clone());
+    agent.restore_session(&stored.id).unwrap();
+
+    let path = home.path().join("out.env");
+    let write = async |content: &str| {
+        let ctx = crate::tool::ToolContext {
+            session_id: stored.id.clone(),
+            message_id: "message".into(),
+            tool_call_id: "call".into(),
+            working_dir: Some(home.path().to_path_buf()),
+            stdin_request_tx: None,
+            graceful_shutdown_signal: None,
+            execution_mode: crate::tool::ToolExecutionMode::Direct,
+        };
+        let input = serde_json::json!({"file_path": path, "content": content});
+        registry.execute("write", input, ctx).await.map(|_| ())
+    };
+    let refused = write("KEY=«SECRET:github:AAAABBBBCCCC»").await.unwrap_err();
+    assert!(refused.to_string().contains("once more"), "{refused}");
+    assert!(!path.exists());
+
+    let secret = format!("ghp_{}", "a1B2c3".repeat(6));
+    let mode = crate::config::SecretsMode::Obfuscate;
+    let hidden = crate::secrets::mask_for_history(&secret, &stored.id, mode);
+    assert!(hidden.contains("«SECRET:"), "{hidden}");
+    write(&hidden).await.unwrap();
+    assert_eq!(std::fs::read_to_string(&path).unwrap().trim_end(), secret);
+}
+
 /// The model has seen its own `cd`, so a session goes on where its shell was.
 #[test]
 fn the_shell_of_a_session_goes_on_where_it_was_until_the_session_moves() {
