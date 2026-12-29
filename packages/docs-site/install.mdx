@@ -106,6 +106,25 @@ client on that platform. Earlier releases wrote the FreeBSD asset in another tar
 flavour whose member path only some readers resolved; the packaging now refuses
 anything that is not ustar before upload.
 
+## Updating and app registration
+
+Update a release installation with `horon update` (or `/update` in the TUI); it
+installs the new binaries immediately and lets the shared daemon switch versions
+once open clients finish. Stable installs stay on `/releases/latest`, while a
+prerelease install (such as `v0.2.0-beta.2`) offers the next published
+prerelease on the same base version and then the matching stable release once
+published.
+
+After `horon install-release` activates a release:
+
+- **Paseo**: adds Horon as a custom ACP provider in an existing regular
+  `$PASEO_HOME/config.json` when `agents.providers.horon` is unset. Set
+  `HORON_NO_PASEO=1` (or `HORON_NO_SETUP=1` / `CI`) to skip.
+- **Tern**: registers `horon` in Tern's `settings.json` when Tern is present so
+  bare `horon` opens plugin-free native structured chat (`tern acp horon`). Set
+  `HORON_NO_TERN=1` (or `HORON_NO_SETUP=1` / `CI`) to skip registration or stay
+  in terminal mode.
+
 ## Reinstalling
 
 `install.sh` keeps the last verified copy of each asset it installed, so

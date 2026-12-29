@@ -18,7 +18,7 @@ description: "워크스페이스는 엔진 하나에서 배포 실행 파일 둘
 | `crates/harness-api-server` | `horon-agent-harness-api-server` | `horon-agent-harness-api-bridge` | 데몬과 하네스 API 사이의 브리지와 변환 계층. 배포하는 `horon-agent` 바이너리가 같은 브리지를 `api-bridge` 하위 명령으로 품고 있고, SDK가 아직 찾는 독립 바이너리는 이전 설치를 위해 남아 있다. |
 | `crates/tui` | `horon-tui` | `horon-tui` | 터미널 클라이언트. 대화 기록, 입력, 승인 프롬프트, 설정 화면, 테마, 키 바인딩. 엔진이 아니라 `horon-agent-sdk`, `horon-agent-tool-types`, 말단 `horon-agent-build-meta`에 의존한다. |
 
-`scripts/ci/check_headless_graph.py`는 `horon-agent`에서 닿는 모든 패키지를 따라가며 `ratatui`, `crossterm`, `horon-tui`, `horon-agent-tui*` 접두사가 나오면 실패한다. 경계를 리뷰가 아니라 게이트로 지킨다는 뜻이다. 클라이언트는 별도 카고 호출로 빌드해서 기능 집합이 `horon-agent` 패키지로 합쳐지지 않게 하고, `horon-agent`는 터미널에서 자기 프로세스를 바꿔 클라이언트를 띄운다(`src/cli/tui_handoff.rs`). 그 인계와 클라이언트의 사용자 파일은 [runtime/TUI.ko.md](/ko/reference/runtime/tui)에 있다.
+`scripts/ci/check_headless_graph.py`는 `horon-agent`에서 닿는 모든 패키지를 따라가며 `ratatui`, `crossterm`, `horon-tui`, `horon-agent-tui*` 접두사가 나오면 실패한다. 경계를 리뷰가 아니라 게이트로 지킨다는 뜻이다. 클라이언트는 별도 카고 호출로 빌드해서 기능 집합이 `horon-agent` 패키지로 합쳐지지 않게 하고, `horon-agent`는 터미널에서 자기 프로세스를 바꿔 클라이언트를 띄운다(`src/cli/tui_handoff.rs`). 그 인계와 클라이언트의 사용자 파일은 [reference/runtime/tui](/ko/reference/runtime/tui)에 있다.
 
 이 문서는 공유 크레이트를 아무거나 쌓아 두는 곳으로 만들지 않으면서 `horon-agent`의 모듈성을 유지하기 위한 목표 구조를 정의한다. 실용적인 판단 기준을 담았다. 타입, 헬퍼, 동작을 루트 크레이트 밖으로 옮길지 정할 때 이 문서를 쓴다.
 
@@ -264,7 +264,7 @@ python3 scripts/ci/check_growth_ratchets.py --list
 | 내부 레거시 표시자 | 제외 하위 트리 밖에서 `legacy`, `deprecated`, `compat_alias`, `back.?compat`에 맞는 Rust 줄 | `scripts/ci/internal_legacy_markers.ratchet.json` |
 | 문자열 결과 | 시그니처가 `Result<_, String>`을 돌려주는 Rust 줄. 문자열 오류에는 분기할 타입이 없어 호출자가 원인을 구분하지 못한다 | `scripts/ci/result_string.ratchet.json` |
 
-잠금 파일 상한은 659개다. 657개에서 늘어난 두 항목은 로컬 워크스페이스의 `horon-agent-extension-sdk`와 `horon-package-example`이다. 두 패키지는 `horon-agent` 실행파일의 의존성에 들어가지 않으며 외부 잠금 파일 항목을 추가하지 않는다.
+잠금 파일 상한은 661개다(`scripts/ci/lockfile_packages.ratchet.json`). 로컬 워크스페이스의 `horon-agent-extension-sdk`와 `horon-package-example`을 포함하며, 두 패키지는 `horon-agent` 실행파일의 의존성에 들어가지 않고 외부 잠금 파일 항목을 추가하지 않는다.
 
 래칫 파일은 이름이 `.ratchet.json`으로 끝나거나, 최상위 객체가 `counter`와 `ceiling`을 선언한 `scripts/ci/*.json` 파일이다. 그래서 나중에 추가할 래칫(모델 이름 분기)은 파일 하나만 더하면 되고 워크플로나 `check_all.sh`를 고치지 않는다. `.ratchet.json`인데 두 키를 잃은 파일은 건너뛰지 않고 실패한다. `counter.kind`는 `cargo_lock_packages` 또는 `regex_lines`이고, 후자는 `pattern`, `roots`, `extensions`, `exclude`를 받는다. 옆에 있는 게이트별 예산 파일(`panic_budget.json`, `code_size_budget.json`)은 두 키를 선언하지 않으므로 각자 스크립트가 계속 소유한다.
 
@@ -467,12 +467,12 @@ TUI가 에이전트 바이너리에서 분리되기 전 `src/gateway.rs`의 책�
 ### 자동 계속 예산은 턴 상태가 소유하고 상한이 있다
 
 - 자동 계속 예산은 `TurnState`가 들고 있으며 새 턴마다 0으로 돌아간다
-  (`crates/agent-runtime/src/turn_state_tests.rs:201-208`).
+  (`crates/agent-runtime/src/turn_state.rs:561,570,729-737`).
 - 상한은 2회다(`crates/agent-runtime/src/turn_recovery.rs:31`).
 - 예기치 않은 정지의 자동 계속 판정은 두 턴 루프(순차·스트리밍)에서 같은 함수를 쓴다
-  (`crates/app-core/src/agent/turn_loops.rs:1457-1460`,
-  `crates/app-core/src/agent/interrupts.rs:861-871`). 두 곳 모두
-  `crates/app-core/src/agent/turn_recovery_wiring.rs:127`에 정의된
+  (`crates/app-core/src/agent/turn_loops.rs:1455`,
+  `crates/app-core/src/agent/interrupts.rs:886`). 두 곳 모두
+  `crates/app-core/src/agent/turn_recovery_wiring.rs:186`에 정의된
   `maybe_auto_continue_unexpected_stop`을 부른다.
 
 ### 큐 소비는 메모리와 디스크를 함께 커밋한다
@@ -493,9 +493,8 @@ TUI가 에이전트 바이너리에서 분리되기 전 `src/gateway.rs`의 책�
 ### 미드스트림 규칙과 외부 규칙 가져오기는 기본 꺼짐이다
 
 - `[[stream_rules]]` 항목은 `[features] stream_rules`가 켜졌을 때만 강제되고 기본값은
-  꺼짐이다(`crates/base/src/config/default_file.rs:100-118`,
-  `crates/config-types/src/feature.rs:10-95`,
-  `crates/config-types/src/lib.rs:1077`).
+  꺼짐이다(`crates/base/src/config/default_file.rs:114-130`,
+  `crates/config-types/src/feature.rs:10-101`).
 - 외부 에이전트 규칙 파일 가져오기도 기본 꺼짐이다
   (`crates/base/src/config.rs`의 `FeatureConfig`).
 

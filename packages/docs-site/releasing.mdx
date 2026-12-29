@@ -17,6 +17,11 @@ packages/
     python/         horon-agent-sdk (+ platform wheels)
   npm/
     horon/          @horon-ai/horon launcher + six @horon-ai/horon-<os>-<arch> packages
+  magpie-plugins/   Magpie integration plugin (agent-horon)
+  herdr-plugin/     Herdr integration plugin bundled by horon-tui
+  orca-plugin/      Optional Orca command-palette plugin
+  paseo-plugin/     Paseo custom ACP provider registration notes and assets
+  tern-plugin/      Optional Tern visual/widget plugin on top of plugin-free native chat
 ```
 
 The TypeScript SDK ships at the release tag version: the publish workflow stamps
@@ -68,9 +73,12 @@ Trusted Publisher registration.
 `horon-agent-sdk` publishes a pure wheel, an sdist, and six platform wheels: Linux
 and macOS and Windows, each for x86_64 and arm64. Platform wheels carry the
 runtime; the pure wheel and sdist do not, so `launch()` falls back to
-`horon-agent` on `PATH`. Its version comes from
-`packages/sdk/python/pyproject.toml`, and a publish run names the release tag
-whose runtime binaries are bundled into the platform wheels.
+`horon-agent` on `PATH`. Its version is declared in
+`packages/sdk/python/pyproject.toml` (currently `0.1.0` while unpublished), and
+`packages/sdk/python/RELEASING.md` requires aligning it with
+`packages/sdk/typescript/package.json` when publishing so both SDKs track one
+version line; a publish run also names the release tag whose runtime binaries
+are bundled into the platform wheels.
 
 ## Versions
 

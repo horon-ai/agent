@@ -13,8 +13,8 @@ TUI mode a person drives the same daemon and sessions from the terminal.
 
 - **One model path.** Requests go straight to the endpoint you configure, over
   the wire its `type` names: Chat Completions, the Responses API, Anthropic
-  Messages, or Gemini generateContent. There is no router process and no plugin
-  host.
+  Messages, or Gemini generateContent. There is no model router process and no
+  in-process provider plugin host.
 - **Two modes, two binaries, one release.** `horon-agent` is the agent binary
   (`serve`, `run`, `repl`, `api-bridge`, `acp`, `rpc`). `horon-tui` is the TUI
   binary, built on the SDK and shipped as its own archive from the same tag.

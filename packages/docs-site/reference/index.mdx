@@ -41,7 +41,7 @@ Every change keeps the three rules below. The source of truth is `AGENTS.md` at 
 | | [`sharing.mdx`](/reference/protocol/sharing) | Proposed encrypted session sharing and revocation |
 | `runtime/` | [`tools.mdx`](/reference/runtime/tools) | Tool loading, effect and approval tiers, `task` independent child task delegation, edit safety devices, parent `AGENTS.md`, `skill://`, `rule://`, and `memory://` reads, MCP config sources, and auxiliary calls |
 | | [`memory.mdx`](/reference/runtime/memory) | Pluggable memory backends (`off`, `sharpshooter`, `mnemopi`, `local`, `hindsight`, `wiki`), the markdown wiki store and derived SQLite index, search streams and fusion, deletion and secure-delete order, rebuild, the Korean evaluation and measured recall, and the volume export, import, quiesce, key contract and `delete_user` step machine |
-| | [`edit-diagnostics.mdx`](/reference/runtime/edit-diagnostics) | Proposed post-edit language diagnostics |
+| | [`edit-diagnostics.mdx`](/reference/runtime/edit-diagnostics) | Post-edit language diagnostics (default `running`) |
 | | [`tool-scheduling.mdx`](/reference/runtime/tool-scheduling) | Tool scheduling and loop prevention |
 | | [`turns.mdx`](/reference/runtime/turns) | Turn recovery, mid-run message insertion, the `[prewalk]` plan-to-execution model handoff, goal continuation and its token budget, runtime commands, `--resume` |
 | | [`irc.mdx`](/reference/runtime/irc) | Inter-agent IRC mailbox bus, the `irc` tool, configuration, performance gate |
@@ -49,6 +49,7 @@ Every change keeps the three rules below. The source of truth is `AGENTS.md` at 
 | | [`prompt.mdx`](/reference/runtime/prompt) | System prompt composition, native Markdown rules (`.horon/rules`, `.agents/rules`, `RULES.md`, `rule://`), skill sources and invocation, token estimates |
 | | [`hooks.mdx`](/reference/runtime/hooks) | Lifecycle hooks |
 | | [`packages.mdx`](/reference/runtime/packages) | User-installed packages: the author SDK, the declaration and its digest, both layouts, targets, signing, installation, and the slash commands a package supplies |
+| | [`persona.mdx`](/reference/runtime/persona) | Agent name and voice personas: validated TOML format, selection (`horon persona`, `/persona`, `--persona`), prompt placement, cache behaviour and safety limits |
 | | [`swarm-task-graph.mdx`](/reference/runtime/swarm-task-graph) | Swarm task DAG design (a feature that is off by default, and the design rationale of the `horon-agent-plan` crate) |
 | `provider/` | [`model.mdx`](/reference/provider/model) | Direct calls to the endpoint of the wire a profile's `type` names (Chat Completions, Responses, Anthropic Messages, Gemini generateContent), provider profiles and API keys, model roles and their fallback order, the one-shot `[prewalk]` handoff, model usage metadata |
 | | [`local-helpers.mdx`](/reference/provider/local-helpers) | Proposed offline local model helper |

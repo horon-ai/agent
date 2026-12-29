@@ -1,15 +1,15 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 580" width="960" height="580" role="img" aria-labelledby="t d">
-<title id="t">horon-agent 실행 방식</title><desc id="d">서브커맨드 없이 터미널에서 horon을 실행하면, 한 번도 설정하지 않았고 프로바이더도 없는 홈에서는 horon setup을 한 번 실행하고(HORON_NO_SETUP이면 건너뜀), 데몬을 띄우기 전에 먼저 tui_handoff::decide_for_process()로 대화형 클라이언트와 헤드리스 경로를 가른다. stdin과 stdout이 모두 터미널이고, HORON_NO_TUI가 설정돼 있지 않고, 실행 중인 바이너리 옆에 horon-tui 파일이 있어야만 데몬 생존 확인·기동을 거쳐 horon-tui로 프로세스를 대체하며 --cwd와 --session(인자 없는 --resume이면 --resume)을 넘긴다. 조건이 하나라도 어긋나면 데몬을 띄우지 않고 이유와 해결책(설치 안내는 바이너리 부재 시에만)을 출력한 뒤 종료 코드 1로 끝난다. horon-tui를 직접 실행하면 대체 화면에 들어가기 전에 stdin과 stdout이 터미널인지 확인하고 아니면 코드 1로 끝난다. serve, run, api-bridge, acp, rpc 서브커맨드는 이 판정을 건너뛰는 헤드리스 진입점이고, 서브커맨드 없이 준 --mode rpc는 rpc 서브커맨드로 승격된다.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 620" width="960" height="620" role="img" aria-labelledby="t d">
+<title id="t">horon-agent 실행 방식</title><desc id="d">서브커맨드 없이 터미널에서 horon을 실행하면, 한 번도 설정하지 않았고 프로바이더도 없는 홈에서는 horon setup을 한 번 실행한다(HORON_NO_SETUP이면 건너뜀). Tern 터미널 창에서 HORON_NO_TERN이 비어 있으면 플러그인 없는 네이티브 Tern 구조화 채팅(tern acp horon, src/cli/tern_handoff.rs)으로 직접 인계한다. 그 밖에는 데몬을 띄우기 전에 먼저 tui_handoff::decide_for_process()로 대화형 클라이언트와 헤드리스 경로를 가른다. stdin과 stdout이 모두 터미널이고, HORON_NO_TUI가 설정돼 있지 않고, 실행 중인 바이너리 옆에 horon-tui 파일이 있어야만 데몬 생존 확인·기동을 거쳐 horon-tui로 프로세스를 대체하며 --cwd와 --session(인자 없는 --resume이면 --resume)을 넘긴다. 조건이 하나라도 어긋나면 데몬을 띄우지 않고 이유와 해결책(설치 안내는 바이너리 부재 시에만)을 출력한 뒤 종료 코드 1로 끝난다. horon-tui를 직접 실행하면 대체 화면에 들어가기 전에 stdin과 stdout이 터미널인지 확인하고 아니면 코드 1로 끝난다. serve, run, repl, api-bridge(유닉스 소켓 또는 Windows 명명된 파이프, --stdio는 Unix 전용, --api-bind는 인증 TCP 추가), acp, rpc 서브커맨드는 이 판정을 건너뛰는 여섯 헤드리스 진입점이고, 서브커맨드 없이 준 --mode rpc는 rpc 서브커맨드로 승격된다.</desc>
 <style>
 :root{--bg:#ffffff;--fg:#1f2328;--muted:#59636e;--line:#d1d9e0;--panel:#f6f8fa;--a:#0b6bcb;--b:#c2410c;--ok:#1a7f37}
 @media (prefers-color-scheme: dark){:root{--bg:#0d1117;--fg:#e6edf3;--muted:#9198a1;--line:#3d444d;--panel:#151b23;--a:#58a6ff;--b:#ffa657;--ok:#3fb950}}
 text{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif;fill:var(--fg)}
 .m{fill:var(--muted)}.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
 </style>
-<rect width="960" height="580" rx="14" fill="var(--bg)"/>
+<rect width="960" height="620" rx="14" fill="var(--bg)"/>
 <defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="var(--muted)"/></marker></defs>
 
-<rect x="30" y="44" width="480" height="480" rx="12" fill="var(--panel)" stroke="var(--line)" stroke-width="1"/>
+<rect x="30" y="44" width="480" height="524" rx="12" fill="var(--panel)" stroke="var(--line)" stroke-width="1"/>
 <text x="44" y="66" font-size="12.5" class="m">서브커맨드 없는 실행</text>
 
 <rect x="44" y="76" width="452" height="40" rx="8" fill="var(--bg)" stroke="var(--line)" stroke-width="1"/>
@@ -18,7 +18,7 @@ text{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,san
 <line x1="132" y1="116" x2="132" y2="146" stroke="var(--muted)" stroke-width="1.5" marker-end="url(#ah)"/>
 
 <text x="496" y="126" font-size="10" class="m mono" text-anchor="end">설정 기록·프로바이더 없음: horon setup 1회</text>
-<text x="496" y="139" font-size="11" class="m mono" text-anchor="end">tui_handoff::decide_for_process()</text>
+<text x="496" y="139" font-size="11" class="m mono" text-anchor="end">tern_handoff / tui_handoff::decide_for_process()</text>
 
 <rect x="44" y="146" width="176" height="46" rx="8" fill="var(--bg)" stroke="var(--a)" stroke-width="1.5"/>
 <text x="132" y="165" font-size="12" text-anchor="middle">stdin과 stdout이</text>
@@ -65,37 +65,45 @@ text{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,san
 <text x="270" y="422" font-size="12.5" font-weight="600" text-anchor="middle">horon-tui로 exec 대체</text>
 <text x="270" y="440" font-size="11" class="m mono" text-anchor="middle">--cwd &lt;dir&gt;  [--session &lt;id&gt; | --resume]</text>
 
-<text x="44" y="472" font-size="11" class="m">조건 실패 시 데몬을 띄우지 않고 이유와 해결책을 출력한 뒤</text>
-<text x="44" y="488" font-size="11" class="m">종료 코드 1로 끝난다 (install-release는 파일 부재 시에만).</text>
-<text x="44" y="504" font-size="11" class="m">horon-tui 직접 실행은 파이프 시 대체 화면 진입 없이 1로 종료.</text>
+<text x="44" y="472" font-size="11" class="m">Tern 안에서 (HORON_NO_TERN 미설정): 인자 없는 horon은</text>
+<text x="44" y="488" font-size="11" class="m">`tern acp horon`으로 네이티브 Tern 채팅에 직접 인계한다.</text>
+<text x="44" y="512" font-size="11" class="m">조건 실패 시 데몬을 띄우지 않고 이유와 해결책을 출력한 뒤</text>
+<text x="44" y="528" font-size="11" class="m">종료 코드 1로 끝난다 (install-release는 파일 부재 시에만).</text>
+<text x="44" y="544" font-size="11" class="m">horon-tui 직접 실행은 파이프 시 대체 화면 진입 없이 1로 종료.</text>
 
-<rect x="530" y="44" width="400" height="480" rx="12" fill="var(--panel)" stroke="var(--line)" stroke-width="1"/>
-<text x="544" y="66" font-size="12.5" class="m">판정을 건너뛰는 헤드리스 진입점</text>
+<rect x="530" y="44" width="400" height="524" rx="12" fill="var(--panel)" stroke="var(--line)" stroke-width="1"/>
+<text x="544" y="66" font-size="12.5" class="m">판정을 건너뛰는 여섯 헤드리스 진입점</text>
 
-<rect x="544" y="78" width="372" height="74" rx="8" fill="var(--bg)" stroke="var(--line)" stroke-width="1"/>
-<text x="556" y="99" font-size="13" font-weight="600" class="mono">serve</text>
-<text x="556" y="118" font-size="11.5" class="m">공유 소켓 위의 배경 데몬, 여러 세션</text>
-<text x="556" y="136" font-size="11.5" class="m">연결과 작업이 모두 끝나고 300초 후 종료</text>
+<rect x="544" y="76" width="372" height="68" rx="8" fill="var(--bg)" stroke="var(--line)" stroke-width="1"/>
+<text x="556" y="96" font-size="13" font-weight="600" class="mono">serve</text>
+<text x="556" y="114" font-size="11.5" class="m">공유 소켓 위의 배경 데몬, 여러 세션</text>
+<text x="556" y="131" font-size="11.5" class="m">연결과 작업이 모두 끝나고 300초 후 종료</text>
 
-<rect x="544" y="164" width="372" height="74" rx="8" fill="var(--bg)" stroke="var(--line)" stroke-width="1"/>
-<text x="556" y="185" font-size="13" font-weight="600" class="mono">run &lt;message&gt; [--thinking] [--service-tier]</text>
-<text x="556" y="204" font-size="11.5" class="m">--no-pty는 파이프 사용, --max-time은 실행 시간 제한</text>
-<text x="556" y="221" font-size="11.5" class="m">서버가 필요한 도구만 데몬을 띄운다</text>
+<rect x="544" y="154" width="372" height="68" rx="8" fill="var(--bg)" stroke="var(--line)" stroke-width="1"/>
+<text x="556" y="174" font-size="13" font-weight="600" class="mono">run &lt;message&gt; [--thinking] [--service-tier]</text>
+<text x="556" y="192" font-size="11.5" class="m">--no-pty는 파이프 사용, --max-time은 실행 시간 제한</text>
+<text x="556" y="209" font-size="11.5" class="m">서버가 필요한 도구만 데몬을 띄운다</text>
 
-<rect x="544" y="250" width="372" height="74" rx="8" fill="var(--bg)" stroke="var(--line)" stroke-width="1"/>
-<text x="556" y="271" font-size="13" font-weight="600" class="mono">api-bridge  (별칭 api)</text>
-<text x="556" y="290" font-size="11.5" class="m">SDK가 붙는 harness API 소켓, Unix에서만</text>
-<text x="556" y="308" font-size="11.5" class="m mono">--api-socket &lt;path&gt;   --stdio</text>
+<rect x="544" y="232" width="372" height="62" rx="8" fill="var(--bg)" stroke="var(--line)" stroke-width="1"/>
+<text x="556" y="252" font-size="13" font-weight="600" class="mono">repl</text>
+<text x="556" y="270" font-size="11.5" class="m">전체 화면 클라이언트 없이 horon-agent가 직접 여는</text>
+<text x="556" y="286" font-size="11.5" class="m">단순한 줄 단위 터미널 프롬프트</text>
 
-<rect x="544" y="336" width="372" height="74" rx="8" fill="var(--bg)" stroke="var(--line)" stroke-width="1"/>
-<text x="556" y="357" font-size="13" font-weight="600" class="mono">acp</text>
-<text x="556" y="376" font-size="11.5" class="m">편집기용 Agent Client Protocol 어댑터, stdio</text>
-<text x="556" y="394" font-size="11.5" class="m">같은 데몬이 뒤를 받친다</text>
+<rect x="544" y="304" width="372" height="82" rx="8" fill="var(--bg)" stroke="var(--line)" stroke-width="1"/>
+<text x="556" y="324" font-size="13" font-weight="600" class="mono">api-bridge  (별칭 api)</text>
+<text x="556" y="342" font-size="11.5" class="m">하네스 API: Unix 소켓 또는 Windows 네임드 파이프</text>
+<text x="556" y="358" font-size="11.5" class="m">--stdio는 Unix 전용, --api-bind로 인증 TCP 추가</text>
+<text x="556" y="375" font-size="11" class="m mono">--api-socket &lt;path&gt;   --api-bind IP:PORT</text>
 
-<rect x="544" y="422" width="372" height="74" rx="8" fill="var(--bg)" stroke="var(--line)" stroke-width="1"/>
-<text x="556" y="443" font-size="13" font-weight="600" class="mono">rpc   |   --mode rpc</text>
-<text x="556" y="462" font-size="11.5" class="m">stdio JSONL RPC 어댑터. 서브커맨드 없이 준</text>
-<text x="556" y="480" font-size="11.5" class="m">--mode rpc는 이 서브커맨드가 된다</text>
+<rect x="544" y="396" width="372" height="68" rx="8" fill="var(--bg)" stroke="var(--line)" stroke-width="1"/>
+<text x="556" y="416" font-size="13" font-weight="600" class="mono">acp</text>
+<text x="556" y="434" font-size="11.5" class="m">편집기용 Agent Client Protocol 어댑터, stdio</text>
+<text x="556" y="451" font-size="11.5" class="m">같은 데몬이 뒤를 받친다</text>
 
-<text x="480" y="552" font-size="12" class="m" text-anchor="middle">터미널 앞의 사람에게는 horon-tui, 프로그램에게는 다섯 헤드리스 진입점 중 하나.</text>
+<rect x="544" y="474" width="372" height="68" rx="8" fill="var(--bg)" stroke="var(--line)" stroke-width="1"/>
+<text x="556" y="494" font-size="13" font-weight="600" class="mono">rpc   |   --mode rpc</text>
+<text x="556" y="512" font-size="11.5" class="m">stdio JSONL RPC 어댑터. 서브커맨드 없이 준</text>
+<text x="556" y="529" font-size="11.5" class="m">--mode rpc는 이 서브커맨드가 된다</text>
+
+<text x="480" y="594" font-size="12" class="m" text-anchor="middle">터미널 앞의 사람에게는 Tern 채팅이나 horon-tui, 프로그램에게는 여섯 헤드리스 진입점 중 하나.</text>
 </svg>

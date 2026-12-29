@@ -126,7 +126,7 @@ horon run "summarize this repo"
 | `horon api-bridge` | SDK 클라이언트용 하네스 API 로컬 소켓(`HORON_AGENT_API_SOCKET`). Unix 소켓이거나 Windows의 네임드 파이프다. `--api-bind IP:PORT`를 주면 베어러 자격 증명을 요구하는 TCP 리스너도 함께 연다. |
 | `horon api-credentials issue\|rotate\|revoke\|list` | TCP로 노출한 하네스 API가 받는 베어러 토큰을 발급·회전·폐기·조회한다. 토큰은 한 번만 출력된다([문서](https://agent.horon.ai/ko/reference/protocol/harness-api)). |
 | `horon acp` | 에디터용 표준 입출력 ACP v1·v2 어댑터. |
-| [Tern 플러그인](packages/tern-plugin/README.ko.md) | 저장소에서 `tern plugin install ./packages/tern-plugin`을 실행합니다. 새 Tern 셸에서 `horon`이나 `horon-tui`를 실행하면 도구 카드가 있는 채팅이 열립니다. 터미널 화면은 `tern plain horon`으로 엽니다. |
+| Tern 안의 `horon` | 플러그인이나 Python 없이 Tern의 네이티브 구조화 채팅을 자동으로 연다. `horon install-release`와 `horon update`가 Tern의 `settings.json`에 `horon`을 등록하며, 터미널 화면에 머무르려면 `HORON_NO_TERN=1`을 설정하거나 `tern plain horon`을 실행한다. 선택 설치인 [Tern 플러그인](packages/tern-plugin/README.ko.md)은 horon.ai 부엉이 눈 탭 아이콘, 도트 새벽 화면, 명령 팔레트 바로가기, Magpie 할당량 위젯을 더한다. |
 | `horon stats --from 2026-11-01 --through 2026-11-21` | 저장한 토큰 사용량을 UTC 날짜, 제공자와 모델별로 표시한다. `--json`으로 구조화된 결과를 받고, 터미널 클라이언트에서는 `/stats`로 연결된 세션의 사용량을 본다. |
 | `horon persona list\|show\|use\|new\|set\|delete\|reset\|validate` | 에이전트의 이름과 말투인 페르소나를 관리한다. `horon run --persona <선택자>`는 실행 한 번에만 쓴다([문서](https://agent.horon.ai/ko/reference/runtime/persona)). |
 | `horon config show` / `horon config check` | `show`는 읽기 전용으로 유효 설정과 출처(default, file, env, cli)를 표시하며 자격 증명은 표시하지 않는다(`--json` 지원). `check`는 시작 때 쓰는 로더로 `config.toml`을 검증해(레거시 `swarm_spawn_mode` 1회 마이그레이션 적용) 잘못된 TOML, 알 수 없는 키, 미등록 `[provider] default_provider`를 거부하고 잘못된 항목을 알리며 종료 코드 `1`로 끝난다. |
@@ -154,7 +154,7 @@ horon run "summarize this repo"
 
 `horon run --no-session "<메시지>"`는 실행을 메모리에만 둔다. `$HORON_HOME` 아래에 세션 로그, 체크포인트, 카탈로그 행, 실행 저널을 쓰지 않으므로 실행 뒤에 이어가거나 복구할 수 없고, 실패한 실행도 흔적을 남기지 않는다. `--json`과 `--ndjson` 출력의 세션 ID는 저장된 세션을 가리키지 않는다. 로그와 사용량 기록 같은 세션 밖 상태는 평소처럼 기록한다. 저장된 세션이 필요한 `--resume`, `--continue`, `--goal`과는 함께 쓸 수 없다. `todo`처럼 세션별 파일을 따로 쓰는 도구는 이 보장에 포함되지 않는다.
 
-`horon run --warn-cost <USD>`는 실행의 추정 비용이 그 금액에 닿으면 표준 오류에 경고를 한 번 표시한다. `--max-cost <USD>`는 가격이 등록되지 않은 원격 경로(`auth = "none"`을 포함한 비로컬 `base_url`)를 요청 전에 종료 코드 `1`로 거부하고, 명시적 로컬 엔드포인트(루프백·사설·링크 로컬 대역, `localhost`, `.local`, `.lan`, `host.docker.internal`)의 미가격 모델은 표준 오류 경고와 함께 실행하며 미가격 사용량을 상한 없이 따로 보고한다. 가격이 있는 경로에서는 추정 비용이 상한에 닿은 뒤 새 모델 요청을 보내지 않고 비용 상한 오류로 끝난다. 추정은 응답이 보고한 토큰과 가격 카탈로그로 계산하며, 이미 보낸 요청은 끝까지 처리해 합산하므로 처리 중이던 만큼 상한을 넘을 수 있다. 같은 프로세스가 소유한 자식 에이전트도 같은 실행에 합산한다. 두 옵션이 없으면 요청은 달라지지 않는다. (`horon run`은 가드레일·`length`·빈 응답 턴을 종료 코드 `1`로 실패시키며 `auto_poke` 기본 상한은 `6`회다. [TURNS.ko.md](https://agent.horon.ai/ko/reference/runtime/turns#비정상-종료-자동-재촉-상한-비용-상한) 참고.)
+`horon run --warn-cost <USD>`는 실행의 추정 비용이 그 금액에 닿으면 표준 오류에 경고를 한 번 표시한다. `--max-cost <USD>`는 가격이 등록되지 않은 원격 경로(`auth = "none"`을 포함한 비로컬 `base_url`)를 요청 전에 종료 코드 `1`로 거부하고, 명시적 로컬 엔드포인트(루프백·사설·링크 로컬 대역, `localhost`, `.local`, `.lan`, `host.docker.internal`)의 미가격 모델은 표준 오류 경고와 함께 실행하며 미가격 사용량을 상한 없이 따로 보고한다. 가격이 있는 경로에서는 추정 비용이 상한에 닿은 뒤 새 모델 요청을 보내지 않고 비용 상한 오류로 끝난다. 추정은 응답이 보고한 토큰과 가격 카탈로그로 계산하며, 이미 보낸 요청은 끝까지 처리해 합산하므로 처리 중이던 만큼 상한을 넘을 수 있다. 같은 프로세스가 소유한 자식 에이전트도 같은 실행에 합산한다. 두 옵션이 없으면 요청은 달라지지 않는다. (`horon run`은 가드레일·`length`·빈 응답 턴을 종료 코드 `1`로 실패시키며 `auto_poke` 기본 상한은 `6`회다. [턴 레퍼런스](https://agent.horon.ai/ko/reference/runtime/turns#비정상-종료-자동-재촉-상한-비용-상한) 참고.)
 
 `horon run --role plan=<모델>`, `--prewalk <모델|role:<이름>>`, `--no-prewalk`는 `config.toml`을 건드리지 않고 그 한 번의 실행에만 모델 역할과 `[prewalk]` 핸드오프를 바꾼다. 모르는 역할, 빈 모델, 활성 프로파일이 나열하지 않는 모델은 요청을 보내기 전에 실패하고, `--no-prewalk`는 `[prewalk]`와 `--prewalk` 모두보다 우선한다([문서](https://agent.horon.ai/ko/reference/provider/model#실행-한-번의-역할프리워크-덮어쓰기)).
 
@@ -234,16 +234,21 @@ JetBrains와 다른 ACP 클라이언트도 같은 두 값을 받는다. 표준 �
 | 무인 실행 | 턴 복구, 영속 대기 입력을 다루는 `horon runtime-state`, 사람을 기다리다 멈춘 실행에 사람의 판정을 기록하는 `horon approvals`가 사람이 자리에 없는 실행을 받친다([문서](https://agent.horon.ai/ko/reference/safety/safety)). |
 | 에이전트 간 메시지 | 기본으로 켜진 `irc` 메일박스 버스(`[tools] irc = false`로 끈다)로 한 데몬 안의 에이전트가 `send`, `wait`, `inbox`, `list`를 쓴다([문서](https://agent.horon.ai/ko/reference/runtime/irc)). |
 | 페르소나 | 검증된 TOML 파일로 에이전트에 다른 이름과 말투(어조, 길이, 한국어 높임 등급, 사용자 호칭)를 준다. `horon persona`, TUI의 `/persona`, `run --persona`로 다룬다. 페르소나는 산문만 바꾸고 도구, 권한, 안전 규칙은 바꾸지 않으며, 기본 `horon`은 프롬프트를 그대로 둔다([문서](https://agent.horon.ai/ko/reference/runtime/persona)). |
-| 브라우저 | `browser`가 설치된 Chromium 계열 브라우저를 전용 프로필로 다룬다. 페이지를 텍스트로 읽고, 클릭하고 입력하며, 페이지 오류를 알리고 화면을 찍는다. `bash`처럼 승인을 묻고 샌드박스에서는 꺼진다([문서](https://agent.horon.ai/ko/reference/runtime/tools)). |
-| 디버거 | `debug`가 lldb-dap, gdb, debugpy, Delve 아래에서 프로그램을 실행하거나 붙는다. 중단점, 단계 실행, 변수를 쓰며 명령과 같은 승인과 샌드박스를 거친다([문서](https://agent.horon.ai/ko/reference/runtime/tools)). |
+| 네이티브 Tern 채팅 | Tern 안에서 `horon`이나 `horon-tui`를 실행하면 플러그인이나 Python 없이 네이티브 구조화 채팅이 자동으로 열리며, TUI와 ACP가 전체 `/` 명령 목록을 공유한다(`HORON_NO_TERN=1`이나 `tern plain horon`으로 터미널 모드 유지)([문서](https://agent.horon.ai/ko/reference/protocol/acp#tern의-하위-작업-표시)). |
+| 사용자 설치 패키지 | `horon package`로 네이티브 실행 파일, Node.js 스크립트, 호환 pi 확장(설치 시 번들링 후 감독 대상 Node 자식 안의 QuickJS에서 실행)을 SHA-256 검증과 별도 자식 프로세스로 관리한다([문서](https://agent.horon.ai/ko/reference/runtime/packages)). |
+| 다른 에이전트 규칙·설정 호환 | `.horon/rules`, `.agents/rules`, `RULES.md`(`rule://`)와 선택적 외부 규칙 파일(`[features] foreign_rules`), Claude/Codex 형식의 MCP 설정(`mcpServers`)을 함께 읽는다([문서](https://agent.horon.ai/ko/reference/runtime/prompt)). |
+| 앰비언트 일일 예산과 자동 리뷰 | 백그라운드 앰비언트 주기에 일일 토큰·실행 예산을 적용하고, 대화형 `/loop`·`/review`와 함께 자동 리뷰 패스를 지원한다([문서](https://agent.horon.ai/ko/reference/runtime/turns)). |
+| 재시작 유지 세션 상태와 분기 상속 | 세션 설정, 활성 모델·추론 강도, 추가 디렉터리, 분기 계보가 데몬 재시작 뒤에도 유지되며 세션을 분기할 때 이어진다([문서](https://agent.horon.ai/ko/reference/protocol/session-store)). |
+| GitHub Action | `uses: horon-ai/agent@<태그>`가 리눅스, macOS, Windows 워크플로에서 프롬프트를 실행하고 답을 출력값으로 돌려준다([문서](docs/github-action.md)). |
+| 브라우저 | `browser`가 설치된 Chromium 계열 브라우저를 전용 프로필로 다룬다. 페이지를 텍스트로 읽고, 클릭하고 입력하며, 페이지 오류를 알리고 화면을 찍는다. `bash`처럼 승인을 묻고 샌드박스에서는 꺼진다([문서](https://agent.horon.ai/ko/reference/runtime/tools#browser-browser)). |
+| 디버거 | `debug`가 lldb-dap, gdb, debugpy, Delve 아래에서 프로그램을 실행하거나 붙는다. 중단점, 단계 실행, 변수를 쓰며 명령과 같은 승인과 샌드박스를 거친다([문서](https://agent.horon.ai/ko/reference/runtime/tools#debugger-debug)). |
 | 편집 뒤 오류 알림 | 실행 중인 언어 서버가 모델이 바꾼 파일을 검사한다. 변경을 늦추지 않고, 새 오류는 턴이 끝나기 전에 모델에게 전달된다([문서](https://agent.horon.ai/ko/reference/runtime/edit-diagnostics)). |
-| 풀 리퀘스트, 이슈, 노트북 | `read pr://<번호>`와 `issue://<번호>`는 사용자의 `gh` 로그인으로 한 페이지를 보여 준다. `.ipynb` 파일은 셀 단위로 읽고 고친다([문서](https://agent.horon.ai/ko/reference/runtime/tools)). |
-| 샌드박스 | `[sandbox] enabled = true`면 운영체제가 모델의 명령과 파일 도구를 작업 공간 안에 가둔다. 네트워크도 끊을 수 있다. 기본은 꺼짐([문서](https://agent.horon.ai/ko/reference/safety/security)). |
+| 풀 리퀘스트, 이슈, 노트북 | `read pr://<번호>`와 `issue://<번호>`는 사용자의 `gh` 로그인으로 한 페이지를 보여 준다. `.ipynb` 파일은 셀 단위로 읽고 고친다([문서](https://agent.horon.ai/ko/reference/runtime/tools#jupyter-노트북을-셀로-다루기)). |
+| 샌드박스 | `[sandbox] enabled = true`면 운영체제가 모델의 명령과 파일 도구를 작업 공간 안에 가둔다. 네트워크도 끊을 수 있다. 기본은 꺼짐([문서](https://agent.horon.ai/ko/reference/safety/security#명령-샌드박스)). |
 | 루프와 리뷰 | `/loop 10m <프롬프트>`는 세션에서 프롬프트를 반복하고, `/review`는 편집하지 않는 두 번째 에이전트가 작업 트리, 범위, 커밋, 풀 리퀘스트를 검토한다([문서](docs/tui.md)). |
 | 기기 전체 설정 | 관리자의 `managed.toml`이 그 기기의 모든 사용자에게 설정값을 고정한다([문서](docs/configuration.md)). |
 | OpenTelemetry | `[features] otel = true`면 프롬프트, 답, 도구 본문 없이 추적, 지표, 이벤트를 보낸다([문서](docs/configuration.md#opentelemetry)). |
 | Vim 키 | `editor.vim = true`면 터미널 입력창에 Vim 모드가 생긴다([문서](docs/tui.md)). |
-| GitHub Action | `uses: horon-ai/agent@<태그>`가 리눅스, macOS, Windows 워크플로에서 프롬프트를 실행하고 답을 출력값으로 돌려준다([문서](docs/github-action.md)). |
 | 워크스페이스 신뢰 | 프로젝트 안의 MCP 설정은 다이제스트를 신뢰하기 전까지 건너뛰고, `--trust-workspace`가 그 결정을 기록한다([문서](https://agent.horon.ai/ko/reference/safety/security)). |
 | OpenSSL 없는 TLS | 내장 webpki 루트와 OS 신뢰 저장소를 합쳐 쓰는 rustls다. Linux 바이너리는 glibc, libm, libgcc_s만 있으면 뜬다([문서](https://agent.horon.ai/ko/reference/release/install)). |
 

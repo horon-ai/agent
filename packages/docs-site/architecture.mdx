@@ -68,10 +68,16 @@ One engine, two binaries. The split is enforced in CI by
 
 ## Crate boundaries
 
+Full ownership rules, dependency guards and growth ratchets live in the
+[crate ownership reference](/reference/architecture/crates).
+
 | Crate | Owns |
 | --- | --- |
 | `base` | Config, prompt assembly, provider selection, safety classification |
 | `provider-core` | Credential modes, model selection and prefixes |
+| `platform*` (`platform-api`, `platform`, `platform-{macos,linux,windows}`) | OS-specific filesystem, IPC, process, signal, power, terminal, watch and TLS adapters |
+| `irc-core` | In-process inter-agent IRC mailbox bus (synchronization primitives only, no server state or disk) |
+| `codemode` | Sandboxed JavaScript orchestration engine for scripted multi-tool calls |
 | `agent-runtime` | Turn state, the run ledger and turn recovery, with no agent or disk access |
 | `app-core` | The daemon, sessions, tool runtime, update path |
 | `session-store` | Event log, blobs, catalogs, derived caches |

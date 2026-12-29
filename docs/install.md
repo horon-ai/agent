@@ -28,11 +28,13 @@ Release assets cover Linux (x86_64, aarch64), macOS (aarch64, x86_64), Windows (
 | The archive has links, absolute paths, `..`, duplicates, or exceeds 512 MiB per file / 2 GiB total | Refused |
 | Same release reinstalled with `install.sh` | Uses the cached archive when this run's `SHA256SUMS` lists the same digest; `HORON_AGENT_NO_DOWNLOAD_CACHE=1` disables the cache |
 
-## Register with Paseo
+## Register with Paseo and Tern
 
 After successful `horon install-release`, Horon adds a custom ACP provider to an existing regular `$PASEO_HOME/config.json` (default `~/.paseo/config.json`) only if `agents.providers.horon` is unset. It does not install Paseo, create its configuration, change its networking, or reload it. Reload or restart Paseo and choose **Horon**. The provider invokes the local launcher with `acp`; no TUI or Paseo plugin is needed.
 
 Set `HORON_NO_PASEO=1` to skip. Setting `HORON_NO_SETUP` or `CI` skips it as well. If Paseo runs on another host, install Horon on that host. Installing with npm alone does not run the release-install hook.
+
+When Tern is installed or its configuration directory exists, `horon install-release` and `horon update` also register `horon` in Tern's `settings.json` (`agents.custom[]`) so bare `horon` inside Tern opens plugin-free native structured chat (`tern acp horon`) without installing a Tern plugin or Python. Existing entries pointing at another command are left untouched. Set `HORON_NO_TERN=1` to opt out (setting `HORON_NO_SETUP` or `CI` also skips registration during install).
 
 ## After installing: `horon setup`
 
@@ -73,7 +75,7 @@ Every run writes `$HORON_HOME/setup.json`; delete it to have the installer or th
 
 The shared server switches versions automatically after the last client disconnects, the reconnect grace expires and all work finishes. There is no forced timeout. A server without safe reload support picks up the installed version on its next start. After a separate installation, `horon server reload --when-idle` requests the same behavior. A plain `horon server reload` restarts the server immediately and clients have to reconnect.
 
-Releases that are finished versions are offered. `horon update` on a prerelease such as `v0.2.0-beta` also takes the next prerelease of the same version, and the finished version once it is out. To install a certain version, set `HORON_AGENT_VERSION=v0.2.0-beta.1` for the installer.
+Releases that are finished versions are offered. `horon update` on a prerelease such as `v0.2.0-beta` also takes the next prerelease of the same version, and the finished version once it is out. To install a certain version, set `HORON_AGENT_VERSION=v0.2.0-beta.2` for the installer.
 
 `horon changelog [VERSION]` shows release notes without updating. `horon serve` checks for updates only when asked. `--no-update` skips the check everywhere.
 

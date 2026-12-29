@@ -41,7 +41,7 @@ horon agent는 같은 엔진·데몬·세션·도구·설정을 쓰는 두 모�
 | | [`sharing.mdx`](/ko/reference/protocol/sharing) | 암호화된 세션 공유와 폐기 설계 제안 |
 | `runtime/` | [`tools.mdx`](/ko/reference/runtime/tools) | 도구 로딩, 효과와 승인 등급, `task` 독립 하위 작업 위임, 편집 안전 장치, 상위 `AGENTS.md`, `skill://`·`rule://`·`memory://` 읽기, MCP 설정 출처, 보조 호출 |
 | | [`memory.mdx`](/ko/reference/runtime/memory) | 선택 가능한 메모리 백엔드 6종(`off`, `sharpshooter`, `mnemopi`, `local`, `hindsight`, `wiki`), 마크다운 위키 저장소와 파생 SQLite 인덱스, 검색 스트림과 융합, 삭제와 secure-delete 순서, 재생성, 한국어 평가와 측정된 recall, 볼륨 내보내기·가져오기·quiesce·키 계약·`delete_user` 단계 기계 |
-| | [`edit-diagnostics.mdx`](/ko/reference/runtime/edit-diagnostics) | 편집 후 언어 서버 진단 설계 제안 |
+| | [`edit-diagnostics.mdx`](/ko/reference/runtime/edit-diagnostics) | 편집 후 언어 진단 (기본 `running`) |
 | | [`tool-scheduling.mdx`](/ko/reference/runtime/tool-scheduling) | 도구 스케줄링과 반복 방지 |
 | | [`turns.mdx`](/ko/reference/runtime/turns) | 턴 복구, 실행 중 메시지 삽입, `[prewalk]` 계획→실행 모델 인계, 목표 계속과 토큰 예산, 런타임 명령, `--resume` |
 | | [`irc.mdx`](/ko/reference/runtime/irc) | 에이전트 간 IRC 메일박스 버스, `irc` 도구, 설정, 성능 게이트 |
@@ -49,6 +49,7 @@ horon agent는 같은 엔진·데몬·세션·도구·설정을 쓰는 두 모�
 | | [`prompt.mdx`](/ko/reference/runtime/prompt) | 시스템 프롬프트 구성, 네이티브 마크다운 규칙(`.horon/rules`, `.agents/rules`, `RULES.md`, `rule://`), 스킬 출처와 호출, 토큰 추정 |
 | | [`hooks.mdx`](/ko/reference/runtime/hooks) | 수명 주기 훅 |
 | | [`packages.mdx`](/ko/reference/runtime/packages) | 사용자 설치 패키지: 작성 SDK, 선언과 해시, 두 레이아웃, 대상, 서명, 설치와 패키지가 공급하는 슬래시 명령 |
+| | [`persona.mdx`](/ko/reference/runtime/persona) | 에이전트 이름과 말투 페르소나: 검증된 TOML 형식, 선택(`horon persona`, `/persona`, `--persona`), 프롬프트 배치, 캐시 동작과 안전 한계 |
 | | [`swarm-task-graph.mdx`](/ko/reference/runtime/swarm-task-graph) | swarm 태스크 DAG 설계(기본으로 꺼진 기능, `horon-agent-plan` 크레이트의 설계 근거) |
 | `provider/` | [`model.mdx`](/ko/reference/provider/model) | 프로파일 `type`이 고른 방식(Chat Completions, Responses, Anthropic Messages, Gemini generateContent)의 엔드포인트 직접 호출, 프로바이더 프로파일과 API 키, 모델 역할과 폴백 순서, 한 번만 실행되는 `[prewalk]` 핸드오프, 모델 사용 메타데이터 |
 | | [`local-helpers.mdx`](/ko/reference/provider/local-helpers) | 오프라인 로컬 모델 보조 기능 설계 제안 |

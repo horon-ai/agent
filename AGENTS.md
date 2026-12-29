@@ -222,7 +222,7 @@ v1, stored sessions). Reasons and sources: `PHILOSOPHY.md`.
   (`read`, `write`, `edit`, `apply_patch`, `bash`, `ls`, `agentgrep`, `todo`,
   `task`, `wait`, `web_search`, `webfetch`) plus `toolbox`, and `eval` when a Python
   interpreter is on PATH. It names the rest in the system prompt, and the model
-  reaches them through `toolbox` (`packages/docs-site/reference/runtime/tools.mdx`). `manage_skill` and
+  reaches them through `toolbox` (`packages/docs-site/reference/runtime/tools.mdx`). Deferred user-installed package tools also appear behind `toolbox` in `core` sessions. `manage_skill` and
   `mcp` stay registered. An SDK-driven session keeps `session_search` and
   `swarm` off unless its `enabled` list names them. `horon-agent acp` is the
   exception to the default: with no explicit profile it applies
@@ -240,6 +240,10 @@ v1, stored sessions). Reasons and sources: `PHILOSOPHY.md`.
 |`packages/sdk/typescript`, `packages/sdk/python`|the TypeScript and Python SDKs|
 |`packages/npm/horon`|the `@horon-ai/horon` launcher|
 |`packages/magpie-plugins`|magpie plugins (Bun, no dependencies); `agent-horon` puts Horon on magpie's Agents page and writes its `[providers.magpie-plugin]` profile|
+|`packages/herdr-plugin`|herdr integration plugin bundled by the TUI for session titles and work-area reporting|
+|`packages/orca-plugin`|optional Orca plugin adding command-palette shortcuts for Horon|
+|`packages/paseo-plugin`|Paseo custom ACP provider registration notes and assets|
+|`packages/tern-plugin`|optional Tern plugin adding owl-eye tab icons, dotted dawn, palette shortcuts and the Magpie quota widget on top of plugin-free native Tern chat|
 |`packages/docs-site`|the agent.horon.ai site, a Mintlify project, and the source of the developer reference: `reference/` (English), `ko/reference/` (Korean, same paths) and `images/reference/` are edited in place. Only `reference/philosophy`, `ko/reference/philosophy` and `reference/sdk/*` are generated, by `scripts/ci/sync_docs_site.py` from `PHILOSOPHY*.md` and the SDK and npm READMEs. Mintlify deploys only the `deploy/docs` branch, which `docs-site-deploy.yml` alone fast-forwards to `main` when the folder changed there (`packages/docs-site/README.md`)|
 |`scripts/ci`, `scripts/perf`, `scripts/release`, `scripts/install`, `scripts/npm`|gates, benchmarks, release, installer and packaging scripts|
 
