@@ -320,3 +320,61 @@ fn an_answer_whose_number_came_back_as_text_finds_its_request() {
         [Some(7), Some(7), Some(7), None, None, None]
     );
 }
+
+#[tokio::test]
+async fn closed_handle_keeps_redacted_last_words_and_near_deadline_crash_is_not_timeout() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let calls = dir.path().join("calls");
+    let secret = format!("ghp_{}", "a1B2c3".repeat(6));
+    let on_call = format!("echo 'auth failed for {secret}' >&2; exit 1");
+    let config = server(
+        &calls,
+        json!([{"name": "pay", "inputSchema": {"type": "object"}}]),
+        &on_call,
+    );
+    let client = super::McpClient::connect("t".to_string(), &config)
+        .await
+        .expect("connect");
+    let handle = client.handle();
+
+    let first_err = format!("{:#}", handle.call_tool("pay", json!({})).await.unwrap_err());
+    assert!(
+        first_err.contains("exited before it answered; it last wrote:"),
+        "{first_err}"
+    );
+    assert!(first_err.contains("[REDACTED_SECRET]"), "{first_err}");
+    assert!(!first_err.contains(&secret), "raw secret leaked: {first_err}");
+
+    // A second call on the already-closed handle still quotes redacted last words.
+    let second_err = format!("{:#}", handle.call_tool("pay", json!({})).await.unwrap_err());
+    assert!(second_err.contains("connection closed"), "{second_err}");
+    assert!(second_err.contains("it last wrote:"), "{second_err}");
+    assert!(second_err.contains("[REDACTED_SECRET]"), "{second_err}");
+    assert!(!second_err.contains(&secret), "raw secret leaked: {second_err}");
+
+    // A crash near `request_timeout` with a grandchild holding stderr open must not
+    // be misreported as a timeout when the 500ms stderr drain runs outside the deadline.
+    let calls_near = dir.path().join("calls_near");
+    let mut near_cfg = server(
+        &calls_near,
+        json!([{"name": "slow_crash", "inputSchema": {"type": "object"}}]),
+        "sleep 0.7; echo 'fatal crash near deadline' >&2; (sleep 0.8 >/dev/null) & exit 1",
+    );
+    near_cfg.timeout_secs = Some(1);
+    let near_client = super::McpClient::connect("t".to_string(), &near_cfg)
+        .await
+        .expect("connect near");
+    let near_err = format!(
+        "{:#}",
+        near_client
+            .handle()
+            .call_tool("slow_crash", json!({}))
+            .await
+            .unwrap_err()
+    );
+    assert!(
+        near_err.contains("exited before it answered; it last wrote: fatal crash near deadline"),
+        "expected crash reason instead of timeout: {near_err}"
+    );
+    assert!(!near_err.contains("Request timeout"), "{near_err}");
+}

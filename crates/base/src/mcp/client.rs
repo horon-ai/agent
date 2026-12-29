@@ -221,6 +221,13 @@ fn send_server_reply(
 }
 
 impl McpHandle {
+    async fn with_last_words(&self, message: String, exited: bool) -> String {
+        match &self.last_words {
+            Some(last_words) => last_words.append_to(message, exited).await,
+            None => message,
+        }
+    }
+
     /// Send a request and wait for response
     pub async fn request(&self, method: &str, params: Option<Value>) -> Result<JsonRpcResponse> {
         let id = self.request_id.fetch_add(1, Ordering::SeqCst);
@@ -228,36 +235,43 @@ impl McpHandle {
 
         let msg = serde_json::to_string(&request)? + "\n";
         let (tx, rx) = oneshot::channel();
-        {
+        let already_closed = {
             let mut pending = self.pending.lock().await;
             if self.closed.load(Ordering::SeqCst) {
-                anyhow::bail!("MCP server '{}' exited (connection closed)", self.name);
+                true
+            } else {
+                pending.insert(id, tx);
+                false
             }
-            pending.insert(id, tx);
+        };
+        if already_closed {
+            let gone = format!("MCP server '{}' exited (connection closed)", self.name);
+            anyhow::bail!(self.with_last_words(gone, true).await);
         }
         let mut waiter = PendingRequest {
             id,
             pending: Arc::clone(&self.pending),
             cancel: None,
         };
-        // Include channel backpressure in the deadline, not just the reply.
-        let response = tokio::time::timeout(self.request_timeout, async {
-            self.writer_tx.send(msg).await.context("Failed to send request")?;
+        enum Outcome {
+            Response(JsonRpcResponse),
+            SendClosed,
+            ExitedBeforeAnswer,
+        }
+        // Include channel backpressure in the deadline, not just the reply,
+        // while leaving the post-exit stderr drain outside `request_timeout`.
+        let outcome = tokio::time::timeout(self.request_timeout, async {
+            if self.writer_tx.send(msg).await.is_err() {
+                return Outcome::SendClosed;
+            }
             // `initialize` is the one request a client must not cancel.
             if method != "initialize" {
                 waiter.cancel = Some(self.writer_tx.clone());
             }
-            // Worded apart from the refusal above: the server has the request
-            // and may have run it, so this failure must not read as one that is
-            // safe to send again.
-            let Ok(response) = rx.await else {
-                let gone = format!("MCP server '{}' exited before it answered", self.name);
-                anyhow::bail!(match &self.last_words {
-                    Some(last_words) => last_words.append_to(gone, true).await,
-                    None => gone,
-                });
-            };
-            Ok(response)
+            match rx.await {
+                Ok(response) => Outcome::Response(response),
+                Err(_) => Outcome::ExitedBeforeAnswer,
+            }
         })
         .await
         .with_context(|| format!(
@@ -265,7 +279,20 @@ impl McpHandle {
             self.request_timeout.as_secs(), self.name
         ))?;
         waiter.cancel = None;
-        let response = response?;
+        let response = match outcome {
+            Outcome::Response(response) => response,
+            Outcome::SendClosed => {
+                let gone = format!("Failed to send request: MCP server '{}' closed", self.name);
+                anyhow::bail!(self.with_last_words(gone, true).await);
+            }
+            Outcome::ExitedBeforeAnswer => {
+                // Worded apart from the refusal above: the server has the request
+                // and may have run it, so this failure must not read as one that is
+                // safe to send again.
+                let gone = format!("MCP server '{}' exited before it answered", self.name);
+                anyhow::bail!(self.with_last_words(gone, true).await);
+            }
+        };
 
         if let Some(err) = &response.error {
             anyhow::bail!("{}", describe_rpc_error(err));

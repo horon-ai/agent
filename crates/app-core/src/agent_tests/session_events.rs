@@ -188,7 +188,7 @@ async fn a_resumed_session_never_writes_the_placeholder_of_a_hidden_value() {
     let home = tempfile::tempdir().unwrap();
     let _restore = Restore(std::env::var_os("HORON_HOME"));
     crate::env::set_var("HORON_HOME", home.path());
-    let config = "[tools]\nsecrets_mode = \"obfuscate\"\n";
+    let config = "[tools]\nprofile = \"core\"\nsecrets_mode = \"obfuscate\"\n";
     std::fs::write(home.path().join("config.toml"), config).unwrap();
     crate::config::Config::invalidate_cache();
     let provider: Arc<dyn Provider> = Arc::new(BoundSavedAccountProvider);
@@ -222,6 +222,83 @@ async fn a_resumed_session_never_writes_the_placeholder_of_a_hidden_value() {
     assert!(refused.to_string().contains("once more"), "{refused}");
     assert!(!path.exists());
 
+    // A lost placeholder in UI-only `intent` must not block a write/recovery call.
+    let intent_ctx = || crate::tool::ToolContext {
+        session_id: stored.id.clone(),
+        message_id: "message".into(),
+        tool_call_id: "call".into(),
+        working_dir: Some(home.path().to_path_buf()),
+        stdin_request_tx: None,
+        graceful_shutdown_signal: None,
+        execution_mode: crate::tool::ToolExecutionMode::Direct,
+    };
+    registry
+        .execute(
+            "write",
+            serde_json::json!({
+                "file_path": path,
+                "content": "clean",
+                "intent": "re-read «SECRET:github:AAAABBBBCCCC»"
+            }),
+            intent_ctx(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(std::fs::read_to_string(&path).unwrap().trim_end(), "clean");
+
+    // Read-only `toolbox` calls are not blocked by the wrapper's synthetic write effect,
+    // while writing through `toolbox` is still refused by the target tool's gate.
+    registry
+        .execute(
+            "toolbox",
+            serde_json::json!({
+                "action": "run",
+                "tool": "agentgrep",
+                "args": {"pattern": "«SECRET:github:AAAABBBBCCCC»", "path": home.path()}
+            }),
+            intent_ctx(),
+        )
+        .await
+        .unwrap();
+    let toolbox_write_err = registry
+        .execute(
+            "toolbox",
+            serde_json::json!({
+                "action": "run",
+                "tool": "write",
+                "args": {"file_path": path, "content": "KEY=«SECRET:github:AAAABBBBCCCC»"}
+            }),
+            intent_ctx(),
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        toolbox_write_err.to_string().contains("once more"),
+        "{toolbox_write_err}"
+    );
+
+    // `yield` refuses lost placeholders even though its effects are read-only.
+    registry
+        .register(
+            "yield".to_string(),
+            Arc::new(crate::tool::yield_result::YieldTool::new(&serde_json::json!({
+                "type": "object"
+            }))),
+        )
+        .await;
+    crate::tool::allow_session_tool(&stored.id, "yield");
+    let yield_err = registry
+        .execute(
+            "yield",
+            serde_json::json!({"data": {"token": "«SECRET:github:AAAABBBBCCCC»"}}),
+            intent_ctx(),
+        )
+        .await
+        .unwrap_err();
+    assert!(yield_err.to_string().contains("once more"), "{yield_err}");
+
+    // Restoring the same session ID twice preserves its live vault.
+    agent.restore_session(&stored.id).unwrap();
     let secret = format!("ghp_{}", "a1B2c3".repeat(6));
     let mode = crate::config::SecretsMode::Obfuscate;
     let hidden = crate::secrets::mask_for_history(&secret, &stored.id, mode);
