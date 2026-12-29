@@ -231,7 +231,7 @@ pub(super) fn move_session(
         ];
         if apply {
             if writer_is_active(home, &id)? {
-                bail!("session {id} has a live writer; end it before moving its working directory");
+                bail!(super::OPEN_ELSEWHERE);
             }
             session.working_dir = Some(record.previous_working_dir.clone());
             session.shell_dir = None;
@@ -273,7 +273,7 @@ pub(super) fn move_session(
         return finish(json_output, report, lines);
     }
     if writer_is_active(home, &id)? {
-        bail!("session {id} has a live writer; end it before moving its working directory");
+        bail!(super::OPEN_ELSEWHERE);
     }
     let created = git_worktree::create(&current, branch)?;
     write_record_for_worktree(

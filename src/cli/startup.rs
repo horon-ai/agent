@@ -1,5 +1,4 @@
 use anyhow::Result;
-use clap::Parser;
 use std::process::Command as ProcessCommand;
 
 use crate::{build, logging, server, startup_profile, storage, update};
@@ -40,7 +39,7 @@ pub fn run_standalone() -> Result<()> {
             crate::env::remove_var(folder);
         }
     }
-    let args = Args::parse();
+    let args = super::habits::parse_args();
     let prints_and_exits = prints_and_exits(&args);
     if prints_and_exits {
         output::exit_when_stdout_closes();
@@ -87,7 +86,7 @@ pub fn run_standalone() -> Result<()> {
 }
 
 pub async fn run() -> Result<()> {
-    run_with_args(Args::parse(), false).await
+    run_with_args(super::habits::parse_args(), false).await
 }
 
 fn prepare_isolated_profile(args: &Args) -> Result<bool> {

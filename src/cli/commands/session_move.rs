@@ -32,7 +32,7 @@ pub(crate) fn run_session_move_command(session_ref: &str, target: &Path, apply: 
     let to = canonical_directory(target)?;
     let to_text = to.to_string_lossy().into_owned();
     if apply && writer_is_active(&id)? {
-        bail!("session {id} has a live writer; end it before changing its working root");
+        bail!(crate::cli::sessions::OPEN_ELSEWHERE);
     }
     let report = MoveReport {
         session_id: id.clone(),

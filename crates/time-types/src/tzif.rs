@@ -75,6 +75,11 @@ pub(crate) struct PosixTz {
 }
 
 impl PosixTz {
+    /// The offset in seconds of a rule that has no daylight saving time.
+    pub(crate) fn fixed_offset(&self) -> Option<i32> {
+        self.dst.is_none().then_some(self.std_offset)
+    }
+
     /// Parse a POSIX / RFC 8536 TZ rule string (for example
     /// `"EST5EDT,M3.2.0,M11.1.0"`, `"KST-9"`, `"<+1030>-10:30<+11>-11,M10.1.0,M4.1.0"`).
     pub(crate) fn parse(raw: &str) -> Option<Self> {

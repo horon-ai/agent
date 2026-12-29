@@ -478,3 +478,30 @@ fn the_piped_session_list_shows_the_name_a_session_was_given() {
     assert_ok(&listed);
     assert!(stdout(&listed).contains("named\tQuarterly report\t"), "{listed:?}");
 }
+
+/// The store's own refusal speaks of a writer, which says nothing about what
+/// to close.
+#[test]
+fn changing_an_open_session_says_that_it_is_open() {
+    let sandbox = Sandbox::new("open");
+    let home = sandbox.home("home");
+    write_legacy(&home, "open");
+    assert_ok(&sandbox.run(&home, &["session", "migrate", "open", "--apply"]));
+    let lock = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(home.join("sessions").join("open").join(".writer.lock"))
+        .expect("lock file");
+    lock.lock().expect("hold the session");
+    let folder = home.to_str().expect("utf-8 path");
+    for change in [
+        ["session", "rename", "open", "new name", "--json"],
+        ["session", "move", "open", folder, "--apply"],
+        ["session", "archive", "open", "--json", "--no-update"],
+    ] {
+        let output = sandbox.run(&home, &change);
+        assert_refused(&output, "the session is open in horon-tui");
+        assert!(!stderr(&output).contains("writer"), "{output:?}");
+    }
+}

@@ -27,7 +27,22 @@ mod worktree;
 const BUNDLE_KIND: &str = "horon-agent-session-bundle";
 const BUNDLE_VERSION: u32 = 1;
 
+/// Why a command cannot change a session that something else is writing.
+pub(crate) const OPEN_ELSEWHERE: &str =
+    "the session is open in horon-tui or another Horon process; leave it there and try again";
+
 pub(crate) fn run_session_command(command: SessionCommand) -> Result<()> {
+    run(command).map_err(|error| {
+        let owned = error.chain().any(|cause| {
+            cause.downcast_ref::<store::StoreError>().is_some_and(|cause| {
+                cause.code == store::StoreErrorCode::Busy && cause.message.starts_with("session writer")
+            })
+        });
+        if owned { anyhow::anyhow!(OPEN_ELSEWHERE) } else { error }
+    })
+}
+
+fn run(command: SessionCommand) -> Result<()> {
     match command {
         SessionCommand::Rename {
             session,
