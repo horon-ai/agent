@@ -72,3 +72,15 @@ async fn batch_executes_through_surviving_registry_clone() {
         "a batch whose members all came back whole makes no statement"
     );
 }
+
+/// GPT models call `multi_tool_use.parallel`, which no API declares.
+#[tokio::test]
+async fn the_parallel_call_of_gpt_models_is_a_batch() {
+    let registry = registry_with_batch_and_echo().await;
+    let input = json!({"tool_uses": [{"recipient_name": "functions.echo", "parameters": {"text": "both"}}]});
+    let output = registry
+        .execute("multi_tool_use.parallel", input, test_context())
+        .await
+        .expect("a batch under its other name");
+    assert!(output.output.contains("both"), "{}", output.output);
+}

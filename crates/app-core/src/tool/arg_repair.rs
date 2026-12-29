@@ -140,8 +140,8 @@ fn prepare(source: &Value) -> Prepared {
 pub(crate) struct Repaired {
     /// The arguments the tool will run with.
     pub(crate) input: Value,
-    /// The arguments as the model sent them, present only when a repair was
-    /// applied and the result validated. This is the same clone `repair` already
+    /// The arguments as the model sent them, present whenever any repair or
+    /// settled name change was applied. This is the same clone `repair` already
     /// takes to fall back on, so recording costs no extra copy.
     pub(crate) original: Option<Value>,
     /// One note per change, empty when nothing was repaired.
@@ -261,7 +261,7 @@ fn repair_with_prepared(prepared: &Prepared, input: Value) -> Repaired {
     }
 
     let original = input;
-    let (mut current, mut changes) = settled.unwrap_or_else(|| (original.clone(), Vec::new()));
+    let (mut current, mut changes) = settled.clone().unwrap_or_else(|| (original.clone(), Vec::new()));
     for _ in 0..MAX_PASSES {
         let problems = collect_problems(validator, &current);
         if problems.is_empty() {
@@ -293,15 +293,21 @@ fn repair_with_prepared(prepared: &Prepared, input: Value) -> Repaired {
             refused: Vec::new(),
         }
     } else {
-        let refused = collect_problems(validator, &original)
+        let refused = collect_problems(validator, settled.as_ref().map_or(&original, |(input, _)| input))
             .iter()
             .map(|problem| argument_name(&problem.tokens))
             .filter(|name| !name.is_empty())
             .collect();
+        // A name that was settled is right whatever else is wrong, so what is
+        // left to report is the other mistake alone.
+        let (input, original, changes) = match settled {
+            Some((input, changes)) => (input, Some(original), changes),
+            None => (original, None, Vec::new()),
+        };
         Repaired {
-            input: original,
-            original: None,
-            changes: Vec::new(),
+            input,
+            original,
+            changes,
             refused,
         }
     }

@@ -363,6 +363,82 @@ fn replace_parameters_schema() -> Value {
     })
 }
 
+/// Take the line numbers off an `old_string` copied from a listing, and count
+/// the lines it had them on.
+///
+/// `read` puts `N#tag:` before each line, and other agents `N` and a tab or an
+/// arrow. Text with the numbers is never in the file, unless the file is such a
+/// listing itself, and then it is left alone.
+fn strip_copied_line_numbers(edit: &mut EditOperation, content: &str) -> usize {
+    if !edit
+        .old_string
+        .trim_start()
+        .starts_with(|first: char| first.is_ascii_digit())
+        || contains_or_crlf(content, &edit.old_string)
+    {
+        return 0;
+    }
+    let (stripped, count) = super::write::strip_hashline_prefixes(&edit.old_string);
+    if count > 0 {
+        edit.old_string = stripped.into_owned();
+        return count;
+    }
+    let Some((sep, old_string)) =
+        without_numbers(&edit.old_string, None).filter(|(_, text)| matches_at_line_start(content, text.as_str()))
+    else {
+        return 0;
+    };
+    let count = old_string.split('\n').filter(|line| !line.trim().is_empty()).count();
+    edit.old_string = old_string;
+    if let Some((_, new_string)) = without_numbers(&edit.new_string, Some(sep)) {
+        edit.new_string = new_string;
+    }
+    count
+}
+
+fn contains_or_crlf(content: &str, needle: &str) -> bool {
+    content.contains(needle)
+        || (!needle.contains('\r') && content.contains("\r\n") && content.contains(&needle.replace('\n', "\r\n")))
+}
+
+fn matches_at_line_start(content: &str, needle: &str) -> bool {
+    let at_start = |haystack: &str, pat: &str| {
+        !pat.is_empty()
+            && haystack
+                .match_indices(pat)
+                .any(|(at, _)| at == 0 || haystack.as_bytes()[at - 1] == b'\n' || haystack[..at] == *"\u{feff}")
+    };
+    at_start(content, needle)
+        || (!needle.contains('\r') && content.contains("\r\n") && at_start(content, &needle.replace('\n', "\r\n")))
+}
+
+/// `text` without the number, and the single separator (`\t` or `→`) after it,
+/// that starts every non-blank line. `None` when any line has none or mixes separators.
+fn without_numbers(text: &str, expected_sep: Option<char>) -> Option<(char, String)> {
+    let mut sep = expected_sep;
+    let mut lines = Vec::new();
+    for line in text.split('\n') {
+        if line.trim().is_empty() {
+            lines.push(line);
+            continue;
+        }
+        let trimmed = line.trim_start();
+        let rest = trimmed.trim_start_matches(|digit: char| digit.is_ascii_digit());
+        if rest.len() == trimmed.len() {
+            return None;
+        }
+        let found = rest.chars().next().filter(|ch| matches!(ch, '\t' | '→'))?;
+        if let Some(prev) = sep
+            && prev != found
+        {
+            return None;
+        }
+        sep = Some(found);
+        lines.push(&rest[found.len_utf8()..]);
+    }
+    Some((sep?, lines.join("\n")))
+}
+
 /// An edit of nothing into something is how other agents make a file.
 fn no_file_to_edit(requested: &str, path: &Path, edits: &[EditOperation], ctx: Option<&ToolContext>) -> anyhow::Error {
     if edits.iter().all(|edit| edit.old_string.is_empty()) {
@@ -406,6 +482,9 @@ async fn execute_replace(input: Value, ctx: ToolContext) -> Result<ToolOutput> {
         return Err(anyhow::anyhow!(refusal));
     }
     let (content, notebook) = super::notebook::open(&path, content);
+    for edit in &mut edits {
+        stripped_prefix_lines += strip_copied_line_numbers(edit, &content);
+    }
 
     let tools = &crate::config::config().tools;
     let touches_bom = edits.iter().any(|edit| edit.old_string.contains('\u{feff}'));
@@ -887,6 +966,63 @@ mod tests {
             new_string: new.into(),
             replace_all: false,
         }
+    }
+
+    #[test]
+    fn line_numbers_copied_from_a_listing_are_taken_off() {
+        let content = "fn a() {\n    b(1);\n\n    c(2);\n}\n";
+        let settle = |old: &str, new: &str| {
+            let mut edit = op(old, new);
+            let count = strip_copied_line_numbers(&mut edit, content);
+            (edit.old_string, edit.new_string, count)
+        };
+        let plain = ("    b(1);\n\n    c(2);".to_string(), "    d();".to_string(), 2);
+        assert_eq!(settle("     2→    b(1);\n\n     4→    c(2);", "    d();"), plain);
+        assert_eq!(settle("2\t    b(1);\n\n4\t    c(2);", "2\t    d();"), plain);
+        let own = settle("     2#c680:    b(1);\n     3#0d91:\n     4#ab12:    c(2);", "    d();");
+        assert_eq!(own, ("    b(1);\n\n    c(2);".to_string(), "    d();".to_string(), 3));
+
+        for other in ["2→    zzz();", "    b(1);", "2 b(1);"] {
+            assert_eq!(settle(other, "x"), (other.to_string(), "x".to_string(), 0));
+        }
+        let table = "1\tone\n2\ttwo\n";
+        let mut edit = op("2\ttwo", "2\tzwei");
+        assert_eq!(
+            strip_copied_line_numbers(&mut edit, table),
+            0,
+            "a file of numbers and tabs"
+        );
+        assert_eq!(edit.new_string, "2\tzwei");
+
+        // Mid-line substring in a TSV file must not match and silently corrupt another row.
+        let tsv = "10\tapple\n20\tbanana\n";
+        let mut wrong_row = op("1\tapple", "1\tpear");
+        assert_eq!(strip_copied_line_numbers(&mut wrong_row, tsv), 0);
+        assert_eq!(wrong_row.old_string, "1\tapple");
+        assert_eq!(wrong_row.new_string, "1\tpear");
+
+        // Blank numbered lines must not match a trailing newline after non-empty text.
+        let mut blank_nums = op("3\t\n4\t", "x");
+        assert_eq!(strip_copied_line_numbers(&mut blank_nums, "fn a() {}\n"), 0);
+        assert_eq!(blank_nums.old_string, "3\t\n4\t");
+
+        // An arrow-prefixed old_string must not strip real TSV tabs from new_string.
+        let mut arrow_to_tsv = op("2→    b(1);", "2\t    d();");
+        assert_eq!(strip_copied_line_numbers(&mut arrow_to_tsv, content), 1);
+        assert_eq!(arrow_to_tsv.old_string, "    b(1);");
+        assert_eq!(arrow_to_tsv.new_string, "2\t    d();");
+
+        // CRLF files: multi-line copied numbers strip cleanly, while literal CRLF listings stay intact.
+        let crlf = "fn a() {\r\n    b(1);\r\n    c(2);\r\n}\r\n";
+        let mut crlf_edit = op("2\t    b(1);\n3\t    c(2);", "2\t    d();");
+        assert_eq!(strip_copied_line_numbers(&mut crlf_edit, crlf), 2);
+        assert_eq!(crlf_edit.old_string, "    b(1);\n    c(2);");
+        assert_eq!(crlf_edit.new_string, "    d();");
+
+        let crlf_listing = "    2#c680:    b(1);\r\n    3#ab12:    c(2);\r\n";
+        let mut literal_crlf = op("    2#c680:    b(1);\n    3#ab12:    c(2);", "    2#c680:    d();");
+        assert_eq!(strip_copied_line_numbers(&mut literal_crlf, crlf_listing), 0);
+        assert_eq!(literal_crlf.old_string, "    2#c680:    b(1);\n    3#ab12:    c(2);");
     }
 
     #[test]

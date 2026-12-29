@@ -159,6 +159,11 @@ fn monitor_resolves_relative_cwd_against_session_dir_and_marks_refusals_failed()
             Some(horon_agent_tool_types::ToolVerdict::Failed),
             "refused monitor call must report Failed verdict"
         );
+        // Without an action, what to watch says it all; nothing to watch does not.
+        let (_, watched, failed) = call(&tool, &ctx, json!({"command": "echo ok"})).await;
+        assert!(!failed && watched["action"] == "create", "{watched}");
+        let (text, _, failed) = call(&tool, &ctx, json!({"id": "x", "command": "echo ok"})).await;
+        assert!(failed && text.contains("name an action"), "{text}");
 
         let created = tool
             .execute(

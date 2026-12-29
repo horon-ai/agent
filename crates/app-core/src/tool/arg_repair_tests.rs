@@ -81,6 +81,20 @@ async fn dispatch_understands_a_command_sent_the_way_other_agents_do() {
     assert!(unclear.is_err());
 }
 
+/// The gates read the settled names also when the call is wrong in another way,
+/// and the tool then reports that other mistake alone.
+#[test]
+fn a_settled_name_stays_when_the_rest_cannot_be_repaired() {
+    let schema = json!({
+        "type": "object",
+        "properties": {"action": {"type": "string"}, "command": {"type": "string"}, "intent": {"type": "string"}},
+        "required": ["action", "command"],
+    });
+    let repaired = crate::tool::arg_repair::repair_recorded(&schema, json!({"cmd": "ls", "description": "look"}));
+    assert_eq!(repaired.input, json!({"command": "ls", "intent": "look"}));
+    assert_eq!(repaired.original, Some(json!({"cmd": "ls", "description": "look"})));
+}
+
 /// Argument name repair must not bypass Plan Mode or Approval Mode on tools
 /// whose effects depend on the repaired arguments (such as `manage_skill`).
 #[tokio::test]

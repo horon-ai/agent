@@ -67,7 +67,7 @@ struct SkillInput {
     #[serde(default)]
     description: Option<String>,
     /// Managed `create`/`update`: the markdown body of the skill.
-    #[serde(default)]
+    #[serde(default, alias = "content")]
     body: Option<String>,
     /// `install`: a git source to install from. Exactly one of `name` and
     /// `source` selects the source.

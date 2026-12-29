@@ -32,6 +32,9 @@ use crate::theme::{Symbols, Theme};
 use crate::visual_blocks::{self, Ink};
 use crate::wrap::{self, Indented};
 
+mod quote;
+use quote::{quote, quote_bars, quote_line, unquoted};
+
 /// How deep emphasis may nest before the rest of the line is drawn plainly.
 ///
 /// A run of markers long enough to nest past this would otherwise recurse once
@@ -180,7 +183,9 @@ pub(crate) fn render_settling(text: &str, theme: &Theme, symbols: Symbols, width
     let mut rows: Vec<Indented> = Vec::new();
     let mut settled = (0usize, 0usize);
     let mut fence: Option<Fence<'_>> = None;
-    let mut table_buf: Vec<(usize, &str)> = Vec::new();
+    let mut table_buf = TableBuf::default();
+    // Where the text of each open list item starts in the source and on screen.
+    let mut items: Vec<(usize, usize)> = Vec::new();
     let tctx = TableCtx {
         theme,
         symbols,
@@ -191,8 +196,12 @@ pub(crate) fn render_settling(text: &str, theme: &Theme, symbols: Symbols, width
     let mut lines = text.lines().peekable();
     while let Some(raw) = lines.next() {
         // Everything before this line is read, and a line follows a break. With
-        // no fence open and no table buffered nothing before it is read again.
-        if fence.is_none() && table_buf.is_empty() {
+        // no fence open and no table buffered nothing before it is read again,
+        // unless it continues a list item.
+        if fence.is_none() && raw.starts_with(|first: char| !first.is_whitespace()) {
+            items.clear();
+        }
+        if fence.is_none() && table_buf.lines.is_empty() && items.is_empty() {
             settled = (raw.as_ptr().addr() - text.as_ptr().addr(), rows.len());
         }
         // An opening fence that is the last line of a message with no newline
@@ -321,8 +330,16 @@ pub(crate) fn render_settling(text: &str, theme: &Theme, symbols: Symbols, width
             continue;
         }
         if let Some((depth, text)) = quote(body) {
-            flush_table(&mut table_buf, true, &tctx, &mut rows);
             let (inner, start) = leading(text);
+            if start.contains('|')
+                && fence_info(start).is_none()
+                && list_marker(start).is_none()
+                && heading(start).is_none()
+            {
+                table_buf.push(depth, (0, text), &tctx, &mut rows);
+                continue;
+            }
+            flush_table(&mut table_buf, true, &tctx, &mut rows);
             let Some((marker, info)) = fence_info(start) else {
                 rows.push(quote_line(depth, text, width, &palette));
                 continue;
@@ -345,12 +362,17 @@ pub(crate) fn render_settling(text: &str, theme: &Theme, symbols: Symbols, width
             let mut parts = split_breaks(text).into_iter();
             let item = list_line(marker, parts.next().unwrap_or(""), indent, width, &palette);
             let hang = item.indent();
+            items.retain(|(column, _)| *column <= indent);
+            items.push((indent + body.len() - text.len(), hang));
             rows.push(item);
             rows.extend(parts.map(|part| with_indent(hang, inline(part, palette.text, &palette, 0))));
             continue;
         }
+        // A line written under an item's text is drawn under it.
+        let item = items.iter().rev().find(|(column, _)| *column <= indent);
+        let indent = item.map_or(indent, |(column, hang)| hang + indent - column);
         if body.contains('|') {
-            table_buf.push((indent, body));
+            table_buf.push(0, (indent, body), &tctx, &mut rows);
             continue;
         }
         flush_table(&mut table_buf, true, &tctx, &mut rows);
@@ -361,10 +383,10 @@ pub(crate) fn render_settling(text: &str, theme: &Theme, symbols: Symbols, width
     }
     // Every line before the last was read to its break; the last one is whole
     // only when the text ends with one, and a half-received line may still grow.
-    if fence.is_none() && table_buf.is_empty() && text.ends_with('\n') {
+    if fence.is_none() && table_buf.lines.is_empty() && items.is_empty() && text.ends_with('\n') {
         settled = (text.len(), rows.len());
     }
-    if !table_buf.is_empty() {
+    if !table_buf.lines.is_empty() {
         let settled = !options.streaming || ends_with_blank_line(text);
         flush_table(&mut table_buf, settled, &tctx, &mut rows);
     }
@@ -477,6 +499,23 @@ fn fence_source(tag: &str, block: Diagram<'_>, theme: &Theme, palette: &Palette)
     rows
 }
 
+/// Lines that may turn out to be a table, all behind `depth` quote marks.
+#[derive(Default)]
+struct TableBuf<'a> {
+    depth: usize,
+    lines: Vec<(usize, &'a str)>,
+}
+
+impl<'a> TableBuf<'a> {
+    fn push(&mut self, depth: usize, line: (usize, &'a str), ctx: &TableCtx<'_>, rows: &mut Vec<Indented>) {
+        if self.depth != depth {
+            flush_table(self, true, ctx, rows);
+            self.depth = depth;
+        }
+        self.lines.push(line);
+    }
+}
+
 struct TableCtx<'a> {
     theme: &'a Theme,
     symbols: Symbols,
@@ -487,29 +526,48 @@ struct TableCtx<'a> {
 
 /// Flush buffered pipe-bearing lines as an aligned GFM table (plus optional chart)
 /// when `settled` and valid, or as ordinary inline paragraphs otherwise.
-fn flush_table(buf: &mut Vec<(usize, &str)>, settled: bool, ctx: &TableCtx<'_>, rows: &mut Vec<Indented>) {
+fn flush_table(buf: &mut TableBuf<'_>, settled: bool, ctx: &TableCtx<'_>, rows: &mut Vec<Indented>) {
+    let TableBuf { depth, lines: buf } = buf;
     if buf.is_empty() {
         return;
     }
     if settled {
-        let raw_lines: Vec<&str> = buf.iter().map(|(_, body)| *body).collect();
+        let raw_lines: Vec<&str> = buf.iter().map(|(_, body)| body.trim_start()).collect();
         if let Some(parsed) = crate::chart::parse_table(&raw_lines) {
-            let rendered = crate::chart::render_table_rows(&parsed, ctx.theme, ctx.symbols, ctx.width);
-            if !rendered.is_empty() {
-                rows.extend(rendered);
-                if ctx.options.charts
-                    && let Some(spec) = crate::chart::plan_table_chart(&parsed)
-                    && let Some(chart_out) = crate::chart::render_chart(&spec, ctx.theme, ctx.symbols, ctx.width)
-                {
-                    rows.push(Indented::plain(Line::default()));
-                    rows.extend(chart_out);
+            if *depth > 0 {
+                let (bars, hang) = quote_bars(*depth, ctx.width, ctx.palette);
+                let inner = ctx.width.saturating_sub(u16::try_from(hang).unwrap_or(ctx.width));
+                let table = crate::chart::render_table_rows(&parsed, ctx.theme, ctx.symbols, inner);
+                if !table.is_empty() {
+                    rows.extend(table.iter().map(|row| {
+                        let spans = bars.iter().chain(&row.line().spans).cloned().collect::<Vec<_>>();
+                        Indented::new(Line::from(spans), hang + row.indent())
+                    }));
+                    buf.clear();
+                    return;
                 }
-                buf.clear();
-                return;
+            } else {
+                let rendered = crate::chart::render_table_rows(&parsed, ctx.theme, ctx.symbols, ctx.width);
+                if !rendered.is_empty() {
+                    rows.extend(rendered);
+                    if ctx.options.charts
+                        && let Some(spec) = crate::chart::plan_table_chart(&parsed)
+                        && let Some(chart_out) = crate::chart::render_chart(&spec, ctx.theme, ctx.symbols, ctx.width)
+                    {
+                        rows.push(Indented::plain(Line::default()));
+                        rows.extend(chart_out);
+                    }
+                    buf.clear();
+                    return;
+                }
             }
         }
     }
     for (indent, body) in buf.drain(..) {
+        if *depth > 0 {
+            rows.push(quote_line(*depth, body, ctx.width, ctx.palette));
+            continue;
+        }
         rows.push(with_indent(indent, inline(body, ctx.palette.text, ctx.palette, 0)));
     }
 }
@@ -670,39 +728,6 @@ fn is_rule(line: &str) -> bool {
     count >= 3
 }
 
-/// The nesting depth and text of a block quote line.
-fn quote(line: &str) -> Option<(usize, &str)> {
-    if !line.starts_with('>') {
-        return None;
-    }
-    let mut depth = 0;
-    let mut rest = line;
-    while let Some(stripped) = rest.strip_prefix('>') {
-        depth += 1;
-        rest = stripped.strip_prefix(' ').unwrap_or(stripped);
-    }
-    Some((depth, rest))
-}
-
-/// The text of a quote line behind exactly `depth` marks, or `None` where the
-/// line has fewer: a mark past those belongs to the code it quotes.
-fn unquoted(line: &str, depth: usize) -> Option<&str> {
-    let mut rest = line.trim_start();
-    for _ in 0..depth {
-        let stripped = rest.strip_prefix('>')?;
-        rest = stripped.strip_prefix(' ').unwrap_or(stripped);
-    }
-    Some(rest)
-}
-
-/// The kind of a `[!NOTE]` line, which titles the quote it opens.
-fn alert(text: &str) -> Option<&'static str> {
-    let kind = text.trim().strip_prefix("[!")?.strip_suffix(']')?;
-    ["Note", "Tip", "Important", "Warning", "Caution"]
-        .into_iter()
-        .find(|title| title.eq_ignore_ascii_case(kind))
-}
-
 /// The mark a list item starts with, kept as the writer wrote it.
 enum Marker {
     /// An unordered item, drawn with the glyph set's bullet.
@@ -790,52 +815,6 @@ fn rule(palette: &Palette, width: u16) -> Indented {
         palette.symbols.rule.repeat(columns / glyph),
         palette.dim,
     )))
-}
-
-/// The thin bars in front of a quote's row, one per level of nesting, and the
-/// columns they take.
-///
-/// Nesting is capped both by [`MAX_NEST`] and by the pane width (leaving at
-/// least [`MIN_TEXT_COLUMNS`] for the quoted text) so deeply nested quotes
-/// never crush text out of a narrow pane.
-fn quote_bars(depth: usize, width: u16, palette: &Palette) -> (Vec<Span<'static>>, usize) {
-    let bar = format!("{} ", palette.symbols.rail_thin);
-    let bar_width = UnicodeWidthStr::width(bar.as_str()).max(1);
-    let room = usize::from(width).saturating_sub(MIN_TEXT_COLUMNS);
-    let max_by_width = (room / bar_width).max(1);
-    let drawn_depth = depth.clamp(1, MAX_NEST).min(max_by_width);
-    let bars = vec![Span::styled(bar, palette.dim); drawn_depth];
-    (bars, drawn_depth * bar_width)
-}
-
-/// One row of a block quote.
-fn quote_line(depth: usize, text: &str, width: u16, palette: &Palette) -> Indented {
-    let (mut spans, mut hang) = quote_bars(depth, width, palette);
-    let title = palette.quote.add_modifier(Modifier::BOLD);
-    if let Some(kind) = alert(text) {
-        spans.push(Span::styled(kind, title));
-        return Indented::new(Line::from(spans), hang);
-    }
-    let (indent, body) = leading(text);
-    if let Some((marker, item)) = list_marker(body) {
-        let (mark, mark_style) = list_mark(marker, palette);
-        let pad = (indent / NEST_COLUMNS).min(MAX_NEST) * NEST_COLUMNS;
-        let mark_width = pad + UnicodeWidthStr::width(mark.as_str());
-        if hang + mark_width + MIN_TEXT_COLUMNS <= usize::from(width) {
-            if pad > 0 {
-                spans.push(wrap::padding(pad));
-            }
-            spans.push(Span::styled(mark, mark_style));
-            spans.extend(inline(item, palette.quote, palette, 0));
-            hang += mark_width;
-            return Indented::new(Line::from(spans), hang);
-        }
-    }
-    match heading(body) {
-        Some((_, text)) => spans.extend(inline(text, title, palette, 0)),
-        None => spans.extend(inline(text, palette.quote, palette, 0)),
-    }
-    Indented::new(Line::from(spans), hang)
 }
 
 /// The glyph a list item is drawn with, a blank after it, and its style.

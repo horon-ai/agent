@@ -298,7 +298,13 @@ struct AstEditInput {
     intent: Option<String>,
     #[serde(default, rename = "accept_large_output")]
     _accept_large_output: Option<bool>,
+    #[serde(default)]
     ops: Vec<AstEditOp>,
+    /// The one rewrite of a call that did not put it in `ops`.
+    #[serde(default)]
+    pattern: Option<String>,
+    #[serde(default)]
+    rewrite: Option<String>,
     #[serde(
         default,
         alias = "path",
@@ -378,7 +384,12 @@ impl Tool for AstEditTool {
     }
 
     async fn execute(&self, input: Value, ctx: ToolContext) -> Result<ToolOutput> {
-        let params: AstEditInput = serde_json::from_value(input)?;
+        let mut params: AstEditInput = serde_json::from_value(input)?;
+        match (params.pattern.take(), params.rewrite.take()) {
+            (Some(pattern), Some(rewrite)) if params.ops.is_empty() => params.ops.push(AstEditOp { pattern, rewrite }),
+            (None, None) => {}
+            _ => anyhow::bail!("`ops` takes every rewrite as {{pattern, rewrite}}."),
+        }
         if params.ops.is_empty() {
             anyhow::bail!("`ops` must contain at least one pattern rewrite.");
         }
@@ -399,6 +410,11 @@ impl Tool for AstEditTool {
             let meta = match tokio::fs::metadata(&path).await {
                 Ok(meta) => meta,
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    if split_glob(authored).is_some() {
+                        anyhow::bail!(
+                            "File not found: {authored}. `paths` takes no glob: `ast_grep` with this one as its `path` lists the files to name."
+                        );
+                    }
                     anyhow::bail!("File not found: {authored}");
                 }
                 Err(error) => return Err(super::file_write::unreadable_text(authored, &error)),

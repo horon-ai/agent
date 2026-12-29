@@ -15,7 +15,7 @@
 
 use ratatui::buffer::{Buffer, CellWidth};
 use ratatui::style::Modifier;
-use ratatui::text::Line;
+use ratatui::text::{Line, Span};
 use unicode_segmentation::UnicodeSegmentation;
 
 /// One end of a selection: a column, and a conversation row counted from the
@@ -257,6 +257,7 @@ impl Selection {
         let mut out = String::with_capacity(rows.len().saturating_mul(32));
         let mut any = false;
         let mut blanks = String::new();
+        let mut quote_bars = 0usize;
         for (index, row) in rows.iter().enumerate() {
             let distance = last.distance + (rows.len() - 1 - index);
             let Some((from, to)) = Self::columns_between(first, last, distance, width) else {
@@ -269,10 +270,37 @@ impl Selection {
                 out.push('\n');
             }
             any = true;
-            blanks = push_sliced_columns(&mut out, row, from, to, decor, joined);
+            blanks = push_sliced_columns(&mut out, row, from, to, decor, joined, &mut quote_bars);
         }
         out
     }
+}
+
+fn is_active_quote_bar(span: &Span<'_>, decor: &[&str]) -> bool {
+    span.content
+        .strip_suffix(' ')
+        .is_some_and(|glyph| !glyph.is_empty() && decor.contains(&glyph))
+}
+
+fn leading_quote_bars(spans: &[Span<'static>], decor: &[&str]) -> usize {
+    let mut count = 0usize;
+    for span in spans {
+        let mut rest = span.content.as_ref();
+        let mut matched = false;
+        while let Some(after) = decor
+            .iter()
+            .filter(|glyph| !glyph.is_empty())
+            .find_map(|glyph| rest.strip_prefix(glyph).and_then(|s| s.strip_prefix(' ')))
+        {
+            count += 1;
+            rest = after;
+            matched = true;
+        }
+        if !matched || !rest.is_empty() {
+            break;
+        }
+    }
+    count
 }
 
 /// Append the characters of `row` in columns `from..=to`, padding trimmed, and
@@ -290,6 +318,7 @@ fn push_sliced_columns(
     to: u16,
     decor: &[&str],
     joined: bool,
+    quote_bars: &mut usize,
 ) -> String {
     let row_start = out.len();
     let from = usize::from(from);
@@ -302,14 +331,25 @@ fn push_sliced_columns(
         decor.contains(&span.content.as_ref())
             && (row.spans.len() == 1 || row.spans.last().is_some_and(|end| end.content != span.content))
     });
-    let skipped = match row.spans.get(1) {
+    let rail_skipped = match row.spans.get(1) {
         Some(gap) if railed && !gap.content.is_empty() && gap.content.chars().all(|c| c == ' ') => 2,
         _ if railed => 1,
         _ => 0,
     };
+    let text = row.spans.len() - usize::from(railed && row.spans.len() > rail_skipped);
+    let content_spans = &row.spans[rail_skipped..text];
+    let repeated_bars = if joined {
+        content_spans
+            .iter()
+            .take(*quote_bars)
+            .take_while(|span| is_active_quote_bar(span, decor))
+            .count()
+    } else {
+        *quote_bars = leading_quote_bars(content_spans, decor);
+        0
+    };
+    let skipped = rail_skipped + repeated_bars;
     let mut last_included = false;
-    // The last span of a railed row is the padding of its face.
-    let text = row.spans.len() - usize::from(railed && row.spans.len() > skipped);
     let indented = joined && skipped + 1 < text && row.spans[skipped].content.chars().all(|c| c == ' ');
     let skipped = skipped + usize::from(indented);
     'spans: for (index, span) in row.spans[..text].iter().enumerate() {
@@ -390,6 +430,112 @@ pub(crate) fn paint(frame: &mut ratatui::Frame<'_>, app: &mut crate::app::App) {
 mod tests {
     use super::*;
     use ratatui::layout::Rect;
+    use ratatui::style::{Color, Style};
+
+    #[test]
+    fn a_wrapped_quote_is_copied_as_one_line_without_the_repeated_bar() {
+        let line = Line::from(vec!["▏ ".into(), "words that go on".into()]);
+        let rows = crate::wrap::wrap_indented(&line, 12, 2);
+        assert!(rows.len() > 1);
+        let mut selection = Selection::start(Point {
+            column: 0,
+            distance: rows.len() - 1,
+        });
+        selection.extend(
+            Point {
+                column: 11,
+                distance: 0,
+            },
+            None,
+        );
+        selection.finish();
+        assert_eq!(selection.text(&rows, 12, &["▌", "▏"]), "▏ words that go on");
+
+        // An unquoted wrapped line whose continuation begins with a literal `| ` keeps it.
+        let unquoted = Line::from(vec![
+            Span::raw("Run some command "),
+            Span::styled("ls -la", Style::default().fg(Color::Cyan)),
+            Span::raw(" | "),
+            Span::styled("grep foo", Style::default().fg(Color::Cyan)),
+        ]);
+        let unquoted_rows = crate::wrap::wrap_indented(&unquoted, 25, 0);
+        assert!(unquoted_rows.len() > 1);
+        let mut sel = Selection::start(Point {
+            column: 0,
+            distance: unquoted_rows.len() - 1,
+        });
+        sel.extend(
+            Point {
+                column: 24,
+                distance: 0,
+            },
+            None,
+        );
+        sel.finish();
+        assert_eq!(
+            sel.text(&unquoted_rows, 25, &["▌", "▏"]),
+            "Run some command ls -la | grep foo"
+        );
+        assert_eq!(
+            sel.text(&unquoted_rows, 25, &["|", "|"]),
+            "Run some command ls -la | grep foo"
+        );
+
+        // A quoted wrapped line containing a literal `| ` drops only the repeated quote bar.
+        let quoted_pipe = Line::from(vec![
+            Span::styled("▏ ", Style::default().fg(Color::DarkGray)),
+            Span::raw("some quoted text "),
+            Span::styled("ls -la", Style::default().fg(Color::Cyan)),
+            Span::raw(" | "),
+            Span::styled("grep foo", Style::default().fg(Color::Cyan)),
+        ]);
+        let qp_rows = crate::wrap::wrap_indented(&quoted_pipe, 27, 2);
+        assert!(qp_rows.len() > 1);
+        let mut sel = Selection::start(Point {
+            column: 0,
+            distance: qp_rows.len() - 1,
+        });
+        sel.extend(
+            Point {
+                column: 26,
+                distance: 0,
+            },
+            None,
+        );
+        sel.finish();
+        assert_eq!(
+            sel.text(&qp_rows, 27, &["▌", "▏"]),
+            "▏ some quoted text ls -la | grep foo"
+        );
+
+        // A railed card containing a wrapped quote drops both the card rail and the repeated quote bar.
+        let sides = crate::wrap::Sides::rail("▌", Style::default().fg(Color::Red), Style::default());
+        let railed_rows = crate::wrap::wrap_rows(
+            vec![crate::wrap::Indented::boxed(
+                Line::from(vec![
+                    Span::styled("▏ ", Style::default().fg(Color::DarkGray)),
+                    Span::raw("words that go on"),
+                ]),
+                2,
+                sides,
+            )],
+            14,
+        );
+        assert!(railed_rows.len() > 1);
+        let mut sel = Selection::start(Point {
+            column: 0,
+            distance: railed_rows.len() - 1,
+        });
+        sel.extend(
+            Point {
+                column: 13,
+                distance: 0,
+            },
+            None,
+        );
+        sel.finish();
+        assert_eq!(sel.text(&railed_rows, 14, &["▌", "▏"]), "▏ words that go on");
+    }
 
     #[test]
     fn painting_selection_after_narrow_resize_or_inside_overlay_stays_in_bounds() {
