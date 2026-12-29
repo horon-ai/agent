@@ -577,6 +577,7 @@ pub(super) async fn touch_swarm_task_progress(
             item.status = "running".to_string();
             progress.stale_since_unix_ms = None;
             plan.version += 1;
+            super::notify_swarm_task_activity();
             true
         } else {
             false
@@ -1510,6 +1511,9 @@ pub(super) async fn update_member_status_with_report_tldr(
             let is_headless = member.is_headless;
             let report_back_to_session_id = member.report_back_to_session_id.clone();
             member.status = status.to_string();
+            if status_changed && (status == "running" || previous_status == "running") {
+                super::notify_power_activity();
+            }
             member.detail = detail.clone();
             // Clear any live output tail when the worker reaches a terminal or
             // idle state so the inline gallery viewport doesn't keep showing

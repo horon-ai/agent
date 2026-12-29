@@ -18,11 +18,14 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::RwLock;
 
-/// How often the sweep looks for idle sessions.
-///
-/// Kept well below the default 30-minute threshold so reclamation is prompt
-/// without making the tick itself a cost.
+/// Minimum cadence between hibernation sweeps when a session is close to its
+/// threshold or a short threshold is configured.
 const CHECK_INTERVAL: Duration = Duration::from_secs(10);
+
+/// Longest sleep between sweeps when no session is close to hibernating yet.
+/// Keeps config edits responsive within a minute without waking every 10s
+/// during the default 30-minute idle window.
+const MAX_CHECK_INTERVAL: Duration = Duration::from_secs(60);
 
 struct IdleState {
     /// Start of the current idle window. Reset when a release is refused.
@@ -62,6 +65,23 @@ impl IdleState {
         }
     }
 
+    fn remaining(
+        &self,
+        now: Instant,
+        threshold: Duration,
+        status_idle: Duration,
+        activity_idle: Option<Duration>,
+    ) -> Option<Duration> {
+        if threshold.is_zero() || self.released {
+            return None;
+        }
+        let mut effective_idle = now.saturating_duration_since(self.since).min(status_idle);
+        if let Some(age) = activity_idle {
+            effective_idle = effective_idle.min(age);
+        }
+        Some(threshold.saturating_sub(effective_idle))
+    }
+
     fn due(&self, now: Instant, threshold: Duration, status_idle: Duration, activity_idle: Option<Duration>) -> bool {
         !threshold.is_zero()
             && !self.released
@@ -76,12 +96,17 @@ impl IdleState {
 pub(super) fn spawn(sessions: SessionAgents, members: SwarmMembers) {
     tokio::spawn(async move {
         let mut idle: HashMap<String, IdleState> = HashMap::new();
-        let mut interval = tokio::time::interval(CHECK_INTERVAL);
-        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let initial_threshold = Duration::from_secs(crate::config::config().server.idle_hibernation_secs);
+        let mut next_wait = if initial_threshold.is_zero() {
+            MAX_CHECK_INTERVAL
+        } else {
+            initial_threshold.clamp(CHECK_INTERVAL, MAX_CHECK_INTERVAL)
+        };
         loop {
-            interval.tick().await;
+            tokio::time::sleep(next_wait).await;
             let threshold = Duration::from_secs(crate::config::config().server.idle_hibernation_secs);
-            reclaim_idle_caches(&sessions, &members, &mut idle, threshold).await;
+            let (_, wait) = reclaim_idle_caches_with_delay(&sessions, &members, &mut idle, threshold).await;
+            next_wait = wait;
         }
     });
 }
@@ -90,21 +115,34 @@ pub(super) fn spawn(sessions: SessionAgents, members: SwarmMembers) {
 ///
 /// A contended session lock, roster lock or Agent lock is skipped rather than
 /// awaited: the sweep must never queue in front of a turn.
+#[cfg(test)]
 async fn reclaim_idle_caches(
     sessions: &SessionAgents,
     members: &Arc<RwLock<HashMap<String, SwarmMember>>>,
     idle: &mut HashMap<String, IdleState>,
     threshold: Duration,
 ) -> usize {
+    reclaim_idle_caches_with_delay(sessions, members, idle, threshold)
+        .await
+        .0
+}
+
+async fn reclaim_idle_caches_with_delay(
+    sessions: &SessionAgents,
+    members: &Arc<RwLock<HashMap<String, SwarmMember>>>,
+    idle: &mut HashMap<String, IdleState>,
+    threshold: Duration,
+) -> (usize, Duration) {
     if threshold.is_zero() {
         idle.clear();
-        return 0;
+        return (0, MAX_CHECK_INTERVAL);
     }
+    let default_wait = threshold.clamp(CHECK_INTERVAL, MAX_CHECK_INTERVAL);
     let Ok(sessions) = sessions.try_read() else {
-        return 0;
+        return (0, CHECK_INTERVAL);
     };
     let Ok(members) = members.try_read() else {
-        return 0;
+        return (0, CHECK_INTERVAL);
     };
     // A destroyed session must not leave its window behind for a reused id.
     idle.retain(|id, _| sessions.contains_key(id));
@@ -126,6 +164,7 @@ async fn reclaim_idle_caches(
     let mut releases = Vec::new();
     let mut released_writers = Vec::new();
     let mut before = None;
+    let mut earliest_remaining: Option<Duration> = None;
     for (id, agent, member) in candidates {
         let Some((running, last_status_change)) = member else {
             idle.remove(&id);
@@ -154,7 +193,11 @@ async fn reclaim_idle_caches(
             .entry(id.clone())
             .or_insert_with(|| IdleState::new(last_status_change));
         state.observe_status(last_status_change);
-        if !state.due(now, threshold, last_status_change.elapsed(), activity_idle) {
+        let status_idle = last_status_change.elapsed();
+        if !state.due(now, threshold, status_idle, activity_idle) {
+            if let Some(remaining) = state.remaining(now, threshold, status_idle, activity_idle) {
+                earliest_remaining = Some(earliest_remaining.map_or(remaining, |best| best.min(remaining)));
+            }
             continue;
         }
         before.get_or_insert_with(|| crate::process_memory::snapshot_with_source("server_idle_hibernation_before"));
@@ -193,7 +236,10 @@ async fn reclaim_idle_caches(
                 .map(|(before, after)| before as i128 - after as i128),
         ));
     }
-    releases.len()
+    let next_wait = earliest_remaining.map_or(default_wait, |remaining| {
+        remaining.clamp(CHECK_INTERVAL, MAX_CHECK_INTERVAL)
+    });
+    (releases.len(), next_wait)
 }
 
 #[cfg(test)]

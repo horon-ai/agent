@@ -11,19 +11,25 @@ use std::thread::Thread;
 /// The sending end of a queue whose reader parks.
 #[derive(Debug)]
 pub struct Waking<T> {
-    queue: Sender<T>,
+    queue: Option<Sender<T>>,
     reader: Thread,
 }
 
 impl<T> Waking<T> {
     /// Wake `reader` for everything sent into `queue`.
     pub fn new(queue: Sender<T>, reader: Thread) -> Self {
-        Self { queue, reader }
+        Self {
+            queue: Some(queue),
+            reader,
+        }
     }
 
     /// Queue `item` and wake the reader.
     pub fn send(&self, item: T) -> Result<(), SendError<T>> {
-        self.queue.send(item)?;
+        self.queue
+            .as_ref()
+            .expect("Waking queue exists until Drop")
+            .send(item)?;
         self.reader.unpark();
         Ok(())
     }
@@ -31,7 +37,19 @@ impl<T> Waking<T> {
 
 impl<T> Clone for Waking<T> {
     fn clone(&self) -> Self {
-        Self::new(self.queue.clone(), self.reader.clone())
+        Self {
+            queue: self.queue.clone(),
+            reader: self.reader.clone(),
+        }
+    }
+}
+
+impl<T> Drop for Waking<T> {
+    fn drop(&mut self) {
+        // Release the sender before unparking so a parked reader observes
+        // `TryRecvError::Disconnected` immediately upon waking.
+        self.queue.take();
+        self.reader.unpark();
     }
 }
 
@@ -59,6 +77,26 @@ mod tests {
             }
         };
         assert_eq!(item, "hello");
+        assert!(started.elapsed() < Duration::from_secs(10));
+        other.join().expect("the sender ends");
+    }
+
+    #[test]
+    fn dropping_the_last_sender_wakes_a_parked_reader() {
+        let (queue, items) = mpsc::channel::<&str>();
+        let sender = Waking::new(queue, thread::current());
+        let started = Instant::now();
+        let other = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(20));
+            drop(sender);
+        });
+        loop {
+            match items.try_recv() {
+                Err(mpsc::TryRecvError::Disconnected) => break,
+                Err(mpsc::TryRecvError::Empty) => thread::park_timeout(Duration::from_secs(30)),
+                Ok(unexpected) => panic!("unexpected item {unexpected}"),
+            }
+        }
         assert!(started.elapsed() < Duration::from_secs(10));
         other.join().expect("the sender ends");
     }

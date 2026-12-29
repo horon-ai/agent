@@ -46,7 +46,7 @@ pub(super) fn spawn_watchdog() {
         return;
     }
     tokio::spawn(async move {
-        let mut interval = tokio::time::interval(WATCHDOG_INTERVAL);
+        let mut interval = tokio::time::interval_at(tokio::time::Instant::now() + WATCHDOG_INTERVAL, WATCHDOG_INTERVAL);
         loop {
             interval.tick().await;
             crate::process_memory::release_retained_heap_if_excessive(

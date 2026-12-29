@@ -666,6 +666,26 @@ mod hosted_tenant_tests;
 /// Exit code when server shuts down due to idle timeout
 pub const EXIT_IDLE_TIMEOUT: i32 = 44;
 
+/// Wakes the power-inhibitor task when any session enters or leaves a streaming
+/// state, so the inhibitor uses zero wakeups while all sessions are idle.
+static POWER_ACTIVITY: std::sync::OnceLock<tokio::sync::Notify> = std::sync::OnceLock::new();
+
+pub(super) fn notify_power_activity() {
+    if let Some(notify) = POWER_ACTIVITY.get() {
+        notify.notify_waiters();
+    }
+}
+
+/// Wakes the swarm task-staleness monitor when a swarm plan item enters a
+/// running state, so it uses zero wakeups when no swarm task is running.
+static SWARM_TASK_ACTIVITY: std::sync::OnceLock<tokio::sync::Notify> = std::sync::OnceLock::new();
+
+pub(super) fn notify_swarm_task_activity() {
+    if let Some(notify) = SWARM_TASK_ACTIVITY.get() {
+        notify.notify_waiters();
+    }
+}
+
 /// Server state
 pub struct Server {
     provider: Arc<dyn Provider>,
@@ -685,6 +705,9 @@ pub struct Server {
     session_id: Arc<RwLock<String>>,
     /// Number of connected clients
     client_count: Arc<RwLock<usize>>,
+    /// Notified whenever `client_count` drops to zero so idle-timeout monitors
+    /// do not wake on a timer while clients are attached.
+    client_zero: Arc<tokio::sync::Notify>,
     /// Connected client mapping (client_id -> session_id)
     client_connections: Arc<RwLock<HashMap<String, ClientConnectionInfo>>>,
     /// File-touch tracking service (forward path index + reverse session index)
@@ -778,6 +801,7 @@ impl Server {
             is_processing: Arc::new(RwLock::new(false)),
             session_id: Arc::new(RwLock::new(String::new())),
             client_count: Arc::new(RwLock::new(0)),
+            client_zero: Arc::new(tokio::sync::Notify::new()),
             client_connections: Arc::new(RwLock::new(HashMap::new())),
             file_touch: FileTouchService::new(),
             swarm_state: SwarmState::new(
@@ -1330,11 +1354,26 @@ impl Server {
         let stale_swarms_by_id = Arc::clone(&self.swarm_state.swarms_by_id);
         let stale_swarm_plans = Arc::clone(&self.swarm_state.plans);
         let stale_swarm_coordinators = Arc::clone(&self.swarm_state.coordinators);
+        let swarm_task_notify = SWARM_TASK_ACTIVITY.get_or_init(tokio::sync::Notify::new);
         tokio::spawn(async move {
-            let mut interval = tokio::time::interval(crate::server::swarm::swarm_task_sweep_interval());
-            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            let sweep_period = crate::server::swarm::swarm_task_sweep_interval();
             loop {
-                interval.tick().await;
+                let notified = swarm_task_notify.notified();
+                tokio::pin!(notified);
+                notified.as_mut().enable();
+                let has_running = {
+                    let plans = stale_swarm_plans.read().await;
+                    plans.values().any(|plan| {
+                        plan.items
+                            .iter()
+                            .any(|item| matches!(item.status.as_str(), "running" | "running_stale"))
+                    })
+                };
+                if !has_running {
+                    notified.await;
+                    continue;
+                }
+                tokio::time::sleep(sweep_period).await;
                 refresh_swarm_task_staleness(
                     &stale_swarm_members,
                     &stale_swarms_by_id,
@@ -1353,7 +1392,8 @@ impl Server {
             let wd_sessions = Arc::clone(&self.sessions);
             let wd_soft_interrupt_queues = Arc::clone(&self.soft_interrupt_queues);
             tokio::spawn(async move {
-                let mut interval = tokio::time::interval(swarm_watchdog::sweep_interval(stall_after));
+                let period = swarm_watchdog::sweep_interval(stall_after);
+                let mut interval = tokio::time::interval_at(tokio::time::Instant::now() + period, period);
                 interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
                 loop {
                     interval.tick().await;
@@ -1372,7 +1412,8 @@ impl Server {
         let gc_swarm_state = self.swarm_state.clone();
         let gc_soft_interrupt_queues = Arc::clone(&self.soft_interrupt_queues);
         tokio::spawn(async move {
-            let mut interval = tokio::time::interval(swarm::swarm_terminal_member_gc_interval());
+            let period = swarm::swarm_terminal_member_gc_interval();
+            let mut interval = tokio::time::interval_at(tokio::time::Instant::now() + period, period);
             interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             loop {
                 interval.tick().await;
@@ -1415,30 +1456,39 @@ impl Server {
             });
         }
 
-        // Spawn embedding idle monitor so the model can be unloaded when this
-        // server has been quiet for a while.
-        let embedding_idle_secs = embedding_idle_unload_secs();
-        tokio::spawn(async move {
-            let idle_for = std::time::Duration::from_secs(embedding_idle_secs);
-            let mut interval = tokio::time::interval(std::time::Duration::from_secs(EMBEDDING_IDLE_CHECK_SECS));
-            loop {
-                interval.tick().await;
-                let unloaded = crate::embedding::maybe_unload_if_idle(idle_for);
-                if unloaded {
-                    let stats = crate::embedding::stats();
-                    crate::logging::info(&format!(
-                        "Embedding idle monitor: model unloaded (loads={}, unloads={}, calls={}, avg_ms={})",
-                        stats.load_count,
-                        stats.unload_count,
-                        stats.embed_calls,
-                        stats
-                            .avg_embed_ms
-                            .map(|v| format!("{:.1}", v))
-                            .unwrap_or_else(|| "n/a".to_string())
-                    ));
+        // Spawn embedding idle monitor only when local embeddings are compiled
+        // in, and park without polling until a model is actually loaded.
+        if crate::embedding::idle_unload_supported() {
+            let embedding_idle_secs = embedding_idle_unload_secs();
+            tokio::spawn(async move {
+                let idle_for = std::time::Duration::from_secs(embedding_idle_secs);
+                let check_period = std::time::Duration::from_secs(EMBEDDING_IDLE_CHECK_SECS);
+                loop {
+                    crate::embedding::wait_for_load().await;
+                    loop {
+                        tokio::time::sleep(check_period).await;
+                        let unloaded = crate::embedding::maybe_unload_if_idle(idle_for);
+                        if unloaded {
+                            let stats = crate::embedding::stats();
+                            crate::logging::info(&format!(
+                                "Embedding idle monitor: model unloaded (loads={}, unloads={}, calls={}, avg_ms={})",
+                                stats.load_count,
+                                stats.unload_count,
+                                stats.embed_calls,
+                                stats
+                                    .avg_embed_ms
+                                    .map(|v| format!("{:.1}", v))
+                                    .unwrap_or_else(|| "n/a".to_string())
+                            ));
+                            break;
+                        }
+                        if !crate::embedding::stats().loaded {
+                            break;
+                        }
+                    }
                 }
-            }
-        });
+            });
+        }
 
         heap_release::spawn_watchdog();
 
@@ -1726,15 +1776,26 @@ impl Server {
             crate::logging::info("Debug control enabled; idle timeout monitor disabled.");
         } else {
             let idle_client_count = Arc::clone(&self.client_count);
+            let idle_client_zero = Arc::clone(&self.client_zero);
             let idle_sessions = Arc::clone(&self.sessions);
             let idle_swarm_state = self.swarm_state.clone();
             let idle_server_name = self.identity.name.clone();
             tokio::spawn(async move {
                 let mut idle_since: Option<std::time::Instant> = None;
-                let mut check_interval = tokio::time::interval(std::time::Duration::from_secs(10));
 
                 loop {
-                    check_interval.tick().await;
+                    // Register before reading `client_count` so a disconnect
+                    // between the check and the await cannot lose the wakeup.
+                    let became_zero = idle_client_zero.notified();
+                    tokio::pin!(became_zero);
+                    became_zero.as_mut().enable();
+                    if *idle_client_count.read().await > 0 {
+                        idle_since = None;
+                        became_zero.await;
+                        continue;
+                    }
+
+                    tokio::time::sleep(std::time::Duration::from_secs(10)).await;
 
                     if let Some(_idle) = reload_when_idle::try_exit(
                         &idle_client_count,
@@ -1779,7 +1840,8 @@ impl Server {
     fn spawn_idle_compaction_monitor(sessions: SessionAgents, members: idle_hibernation::SwarmMembers) {
         idle_hibernation::spawn(Arc::clone(&sessions), members);
         tokio::spawn(async move {
-            let mut interval = tokio::time::interval(crate::compaction::jobs::IDLE_SWEEP_INTERVAL);
+            let period = crate::compaction::jobs::IDLE_SWEEP_INTERVAL;
+            let mut interval = tokio::time::interval_at(tokio::time::Instant::now() + period, period);
             interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             loop {
                 interval.tick().await;
@@ -1843,14 +1905,17 @@ impl Server {
 
         crate::logging::info("power_inhibit: monitoring active sessions to prevent sleep while streaming");
 
+        let activity = POWER_ACTIVITY.get_or_init(tokio::sync::Notify::new);
         tokio::spawn(async move {
-            let mut interval = tokio::time::interval(RECONCILE_INTERVAL);
-            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             let mut last_active: Option<bool> = None;
             loop {
-                interval.tick().await;
+                // Register before inspecting `swarm_members` so a turn starting
+                // concurrently cannot leave the inhibitor parked idle.
+                let notified = activity.notified();
+                tokio::pin!(notified);
+                notified.as_mut().enable();
 
-                // Re-evaluate the config each tick so toggling it at runtime
+                // Re-evaluate the config each wake so toggling it at runtime
                 // takes effect without restarting the daemon.
                 let power = &crate::config::config().power;
                 let enabled = power.prevent_sleep_while_streaming;
@@ -1865,6 +1930,15 @@ impl Server {
                     last_active = Some(active);
                 }
                 inhibitor.set_active(active);
+
+                if active {
+                    tokio::select! {
+                        () = &mut notified => {}
+                        () = tokio::time::sleep(RECONCILE_INTERVAL) => {}
+                    }
+                } else {
+                    notified.await;
+                }
             }
         });
     }

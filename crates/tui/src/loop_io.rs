@@ -868,16 +868,19 @@ impl Frames {
     }
 
     /// How long the loop may rest: until text that arrived between two frames
-    /// may be drawn, and [`STILL_REST`] when nothing is being watched and the
-    /// screen stands still.
-    pub fn rest(&self, watching: bool, now: Instant) -> Duration {
+    /// may be drawn, [`REST`] while watching or dragging, [`STILL_REST`] when
+    /// files are polled, and `None` (park indefinitely) when an OS file watcher
+    /// owns live reloads.
+    pub fn idle_rest(&self, watching: bool, polled_files: bool, now: Instant) -> Option<Duration> {
         let since = now.duration_since(self.last_draw);
         if self.stream {
-            self.motion.stream_interval().saturating_sub(since).min(REST)
+            Some(self.motion.stream_interval().saturating_sub(since).min(REST))
         } else if watching || since < STILL_AFTER {
-            REST
+            Some(REST)
+        } else if polled_files {
+            Some(STILL_REST)
         } else {
-            STILL_REST
+            None
         }
     }
 
@@ -916,16 +919,24 @@ mod tests {
     fn only_a_still_screen_with_nothing_to_watch_rests_long() {
         let drawn = Instant::now();
         let mut frames = Frames::new(Motion::default(), drawn);
-        let rest =
-            |frames: &Frames, watching, after| frames.rest(watching, drawn + Duration::from_millis(after)).as_millis();
-        assert_eq!(rest(&frames, false, 1_000), 500);
-        assert_eq!(rest(&frames, true, 1_000), 50);
+        let rest = |frames: &Frames, watching, polled, after| {
+            frames
+                .idle_rest(watching, polled, drawn + Duration::from_millis(after))
+                .map(|duration| duration.as_millis())
+        };
+        assert_eq!(rest(&frames, false, true, 1_000), Some(500));
+        assert_eq!(rest(&frames, false, false, 1_000), None);
+        assert_eq!(rest(&frames, true, false, 1_000), Some(50));
         assert_eq!(
-            rest(&frames, false, 100),
-            50,
+            rest(&frames, false, false, 100),
+            Some(50),
             "a drag draws in every pass and must go on"
         );
         frames.request_stream();
-        assert_eq!(rest(&frames, false, 1_000), 0, "text is waiting for its frame");
+        assert_eq!(
+            rest(&frames, false, false, 1_000),
+            Some(0),
+            "text is waiting for its frame"
+        );
     }
 }

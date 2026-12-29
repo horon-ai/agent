@@ -23,6 +23,7 @@ pub mod context;
 mod dock;
 mod edit_preview;
 mod editor;
+mod file_watch;
 mod fuzzy;
 pub mod gallery;
 mod git_review;
@@ -560,6 +561,9 @@ where
     // The state the window title already carries: `title.start` wrote it, and
     // the first frame must not write it again.
     let mut shown_state = window::state(app, state_supported);
+    let mut watched_cwd = app.cwd.clone();
+    let mut watched_theme = themes.source_path().map(std::path::Path::to_path_buf);
+    let watcher = file_watch::FileWatcher::start(watch_set(reloader, themes, keys, app));
     loop {
         let mut changed = match loop_io::drain_events(app) {
             loop_io::Redraw::Immediate => true,
@@ -598,31 +602,75 @@ where
                 changed = true;
             }
         }
-        // Reloaders check for changes once per second.
-        if let Some(reload) = reloader.tick() {
-            for warning in reload.warnings {
-                app.warn(format!("settings: {warning}"));
-            }
-            apply_settings(app, &reload.settings, themes);
-            changed = true;
+        // Keep the OS file watcher synced with the active session cwd and
+        // custom theme file; fall back to 1s polling when no OS watcher covers
+        // the current watch set.
+        if let Some(watcher) = watcher.as_ref()
+            && (app.cwd != watched_cwd || themes.source_path() != watched_theme.as_deref())
+        {
+            watched_cwd = app.cwd.clone();
+            watched_theme = themes.source_path().map(std::path::Path::to_path_buf);
+            watcher.update(watch_set(reloader, themes, keys, app));
         }
-        let theme_warnings = themes.tick();
-        if !theme_warnings.is_empty() {
-            for warning in theme_warnings {
-                app.warn(format!("theme: {warning}"));
+        let polled_files = watcher.as_ref().is_none_or(|watcher| !watcher.is_active());
+        if polled_files {
+            // Reloaders check for changes once per second.
+            if let Some(reload) = reloader.tick() {
+                for warning in reload.warnings {
+                    app.warn(format!("settings: {warning}"));
+                }
+                apply_settings(app, &reload.settings, themes);
+                changed = true;
             }
-            apply_settings(app, reloader.settings(), themes);
-            changed = true;
-        }
-        if let Some(reload) = keys.tick() {
-            for warning in reload.warnings {
-                app.warn(format!("keys: {warning}"));
+            let theme_warnings = themes.tick();
+            if !theme_warnings.is_empty() {
+                for warning in theme_warnings {
+                    app.warn(format!("theme: {warning}"));
+                }
+                apply_settings(app, reloader.settings(), themes);
+                changed = true;
             }
-            app.bindings = reload.bindings;
-            changed = true;
+            if let Some(reload) = keys.tick() {
+                for warning in reload.warnings {
+                    app.warn(format!("keys: {warning}"));
+                }
+                app.bindings = reload.bindings;
+                changed = true;
+            }
+            // Reread command files only when their stamps change.
+            changed |= app.tick_commands();
+        } else if watcher.as_ref().is_some_and(file_watch::FileWatcher::take_dirty) {
+            if let Some(reload) = reloader.check_now() {
+                for warning in reload.warnings {
+                    app.warn(format!("settings: {warning}"));
+                }
+                apply_settings(app, &reload.settings, themes);
+                changed = true;
+            }
+            let theme_warnings = themes.check_now();
+            if !theme_warnings.is_empty() {
+                for warning in theme_warnings {
+                    app.warn(format!("theme: {warning}"));
+                }
+                apply_settings(app, reloader.settings(), themes);
+                changed = true;
+            }
+            if let Some(reload) = keys.check_now() {
+                for warning in reload.warnings {
+                    app.warn(format!("keys: {warning}"));
+                }
+                app.bindings = reload.bindings;
+                changed = true;
+            }
+            changed |= app.check_commands_now();
+            if let Some(watcher) = watcher.as_ref()
+                && (app.cwd != watched_cwd || themes.source_path() != watched_theme.as_deref())
+            {
+                watched_cwd = app.cwd.clone();
+                watched_theme = themes.source_path().map(std::path::Path::to_path_buf);
+                watcher.update(watch_set(reloader, themes, keys, app));
+            }
         }
-        // Reread command files only when their stamps change.
-        changed |= app.tick_commands();
         changed |= app.tick_replay();
         if loop_io::sync_mouse_capture(app, &mut mouse_captured) {
             changed = true;
@@ -654,7 +702,27 @@ where
             None => {
                 let waiting = match input.waiting() {
                     Ok(false) => {
-                        std::thread::park_timeout(frames.rest(app.is_watching(), std::time::Instant::now()));
+                        let now = std::time::Instant::now();
+                        let polled_files = watcher.as_ref().is_none_or(|watcher| !watcher.is_active());
+                        let mut timeout = frames.idle_rest(app.is_watching(), polled_files, now);
+                        if app.statusline.shows(statusline::SegmentId::Time) {
+                            let clock_wait = statusline::until_next_minute();
+                            timeout = Some(timeout.map_or(clock_wait, |current| current.min(clock_wait)));
+                        }
+                        let resources_shown =
+                            app.statusline.shows(statusline::SegmentId::Resources) && !app.disconnected;
+                        if let Some(resource_wait) = app.resources.next_poll_in(
+                            app.session_id.as_deref(),
+                            resources_shown,
+                            app.pending_turn,
+                            now,
+                        ) {
+                            timeout = Some(timeout.map_or(resource_wait, |current| current.min(resource_wait)));
+                        }
+                        match timeout {
+                            Some(duration) => std::thread::park_timeout(duration),
+                            None => std::thread::park(),
+                        }
                         input.waiting()
                     }
                     known => known,
@@ -727,6 +795,30 @@ where
         frames.request();
     }
     (if failure.is_some() { 1 } else { app.exit_code }, failure)
+}
+
+/// Assemble the settings, theme, keybinding, and command paths observed for
+/// live reload.
+fn watch_set(
+    reloader: &settings::Reloader,
+    themes: &ThemeLoader,
+    keys: &keys::Loader,
+    app: &App,
+) -> file_watch::WatchSet {
+    let sources = reloader.sources();
+    let mut files = vec![sources.global.clone(), keys.path().to_path_buf()];
+    if let Some(project) = sources.project.as_ref() {
+        files.push(project.clone());
+    }
+    files.extend(sources.configs.iter().cloned());
+    if let Some(theme_path) = themes.source_path() {
+        files.push(theme_path.to_path_buf());
+    }
+    let mut dirs = vec![horon_agent_sdk::user_horon_agent_home().join("commands")];
+    if let Some(cwd) = app.cwd.as_deref() {
+        dirs.push(std::path::Path::new(cwd).join(".horon").join("commands"));
+    }
+    file_watch::WatchSet { files, dirs }
 }
 
 /// Render one frame.

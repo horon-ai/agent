@@ -88,6 +88,7 @@ pub(super) struct ServerRuntime {
     is_processing: Arc<RwLock<bool>>,
     session_id: Arc<RwLock<String>>,
     client_count: Arc<RwLock<usize>>,
+    client_zero: Arc<tokio::sync::Notify>,
     client_connections: Arc<RwLock<HashMap<String, ClientConnectionInfo>>>,
     swarm_state: SwarmState,
     plan_proposals: PlanProposalStore,
@@ -118,6 +119,7 @@ impl ServerRuntime {
             is_processing: Arc::clone(&server.is_processing),
             session_id: Arc::clone(&server.session_id),
             client_count: Arc::clone(&server.client_count),
+            client_zero: Arc::clone(&server.client_zero),
             client_connections: Arc::clone(&server.client_connections),
             swarm_state: server.swarm_state.clone(),
             plan_proposals: Arc::clone(&server.plan_proposals),
@@ -294,7 +296,14 @@ impl ServerRuntime {
     }
 
     async fn decrement_client_count(&self) {
-        *self.client_count.write().await -= 1;
+        let is_zero = {
+            let mut count = self.client_count.write().await;
+            *count -= 1;
+            *count == 0
+        };
+        if is_zero {
+            self.client_zero.notify_waiters();
+        }
         crate::runtime_memory_log::emit_event(crate::runtime_memory_log::RuntimeMemoryLogEvent::new(
             "client_disconnected",
             "client_count_decremented",

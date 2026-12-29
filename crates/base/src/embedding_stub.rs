@@ -116,6 +116,14 @@ pub fn embed(text: &str) -> Result<EmbeddingVec> {
     anyhow::bail!("Embeddings feature not compiled in this build")
 }
 
+pub fn idle_unload_supported() -> bool {
+    false
+}
+
+pub async fn wait_for_load() {
+    std::future::pending::<()>().await
+}
+
 pub fn maybe_unload_if_idle(idle_for: Duration) -> bool {
     logging::debug(&format!(
         "embedding idle unload skipped in stub idle_secs={}",

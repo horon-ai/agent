@@ -57,13 +57,6 @@ pub use runtime::{
 pub(crate) use sessions::strip_user_system_reminders;
 pub use swarm::SwarmRow;
 
-/// The longest the bridge rests before it looks again.
-///
-/// A command and an event both end the rest themselves (`wake`,
-/// [`EventStream::unpark_on_event`]). This is for what cannot: a client that is
-/// gone without a last command.
-const REST: Duration = Duration::from_secs(2);
-
 /// How many ready events one pass forwards before it hands control back.
 ///
 /// A stream faster than the UI must not be throttled to one event per pass,
@@ -750,7 +743,7 @@ fn take_command(commands: &Receiver<Command>, flowing: bool) -> CommandPoll {
         Err(mpsc::TryRecvError::Disconnected) => CommandPoll::Disconnected,
         Err(mpsc::TryRecvError::Empty) => {
             if !flowing {
-                thread::park_timeout(REST);
+                thread::park();
             }
             CommandPoll::Idle
         }

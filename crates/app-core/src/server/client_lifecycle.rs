@@ -184,7 +184,7 @@ fn should_start_idle_soft_interrupt(
 }
 
 struct RequestHandlerWatchdog {
-    done: Arc<AtomicBool>,
+    handle: tokio::task::JoinHandle<()>,
 }
 
 struct RequestHandlerWatchdogContext {
@@ -202,18 +202,13 @@ struct RequestHandlerWatchdogContext {
 
 impl RequestHandlerWatchdog {
     fn spawn(ctx: RequestHandlerWatchdogContext) -> Self {
-        let done = Arc::new(AtomicBool::new(false));
-        let done_for_task = Arc::clone(&done);
-        tokio::spawn(async move {
+        let handle = tokio::spawn(async move {
             let started = Instant::now();
             let mut previous_threshold = Duration::ZERO;
             for threshold_ms in REQUEST_HANDLER_STALL_THRESHOLDS_MS {
                 let threshold = Duration::from_millis(threshold_ms);
                 tokio::time::sleep(threshold.saturating_sub(previous_threshold)).await;
                 previous_threshold = threshold;
-                if done_for_task.load(Ordering::Acquire) {
-                    return;
-                }
                 crate::logging::event_warn(
                     "SERVER_REQUEST_HANDLER_STALLED",
                     vec![
@@ -244,13 +239,13 @@ impl RequestHandlerWatchdog {
                 );
             }
         });
-        Self { done }
+        Self { handle }
     }
 }
 
 impl Drop for RequestHandlerWatchdog {
     fn drop(&mut self) {
-        self.done.store(true, Ordering::Release);
+        self.handle.abort();
     }
 }
 
