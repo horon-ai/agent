@@ -32,7 +32,7 @@ HTTP+SSE 서버에 연결한다. 기존 stdio 설정은 계속 동작한다.
 
 ### 설정
 
-원격 서버는 `~/.horon/mcp.json`이나 프로젝트의 `.mcp.json`에 추가한다.
+원격 서버는 `~/.horon/mcp.json`이나 프로젝트의 `.horon/mcp.json`(`.mcp.json`과 `.claude/mcp.json`보다 우선)에 추가한다. 각 파일은 `mcpServers`나 `servers`를 받고, `httpUrl`/`serverUrl`을 `url`로 읽으며, 인자가 붙은 배열 `command`를 지원하고, `args`·`env`·`headers`의 숫자와 불리언을 문자열로 변환한다. `"args": ""`는 `[]`로, 공백 없는 단일 문자열은 `[str]`로 정규화하되(공백이 든 문자열이나 배열 `command` 옆의 비배열 `args`는 거부), `mcpServers`/`servers`가 빠진 단일 서버 파일은 `no mcpServers`를 보고하고 `type: "sdk"` 같은 알 수 없는 외부 전송은 건너뛰며, 잘못된 항목만 격리해 정상 서버는 그대로 로드하고 `unusable_files` 진단은 따옴표 안 문자열 본문·비밀값·제어 문자를 지운다(`crates/base/src/mcp/server_entry.rs`, `sources.rs`).
 
 ```json
 {
@@ -101,12 +101,20 @@ authorization-code 흐름을 마친다. `--no-browser`는 시스템 브라우저
 
 MCP 관리 도구는 `url`, `transport`, `headers`로 즉석 원격 연결을 받거나,
 그 필드 없이 이름이 지정된 설정 서버에 연결한다. `command`, `args`, `env`는
-여전히 로컬 stdio 연결 필드다.
+여전히 로컬 stdio 연결 필드다. `[tools] disabled`와 하위 에이전트 `disallowedTools`는
+하이픈·밑줄 충돌 없이 정식 `(server, raw)` 식별자를 대조하고 `mcp` 관리 동작 전체
+(`list`, `connect`, `disconnect`, `status`, `logout`, `resources`, `read_resource`,
+`prompts`, `get_prompt`)를 제한하며, `bash`가 금지된 경우 `command`를 넣은 즉석 stdio
+`connect`를 거부한다. `/mcp`는 `connected`, `connecting`,
+`not connected; /mcp probe <name> says why`, `enabled`, `disabled` 상태를 표시하고,
+`/mcp probe`는 `command`에 공백이 든 `NotFound` 오류에 힌트를 붙이며, stdio 시작 실패나
+호출 중 종료는 정제·비밀 마스킹된 `LastWords` stderr 줄을 덧붙인다
+(`; it last wrote: ...`, `crates/base/src/mcp/last_words.rs`).
 
 ### 서버가 시작한 요청
 
 서버가 클라이언트에 무언가를 물을 수 있다. 답하는 메서드는 둘뿐이고, 두 전송이 같은 함수로 답하므로
-서로 어긋나지 않는다(`crates/base/src/mcp/protocol.rs:144-157`).
+서로 어긋나지 않는다(`crates/base/src/mcp/protocol.rs:155-169`).
 
 | 메서드 | 응답 |
 | --- | --- |
@@ -116,9 +124,9 @@ MCP 관리 도구는 `url`, `transport`, `headers`로 즉석 원격 연결을 �
 
 `roots`는 연결에 내줄 루트 목록이 있을 때만 선언하고, 기본값은 꺼짐이다. `[mcp] expose_roots` 설정이 이 선언을 여는데,
 답하면 모든 서버에 이 세션이 어느 디렉터리에서 일하는지 알려 주기 때문이다
-(`crates/base/src/config/default_file.rs:400-403`). 켜면 루트 하나가 세션 프로젝트 폴더이고, 프로젝트 폴더가 없으면
-프로세스 작업 디렉터리다(`crates/base/src/mcp/client.rs:113-138`). 루트 목록이 없으면 기능 선언을 빼고 `roots/list`도
-거부한다(`crates/base/src/mcp/protocol.rs:76-102`). 목록은 `initialize` 뒤에 바뀌지 않으므로 서버는
+(`crates/base/src/config/default_file.rs:445-448`). 켜면 루트 하나가 세션 프로젝트 폴더이고, 프로젝트 폴더가 없으면
+프로세스 작업 디렉터리다(`crates/base/src/mcp/client.rs:152-177`). 루트 목록이 없으면 기능 선언을 빼고 `roots/list`도
+거부한다(`crates/base/src/mcp/protocol.rs:91-117`). 목록은 `initialize` 뒤에 바뀌지 않으므로 서버는
 `notifications/roots/list_changed`를 듣지 못한다고 통보받는다.
 
 ### 시작, 연결 대기, 프롬프트 캐싱
@@ -141,11 +149,16 @@ MCP 관리 도구는 `url`, `transport`, `headers`로 즉석 원격 연결을 �
 
 헤드리스 모드에는 기존 동작이 하나 더 있다. `horon run`은 첫 턴 전에
 유효한 캐시 스키마가 없는 켜진 서버를 최대 5초 기다린다.
-웜 캐시면 이 대기를 건너뛰고, 서버 연결이 실패하면 바로 기다림을 끝낸다. 이번 실행에서 빠진
-서버는 이유와 함께 stderr에 나온다. `HORON_AGENT_RUN_MCP_WAIT_MS=0`으로 끄고, 다른 밀리초 값을
+웜 캐시면 이 대기를 건너뛰고, 서버 연결이 실패하면 바로 기다림을 끝낸다. 읽을 수 없는
+`mcp.json` 파일(`unusable_files`)과 대기 중 실패하거나 시간 초과된 서버는 이유와 함께
+stderr에 나온다. `HORON_AGENT_RUN_MCP_WAIT_MS=0`으로 끄고, 다른 밀리초 값을
 주면 그 값이 예산이 된다. `HORON_AGENT_RUN_MCP=0`이면 그 실행에서 MCP 등록 자체를 건너뛴다.
 꺼진 서버는 예산을 쓰지 않고,
-준비 판정은 정규화된 도구 이름 접두사가 아니라 정확한 서버 식별자를 쓴다.
+준비 판정은 정규화된 도구 이름 접두사가 아니라 정확한 서버 식별자를 쓴다. 끊긴 전송은 전송
+전에만 한 번 재연결하며(`crates/base/src/mcp/manager.rs:738-767`, `McpWatchState`로 동적
+재연결 연동) 이미 보낸 도구 호출은 다시 시도하지 않는다. 발견 단계는 손상된 항목을 건너뛰고
+도구를 중복 제거하며 빈 `inputSchema`에 기본값을 넣고 `isError: true` 응답을
+`ToolVerdict::Failed`로 표시한다(`crates/base/src/mcp/tool_result.rs:48-50`).
 
 `auto`와 `deferred` MCP 모드에서 연결, 연결 해제, 도구 발견은
 즉시 등록 도구 접두사와 정적 시스템 프롬프트를 안정적으로 유지한다. provider 고유의

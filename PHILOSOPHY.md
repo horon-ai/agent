@@ -57,7 +57,7 @@ omp2 is a much larger product (about 1.17 million lines of Rust and 1,361 locked
 | Degradation receipts | A reduced tool schema or a dropped request parameter writes one receipt (kind, target) and emits an SDK event; no degradation means identical bytes (`crates/harness-api-server/src/degradation_receipts.rs`) | #152 |
 | Honest ledger | Losing cells stay in the results with a reason (`packages/docs-site/reference/performance/results.mdx`); compatibility decisions and the ratchets that guard them are written down (`packages/docs-site/reference/architecture/crates.mdx`, "Growth ratchets") | #148, #153 |
 | Typed errors at the boundary | The public Rust SDK returns an error enum, with `thiserror` as a direct dependency of `horon-agent-sdk` (`crates/agent-sdk/src/errors.rs`) | #156 |
-| Measured tool placement | Todo, session search, and swarm are part of `core` (`CORE_TOOLS` in `crates/base/src/config.rs`) and sit in the listed tier behind `toolbox`, not among the seven eager tools. An SDK-driven session keeps session search and swarm off unless its `enabled` list names them | #154, #155 |
+| Measured tool placement | `core` sends twelve eager tools (including `todo`) plus `toolbox` (and `eval` when Python is on `PATH`), while `session_search` and `swarm` stay part of `core` (`CORE_TOOLS` in `crates/base/src/config/tool_surface.rs`) and sit in the listed tier behind `toolbox`. An SDK-driven session keeps `session_search` and `swarm` off unless its `enabled` list names them | #154, #155 |
 | Written-down principles | This document and a short section in `AGENTS.md` | #149 |
 
 ## Left out, and why
@@ -75,4 +75,4 @@ omp2 is a much larger product (about 1.17 million lines of Rust and 1,361 locked
 
 ## Changing this document
 
-Edit `PHILOSOPHY.md` and `PHILOSOPHY.ko.md` in the same commit with the same headings, tables, and links (`python3 scripts/ci/check_docs_pairs.py` checks it). Neither file is compiled into the binary; only `README.md` and `docs/` are (`crates/app-core/build.rs`), so this document adds no install size.
+Edit `PHILOSOPHY.md` and `PHILOSOPHY.ko.md` in the same commit with the same headings, tables, and links (`python3 scripts/ci/check_docs_pairs.py` checks it). Neither file is compiled into the binary; only `docs/` is embedded (`crates/app-core/build.rs`; root `README.md` is not embedded), so this document adds no install size.

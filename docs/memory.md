@@ -44,7 +44,7 @@ Read one in full with `read memory://<id>`, or list with `read memory://` ([read
 | Command | Purpose |
 | --- | --- |
 | `horon memory list\|search\|stats` | Inspect stored memories in the wiki store |
-| `horon memory export <output> [--scope ...]` | Export to a file; recognizable credentials are masked, file mode `0600` |
+| `horon memory export <output> [--scope ...]` | Export to a file; recognizable credentials are masked, file mode `0600`, refuses FIFO/special targets |
 | `horon memory import <file>` | Import a JSON file |
 | `horon memory migrate [--dry-run]` | Import pre-wiki `memory/*.json` files (they are never modified) |
 
@@ -53,13 +53,13 @@ regardless of `[memory] backend`. It does not inspect other backend stores,
 including remote Hindsight banks. Use `/memory stats` or `/memory diagnose`
 inside a session to inspect the active backend.
 
-`horon volume export|import` backs up the memory wiki alone; sessions, configuration and credentials are not in the file ([hosting.md](hosting.md)).
+`horon volume export|import` backs up the memory wiki alone (`export` refuses FIFO/special targets); sessions, configuration and credentials are not in the file ([hosting.md](hosting.md)).
 
 ## Pluggable memory backends
 
-Choose a memory backend with `[memory] backend` in `config.toml`, `HORON_AGENT_MEMORY_BACKEND` / `OMP_MEMORY_BACKEND`, `horon config set memory.backend <kind>`, or `/memory backend [global] <kind>` inside a session. Select the backend in the Memory tab of `/settings` or pin it for a trusted repository with `[memory] backend` in `.horon/memory.toml`. Changing the project file requires a new `--trust-workspace` approval. Existing Wiki data remains available when upgrading.
+Choose a memory backend with `[memory] backend` in `config.toml`, `HORON_AGENT_MEMORY_BACKEND` / `OMP_MEMORY_BACKEND`, `horon config set memory.backend <kind>`, or `/memory backend [global] <kind>` inside a session (`global` saves `[memory] backend` in `config.toml`). Select the backend in the Memory tab of `/settings` or pin it for a trusted repository with `[memory] backend` in `.horon/memory.toml`. Changing the project file requires a new `--trust-workspace` approval. Existing Wiki data remains available when upgrading.
 
-For this session only, `/memory off` stops memory tools, recall and automatic extraction. `/memory on` restores the previous selection or uses Wiki when there is no configured backend. The session keeps its choice, and that of `/memory backend <kind>`, when it is resumed or forked. These commands preserve existing memories and the normal session history.
+For this session only, `/memory off` stops memory tools, recall and automatic extraction. `/memory on` restores the previous selection or uses Wiki when there is no configured backend. A persisted non-`off` `/memory backend <kind>` choice overrides `[features] memory = false` unless `managed.toml` locks `features.memory` or `memory.backend`. Both choices persist across restarts even on zero-message sessions, are inherited across forks and handoffs, and synchronize the session's memory tool surface across cold, headless, and ambient sessions. These commands preserve existing memories and the normal session history.
 
 | Backend | Storage and behavior | Agent tools |
 | --- | --- | --- |
@@ -82,7 +82,7 @@ On first use, the default Mnemopi local embedder downloads the `minishlab/potion
 
 For semantic search in Korean and other languages, set `[mnemopi] embedding_variant = "multilingual"`. First use downloads the two files for `minishlab/blink-multilingual-64M` (267.65 MB combined). Set `llm_mode = "none"` to skip the language model call for fact extraction.
 
-Hindsight uses the normalized Git origin to identify a repository, or the primary checkout path when there is no origin. To share a project across machines, map the default key from `/memory stats` on each machine to the same value in `[hindsight.project_ids]`.
+Hindsight uses the normalized Git origin to identify a repository, or the primary checkout path when there is no origin. To share a project across machines, map the default key from `/memory stats` on each machine to the same value in `[hindsight.project_ids]`. Both Hindsight and Mnemopi HTTP clients use the OS platform TLS trust store and bypass system proxies for loopback addresses (`localhost`, `127.0.0.1`, `::1`).
 
 To reconnect an older Hindsight store, keep the original `api_url`, base bank and `scoping`. For `per-project-tagged`, set the mapping value to the text after `project:` in the old tag. For `per-project`, use the old identifier after `<base>-` in the bank name. This selects the original bank and its local outbox. Run `/memory sync` to send queued writes. If two repositories once shared that identifier, inspect the bank before reconnecting it. Set `HINDSIGHT_API_TOKEN` when the server requires a token.
 

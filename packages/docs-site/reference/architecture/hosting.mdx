@@ -23,17 +23,17 @@ What each mode does with an MCP server or a package child, the `HOSTED_POLICY` a
 
 ## The startup boundary
 
-A per-user container refuses to start unless all of the following hold. `Server::run`, `horon-agent run`, and `horon-agent mcp` enforce the startup check (`hosted_tenant::enforce_at_startup`) before binding a socket or running, exiting with status `1` and a message naming the failed condition or invalid `HORON_AGENT_HOSTING_MODE`.
+A per-user container refuses to start unless all of the following hold. `hosted_tenant::confirm_before_side_effects()` (`src/cli/startup.rs:169-188`, `crates/app-core/src/server/hosted_tenant.rs:48-57`) runs across **all** local online commands before sockets, logs, permission hardening, or config migrations execute, exiting with status `1` and a message naming the failed condition or invalid `HORON_AGENT_HOSTING_MODE` (and emitting structured JSON or NDJSON errors for `horon run --json` and `--ndjson`). Once configuration loads, `hosted_tenant::enforce_at_startup()` checks `[gateway] enabled` and records the active policy. Blank `HORON_HOME` and `HORON_AGENT_RUNTIME_DIR` values are treated as unset, and hosting configuration reads guard against FIFOs and other non-regular files (`read_regular_file`).
 
 | Condition | Why |
 | --- | --- |
-| `HORON_HOME` is set, absolute, exists, is a directory, is owner-only (`0700`) and is not a symlink | The customer's state must live on a directory only that container can enter |
+| `HORON_HOME` is set (non-blank), absolute, exists, is a directory, is owner-only (`0700`) and is not a symlink | The customer's state must live on a directory only that container can enter |
 | `HORON_HOME` is not `$HOME/.horon` | A hosted customer must never be served from the operator's own home |
-| `HORON_AGENT_RUNTIME_DIR` is set, absolute, owner-only and not inside the home | Sockets stay off the volume, and the runtime directory is separate from durable state |
+| `HORON_AGENT_RUNTIME_DIR` is set (non-blank), absolute, owner-only and not inside the home | Sockets stay off the volume, and the runtime directory is separate from durable state |
 | `HORON_AGENT_TENANT_ID` is set and valid | Every hosted process carries its audit label |
 | `[gateway] enabled` is false | The TCP gateway binds an address outside the container's socket boundary |
 
-A shared worker starts without those per-user-container boundary checks (`horon-agent run` and `horon-agent mcp` still validate `HORON_AGENT_HOSTING_MODE`) so its own gate can refuse the operations it must not run: it never allows child processes or remote MCP connections for a customer, and also refuses `horon mcp list` (`HOSTED_POLICY`, exit `1`), whatever `config.toml` says.
+A shared worker starts without those per-user-container boundary checks (every local online command still validates `HORON_AGENT_HOSTING_MODE` via `confirm_before_side_effects()`) so its own gate can refuse the operations it must not run: it never allows child processes or remote MCP connections for a customer, and also refuses `horon mcp list` (`HOSTED_POLICY`, exit `1`), whatever `config.toml` says.
 
 ## Image, volume and runtime layout
 
@@ -220,4 +220,4 @@ daemons are separate, and the boundary test starts two daemons and asserts exact
 
 With `HORON_AGENT_HOSTING_MODE` absent, nothing changes: the daemon serves the operator's own home, the gateway default stays off, and every existing command behaves as before. Hosted mode adds a startup check and a launcher; it does not alter sessions, the wire protocol or configuration semantics outside the `[hosting]` section.
 
-The volume commands (`horon volume ...`) are additive: they act on the volume `HORON_HOME` resolves to and change nothing unless an operator runs one. The write fence is a file only a quiesce writes, so an unfenced store behaves exactly as before, and the memory store's own writes are the only thing the fence gates.
+The volume commands (`horon volume ...`) are additive: they act on the volume `HORON_HOME` resolves to and change nothing unless an operator runs one, and `horon volume export` refuses FIFO and other special-file output targets (`refuse_special_output`). The write fence is a file only a quiesce writes, so an unfenced store behaves exactly as before, and the memory store's own writes are the only thing the fence gates.

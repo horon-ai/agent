@@ -18,7 +18,7 @@ The workspace ships two executables built from one engine. The split is the rule
 | `crates/harness-api-server` | `horon-agent-harness-api-server` | `horon-agent-harness-api-bridge` | The bridge and translate layer between the daemon and the harness API. The shipped `horon-agent` binary hosts the same bridge as the `api-bridge` subcommand, and the standalone binary stays for older installations the SDK still looks for. |
 | `crates/tui` | `horon-tui` | `horon-tui` | The terminal client: transcript, input, approval prompt, settings screen, themes and key bindings. It depends on `horon-agent-sdk`, `horon-agent-tool-types` and the leaf `horon-agent-build-meta`, and nothing of the engine. |
 
-`scripts/ci/check_headless_graph.py` walks every package reachable from `horon-agent` and fails on `ratatui`, `crossterm`, `horon-tui` and the `horon-agent-tui*` prefix, so the boundary is enforced rather than reviewed. The client is built with its own cargo invocation so its feature set never unifies into the `horon-agent` package, and `horon-agent` launches it by replacing its own process on a terminal (`src/cli/tui_handoff.rs`); [runtime/TUI.md](/reference/runtime/tui) documents that handoff and the client's user files.
+`scripts/ci/check_headless_graph.py` walks every package reachable from `horon-agent` and fails on `ratatui`, `crossterm`, `horon-tui` and the `horon-agent-tui*` prefix, so the boundary is enforced rather than reviewed. The client is built with its own cargo invocation so its feature set never unifies into the `horon-agent` package, and `horon-agent` launches it by replacing its own process on a terminal (`src/cli/tui_handoff.rs`); [reference/runtime/tui](/reference/runtime/tui) documents that handoff and the client's user files.
 
 This document defines the target structure that keeps `horon-agent` modular without turning shared crates into a dumping ground. It carries the practical decision rules. Use it when deciding whether to move a type, helper, or behavior out of the root crate.
 
@@ -283,8 +283,8 @@ python3 scripts/ci/check_growth_ratchets.py --list
 | Internal legacy markers | Rust lines matching `legacy`, `deprecated`, `compat_alias` or `back.?compat`, outside the excluded subtrees | `scripts/ci/internal_legacy_markers.ratchet.json` |
 | String results | Rust lines whose signature returns `Result<_, String>`; a string error carries no type, so a caller cannot branch on the cause | `scripts/ci/result_string.ratchet.json` |
 
-The lockfile ceiling is 659 entries. The increase from 657 covers exactly two
-local workspace packages, `horon-agent-extension-sdk` and
+The lockfile ceiling is 661 entries (`scripts/ci/lockfile_packages.ratchet.json`),
+including the local workspace packages `horon-agent-extension-sdk` and
 `horon-package-example`. Neither is a dependency of the `horon-agent` binary,
 and neither adds an external lockfile entry.
 
@@ -518,13 +518,13 @@ These boundaries hold when you move crates or widen the tool surface. Each item 
 ### The auto-continue budget belongs to turn state and is capped
 
 - The auto-continue budget lives in `TurnState` and returns to 0 on each new turn
-  (`crates/agent-runtime/src/turn_state_tests.rs:201-208`).
+  (`crates/agent-runtime/src/turn_state.rs:561,570,729-737`).
 - The cap is 2 (`crates/agent-runtime/src/turn_recovery.rs:31`).
 - The auto-continue decision for an unexpected stop uses the same function in both turn loops (sequential and streaming)
-  (`crates/app-core/src/agent/turn_loops.rs:1457-1460`,
-  `crates/app-core/src/agent/interrupts.rs:861-871`). Both call
+  (`crates/app-core/src/agent/turn_loops.rs:1455`,
+  `crates/app-core/src/agent/interrupts.rs:886`). Both call
   `maybe_auto_continue_unexpected_stop`, which is defined in
-  `crates/app-core/src/agent/turn_recovery_wiring.rs:127`.
+  `crates/app-core/src/agent/turn_recovery_wiring.rs:186`.
 
 ### Queue consumption commits memory and disk together
 
@@ -544,9 +544,8 @@ These boundaries hold when you move crates or widen the tool surface. Each item 
 ### Midstream rules and foreign rule import are off by default
 
 - `[[stream_rules]]` entries are enforced only when `[features] stream_rules` is on, and the default is
-  off (`crates/base/src/config/default_file.rs:100-118`,
-  `crates/config-types/src/feature.rs:10-95`,
-  `crates/config-types/src/lib.rs:1077`).
+  off (`crates/base/src/config/default_file.rs:114-130`,
+  `crates/config-types/src/feature.rs:10-101`).
 - Importing external agent rule files is also off by default
   (`FeatureConfig` in `crates/base/src/config.rs`).
 

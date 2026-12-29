@@ -13,12 +13,12 @@ A session is the conversation, its todos, goal, artifacts and runtime journal. I
 | Start fresh in the same folder | `/new` |
 | Branch from an earlier point into a new session | `/fork` |
 | Rename | `/rename <title>` or `horon session rename` |
-| Keep going after the folder was renamed or moved | `horon session move <id> <new folder> --apply` |
+| Keep going after the folder was renamed or moved | `horon session move <id> <new folder> --apply` (clears saved `shell_dir`) |
 | Hide from the list without deleting | `horon session archive`; bring back with `horon session restore` or `/archived` |
 | Delete for good | `horon session delete <id> --yes`, or `/session delete` for the current one |
-| A readable transcript | `horon export <id>` (Markdown) or `--html` (offline HTML); secrets redacted, tool results over 4 KiB cut |
+| A readable transcript | `horon export <id>` (Markdown) or `--html` (offline HTML); skips `<system-reminder>`, strips 7/8-bit ANSI before redaction and trailing swarm reminders, cuts tool results over 4 KiB, refuses FIFO `--out` |
 | Move a session to another machine | `horon session export <id> --output <dir>` then `horon session import <dir>` (original events and blobs) |
-| Check for damage | `horon session inspect <id> [--json]` (read-only), `horon session doctor` |
+| Check for damage | `horon session inspect <id> [--json]` (read-only), `horon session doctor` (`torn_tail_bytes`, `messages=<n>`, `migration_required=true`), `horon session recover-to <id> --output <dir>` |
 | Bring in a Claude Code or Codex transcript | `horon session import-transcript <file> --apply`, then `horon --resume <id>` with the id it prints |
 
 These commands take the session ID, its memorable short name (`fox`) or its whole title. A name that several sessions share is refused with their IDs.
@@ -27,9 +27,9 @@ Before writing an offline session bundle, import checks that every declared even
 
 A repaired or rewound session keeps the branch it left. The bundle names the branch the exporting machine worked on, and a machine without work of its own in that session continues there. A bundle written by an older version does not name it; export the session again with this version.
 
-A session whose stored records are damaged is left out of `horon --resume` and `horon --continue`, and named on stderr. The others stay available.
+A session whose stored records are damaged is left out of `horon --resume` and `horon --continue`, and named on stderr; attempting to resume a damaged session prints the `horon session recover-to <id> --output <new folder>` command. The others stay available.
 
-The terminal client says so when it opens a session whose folder is gone. A session that is still open somewhere takes the folder or name that `horon session move` or `rename` gave it over with its next message.
+The terminal client says so when it opens a session whose folder is gone. A session that is still open somewhere adopts metadata-only updates (`adopt_metadata_tail`) before turns, resumes, subscribe/attach, and aging, while unmerged non-metadata divergence fails closed with `SourceConflict`. Destructive or rewriting CLI operations (`delete`, `move`, `rename`, `migrate`, `move-to-worktree`) refuse a session held open elsewhere with `the session is open in horon-tui or another Horon process; leave it there and try again`.
 
 `horon --continue` opens your own conversations and the forks of them. It leaves out a session that an agent started, such as a reviewer or a worker; open one with `horon --resume <id>`.
 
@@ -49,7 +49,7 @@ An imported transcript is text only; commands and other tool calls stay in it as
 - The full stored history, including tool calls and results.
 - Older parts that compaction summarized: the model sees the summary; the original stays readable through `read history://current`. When this happens on its own during a conversation, `horon-tui` says so in one line, with the size before and after. When there is no time for a summary, the oldest messages are left out instead, and the line says that.
 - Undo history does not survive a restart ([editing.md](editing.md)).
-- The session keeps its provider profile and model; `/model` changes them.
+- The session keeps its provider profile, model, and persisted per-session choices across restarts even when zero messages were saved (`plan-mode/`, `memory_off`/`memory_backend`, `trim_chars`, `shell_dir`, `service_tier`, `advisor`, effort, `autoreview`/`autojudge`, `--add-dir`, subagent models and preset, and monotonic `consult`); `/fork`, `/side`, and handoffs inherit those choices together with language, timezone, and persona (`Session::inherit_choices`). `/model` changes the provider profile and model.
 
 ## Moving a session to another machine
 

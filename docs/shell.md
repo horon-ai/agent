@@ -17,8 +17,8 @@
 | Argument | Meaning |
 | --- | --- |
 | `command` | The shell command |
-| `cwd` | Directory for this call; later calls reuse it |
-| `timeout` | Milliseconds, default 120,000, max 600,000, `0` disables. A value from 1 to 999 is read as seconds |
+| `cwd` | Directory for this call; later calls reuse it, persisted as `shell_dir` across restarts and resumes (cleared by `horon session move --apply`) |
+| `timeout` | Milliseconds, default 120,000, max 600,000, `0` disables. A value from 1 to 999 is read as seconds (`601..=999` clamps to `600000ms` with a note) |
 | `run_in_background` | Return at once; the task id is in the result |
 | `name` | 1–48 chars of `a-z0-9._-`. Naming always runs in the background and ignores `timeout`. `""` counts as omitted |
 | `ready` | For a named service: `log` regex and/or `port` to wait for, `timeout_secs` (default 30) |
@@ -67,11 +67,11 @@ When the artifact budget is full, `HORON_AGENT_JOBS_ARTIFACT_RETENTION=rotate` (
 
 `action: create` with `kind: file` (absolute `path`) or `kind: command` (`command`, `cwd`); `list`, `inspect`, `cancel`, `rearm`. A command monitor needs the same approval as `bash`, and so does `rearm`. A restored session marks command monitors that were still running `needs_rearm` instead of restarting processes.
 
-A change wakes you with one line that says what changed, at most every 30 seconds for one monitor; what happens in between is counted in the next wake. A monitor is `stopped` once its command ended, and its last wake gives the exit status and the last line of output.
+A change wakes you with one line that says what changed, at most every 30 seconds for one monitor; what happens in between is counted in the next wake. A monitor is `stopped` once its command ended, draining buffered output before exit so its last wake gives the exit status and the trailing output line.
 
 ## `eval`
 
-- Needs Python 3.10+ on `PATH`; one cell per call (`code`, `timeout` 1–3600 s, default 30, `reset: true` for a fresh kernel). State persists while the kernel lives and the directory stays the same.
+- Needs Python 3.10+ on `PATH`; one cell per call (`code`, `timeout` 1–3600 s, default 30, `reset: true` for a fresh kernel). State persists while the kernel lives and the directory stays the same. Captures both text stdout and binary `sys.stdout.buffer` writes, and drops any controlling TTY so subprocesses never steal terminal input.
 - Approval follows the same tiers as `bash`. Python runs with the agent user's OS permissions, not inside the QuickJS sandbox. See [safety.md](safety.md).
 - Inside a cell: `await tool.read(file_path="x")`, `await tool.bash(command="...")`; a refusal raises `RuntimeError`.
 - Inline output up to 50 KiB; more is kept at an `artifact://` address.
@@ -103,7 +103,7 @@ Runs a program under the debugger that is installed. Prefer it to adding print s
 
 ## `codemode`
 
-Runs a QuickJS program with no direct filesystem, network, or process access. Send the body of an async function as `code`. Use `listTools()` and `describeTool(name)` to inspect the session's available tools, then call one with `await tools.<name>({...})` or `await callTool(name, args)`. Allowed MCP tools work the same way. `codemode` and `batch` are excluded inside the program; `Promise.all` can run independent calls. A failing call throws, and any earlier effects are not rolled back. Session tool policy still applies. Use a direct tool for one simple operation.
+Runs a QuickJS program with no direct filesystem, network, or process access. Send the body of an async function as `code` (unknown input fields are rejected strictly). Use `listTools()` and `describeTool(name)` to inspect the session's available tools, then call one with `await tools.<name>({...})` or `await callTool(name, args)`. Allowed MCP tools work the same way. `codemode` and `batch` are excluded inside the program; `Promise.all` can run independent calls. A failing call throws, and any earlier effects are not rolled back. Session tool policy still applies. Use a direct tool for one simple operation.
 
 Limits are 64 MiB of QuickJS heap, 300 seconds, and 2,000 dispatched calls per run. Code Mode is available by default in builds with QuickJS (not FreeBSD); `[tools] codemode = false` disables it. Use Python Eval for Python-specific computation or a persistent kernel, not as an equivalent sandbox.
 

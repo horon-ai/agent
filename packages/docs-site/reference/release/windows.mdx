@@ -45,8 +45,6 @@ $script = [scriptblock]::Create((irm https://raw.githubusercontent.com/horon-ai/
 & $script -ConfigureAlacritty
 ```
 
-HoronAgent may also offer this option interactively after startup.
-
 When the release has no matching prebuilt Windows asset, the install script does not silently start a long build; it prints a message the user can act on and fails. To explicitly allow a source build, run:
 
 ```powershell

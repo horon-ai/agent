@@ -3,7 +3,7 @@ title: CLI
 description: "Every horon subcommand: serve, run, repl, api-bridge, acp, rpc, sessions, providers, cloud move."
 ---
 
-Bare `horon` checks terminal handoff conditions first (`stdin` and `stdout`
+Inside a Tern terminal pane, bare `horon` registers itself in Tern's `settings.json` and hands the interactive session directly to native plugin-free Tern GUI chat (`tern acp horon`, `src/cli/tern_handoff.rs`; set `HORON_NO_TERN=1` to skip Tern handoff). `horon install-release` and `horon update` perform the same Tern registration automatically when Tern is installed (unless `HORON_NO_TERN=1`, `HORON_NO_SETUP=1`, or `CI` is set). Outside Tern (or with `HORON_NO_TERN=1`), bare `horon` checks terminal handoff conditions first (`stdin` and `stdout`
 are terminals, `HORON_NO_TUI` is unset, `horon-tui` sits beside the binary);
 only when all hold does it start the server if needed and replace itself with
 `horon-tui`. A pipe, `HORON_NO_TUI=1`, or a missing sibling starts no daemon,
@@ -11,13 +11,15 @@ prints the condition and its remedy (or the install hint only when the sibling
 is missing), then exits `1`. Running `horon-tui` directly exits `1` on a pipe
 without entering the alternate screen and renders `"terminal too small"` below
 `20x6` cells while preserving any input draft and ignoring keystrokes until the
-terminal grows back.
+terminal grows back. When a command uses an unfamiliar flag or subcommand from
+another agent's CLI habits, Horon appends an `In horon this is: ...` hint to
+stderr (`src/cli/habits.rs`).
 
 ## Core commands
 
 | Command | What it does |
 | --- | --- |
-| `horon run "<message>"` | Send one message, run tools until the turn ends, exit. Exits `1` on guardrail stops (e.g. `content_filter`), `length`, or empty turns; `auto_poke` defaults to `6` follow-up turns (`HORON_AGENT_RUN_AUTO_POKE=0` disables, stops early on unchanged todos). With `--json` or `--ndjson`, `usage` in the closing record is the last request and `total_usage` the whole run. A run stays open for background work that has to wake the agent and goes on with the result, for up to 30 minutes or `--max-time`; a server left running in the background does not hold it. A run that answered while older messages are still being summarized waits up to 60 seconds for the summary, within `--max-time`, so the next run can use it; Ctrl-C skips the wait. `--max-cost <USD>` rejects unpriced remote routes upfront (`1`) while explicitly local unpriced endpoints warn on stderr. Supports `--json`, `--ndjson`, `--no-session`, `--max-time <SECONDS>`, `--wait-async`, `--a2ui` / `--a2ui-catalog <URI>`, `--approval <write\|all>`, `--config <FILE>`, and `--output-schema <SCHEMA\|@FILE>`, which prints only JSON that matches the schema. |
+| `horon run "<message>"` | Send one message, run tools until the turn ends, exit. Exits `1` on guardrail stops (e.g. `content_filter`), `length`, or empty turns; `auto_poke` defaults to `6` follow-up turns (`HORON_AGENT_RUN_AUTO_POKE=0` disables, stops early on unchanged todos). With `--json` or `--ndjson`, `usage` in the closing record is the last request and `total_usage` the whole run. A run stays open for background work that has to wake the agent and goes on with the result, for up to 30 minutes or `--max-time`; a server left running in the background does not hold it. A run that answered while older messages are still being summarized waits up to 60 seconds for the summary, within `--max-time`, so the next run can use it; Ctrl-C skips the wait. `--max-cost <USD>` rejects unpriced remote routes upfront (`1`) while explicitly local unpriced endpoints warn on stderr. Supports `--thinking`, `--service-tier`, `--advisor <on\|off>`, `--persona <selector>`, `--system-prompt`, `--append-system-prompt`, `--system-template`, `--approve-plan`, `--print-thoughts`, `--no-pty`, `--warn-cost <USD>`, `--json`, `--ndjson`, `--no-session`, `--max-time <SECONDS>`, `--wait-async`, `--a2ui` / `--a2ui-catalog <URI>`, `--approval <write\|all>`, `--config <FILE>`, and `--output-schema <SCHEMA\|@FILE>`, which prints only JSON that matches the schema. |
 | `horon repl` | One line at a time in the terminal, without the full-screen client. |
 | `horon serve` | Background agent daemon on a Unix socket (or named pipe on Windows; `HORON_AGENT_SOCKET`). |
 | `horon api-bridge` | Harness API for SDK clients on a Unix socket or Windows named pipe (`HORON_AGENT_API_SOCKET`), with optional bearer-authenticated `--api-bind <IP:PORT>` TCP listener (`alias: api`). |
@@ -47,7 +49,7 @@ These flags apply across commands (including bare `horon`, `run`, `repl`, `serve
 | `--model-preset <NAME>` | Start with `[model_presets.<NAME>]`, which names main and subagent models and efforts (`run`, `repl`, interactive client). |
 | `--rules <PATTERNS>`, `--no-rules`, `--skills <PATTERNS>`, `--no-skills`, `--no-context-files` | Filter or disable native Markdown rules, skills, or project context files. |
 | `--add-dir <PATH>`, `-C/--cwd <DIR>`, `--remote-working-dir <DIR>` | Extra workspace roots (writable inside hosted containment) and local/remote working directories. |
-| `--plan`, `--goal <TEXT>`, `--goal-budget <TOKENS>` | Start in read-only plan mode or attach a goal with a token budget. |
+| `--plan`, `--goal <TEXT>`, `--goal-budget <TOKENS>` | Start in read-only plan mode (persists on interactive sessions; `horon run --plan` is scoped to that run only) or attach a goal with a token budget. |
 | `--isolated-profile <NAME>`, `--show-profile`, `--trust-workspace` | Isolated config/session/socket profile, profile inspection, or recording project-local MCP trust. |
 | `--resume [<ID>]`, `--continue`, `--quiet`, `--trace`, `--no-update` | Resume a session (or latest), silence extra output, enable tracing, or skip update checks. |
 
@@ -94,9 +96,12 @@ reads that bundle back.
 
 `horon session archive` and `horon session restore` only record a state change.
 `horon session delete <session> --yes` is the one destructive command: the
-transcript, todos, the goal attachment, artifacts and the runtime journal all go,
-and a session a running daemon has open is refused. An id with nothing stored prints
-`no stored session` (`"status": "not_found"` with `--json`) and exits `0`.
+transcript, todos, the goal attachment, artifacts and the runtime journal all go.
+Mutating session commands (`delete`, `move`, `rename`, `migrate`,
+`move-to-worktree`) refuse a session open elsewhere with
+`the session is open in horon-tui or another Horon process; leave it there and
+try again`. An id with nothing stored prints `no stored session`
+(`"status": "not_found"` with `--json`) and exits `0`.
 
 ## Unattended runs
 
@@ -124,12 +129,12 @@ and a session a running daemon has open is refused. An id with nothing stored pr
 | `horon api-credentials issue\|rotate\|revoke\|list` | Manage bearer tokens accepted by `api-bridge --api-bind`. |
 | `horon package install\|list\|verify\|disable\|remove` | Install and manage user-installed extension and plugin packages (`verify` checks all published catalog records against recorded hashes and takes no `<id>`). |
 | `horon skills ...` | List skills with their provenance, or install one from an approved source. |
-| `horon mcp list` | Configured MCP servers and their local authentication state, without connecting (refused under `HORON_AGENT_HOSTING_MODE=shared-worker` with `HOSTED_POLICY`, exit `1`). `test <server>`, `login <server>` and `logout <server>` manage one remote server's OAuth credentials; the bare `horon mcp` prints its usage because it needs a subcommand. |
+| `horon mcp list` | Configured MCP servers and their local authentication state, without connecting (warns on unreadable or malformed `mcp.json`; refused under `HORON_AGENT_HOSTING_MODE=shared-worker` with `HOSTED_POLICY`, exit `1`). `test <server>`, `login <server>` and `logout <server>` manage one remote server's OAuth credentials; the bare `horon mcp` prints its usage because it needs a subcommand. |
 | `horon memory list\|search\|export\|import\|stats\|migrate [--dry-run]` | Wiki store only, regardless of the active session backend: list by scope and tag, search, export (masking recognizable credentials and writing `0o600` with `O_NOFOLLOW`), import a JSON file, print statistics, or migrate legacy memory files. |
 | `horon preview <read\|agentgrep\|web_search> <json>` | Run one read-only built-in locally without a model or session. |
 | `horon diagnostics <files...>` | List language-server diagnostics before edits, or delegate selected ones (`--select` with `--delegate`). |
 | `horon persona list\|show [<selector>]\|use <id>\|new <selector> [--from <selector>]\|set <selector> <key> <value>\|delete <selector>\|reset\|validate <selector>` | Manage personas, the agent's name and voice: list them, show one, choose the default, create one from a commented template, change a field, delete, go back to the built-in `horon`, or check a file. `--json` on `list` and `show`. See [Personas](/reference/runtime/persona). `horon run --persona <selector>` uses one for a single run. |
-| `horon config show [--json] \| check [--json] \| get <key> \| set <key> <value>` | `show` inspects effective configuration (read-only). `check` validates `config.toml` (applying one-time legacy `swarm_spawn_mode` migration) and exits `1` on malformed TOML, unknown keys, invalid language or timezone, an unknown tool profile, `approval_mode` or `secrets_mode`, or an unknown `[provider] default_provider`. `get` reads one allow-listed effective key; `set` persists a writable key such as `language`, `timezone` or `memory.backend` in `config.toml` and leaves the rest of the file, comments included, as it is. |
+| `horon config show [--json] \| check [--json] \| get <key> \| set <key> <value>` | `show` inspects effective configuration (read-only). `check` validates `config.toml` (applying one-time legacy `swarm_spawn_mode` migration), exits `1` on malformed TOML, unknown keys, invalid language or timezone, unknown mode/access values (`approval_mode`, `secrets_mode`, tool profile, `[storage] sync`, `[irc] external_policy`, etc.), or an unknown `[provider] default_provider`, and emits `note` diagnostics for no-effect settings and unstartable hook commands without failing. `get` reads one allow-listed effective key; `set` persists a writable key such as `language`, `timezone` or `memory.backend` in `config.toml` and leaves the rest of the file, comments included, as it is. |
 | `horon images ...` | List generated images of a session or copy one (read-only). |
 | `horon volume ...` | Back up or restore the memory wiki, or delete this user's data volume. |
 | `horon agents [list\|show\|create\|edit\|rename\|delete\|reset\|set]` | List subagent roles with their effective model and effort, and create, edit, rename, delete, reset or configure them without starting a session. |

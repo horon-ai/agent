@@ -13,7 +13,7 @@ horon acp            # handle ACP v1 over standard input and output
 
 `acp` writes nothing but ACP messages to stdout (line-delimited UTF-8 JSON). Logs go to stderr, and the process exits as soon as stdin closes. A request still being handled never gets its response.
 
-Model calls go straight to the endpoint of the wire the active `[providers.<name>]` profile's `type` names (Chat Completions, OpenAI Responses, Anthropic Messages, or Gemini generateContent), so that profile has to be ready first. Configuration and API keys follow [MODEL.md](/reference/provider/model).
+Model calls go straight to the endpoint of the wire the active `[providers.<name>]` profile's `type` names (Chat Completions, OpenAI Responses, Anthropic Messages, or Gemini generateContent), so that profile has to be ready first. Configuration and API keys follow the [model configuration reference](/reference/provider/model).
 
 `acp` connects to the agent daemon. When no daemon is running, `acp` starts one itself and asks for the tool profile in `[acp] tool_profile` (default `acp`). A daemon that is already running keeps its own settings. A `--tool-profile` you pass directly wins over both. `-p`, `-m` and `--provider-profile` choose the model of every session `session/new` creates, whether or not the daemon was already running; a model that the session cannot use fails that `session/new`.
 
@@ -168,7 +168,7 @@ A client that names itself `tern` gets the whole catalog the terminal client lis
 - A command that is a terminal screen, such as `/settings` or `/keys`, answers with the line that opens the session in the terminal client.
 - Tern answers its own names itself (`/model`, `/agents`, `/copy`, `/new` and others), so Horon's `/agents` is listed as `/agent_models`.
 
-`plan` appears only when the `todo` tool is available. Under default settings that tool exists only when `horon acp` started the daemon with the `acp` profile. A daemon started first by the desktop app or by `serve` runs the `core` profile, so no plan updates appear.
+`plan` appears whenever the `todo` tool is available. Under default settings `todo` is available in both the `acp` profile and the `core` profile (where it is an eager tool), so plan updates appear whether `horon acp` or `serve` started the daemon; profiles without `todo` (such as `minimal` or `none`, or an explicit disable) emit no plan updates.
 
 ### The acp tool profile
 
@@ -235,7 +235,7 @@ The `mcpServers` of `session/new`, `session/load` and `session/resume` are used 
 
 ## Isolation from other clients
 
-ACP-only events (client requests, permission questions, plans, diffs) leave only through the transport the ACP connection owns. Desktop, web, `run` and `serve` clients attached to the same daemon do not receive them. Files, terminals and permission requests from those clients' turns never reach the editor either. Once the ACP connection is gone, no ACP mode remains on the session.
+ACP-only events (client requests, permission questions, plans, diffs) leave only through the transport the ACP connection owns. Other clients (`horon-tui`, SDKs, `rpc`, `run` and `serve`) attached to the same daemon do not receive them. Files, terminals and permission requests from those clients' turns never reach the editor either. Once the ACP connection is gone, no ACP mode remains on the session.
 
 ## ACP v2
 

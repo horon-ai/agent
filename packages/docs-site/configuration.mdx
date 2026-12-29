@@ -7,8 +7,9 @@ The configuration file is `~/.horon/config.toml` (`<home>/config.toml` when
 `HORON_HOME` is set). Run `horon config check [--json]` to validate it before
 launch: it applies a one-time migration from legacy `swarm_spawn_mode` values
 and exits `1` on malformed TOML, unknown TOML keys, a mode this version does not know, an invalid language or timezone, or an unknown `[provider]
-default_provider`. A setting this version accepts and does not use gets a
-`note` line and does not change the exit code. Use `horon config show [--json]` to inspect the effective
+default_provider`. A setting this version accepts and does not use or a hook
+command that cannot start (missing binary, not executable, or unclosed quote)
+gets a `note` line and does not change the exit code. Use `horon config show [--json]` to inspect the effective
 configuration, `horon config get <key>` to read one allow-listed effective key,
 and `horon config set memory.backend <kind>` to persist the memory backend.
 
@@ -29,7 +30,7 @@ timezone = "Asia/Seoul"
 
 Both settings default to `auto`. A valid environment value overrides the file. If a `[display]` key is missing or `auto`, Horon checks the top-level key before using host detection. Keep just one copy of each setting.
 
-Check the result with `horon config get language` and `horon config get timezone`. In the [terminal client](/reference/runtime/tui), `/language status` and `/tz status` show the active choices. SDK clients can [override one session](/reference/protocol/harness-api#language-and-timezone).
+Check the result with `horon config get language` and `horon config get timezone`. Daemon slash commands (`/plan`, `/memory`, `/trim`, `/loop`, `/goal`, `/dirs`) reply in the session's active language. In the [terminal client](/reference/runtime/tui), `/language status` and `/tz status` show the active choices. SDK clients can [override one session](/reference/protocol/harness-api#language-and-timezone).
 
 For the memory controls that can be edited from the terminal client or CLI, see the [Memory settings editor](/reference/runtime/memory#memory-settings-editor). The client saves these on the daemon, not in `tui.toml`.
 
@@ -148,13 +149,17 @@ image = "my-image-model"
 | `[tools] edit_diagnostics` | `running` | `start`, `off` |
 | `[sandbox] enabled`, `network`, `writable` | `false`, `true`, `[]` | `enabled = true` confines commands and file tools to the workspace; `HORON_AGENT_SANDBOX` ([reference](/reference/safety/security#sandbox-for-commands)) |
 | `[tools] irc` | `true` | `false`; `HORON_AGENT_IRC` overrides it per process |
-| `[irc] mailbox_cap`, `max_body_bytes`, `wait_max_secs`, `broadcast_concurrency` | `100`, `65536`, `300`, `16` | any value >= 1 |
+| `[irc]` policy and limits | `mailbox_cap = 100`, `max_body_bytes = 65536`, `wait_max_secs = 300`, `broadcast_concurrency = 16`, `external_policy = "ask"`, `consent_timeout_secs = 60`, `peer_rate_limit = 30`, `peer_rate_window_secs = 60`, `external_wake_budget = 20`, `external_wake_window_secs = 600`, `max_auto_turns = 8` | `external_policy`: `ask`, `allow`, `deny`, `confirm`; numeric caps clamp to >= 1 |
 | `[memory] backend` | `off` in a fresh home (`wiki` on an existing wiki home) | `wiki`, `sharpshooter`, `mnemopi`, `local`, `hindsight`; `[memory] protocol_enabled = false` keeps ACP/RPC sessions off unless opted in |
 | `[provider] stream_idle_timeout_secs` | `180` (scales `2x` on `high`, `3x` on `xhigh`, `4x` on `max`/`swarm`) | `HORON_AGENT_STREAM_IDLE_TIMEOUT_SECS`; a profile's `stream_idle_timeout_secs` overrides without effort scaling |
 | `[provider] max_retries` | `8` (counts the initial attempt on rate limits with retry hints) | `0` or `1` disables retries; `HORON_AGENT_MAX_RETRIES` |
 | `[features] crash_bundles` | `true` | `false` |
 | `[features] turn_recovery` | `conservative` | `aggressive`, `off` |
 | `[features] foreign_rules`, `stream_rules`, `repeat_guard` | `false` | `true` |
+| `[features] foreign_rules_mode` | `"inline"` | `"rulebook"` (lists imported foreign rules as an index instead of inlining their full text) |
+| `[autoreview] enabled`, `model` | `false`, unset (uses session model) | `enabled = true` spawns an async read-only post-turn review on changed files; `model` overrides the reviewer model |
+| `[autojudge] enabled`, `model`, `attempt_timeout_ms` | `false`, unset (`judge` role), `3000` | `enabled = true` judges semantic premature stops; `0` uses `3000` ms, values above `30000` ms clamp |
+| `[ambient]` | `enabled = false`, `min_interval_minutes = 5`, `max_interval_minutes = 120`, `pause_on_active_session = true`, `proactive_work = true`, `work_branch_prefix = "ambient/"`, `approval_timeout_secs = 1800`, `approval_default_on_timeout = "deny"`, `approval_for_clientless_runs = false` | Optional `provider`, `model`, `api_daily_budget`, `daily_budget_usd` (negative/non-finite USD values stop cycles immediately; failed cycles preserve due tasks; tool policy restrictions are honored) |
 | `[features] effort_keywords` | `true` | `false` |
 | `[rules] omp_user` | `false` | `true` reads `~/.omp/agent/rules/` and `~/.omp/agent/RULES.md` |
 | `[agents] swarm_delegation` | `auto` suggests `task` for independent work | `eager` suggests it more often. `off` omits the advice. Tool permissions stay unchanged. `HORON_AGENT_SWARM_DELEGATION` overrides it per process. |
@@ -183,7 +188,7 @@ with fresh state. `0` disables the sweep; the daemon checks every ten seconds.
 
 ## Settings an administrator fixes
 
-One file holds settings for everyone on a machine, with the keys of `config.toml`: `/etc/horon/managed.toml` on Linux, `/Library/Application Support/Horon/managed.toml` on macOS and `C:\Program Files\Horon\managed.toml` on Windows. Its values win over the user's file, `--config` files, flags and environment variables; a flag, command or request that asks for another value is refused and names the file.
+One file holds settings for everyone on a machine, with the keys of `config.toml`: `/etc/horon/managed.toml` on Linux, `/Library/Application Support/Horon/managed.toml` on macOS and `C:\Program Files\Horon\managed.toml` on Windows. Its values win over the user's file, `--config` files, flags and environment variables; a launch flag (`--model`, `--provider-profile`, `--advisor`, `--thinking`, `--tool-profile`, `--tools`, `--disabled-tools`, `--disable-base-tools`, `--mcp-tools`, `--mcp-tools-token-threshold`, `--language`, `--timezone`, `--role`, `--prewalk`, `--no-prewalk`, `--service-tier`, `--persona`), slash command (including `/memory off`, `/memory backend`, and live `/advisor` toggles when `features.memory`, `memory.backend`, or `advisor.enabled` is fixed), or client request that asks for another value is refused and names the file.
 
 ```toml
 [tools]
@@ -197,7 +202,7 @@ Horon does not start while the file has a mistake, and `horon config show` names
 
 ## Environment-only settings
 
-- `HORON_HOME` — data directory, default `~/.horon`. Each home has its own daemon: the first one to start uses the shared socket, and a command of another home uses a runtime directory of its own below it. A program that opens a socket by itself, such as an SDK client, needs `HORON_AGENT_RUNTIME_DIR` or `--isolated-profile` to reach the second one.
+- `HORON_HOME` — data directory, default `~/.horon`. Whitespace-only values of `HORON_HOME`, `HORON_AGENT_RUNTIME_DIR`, `XDG_RUNTIME_DIR`, and `TMPDIR` count as unset. Each home has its own daemon: the first one to start uses the shared socket, and a command of another home uses a runtime directory of its own below it. A program that opens a socket by itself, such as an SDK client, needs `HORON_AGENT_RUNTIME_DIR` or `--isolated-profile` to reach the second one.
 - `HORON_AGENT_TOOL_PROFILE` — overrides `[tools] profile` for one process.
 - `HORON_AGENT_STORAGE_SYNC` — overrides `[storage] sync`; an unknown value falls
   back to `full` with one warning.
@@ -206,7 +211,7 @@ Horon does not start while the file has a mistake, and `horon config show` names
 - `HORON_AGENT_JOBS_ARTIFACT_RETENTION` — `rotate` (default) reclaims the oldest
   background task artifacts when the budget is full; `preserve` refuses to start
   a new task instead.
-- `HORON_AGENT_HOSTING_MODE` — `per-user-container` or `shared-worker`; validated at startup by `serve`, `run`, and `mcp` (unknown values exit `1`; `shared-worker` also refuses `horon mcp list` with `HOSTED_POLICY`, exit `1`).
+- `HORON_AGENT_HOSTING_MODE` — `per-user-container` or `shared-worker`; validated before sockets, logs, or chmods across **all** local online commands via `hosted_tenant::confirm_before_side_effects()` (unknown values or broken container boundaries exit `1`, emitting structured JSON/NDJSON errors on `run --json` and `--ndjson`; `shared-worker` also refuses `horon mcp list` with `HOSTED_POLICY`, exit `1`).
 - `HORON_AGENT_TENANT_ID` — 1 to 63 lowercase ASCII letters, digits, and hyphens (starting and ending with a letter or digit); required in hosted modes as an audit label and directory name.
 - `HORON_AGENT_API_BIND` / `HORON_AGENT_API_INSECURE_BEHIND_PROXY` — authenticated TCP listener address and TLS-proxy override for `api-bridge` (`--api-bind` / `--api-insecure-behind-proxy` take precedence).
 - `HORON_AGENT_MEMORY_BACKEND` (or `OMP_MEMORY_BACKEND`) — overrides `[memory] backend` for one process (including ACP and RPC sessions).

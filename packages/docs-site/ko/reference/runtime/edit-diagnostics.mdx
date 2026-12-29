@@ -1,30 +1,40 @@
 ---
 title: "편집 후 언어 서버 진단"
-description: "상태는 #558 설계 제안이다. 직접 호출하는 LSP 도구는 진단과 이름 바꾸기, 코드 작업을 제공한다. 이 설계는 Horon이 편집 결과를 기록한 뒤 읽기 전용 보고를 선택해서 받는 방법을 추가한다. 도구 참조"
+description: "파일을 바꾼 뒤 백그라운드로 언어 서버 오류를 확인하는 기능이며 [tools] edit_diagnostics로 제어한다(기본값: running)."
 ---
 
-상태는 #558 설계 제안이다. 직접 호출하는 LSP 도구는 진단과 이름 바꾸기, 코드 작업을 제공한다. 이 설계는 Horon이 편집 결과를 기록한 뒤 읽기 전용 보고를 선택해서 받는 방법을 추가한다. [도구 참조](/ko/reference/runtime/tools)
+편집 후 언어 서버 진단은 Horon이 파일 변경을 기록한 뒤 백그라운드에서 언어 서버 검사를 돌려, 새로 생긴 컴파일·타입 오류를 다음 요청 전이나 턴이 끝나기 전에 모델에 전달한다. [도구 참조](/ko/reference/runtime/tools)도 함께 본다.
 
-## 설계 결정
+## 설정
 
-| 선택지 | 결과 |
+`config.toml`의 `[tools] edit_diagnostics`가 변경 파일을 검사할 언어 서버 범위를 정한다(`crates/base/src/config.rs:826,950`, `crates/base/src/config/default_file.rs:302`). 기본으로 켜져 있다.
+
+```toml
+[tools]
+edit_diagnostics = "running" # "running"(기본값), "start", "off"
+```
+
+| 값 | 동작 |
 | --- | --- |
-| 편집마다 포매터 실행 | 새 쓰기가 생기고 프로젝트 명령이 실행될 수 있다. |
-| 기존 LSP 등록부에서 진단 조회 | 신뢰하는 서버 선택을 재사용하고 제한된 보고를 돌려준다. 이 방식을 선택한다. |
-| 수동 진단만 사용 | 제어권을 유지하지만 턴이 긴 워커에서는 편집 직후 결과를 놓칠 수 있다. |
+| `"running"`(기본값) | 편집한 파일의 워크스페이스에서 이미 실행 중인 언어 서버에만 조회하며 새 서버는 띄우지 않는다. |
+| `"start"` | 실행 중인 서버를 재사용하거나 해당 파일에 맞는 설치된 언어 서버를 시작한다. |
+| `"off"` | 편집 후 검사를 끈다. `edit_diagnostics::publish`는 버스에 `FileTouch` 이벤트만 계속 발행한다. |
 
-## 예약과 신뢰 경계
+## 파이프라인과 안정화
 
-워크스페이스나 세션별로 기본값이 꺼진 설정을 켠다. 프로세스 단위 비활성화가 우선하며 워커에도 전달된다. 워커는 자기 진단을 끌 수 있다. 직접 호출하는 LSP 도구와 같은 워크스페이스 신뢰와 서버 권한을 요구한다. 이미 실행 중인 서버만 사용하므로 이 경로에서 언어 서버나 포매터를 시작하지 않는다. 서버가 없으면 `unavailable`을 보고하고 편집은 성공으로 유지한다.
+파일을 바꾸는 도구 일곱 개(`write`, `edit`, `hashline_edit`, `apply_patch`, `replace`, `ast_edit`, `lsp_edit`)는 기록을 마친 경로를 `edit_diagnostics::publish`(`crates/app-core/src/tool/edit_diagnostics.rs:46-52`)로 알린다. 실패한 편집이나 임의 셸 쓰기는 검사를 일으키지 않는다.
 
-편집 경로에서 성공적으로 기록한 변경 파일을 읽는다. 실패했거나 되돌렸거나 내용이 그대로인 편집과 임의 셸 쓰기는 제외한다. 워크스페이스 안의 경로를 확인한다. 워커 간에 작업 공간, 경로와 기록한 콘텐츠 버전으로 중복을 제거한다. 같은 경로에 새 버전이 대기하면 최신으로 합치고 이전 버전의 응답은 버린다. 등록부의 문서 동기화를 쓰고 버전이 일치하거나 요청과 연결된 새 응답만 받는다. 그 외에는 `stale`로 보고한다. 한 묶음에 변경 파일 8개, 파일당 진단 20개, 서버당 진행 중 요청 하나, 묶음당 500 ms로 제한한다. 시간 초과나 취소 때는 요청 자리를 반환하고 일부를 검사하지 못했음을 알린다. 진단 문구가 추가 편집이나 도구 실행을 일으키지 않는다.
+1. **비차단 시작과 최신 덮어쓰기.** `publish`는 백그라운드 검사 작업을 띄우므로 편집 도구는 즉시 응답한다. 같은 세션에서 같은 파일을 다시 고치면 진행 중이던 이전 검사를 중단하고 낡은 결과를 비운 뒤 새 검사를 시작한다.
+2. **2단계 LSP 안정화.** `Client::settled_diagnostics`(`crates/lsp/src/client.rs`)는 파일당 최대 30초(`CHECK_LIMIT`) 안에 진단을 모은다. `textDocument/diagnostic` 풀 요청을 지원하는 서버는 프로젝트 로딩이 끝난 뒤 직접 조회하고, 푸시 전용 서버는 적응형 첫 응답 대기 뒤 250 ms 정적 구간(`QUIET`)을 두어 중간 패스가 가라앉은 최종 결과를 잡는다.
+3. **오류 필터링과 중복 제거.** `DiagnosticSeverity::Error`만 남겨 `(line, column)` 순으로 정렬하고 파일당 최대 200건(`KEPT`)을 보관한다. 줄 번호가 밀려도 이미 알린 오류를 되풀이하지 않도록 파일별 한 줄 메시지 텍스트로 중복을 걸러내며, 파일당 새 오류를 최대 10건(`LISTED`) 나열하고 나머지는 `and N more` 한 줄로 요약한다.
+4. **전달과 턴 마감 대기.** `Agent::queue_edit_errors`(`crates/app-core/src/agent/edit_errors.rs`)는 새 오류를 `<system-reminder>` 소프트 인터럽트로 다음 모델 요청에 넣는다. 모델이 턴을 끝내려 할 때 `Agent::goes_on_with_edit_errors`가 진행 중인 검사가 끝나기를 최대 1,500 ms(`LAST_CHECK_LIMIT`) 기다리고, 새 오류가 도착하면 모델이 자기 변경이 만든 오류를 고칠 수 있게 턴을 이어 간다. 세션이 정리될 때는 `edit_diagnostics::forget_session`이 남은 검사를 중단한다.
 
 ## 구현 경계
 
-1. `crates/base/src/config.rs`에 선택 실행 설정과 워커에 적용되는 비활성화 규칙을 정의한다. 모의 워커 설정으로 우선순위를 검사한다.
-2. `crates/app-core/src/tool/`에서 편집 후 기록된 변경을 수집한다. `crates/app-core/src/tool/lsp.rs`는 등록부로 버전이 맞는 진단을 조회하고 제한된 요약을 만든다. 수동 포매팅과 코드 작업은 별도 동의를 받는다.
-3. GitHub Actions에서 모의 서버와 격리한 워크스페이스를 사용한다. TUI 의존성 없이 기존 편집 결과에서 진단을 돌려준다.
+1. `crates/base/src/config.rs`와 `crates/base/src/config/default_file.rs`가 `EditDiagnostics`(기본값 `Running`, `Start`, `Off`)를 정의한다.
+2. `crates/app-core/src/tool/edit_diagnostics.rs`가 세션별 진행 중 검사, 확정 오류, 이미 알린 오류 문구를 관리하고 `crates/app-core/src/agent/edit_errors.rs`가 새 오류를 시스템 소프트 인터럽트로 주입한다.
+3. `crates/lsp/src/client.rs`가 TUI 의존성 없이 문서 동기화와 2단계 풀/푸시 진단 안정화를 맡는다.
 
 ## 검증
 
-`cargo test --locked -p horon-agent-app-core --lib`를 실행한다. 기능을 켜고 `example.rs`에 같은 새 내용을 두 번 쓰며 `other.rs`는 건드리지 않는다. `example.rs` 보고는 하나가 나오고 `other.rs` 요청은 없어야 한다. 모의 서버가 상한 이후에 답하면 편집은 유지하고 시간 초과를 알린다. 프로세스 비활성화, 서버 없음, 편집 실패 또는 신뢰하지 않는 작업 공간에서는 요청과 추가 쓰기가 없어야 한다. 이전 응답은 새 보고를 덮어쓰지 못해야 한다.
+`cargo test --locked -p horon-agent-app-core --lib edit_diagnostics`와 `cargo test --locked -p horon-agent-app-core --lib edit_errors`를 실행한다. 테스트는 모의 언어 서버(`crates/app-core/src/tool/edit_diagnostics_fake_server.py`)로 `running`이 미실행 서버를 건너뛰고 `start`가 필요 시 서버를 시작하며, 새 편집이 이전 검사를 취소하고, 이미 알린 오류 문구를 반복하지 않으며, 턴 종료 전에 새 오류가 도착하면 `goes_on_with_edit_errors`가 턴을 이어 가는 것을 확인한다.

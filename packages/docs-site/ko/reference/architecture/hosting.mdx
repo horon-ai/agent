@@ -23,17 +23,17 @@ description: "호스팅 배포는 고객마다 에이전트 컨테이너 또는 
 
 ## 시작 경계
 
-사용자별 컨테이너는 아래 조건을 모두 만족하지 않으면 시작을 거부합니다. `Server::run`, `horon-agent run`, `horon-agent mcp` 모두 소켓을 열거나 실행하기 전에 시작 검사(`hosted_tenant::enforce_at_startup`)를 수행하며, 조건이 맞지 않거나 `HORON_AGENT_HOSTING_MODE`가 잘못된 값이면 원인을 알리는 메시지와 함께 종료 코드 `1`로 끝납니다.
+사용자별 컨테이너는 아래 조건을 모두 만족하지 않으면 시작을 거부한다. `hosted_tenant::confirm_before_side_effects()`(`src/cli/startup.rs:169-188`, `crates/app-core/src/server/hosted_tenant.rs:48-57`)가 **모든** 로컬 온라인 명령에서 소켓 생성, 로그 초기화, 권한 변경, 설정 마이그레이션보다 먼저 실행되어 조건이 맞지 않거나 `HORON_AGENT_HOSTING_MODE`가 잘못된 값이면 원인을 알리는 메시지와 함께 종료 코드 `1`로 끝낸다(`horon run --json`과 `--ndjson`에서는 구조화된 JSON·NDJSON 오류를 출력한다). 설정을 읽은 뒤에는 `hosted_tenant::enforce_at_startup()`이 `[gateway] enabled`까지 확인하고 활성 정책을 고정한다. 공백만 있는 `HORON_HOME`과 `HORON_AGENT_RUNTIME_DIR`은 미설정으로 취급하며, 호스팅 설정 읽기는 FIFO 및 기타 비정규 파일을 거부한다(`read_regular_file`).
 
 | 조건 | 이유 |
 | --- | --- |
-| `HORON_HOME`이 설정되어 있고, 절대 경로이며, 존재하고, 디렉터리이고, 소유자 전용(`0700`)이며, 심볼릭 링크가 아님 | 고객의 상태는 그 컨테이너만 들어갈 수 있는 디렉터리에 있어야 합니다 |
+| `HORON_HOME`이 설정되어 있고(공백 아님), 절대 경로이며, 존재하고, 디렉터리이고, 소유자 전용(`0700`)이며, 심볼릭 링크가 아님 | 고객의 상태는 그 컨테이너만 들어갈 수 있는 디렉터리에 있어야 합니다 |
 | `HORON_HOME`이 `$HOME/.horon`이 아님 | 호스팅 고객이 운영자의 홈에서 서비스되어서는 안 됩니다 |
-| `HORON_AGENT_RUNTIME_DIR`이 설정되어 있고, 절대 경로이며, 소유자 전용이고, 홈 안이 아님 | 소켓은 볼륨 밖에 두고 런타임 디렉터리는 영속 상태와 분리합니다 |
+| `HORON_AGENT_RUNTIME_DIR`이 설정되어 있고(공백 아님), 절대 경로이며, 소유자 전용이고, 홈 안이 아님 | 소켓은 볼륨 밖에 두고 런타임 디렉터리는 영속 상태와 분리합니다 |
 | `HORON_AGENT_TENANT_ID`가 설정되어 있고 유효함 | 모든 호스팅 프로세스가 감사 라벨을 가집니다 |
 | `[gateway] enabled`가 거짓임 | TCP 게이트웨이는 컨테이너 소켓 경계 밖 주소를 엽니다 |
 
-공유 워커는 이 사용자별 경계 검사 없이 시작하고(`horon-agent run`과 `horon-agent mcp`도 `HORON_AGENT_HOSTING_MODE` 값은 검증함) 자체 게이트가 허용되지 않은 동작을 막습니다. `config.toml`이 무엇을 말하든 고객을 위한 자식 프로세스와 원격 MCP 연결을 허용하지 않으며, `horon mcp list`도 `HOSTED_POLICY`(종료 코드 `1`)로 거부합니다.
+공유 워커는 이 사용자별 경계 검사 없이 시작하고(모든 로컬 온라인 명령은 여전히 `confirm_before_side_effects()`로 `HORON_AGENT_HOSTING_MODE` 값을 검증함) 자체 게이트가 허용되지 않은 동작을 막습니다. `config.toml`이 무엇을 말하든 고객을 위한 자식 프로세스와 원격 MCP 연결을 허용하지 않으며, `horon mcp list`도 `HOSTED_POLICY`(종료 코드 `1`)로 거부합니다.
 
 ## 이미지, 볼륨, 런타임 배치
 
@@ -195,4 +195,4 @@ config:
 
 `HORON_AGENT_HOSTING_MODE`가 없으면 아무것도 바뀌지 않습니다. 데몬은 운영자의 홈에서 서비스하고, 게이트웨이 기본값은 꺼져 있고, 기존 명령이 모두 이전과 같게 동작합니다. 호스팅 모드는 시작 검사와 런처를 더할 뿐 세션, 와이어 프로토콜, `[hosting]` 밖의 설정 의미를 바꾸지 않습니다.
 
-볼륨 명령(`horon volume ...`)은 추가적입니다. `HORON_HOME`이 가리키는 볼륨에 작용하고, 운영자가 실행하지 않으면 아무것도 바꾸지 않습니다. 쓰기 펜스는 quiesce만 쓰는 파일이므로, 펜스가 없는 저장소는 이전과 똑같이 동작하고, 펜스가 막는 것은 기억 저장소 자체의 쓰기뿐입니다.
+볼륨 명령(`horon volume ...`)은 추가적입니다. `HORON_HOME`이 가리키는 볼륨에 작용하고, 운영자가 실행하지 않으면 아무것도 바꾸지 않으며, `horon volume export`는 FIFO 및 기타 특수 파일 출력 대상을 거부합니다(`refuse_special_output`). 쓰기 펜스는 quiesce만 쓰는 파일이므로, 펜스가 없는 저장소는 이전과 똑같이 동작하고, 펜스가 막는 것은 기억 저장소 자체의 쓰기뿐입니다.

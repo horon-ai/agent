@@ -26,6 +26,15 @@ Two values: the command and the argument `acp`.
 That is Zed's `settings.json`. The ACP plugins for JetBrains, Neovim and VS Code
 take the same two values; the setting key differs per plugin.
 
+## Tern
+
+Native Tern GUI structured chat works out of the box without installing a plugin or Python:
+
+- `horon install-release` and `horon update` automatically register or repair `horon` (`args: ["acp"]`) in Tern's `settings.json` (`agents.custom`) unless `HORON_NO_TERN`, `HORON_NO_SETUP`, or `CI` is set.
+- Inside Tern (`TERM_PROGRAM=tern`, `TERN_PANE`, `TERN_WINDOW_PANE`, or `TMUX` with `@tern-tsp`), bare `horon` and interactive `horon-tui` hand off directly to `tern acp horon`, even in existing shells. Opt out to the terminal UI with `HORON_NO_TERN=1`, `HORON_NO_TUI=1`, `TERN_TSP=0`, `tern plain horon`, or Tern `settings.json` (`native_surfaces: false`, `agents.auto_acp: false`, or `"horon"` in `agents.keep_tui`).
+- When `clientInfo.name == "tern"`, `horon acp` handles Tern presentation natively in Rust: tool cards, plans/todos, verdicts, metered USD spend, live subagent and swarm-worker cards (redacted bounded feeds, including workers started by workers), generated image previews up to 8 MiB, deferred `[tools] profile` inheritance (so `task` is available while `[acp] tool_profile` stays `acp`), cold-daemon model catalog warm-up, and the shared `/` slash command catalog (fixed values, skills, command files, package commands, and elicitation forms).
+- The optional `packages/tern-plugin` adds horon.ai owl-eye tab/pane/parked-card icons, the dotted dawn wordmark, slash-menu icon placement, Tern command-palette shortcuts, the Magpie subscription quota widget (Python 3.11+), and fallback shims for older Horon binaries.
+
 ## Paseo
 
 Paseo can use Horon as a custom ACP provider. See [Paseo registration](/reference/release/install#paseo-registration) for the release installer's behavior, opt-out, and remote-host limitations.
@@ -47,12 +56,16 @@ there is no way to erase credentials.
 
 ## Advertised capabilities
 
+On v1, `initialize` advertises:
+
 | Item | Value |
 | --- | --- |
 | `loadSession` | `true` |
 | `promptCapabilities` | `image: true`, `embeddedContext: true`, `audio: false` |
 | `mcpCapabilities` | `http: true`, `sse: true` (stdio is always supported) |
 | `sessionCapabilities` | `close`, `resume`, `list`, `delete`, `additionalDirectories` |
+
+On v2, `capabilities.session` uses capability objects instead of booleans: `prompt` advertises `image: {}`, `audio: {}`, and `embeddedContext: {}`; `mcp` advertises `stdio: {}` (plus `http: {}` when enabled) and omits `sse`; and `session` advertises `delete: {}` and `additionalDirectories: {}` with no `loadSession`.
 
 A method that calls an unadvertised capability is refused with `-32601`; so is an
 unknown request starting with `_`. Unknown notifications are ignored, and
@@ -78,7 +91,9 @@ becomes `session/resume` with `replayFrom`, `authenticate`/`logout` become
 `session/set_config_option`, v2 has no `tool_call` update (the first
 `tool_call_update` creates the call), permission grants support scoped
 `allow-path` and `allow-folder` decisions, and capability markers are objects
-instead of booleans. v2 answers `protocolVersion: 2` and advertises no
+instead of booleans (`prompt` advertises `image: {}`, `audio: {}`, and
+`embeddedContext: {}`, while `mcp` advertises `stdio: {}` and optional `http: {}`
+and omits `sse`). v2 answers `protocolVersion: 2` and advertises no
 `loadSession`. v1 behaves exactly as before.
 
 A connection can fall back to v1 only with `[acp] protocol_v2 = false` or

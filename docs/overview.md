@@ -15,6 +15,7 @@ Both ship from the same release and are installed into the same version director
 
 | You run | What happens |
 | --- | --- |
+| `horon` inside a Tern terminal pane, `HORON_NO_TERN` unset | Registers `horon` in Tern `settings.json` if needed and hands off directly to plugin-free native Tern structured chat (`src/cli/tern_handoff.rs`); set `HORON_NO_TERN=1` or run `tern plain horon` to use `horon-tui` instead |
 | `horon` on a terminal, `horon-tui` beside the binary, `HORON_NO_TUI` unset | Starts the daemon if none is up, then replaces itself with `horon-tui` |
 | `horon` with a pipe, `HORON_NO_TUI=1`, or no `horon-tui` | Starts nothing, prints which condition failed and how to fix it, exits `1` |
 | `horon run "<message>"` | Runs one message in-process (no daemon), runs tools until the turn ends, exits |

@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 930" width="960" height="930" role="img" aria-labelledby="t d">
-<title id="t">Tool loading by profile</title><desc id="d">A session resolves one load tier per tool at start and never changes it mid-session. The untouched default core profile is a listing session that reaches every built-in tool: its allow-list is CORE_TOOLS plus CORE_DISCOVERABLE_TOOLS plus toolbox, with irc, checkpoint and rewind joining through their switches. It sends twelve tools eagerly (read, write, edit, apply_patch, bash, ls, agentgrep, todo, task, wait, web_search, webfetch) together with toolbox, and eval as well when a Python interpreter is on PATH; every other reachable tool becomes discoverable and is named in an Additional tools section of the system prompt. The full profile without an allow-list makes every non-essential tool discoverable instead, and optional tools sit behind toolbox. acp, minimal, none, an explicit enabled list and an unset profile keep every allowed tool eager and have no index: acp allows twelve tools, minimal allows eight, none allows none. An explicit [tools.load_mode] entry outranks the profile, except that toolbox itself can never be deferred, and an off entry removes the tool. toolbox = "off" or a disabled entry turns listing mode off and puts every reachable tool back on the eager surface. A switch set to false removes its tool. The listed tool names come from CORE_TOOLS, CORE_DISCOVERABLE_TOOLS and ESSENTIAL_TOOLS in crates/base/src/config.rs. Which tier an operator's own profile ends up in when several switches disagree is inferred from ToolLoadTiers::tier.</desc>
+<title id="t">Tool loading by profile</title><desc id="d">A session resolves one load tier per tool at start and never changes it mid-session. The untouched default core profile is a listing session that reaches every built-in tool: its allow-list is CORE_TOOLS plus CORE_DISCOVERABLE_TOOLS plus toolbox, with irc, checkpoint and rewind joining through their switches. It sends twelve tools eagerly (read, write, edit, apply_patch, bash, ls, agentgrep, todo, task, wait, web_search, webfetch) together with toolbox, and eval as well when a Python interpreter is on PATH; every other reachable tool becomes discoverable and is named in an Additional tools section of the system prompt. The full profile without an allow-list makes every non-essential tool discoverable instead, and optional tools sit behind toolbox. acp, minimal, none, an explicit enabled list and an unset profile keep every allowed tool eager and have no index: acp allows twelve tools, minimal allows eight, none allows none. An explicit [tools.load_mode] entry outranks the profile, except that toolbox itself can never be deferred, and an off entry removes the tool. toolbox = "off" or a disabled entry turns listing mode off and puts every reachable tool back on the eager surface. A switch set to false removes its tool. The listed tool names come from CORE_TOOLS, CORE_DISCOVERABLE_TOOLS and ESSENTIAL_TOOLS in crates/base/src/config/tool_surface.rs. Which tier an operator's own profile ends up in when several switches disagree is inferred from ToolLoadTiers::tier.</desc>
 <style>
 :root{--bg:#ffffff;--fg:#1f2328;--muted:#59636e;--line:#d1d9e0;--panel:#f6f8fa;--a:#0b6bcb;--b:#c2410c;--ok:#1a7f37}
 @media (prefers-color-scheme: dark){:root{--bg:#0d1117;--fg:#e6edf3;--muted:#9198a1;--line:#3d444d;--panel:#151b23;--a:#58a6ff;--b:#ffa657;--ok:#3fb950}}
@@ -12,27 +12,28 @@ text{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,san
 <text x="30" y="32" font-size="13" class="m">1. What a profile allows, and what it sends eagerly</text>
 
 <rect x="30" y="48" width="176" height="196" rx="10" fill="var(--panel)" stroke="var(--line)"/>
-<text x="46" y="72" font-size="12.5" class="mono" font-weight="600">core (default)</text>
-<text x="46" y="94" font-size="11.5">allow: every built-in</text>
-<text x="46" y="112" font-size="11.5">eager: 12 + toolbox</text>
-<text x="46" y="134" font-size="11" class="m">listing session</text>
-<text x="46" y="150" font-size="11" class="m">the rest indexed</text>
-<text x="46" y="172" font-size="11" class="m">two wire forms:</text>
-<text x="46" y="188" font-size="11" class="m">toolbox list / describe /</text>
-<text x="46" y="204" font-size="11" class="m">run</text>
-<text x="46" y="228" font-size="10.5" class="m">8 eager schemas = 9,151 bytes</text>
+<text x="42" y="70" font-size="12.5" class="mono" font-weight="600">core (default)</text>
+<text x="42" y="90" font-size="11.5">allow: every built-in</text>
+<text x="42" y="107" font-size="11.5">eager: 12 + toolbox</text>
+<text x="42" y="126" font-size="11" class="m">listing session</text>
+<text x="42" y="141" font-size="11" class="m">the rest indexed</text>
+<text x="42" y="160" font-size="11" class="m">access paths:</text>
+<text x="42" y="175" font-size="11" class="m">toolbox list / describe /</text>
+<text x="42" y="190" font-size="11" class="m">run</text>
+<text x="42" y="214" font-size="10" class="m">12 eager + toolbox (+ eval)</text>
+<text x="42" y="229" font-size="10" class="m">≤ 16,260 B</text>
 
 <rect x="222" y="48" width="176" height="196" rx="10" fill="var(--panel)" stroke="var(--line)"/>
-<text x="238" y="72" font-size="12.5" class="mono" font-weight="600">full</text>
-<text x="238" y="94" font-size="11.5">allow: everything</text>
-<text x="238" y="112" font-size="11.5">eager: essential set</text>
-<text x="238" y="134" font-size="11" class="m">no allow-list: every</text>
-<text x="238" y="150" font-size="11" class="m">other tool deferred</text>
-<text x="238" y="172" font-size="11" class="m">behind toolbox, and</text>
-<text x="238" y="188" font-size="11" class="m">the 12 + toolbox stay</text>
-<text x="238" y="204" font-size="11" class="m">eager</text>
-<text x="238" y="220" font-size="10.5" class="m">irc joins a full session</text>
-<text x="238" y="235" font-size="10.5" class="m">eval requires explicit opt-in</text>
+<text x="234" y="70" font-size="12.5" class="mono" font-weight="600">full</text>
+<text x="234" y="90" font-size="11.5">allow: everything</text>
+<text x="234" y="107" font-size="11.5">eager: essential set</text>
+<text x="234" y="126" font-size="11" class="m">no allow-list: every</text>
+<text x="234" y="141" font-size="11" class="m">other tool deferred</text>
+<text x="234" y="156" font-size="11" class="m">behind toolbox; the</text>
+<text x="234" y="171" font-size="11" class="m">12 + toolbox stay eager</text>
+<text x="234" y="194" font-size="10" class="m">irc joins a full session</text>
+<text x="234" y="214" font-size="10" class="m">eval on by default</text>
+<text x="234" y="229" font-size="10" class="m">(needs Python 3.10+)</text>
 
 <rect x="414" y="48" width="176" height="196" rx="10" fill="var(--panel)" stroke="var(--line)"/>
 <text x="430" y="72" font-size="12.5" class="mono" font-weight="600">acp</text>

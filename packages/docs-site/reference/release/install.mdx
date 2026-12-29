@@ -71,7 +71,7 @@ A log from a cross-compiled build is not execution evidence: a report whose `cro
 | `aarch64-pc-windows-msvc` | Windows on arm64 | Yes |
 | `x86_64-pc-windows-msvc` | Windows on x86-64 | Yes |
 
-`scripts/ci/package_compat.py docs-claims` reads this table inside the `Package support matrix` (`support-matrix`) job after the six native targets run and fails when a row says `Yes` for a target that has no passing report, so a claim here can only follow a green native run. On pull requests and pushes that edit only prose in `packages/docs-site/reference/release/install.mdx` or `packages/docs-site/ko/reference/release/install.mdx` without changing the advertised target table, `Check if install claims changed` verifies the table is unchanged and skips rebuilding the six native targets as well as `support-matrix`, while `Documentation Checks` still validates table consistency (`scripts/ci/test_docs_install_claims.py`). A pull request is compared with its base, and a push with the head of the last successful push run of `Package compat` on the same branch, so the range of a cancelled or failed run is checked again by the next one. A branch with no successful run, a lookup or diff failure, and a manual dispatch always run the matrix. FreeBSD and the other platforms have no runner in that workflow, so they are not listed and this page claims no package support there. The package format and the six declaration targets are described in [`packages.mdx`](/reference/runtime/packages).
+`scripts/ci/package_compat.py docs-claims` reads this table inside the `Package support matrix` (`support-matrix`) job after the six native targets run and fails when a row says `Yes` for a target that has no passing report, so a claim here can only follow a green native run. On pull requests and pushes that edit only prose in `packages/docs-site/reference/release/install.mdx` or `packages/docs-site/ko/reference/release/install.mdx` without changing the advertised target table, `Check if install claims changed` verifies the table is unchanged and skips rebuilding the six native targets as well as `support-matrix`, while `Documentation Checks` still validates table consistency (`scripts/ci/package_compat.py docs-claims` and `scripts/ci/test_package_compat.py`). A pull request is compared with its base, and a push with the head of the last successful push run of `Package compat` on the same branch, so the range of a cancelled or failed run is checked again by the next one. A branch with no successful run, a lookup or diff failure, and a manual dispatch always run the matrix. FreeBSD and the other platforms have no runner in that workflow, so they are not listed and this page claims no package support there. The package format and the six declaration targets are described in [`packages.mdx`](/reference/runtime/packages).
 
 ## How the install scripts use it
 
@@ -226,18 +226,18 @@ Every asset is uploaded with `--clobber`, so a platform that failed is replaced 
 
 ### Publishing a prerelease
 
-A prerelease tag reaches no automatic path: `next_version.py` ignores every tag with a suffix, so `release-tag.yml` never creates one, and the tag has to be made by hand on a commit whose CI push run is green. The release run then publishes a GitHub prerelease that never becomes `Latest`, so `/releases/latest`, the installers and `horon-agent update` keep serving the last stable release.
+A prerelease tag reaches no automatic path: `next_version.py` ignores every tag with a suffix, so `release-tag.yml` never creates one, and the tag has to be made by hand on a commit whose CI push run is green. The release run then publishes a GitHub prerelease that never becomes `Latest`, so `/releases/latest`, the installers and `horon-agent update` on a stable installation keep serving the last stable release. An installation that is already running a prerelease (such as `v0.2.0-beta.2`) follows its own channel instead: `horon update` checks published prereleases on the same base version and offers the next newer prerelease, then moves to the matching stable release once it is published.
 
 ```bash
-git tag v0.2.0-alpha <commit>
-git push origin v0.2.0-alpha
-gh release create v0.2.0-alpha --draft --prerelease --title v0.2.0-alpha --notes "Prerelease"
-gh workflow run release.yml --ref dev -f tag=v0.2.0-alpha
+git tag v0.2.0-beta.2 <commit>
+git push origin v0.2.0-beta.2
+gh release create v0.2.0-beta.2 --draft --prerelease --title v0.2.0-beta.2 --notes "Prerelease"
+gh workflow run release.yml --ref dev -f tag=v0.2.0-beta.2
 ```
 
-The draft is required because `prepare_source.py --check-public-state` refuses a dispatch that has no existing draft. The final step publishes with `--prerelease --latest=false`, leaving the release out of `Latest`, and the "close issues" step is skipped so no issue claims `horon-agent update` delivers the prerelease. The npm packages of a prerelease go out under their own dist-tag (`alpha` for `v0.2.0-alpha*`) and never move `latest`. Later alphas of the same series only need a new tag on a green commit and the same sequence.
+The draft is required because `prepare_source.py --check-public-state` refuses a dispatch that has no existing draft. The final step publishes with `--prerelease --latest=false`, leaving the release out of `Latest`, and the "close issues" step is skipped so no issue claims stable `horon-agent update` delivers the prerelease. The npm packages of a prerelease go out under their own dist-tag (`beta` for `v0.2.0-beta*`, `alpha` for `v0.2.0-alpha*`) and never move `latest`. Later prereleases of the same series only need a new tag on a green commit and the same sequence.
 
-The update check only updates when the release version is higher than the current version, in semver order: `0.2.0-beta` moves to `0.2.0-beta.1` or `0.2.0`, and not back to `0.1.x`. An installation built from 0.98.x therefore does not treat a 0.1.x release as newer. Such an installation is reinstalled once with `scripts/install/install.sh`.
+The update check only updates when the release version is higher than the current version, in semver order: `0.2.0-beta` moves to `0.2.0-beta.2` or `0.2.0`, and not back to `0.1.x`. An installation built from 0.98.x therefore does not treat a 0.1.x release as newer. Such an installation is reinstalled once with `scripts/install/install.sh`.
 
 ## Container image
 

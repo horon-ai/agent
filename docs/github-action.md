@@ -13,7 +13,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - id: agent
-        uses: horon-ai/agent@v0.1.35
+        uses: horon-ai/agent@v0.1.38
         with:
           prompt: Run the tests and explain the first failure in three sentences.
           base-url: https://llm.example.com/v1

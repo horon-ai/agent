@@ -422,3 +422,9 @@ post_tool     = "~/bin/horon-agent-event-log"
   configured before building a payload, so an unset hook costs almost nothing.
 - The recursion guard (`HORON_AGENT_HOOKS_DISABLED=1`) lets a hook call
   `horon-agent` CLI commands without triggering hooks again in the nested process.
+- Synchronous hooks (`exchange_with_timeout` in `crates/base/src/hooks.rs`) write
+  stdin while draining stdout and stderr concurrently, so an early hook exit never
+  loses output to `BrokenPipe`. Once the hook process exits within its timeout,
+  remaining buffered pipe output drains outside the caller timeout so a lingering
+  background helper keeping stdout or stderr open cannot turn an already-decided
+  exit (such as a `pre_tool` exit-2 block) into a timeout.

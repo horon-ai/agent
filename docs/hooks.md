@@ -20,7 +20,9 @@ pre_tool_timeout_ms = 5000
 | `post_tool_feedback` | After every successful call | Its stdout (up to 8 KB) is appended to the result under `[post_tool_feedback]` |
 | `pre_request` | Before each model request | Rewrites the outgoing messages |
 
-Any other exit code, a timeout or a missing program fails open: the call proceeds and a warning is logged.
+Any other exit code, a timeout or a missing program fails open: the call proceeds and a warning is logged. `horon config check` reports any hook command that cannot start (missing binary, not executable, or unclosed quote) as a `note`, and `horon run` warns on stderr when a `pre_tool` gate cannot start.
+
+Synchronous hooks stream stdin while reading stdout and stderr concurrently so an early exit does not lose output to `BrokenPipe`. Once a hook exits within its timeout, remaining pipe output drains outside the timeout so a lingering child keeping stdout/stderr open cannot turn an already-decided exit (such as a `pre_tool` exit-2 block) into a timeout.
 
 ## What a hook receives
 

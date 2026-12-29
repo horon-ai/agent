@@ -28,6 +28,7 @@ A folder dropped into `<home>/packages/inbox/<id>/` is installed by a running da
 | The digest no longer matches | The child is not started |
 | A hosted shared worker | Package children are refused ([hosting.md](hosting.md)) |
 | A `core` session | Package tools are listed behind `toolbox` like other non-eager tools |
+| `secrets_mode = "obfuscate"` on an executable package command | `lost_secret` refuses unresolved secret placeholders before approval or child launch |
 
 ## Writing one
 

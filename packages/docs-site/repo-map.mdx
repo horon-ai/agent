@@ -14,6 +14,10 @@ description: Where each part of horon-agent lives in the repository and which do
 | `packages/sdk/python` | `horon-agent-sdk` |
 | `packages/npm/horon` | `@horon-ai/horon` launcher |
 | `packages/magpie-plugins/` | [Magpie integration](/reference/provider/integrations) and the Horon agent plugin |
+| `packages/herdr-plugin/` | Herdr integration plugin bundled by `horon-tui` for session titles and work-area reporting |
+| `packages/orca-plugin/` | Optional Orca command-palette plugin |
+| `packages/paseo-plugin/` | Paseo custom ACP provider registration notes and assets |
+| `packages/tern-plugin/` | Optional Tern visual and widget plugin on top of plugin-free native Tern chat |
 | `packages/docs-site` | This documentation site (Mintlify) |
 | `scripts/` | CI gates, release and install scripts, benchmarks |
 | `tests/` | Workspace-level integration tests |
@@ -40,8 +44,9 @@ Paths below are relative to `packages/docs-site/reference/`.
 | Inter-agent IRC mailbox | [`runtime/irc.mdx`](/reference/runtime/irc) |
 | Pluggable memory backends (`off`, `sharpshooter`, `mnemopi`, `local`, `hindsight`, `wiki`), the markdown wiki store, and user volume lifecycle | [`runtime/memory.mdx`](/reference/runtime/memory) |
 | User-installed extensions and plugins | [`runtime/packages.mdx`](/reference/runtime/packages) |
+| Personas (agent name and voice) | [`runtime/persona.mdx`](/reference/runtime/persona) |
 | Hook lifecycle events | [`runtime/hooks.mdx`](/reference/runtime/hooks) |
-| Pre-edit diagnostics | [`runtime/edit-diagnostics.mdx`](/reference/runtime/edit-diagnostics) |
+| Post-edit language diagnostics (default `running`) | [`runtime/edit-diagnostics.mdx`](/reference/runtime/edit-diagnostics) |
 | Swarm dependency task graph | [`runtime/swarm-task-graph.mdx`](/reference/runtime/swarm-task-graph) |
 | TUI mode (`horon-tui`) | [`runtime/tui.mdx`](/reference/runtime/tui) |
 | System prompt composition | [`runtime/prompt.mdx`](/reference/runtime/prompt) |

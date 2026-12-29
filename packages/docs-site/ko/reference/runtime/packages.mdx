@@ -289,6 +289,7 @@ Review $1 and report what you find.
 | --- | --- |
 | 계획 모드 | 계획 모드가 켜져 있으면 프로세스 효과를 거부한다 |
 | 비활성 이름 | `[tools] disabled`나 SDK 비활성 목록의 `ext__<id>__<command>` |
+| 미해결 비밀 자리표시자 | `secrets_mode = "obfuscate"`일 때 `lost_secret::refuse_command`가 풀리지 않은 `«SECRET:...»` 자리표시자를 거부하고 `lifecycle::blocked(..., "lost_secret", None)`을 기록한다 (`crates/app-core/src/tool/package_tool/command_gate.rs:43-65`) |
 | 승인 모드 | `write`와 그 위 단계는 먼저 묻고, `off`/`yolo`는 묻지 않는다 |
 | `pre_tool` 훅 | 차단 응답은 호출을 멈추고, 훅은 자식이 받는 페이로드를 본다 |
 

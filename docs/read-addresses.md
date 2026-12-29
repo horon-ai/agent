@@ -20,11 +20,11 @@ Besides ordinary files, `read` resolves these addresses. Line selectors (`:40-80
 | `pr://<number>/diff`, `pr://<number>/diff/<path>` | Its changes, all or those of one file or folder | |
 | `issue://<number>` | An issue with its comments | Same forms as `pr://` |
 | `pr://`, `issue://` | The 30 newest open ones | `pr://<owner>/<repository>` for another repository |
-| `<file>.zip`, `.tar`, `.tar.gz`, `.tgz` | Member list; `archive.zip:dir/file.txt` reads one member | The member list always comes whole. Members over 8 MiB are refused, with a selector too: extract those with `bash`. Absolute paths and `..` are refused |
+| `<file>.zip`, `.tar`, `.tar.gz`, `.tgz` | Member list; `archive.zip:dir/file.txt` reads one member | The member list always comes whole; leading `./` in member names is normalized. Enforces `restricted_paths` and refuses FIFOs/non-regular files. Members over 8 MiB are refused, with a selector too: extract those with `bash`. Absolute paths and `..` are refused |
 | `<file>.db`, `.sqlite`, `.sqlite3`, `.db3` | Tables with row counts, and views; `app.db:users` shows the schema and 50 rows | Opened read-only. Pick rows with `?limit=&offset=`, with a selector (`app.db:users:5-6`, `app.db:users:-20`) or with `limit`/`offset`; `:raw` and several ranges are refused. The table list always comes whole |
-| `<file>.pdf` | The text of its pages, up to 64 KiB per call | A selector or a line range picks pages: `file.pdf:3-5`, `file.pdf:-1`. Pages without text, such as scans, are named. A PDF with a password is refused |
+| `<file>.pdf` | The text of its pages, up to 64 KiB inline (larger results overflow to an `artifact://` address) | A selector or a line range picks pages: `file.pdf:3-5`, `file.pdf:-1`. Per-page extraction errors are noted without failing readable pages, and pages without text (such as scans) are named. A PDF with a password is refused |
 | `<file>.ipynb` | Its cells as text, then their outputs in short form | `:raw` returns the JSON ([editing.md](editing.md#jupyter-notebooks)) |
-| PNG, JPEG, GIF, WebP | Sent to the model as an image when it accepts images | PNG and JPEG are decoded first: a corrupt image is refused with `the image data is corrupt` instead of breaking the conversation |
+| PNG, JPEG, GIF, WebP, HEIC, HEIF, AVIF | Sent to the model as an image when it accepts images (up to 20 MB vision cap) | PNG and JPEG are decoded first: a corrupt image is refused with `the image data is corrupt` instead of breaking the conversation |
 | BMP, ICO, TIFF | Converted to PNG, then sent | |
 | A file that is no UTF-8 text | What it is and how to open it with `bash` | Recognized by their content: images and PDFs without an ending (read as such), UTF-16, Korean and Japanese encodings, Word, Excel, PowerPoint and OpenDocument files |
 | UTF-8 text with a few broken bytes | The text, with `�` in those places and a line that counts them | Such as a log with a cut character. The edit tools refuse the file |

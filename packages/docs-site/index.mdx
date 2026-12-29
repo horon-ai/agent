@@ -3,9 +3,12 @@ title: "horon agent"
 description: "Run horon from the terminal, an SDK or an editor. Both headless and TUI mode use the same agent engine and session history."
 ---
 
-Use `horon` to open the interactive terminal client or `horon run` to send one
-prompt from a script. Both modes use the same engine, tools and saved sessions.
-The agent connects to the model endpoint you set in your provider profile.
+Use `horon` to open the interactive terminal client (or plugin-free native
+structured chat automatically inside Tern) or `horon run` to send one prompt
+from a script. Both modes use the same engine, tools and saved sessions. The
+agent connects directly over one of four wires — Chat Completions, OpenAI
+Responses, Anthropic Messages, or Gemini generateContent — to the model endpoint
+you set in your provider profile.
 
 Use the shell installer on macOS, Linux or FreeBSD. FreeBSD ships the agent
 binary only. For Windows, use the [PowerShell installer](/install).

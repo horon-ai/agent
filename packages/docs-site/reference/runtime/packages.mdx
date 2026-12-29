@@ -335,6 +335,7 @@ the tool policy allows it, in this order:
 | --- | --- |
 | Plan mode | A process effect is refused while plan mode is on |
 | Disabled names | `ext__<id>__<command>` in `[tools] disabled` or an SDK disabled list |
+| Unresolved secret placeholder | Under `secrets_mode = "obfuscate"`, `lost_secret::refuse_command` refuses unresolved `«SECRET:...»` placeholders and records `lifecycle::blocked(..., "lost_secret", None)` (`crates/app-core/src/tool/package_tool/command_gate.rs:43-65`) |
 | Approval mode | `write` and the tiers above it ask first; `off`/`yolo` do not |
 | `pre_tool` hook | A block answer stops the call, and the hook sees the payload the child receives |
 

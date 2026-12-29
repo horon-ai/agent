@@ -18,9 +18,9 @@ Source: `README.md`, `AGENTS.md`, `packages/docs-site/reference/architecture/cra
 
 ![Run modes](/images/reference/diagram/02-run-modes.svg)
 
-Every way to start `horon-agent`, decided by case. A bare `horon` on a terminal checks three conditions before handing over to `horon-tui`, and any failed condition prints the reason and stays headless. The named subcommands skip that decision entirely. Use it when a run behaves differently than you expected because of how it was started.
+Every way to start `horon-agent`, decided by case. A bare `horon` inside a Tern terminal pane hands off directly to plugin-free native Tern structured chat (`src/cli/tern_handoff.rs`, unless `HORON_NO_TERN=1` or `tern plain horon` is used); on any other terminal it checks three conditions before handing over to `horon-tui`, and any failed condition prints the reason and stays headless. The named subcommands skip that decision entirely. Use it when a run behaves differently than you expected because of how it was started.
 
-Source: `packages/docs-site/reference/runtime/tui.mdx`, `src/cli/tui_handoff.rs`, `src/cli/startup.rs`, `packages/docs-site/reference/index.mdx`
+Source: `packages/docs-site/reference/runtime/tui.mdx`, `src/cli/tern_handoff.rs`, `src/cli/tui_handoff.rs`, `src/cli/startup.rs`, `packages/docs-site/reference/index.mdx`
 
 ## 03 Turn lifecycle
 

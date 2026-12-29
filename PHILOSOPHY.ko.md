@@ -49,7 +49,7 @@ omp2는 훨씬 큰 제품입니다(도입 계획서 작성 시점에 Rust 약 11
 | 저하 영수증 | 스키마를 줄이거나 요청 파라미터를 뺄 때마다 영수증(종류, 대상) 한 건을 남기고 SDK 이벤트로 내보냅니다. 저하가 없으면 바이트가 같습니다(`crates/harness-api-server/src/degradation_receipts.rs`) | #152 |
 | 정직한 장부 | 지는 칸은 이유와 함께 결과에 남깁니다(`packages/docs-site/ko/reference/performance/results.mdx`). 호환 결정과 그것을 지키는 상한도 적어 둡니다(`packages/docs-site/ko/reference/architecture/crates.mdx`의 "증가 래칫") | #148, #153 |
 | 경계의 타입 에러 | 공개 Rust SDK가 에러 enum을 반환하고 `horon-agent-sdk`가 `thiserror`를 직접 의존합니다(`crates/agent-sdk/src/errors.rs`) | #156 |
-| 측정으로 정하는 도구 자리 | todo와 세션 검색, swarm은 `core`에 들어 있고(`crates/base/src/config.rs`의 `CORE_TOOLS`), 항상 보내는 일곱 도구가 아니라 `toolbox` 뒤의 목록 단계에 있습니다. SDK 구동 세션은 `enabled` 목록에 이름을 넣지 않으면 세션 검색과 swarm을 끕니다 | #154, #155 |
+| 측정으로 정하는 도구 자리 | `core`는 `todo`를 포함한 열두 도구와 `toolbox`(`PATH`에 Python이 있으면 `eval`도)를 즉시 보내고, `session_search`와 `swarm`은 `core`(`crates/base/src/config/tool_surface.rs`의 `CORE_TOOLS`)에 속한 채 `toolbox` 뒤의 목록 단계에 둡니다. SDK 구동 세션은 `enabled` 목록에 이름을 넣지 않으면 `session_search`와 `swarm`을 끕니다 | #154, #155 |
 | 원칙을 글로 남기기 | 이 문서와 `AGENTS.md`의 짧은 절 | #149 |
 
 ## 뺀 것과 이유
@@ -67,4 +67,4 @@ omp2는 훨씬 큰 제품입니다(도입 계획서 작성 시점에 Rust 약 11
 
 ## 이 문서를 바꿀 때
 
-`PHILOSOPHY.md`와 `PHILOSOPHY.ko.md`를 같은 커밋에서 같은 제목, 표, 링크로 고칩니다(`python3 scripts/ci/check_docs_pairs.py`가 검사합니다). 두 파일 모두 바이너리에 들어가지 않습니다. 들어가는 것은 `README.md`와 `docs/`뿐이므로(`crates/app-core/build.rs`) 이 문서는 설치 크기를 늘리지 않습니다.
+`PHILOSOPHY.md`와 `PHILOSOPHY.ko.md`를 같은 커밋에서 같은 제목, 표, 링크로 고칩니다(`python3 scripts/ci/check_docs_pairs.py`가 검사합니다). 두 파일 모두 바이너리에 들어가지 않습니다. `crates/app-core/build.rs`가 바이너리에 넣는 것은 `docs/`뿐이므로(루트 `README.md`는 넣지 않습니다) 이 문서는 설치 크기를 늘리지 않습니다.
