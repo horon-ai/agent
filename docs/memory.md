@@ -59,7 +59,7 @@ inside a session to inspect the active backend.
 
 Choose a memory backend with `[memory] backend` in `config.toml`, `HORON_AGENT_MEMORY_BACKEND` / `OMP_MEMORY_BACKEND`, `horon config set memory.backend <kind>`, or `/memory backend [global] <kind>` inside a session. Select the backend in the Memory tab of `/settings` or pin it for a trusted repository with `[memory] backend` in `.horon/memory.toml`. Changing the project file requires a new `--trust-workspace` approval. Existing Wiki data remains available when upgrading.
 
-For this session only, `/memory off` stops memory tools, recall and automatic extraction. `/memory on` restores the previous selection or uses Wiki when there is no configured backend. These commands preserve existing memories and the normal session history.
+For this session only, `/memory off` stops memory tools, recall and automatic extraction. `/memory on` restores the previous selection or uses Wiki when there is no configured backend. The session keeps its choice, and that of `/memory backend <kind>`, when it is resumed or forked. These commands preserve existing memories and the normal session history.
 
 | Backend | Storage and behavior | Agent tools |
 | --- | --- | --- |

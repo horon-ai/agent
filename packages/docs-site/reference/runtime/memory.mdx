@@ -349,7 +349,7 @@ In addition to the `wiki` store above, Horon supports omp-compatible pluggable m
 The session resolves memory in this order:
 
 1. `/memory off` disables the session's memory.
-2. An explicit session selection from `/memory backend <kind>` takes precedence.
+2. An explicit session selection from `/memory backend <kind>` takes precedence. Both choices are stored with the session, so they hold after a restart, a resume and in a fork, unless the administrator has fixed another setting since.
 3. Check `HORON_AGENT_MEMORY_BACKEND`, then `OMP_MEMORY_BACKEND`.
 4. Without an explicit selection, ACP and RPC sessions use the remaining settings only if `[memory] protocol_enabled = true`.
 5. Use `[memory] backend` from the project's `.horon/memory.toml` after `--trust-workspace` has approved its current contents. Keep endpoints and credentials in the user config.

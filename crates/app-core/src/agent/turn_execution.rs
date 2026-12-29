@@ -404,6 +404,13 @@ impl Agent {
         self.sync_memory_context_registration();
     }
 
+    /// The user's own `/memory off`, which holds until they turn memory on again.
+    pub(crate) fn turn_memory_off(&mut self) {
+        self.set_memory_enabled(false);
+        self.session.memory_off = true;
+        self.persist_session_best_effort("memory choice");
+    }
+
     /// Mark this session as an inline swarm worker. When enabled, the streaming
     /// loop publishes a throttled output tail to the global bus so a
     /// coordinator can render a live inline gallery viewport for it.
@@ -430,7 +437,7 @@ impl Agent {
 
     /// Check whether memory features are enabled for this session.
     pub fn memory_enabled(&self) -> bool {
-        self.memory_enabled
+        self.memory_enabled && !self.session.memory_off
     }
 
     /// Set the stdin request channel for interactive stdin forwarding
@@ -1617,7 +1624,7 @@ impl Agent {
     /// Extract memories from the session transcript
     /// Returns the number of memories extracted, or 0 if none/skipped
     pub async fn extract_session_memories(&self) -> usize {
-        if !self.memory_enabled {
+        if !self.memory_enabled() {
             return 0;
         }
         let backend = self.effective_memory_backend();

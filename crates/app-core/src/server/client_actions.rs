@@ -148,7 +148,7 @@ pub(super) async fn handle_set_feature(
                 // `enabled = true` with an `off` backend.
                 agent_guard.enable_memory().await;
             } else {
-                agent_guard.set_memory_enabled(false);
+                agent_guard.turn_memory_off();
                 // Disabling memory resolves the session to `off`, so the tool
                 // surface follows the toggle instead of keeping the wiki tool.
                 agent_guard.sync_memory_backend_tools().await;
@@ -611,7 +611,7 @@ fn clone_split_session(
     // A normal parent does not become consult, but a consult parent can never
     // be copied into a wider child: the classification only ever narrows.
     child.consult = consult || parent.consult;
-    child.role_tools = parent.role_tools.clone();
+    child.inherit_choices(&parent);
     // The parent agent keeps ownership of any in-flight request; tell the
     // forked agent so it treats the next prompt as fresh work instead of
     // continuing (and duplicating) the parent's current turn.
@@ -675,7 +675,7 @@ fn create_transfer_child_session(
     child.autojudge_enabled = parent.autojudge_enabled;
     // A handoff of a read-only consult child is still a consult child.
     child.consult = parent.consult;
-    child.role_tools = parent.role_tools.clone();
+    child.inherit_choices(parent);
     child.provider_session_id = None;
     child.status = crate::session::SessionStatus::Closed;
     // Copied before the child is saved, so a handoff never loses it.

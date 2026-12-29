@@ -25,7 +25,8 @@ impl Agent {
     ///
     /// An agent keeps the tools it was built with when it changes sessions,
     /// unless either of the two is a consult or a named role.
-    pub(super) fn replace_session(&mut self, session: Session) {
+    pub(super) fn replace_session(&mut self, mut session: Session) {
+        super::memory_runtime::keep_allowed_choice(&mut session);
         let limited = is_limited(&self.session) || is_limited(&session);
         self.install_restored_session(session);
         if !limited {

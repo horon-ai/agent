@@ -187,7 +187,7 @@ impl Agent {
         &self,
         messages: std::sync::Arc<[Message]>,
     ) -> Option<crate::memory::PendingMemory> {
-        if !self.memory_enabled {
+        if !self.memory_enabled() {
             return None;
         }
 

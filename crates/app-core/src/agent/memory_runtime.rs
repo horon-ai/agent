@@ -108,6 +108,18 @@ fn keep_managed_memory(on: bool) -> Result<()> {
     )
 }
 
+/// Drop a stored choice that the administrator's setting refuses by now.
+pub(super) fn keep_allowed_choice(session: &mut crate::session::Session) {
+    session.memory_off = session.memory_off && keep_managed_memory(false).is_ok();
+    if let Some(kind) = session.memory_backend {
+        let managed = crate::config::Managed::current();
+        let kept = managed
+            .keep("features.memory", !managed.config.features.memory)
+            .and_then(|()| managed.keep("memory.backend", managed.config.memory.backend != Some(kind)));
+        session.memory_backend = kept.is_ok().then_some(kind);
+    }
+}
+
 fn tool_is_callable(name: &str, allowed: &Option<HashSet<String>>, disabled: &HashSet<String>) -> bool {
     !disabled.contains(name) && allowed.as_ref().is_none_or(|set| set.contains(name))
 }
@@ -125,8 +137,8 @@ impl Agent {
             parent_session_id: self.session.parent_id.clone(),
             working_dir: self.session.working_dir.clone(),
             is_protocol_mode,
-            memory_enabled: self.memory_enabled,
-            backend_override: self.memory_backend_override,
+            memory_enabled: self.memory_enabled(),
+            backend_override: self.session.memory_backend,
             // A one-shot `run` is an ordinary persisted session: it recalls,
             // retains, and flushes at close like any other. A debug session and
             // a `--no-session` (memory-only) run keep no transcript at all, so
@@ -151,7 +163,7 @@ impl Agent {
     pub async fn set_memory_backend_override(&mut self, backend: Option<MemoryBackendKind>) {
         let previous = self.effective_memory_backend();
         let position = self.session.active_history_offset() + self.session.active_context().len();
-        self.memory_backend_override = backend;
+        self.session.memory_backend = backend;
         self.reset_memory_if_backend_changed(previous, position);
         self.sync_memory_context_registration();
         self.sync_memory_backend_tools().await;
@@ -217,16 +229,18 @@ impl Agent {
         let previous = self.effective_memory_backend();
         let position = self.session.active_history_offset() + self.session.active_context().len();
         self.memory_enabled = kind != MemoryBackendKind::Off;
+        self.session.memory_off = kind == MemoryBackendKind::Off;
         if kind == MemoryBackendKind::Off {
             crate::memory::clear_pending_memory(&self.session.id);
         } else {
-            self.memory_backend_override = Some(kind);
+            self.session.memory_backend = Some(kind);
         }
         let memory_on = self.effective_memory_backend() != MemoryBackendKind::Off;
         self.session.record_memory_epoch(position, memory_on, None);
         self.reset_memory_if_backend_changed(previous, position);
         self.sync_memory_context_registration();
         self.sync_memory_backend_tools().await;
+        self.persist_session_best_effort("memory choice");
     }
 
     /// Turn this session's memory on, restoring a backend that is actually on.
@@ -240,8 +254,15 @@ impl Agent {
     /// pinned as this session's override so the next resolution cannot slip back
     /// to `off`.
     pub async fn enable_memory(&mut self) -> MemoryBackendKind {
+        let backend = self.select_enabled_memory().await;
+        self.persist_session_best_effort("memory choice");
+        backend
+    }
+
+    async fn select_enabled_memory(&mut self) -> MemoryBackendKind {
         let previous = self.effective_memory_backend();
         self.memory_enabled = true;
+        self.session.memory_off = false;
         let resolved = self.effective_memory_backend();
         let config = crate::config::config();
         let position = self.session.active_history_offset() + self.session.active_context().len();
@@ -259,12 +280,13 @@ impl Agent {
             return resolved;
         }
         let fallback = self
-            .memory_backend_override
+            .session
+            .memory_backend
             .filter(|kind| *kind != MemoryBackendKind::Off)
             .or_else(|| config.memory.backend.filter(|kind| *kind != MemoryBackendKind::Off))
             .or_else(|| (config.memories.enabled == Some(true)).then_some(MemoryBackendKind::Local))
             .unwrap_or(MemoryBackendKind::Wiki);
-        self.memory_backend_override = Some(fallback);
+        self.session.memory_backend = Some(fallback);
         self.reset_memory_if_backend_changed(resolved, position);
         self.sync_memory_context_registration();
         self.sync_memory_backend_tools().await;
@@ -608,7 +630,7 @@ impl Agent {
             }
             Some("off") | Some("disable") => {
                 keep_managed_memory(false)?;
-                self.set_memory_enabled(false);
+                self.turn_memory_off();
                 self.sync_memory_backend_tools().await;
                 return Ok((
                     json!({
@@ -626,7 +648,7 @@ impl Agent {
                 let backend = if next {
                     self.enable_memory().await
                 } else {
-                    self.set_memory_enabled(false);
+                    self.turn_memory_off();
                     self.sync_memory_backend_tools().await;
                     MemoryBackendKind::Off
                 };

@@ -433,8 +433,6 @@ pub struct Agent {
     announced_skills_scan_index: usize,
     /// Whether memory features are enabled for this session
     memory_enabled: bool,
-    /// Optional per-session memory backend override (`/memory backend <kind>`).
-    memory_backend_override: Option<crate::config::MemoryBackendKind>,
     /// True when this session runs inside ACP or RPC protocol mode (memory defaults to `off`).
     is_protocol_mode: bool,
     /// One-step undo snapshot captured before the most recent rewind.
@@ -555,7 +553,8 @@ impl Agent {
         let is_protocol_mode = std::env::var("HORON_AGENT_PROTOCOL_MODE")
             .ok()
             .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "acp" | "rpc"));
-        let initial_memory_enabled = memory_cfg.features.memory;
+        memory_runtime::keep_allowed_choice(&mut session);
+        let initial_memory_enabled = memory_cfg.features.memory && !session.memory_off;
         // Resolve through the session context, not the config alone: a trusted
         // `.horon/memory.toml` pins the backend for this checkout, and the tool
         // policy, registry, and first turn must all agree on it before the
@@ -567,7 +566,7 @@ impl Agent {
             working_dir: session.working_dir.clone(),
             is_protocol_mode,
             memory_enabled: initial_memory_enabled,
-            backend_override: None,
+            backend_override: session.memory_backend,
             // `closes_after_run` is Agent state and is still `false` here, so a
             // build-time context is ephemeral exactly when the session is debug.
             ephemeral: session.is_debug,
@@ -668,7 +667,6 @@ impl Agent {
             announced_skills: HashSet::new(),
             announced_skills_scan_index: 0,
             memory_enabled: initial_memory_enabled,
-            memory_backend_override: None,
             memory_tool_policy,
             suppress_previous_memory_context: false,
             is_protocol_mode,

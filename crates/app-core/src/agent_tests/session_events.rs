@@ -1,19 +1,69 @@
 use super::*;
 
+struct Restore(Option<std::ffi::OsString>);
+
+impl Drop for Restore {
+    fn drop(&mut self) {
+        match &self.0 {
+            Some(value) => crate::env::set_var("HORON_HOME", value),
+            None => crate::env::remove_var("HORON_HOME"),
+        }
+        crate::config::Config::invalidate_cache();
+    }
+}
+
+/// `/memory off` and `/memory backend` say "this session", which a restart of
+/// the server or another client opening the session does not end.
+#[tokio::test]
+#[allow(clippy::await_holding_lock)]
+async fn the_memory_choice_of_a_session_outlives_its_agent() {
+    use crate::config::MemoryBackendKind::{Local, Off, Wiki};
+    let _lock = crate::storage::lock_test_env();
+    let home = tempfile::tempdir().unwrap();
+    let _restore = Restore(std::env::var_os("HORON_HOME"));
+    crate::env::set_var("HORON_HOME", home.path());
+    std::fs::write(home.path().join("config.toml"), "[memory]\nbackend = \"wiki\"\n").unwrap();
+    crate::config::Config::invalidate_cache();
+    let new_agent = || Agent::new(Arc::new(BoundSavedAccountProvider), Registry::empty());
+    let mut agent = new_agent();
+    let text = "hi".to_string();
+    agent.add_message(
+        Role::User,
+        vec![ContentBlock::Text {
+            text,
+            cache_control: None,
+        }],
+    );
+    let id = agent.session_id().to_string();
+    for (command, expected) in [
+        ("off", Off),
+        ("on", Wiki),
+        ("backend local", Local),
+        ("off", Off),
+        ("on", Local),
+    ] {
+        let args: Vec<String> = command.split(' ').map(str::to_string).collect();
+        agent.handle_memory_command(&args).await.unwrap();
+        assert_eq!(agent.effective_memory_backend(), expected, "{command}");
+        drop(agent);
+        let stored = Session::load(&id).unwrap();
+        let restarted = Agent::new_with_session(Arc::new(BoundSavedAccountProvider), Registry::empty(), stored, None);
+        let after = "after a restart";
+        assert_eq!(restarted.effective_memory_backend(), expected, "{command} {after}");
+        drop(restarted);
+        agent = new_agent();
+        agent.restore_session(&id).unwrap();
+        let after = "in another client";
+        assert_eq!(agent.effective_memory_backend(), expected, "{command} {after}");
+    }
+    // The choice is the session's own.
+    assert_eq!(new_agent().effective_memory_backend(), Wiki);
+}
+
 #[tokio::test]
 async fn renderer_rewind_undo_and_restart_keep_original_events() {
     let _lock = crate::storage::lock_test_env();
     let home = tempfile::tempdir().unwrap();
-    struct Restore(Option<std::ffi::OsString>);
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            match &self.0 {
-                Some(value) => crate::env::set_var("HORON_HOME", value),
-                None => crate::env::remove_var("HORON_HOME"),
-            }
-            crate::config::Config::invalidate_cache();
-        }
-    }
     let _restore = Restore(std::env::var_os("HORON_HOME"));
     crate::env::set_var("HORON_HOME", home.path());
     crate::config::Config::invalidate_cache();

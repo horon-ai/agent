@@ -286,6 +286,12 @@ pub struct Session {
     /// The tools a named role gave this child; every agent built for it keeps to them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub role_tools: Option<crate::session_scope::RoleTools>,
+    /// The user turned memory off in this session.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub memory_off: bool,
+    /// The memory backend the user chose for this session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory_backend: Option<crate::config::MemoryBackendKind>,
     /// Whether this is a debug/test session (created via debug socket)
     #[serde(default)]
     pub is_debug: bool,
@@ -708,6 +714,8 @@ impl Session {
             last_active_at: Some(now),
             consult: false,
             role_tools: None,
+            memory_off: false,
+            memory_backend: None,
             is_debug,
             saved: false,
             save_label: None,
@@ -782,6 +790,8 @@ impl Session {
             last_active_at: Some(now),
             consult: false,
             role_tools: None,
+            memory_off: false,
+            memory_backend: None,
             is_debug,
             saved: false,
             save_label: None,

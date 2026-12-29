@@ -250,7 +250,7 @@ reinforcements: [{session: "session-1", message_index: 4, timestamp: "2026-11-21
 세션은 다음 순서로 기억을 선택한다.
 
 1. `/memory off`로 끈 세션은 `off`다.
-2. `/memory backend <kind>`로 지정한 세션 선택을 적용한다.
+2. `/memory backend <kind>`로 지정한 세션 선택을 적용한다. 두 선택은 세션과 함께 저장되어 다시 시작하거나 이어서 쓰거나 갈라 내도 유지된다. 그 뒤에 관리자가 다른 값으로 고정했으면 관리자 값을 따른다.
 3. `HORON_AGENT_MEMORY_BACKEND`, 그다음 `OMP_MEMORY_BACKEND`를 확인한다.
 4. 명시적으로 선택하지 않은 ACP·RPC 세션은 `[memory] protocol_enabled = true`일 때만 나머지 설정을 사용한다.
 5. `--trust-workspace`로 승인한 `.horon/memory.toml`의 `[memory] backend`를 적용한다. 파일이 바뀌면 다시 승인해야 한다. 주소와 인증 정보는 사용자 설정에 둔다.

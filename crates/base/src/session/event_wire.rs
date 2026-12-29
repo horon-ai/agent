@@ -377,10 +377,12 @@ impl Session {
         Value::Object(map)
     }
 
-    /// Store the limits on what this session may do, each under its own key.
+    /// Store the limits and choices of this session, each under its own key.
     fn put_limits(&self, map: &mut serde_json::Map<String, Value>) {
         let limits = [
             ("consult", self.consult.then_some(Value::Bool(true))),
+            ("memory_off", self.memory_off.then_some(Value::Bool(true))),
+            ("memory_backend", self.memory_backend.map(|backend| json!(backend))),
             ("role_tools", self.role_tools.as_ref().map(|role| json!(role))),
         ];
         for (key, limit) in limits {

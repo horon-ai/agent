@@ -57,6 +57,14 @@ impl Session {
         Ok(kept)
     }
 
+    /// Take over what holds for as long as a conversation goes on: the tools of
+    /// its role and the memory choice of its user.
+    pub fn inherit_choices(&mut self, parent: &Session) {
+        self.role_tools = parent.role_tools.clone();
+        self.memory_off = parent.memory_off;
+        self.memory_backend = parent.memory_backend;
+    }
+
     /// Record that a person goes on in this child, so `--continue` may open it.
     pub fn mark_branch(&mut self) {
         self.set_extension(store::catalog::BRANCH_EXTENSION, Some(serde_json::json!(true)));
