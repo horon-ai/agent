@@ -81,6 +81,8 @@ impl Session {
         if current_source != self.event_state.source_hash {
             match event_store::adopt_metadata_tail(&paths, &id, self.event_state.head.as_ref())? {
                 Some(head) => {
+                    let theirs = event_store::graph(&paths, &id)?.replay(Some(&head))?.metadata().clone();
+                    self.take_outside_edits(theirs)?;
                     self.event_state.head = Some(head);
                     self.event_state.source_hash = current_source.clone();
                 }
@@ -316,6 +318,28 @@ impl Session {
         if let Err(error) = super::event_cache::publish(self) {
             crate::logging::warn(&format!("Session committed; auxiliary cache needs repair: {error}"));
         }
+        Ok(())
+    }
+
+    /// Take over what another process stored about this session since this copy
+    /// was read: the folder `horon session move` gave it and the name `rename`
+    /// gave it. Without this the save that follows writes the old ones back.
+    /// What was changed here too stays as it is here.
+    fn take_outside_edits(&mut self, theirs: store::SessionMetadata) -> Result<()> {
+        let Some(base) = self.event_state.metadata.clone() else {
+            return Ok(());
+        };
+        let ours = self.event_metadata()?;
+        if theirs.working_dir != base.working_dir && ours.working_dir == base.working_dir {
+            self.working_dir.clone_from(&theirs.working_dir);
+            self.shell_dir = None;
+        }
+        if theirs.custom_title != base.custom_title && ours.custom_title == base.custom_title {
+            self.custom_title.clone_from(&theirs.custom_title);
+        }
+        let theirs = Arc::new(theirs);
+        self.event_state.source_metadata = Some(Arc::clone(&theirs));
+        self.event_state.metadata = Some(theirs);
         Ok(())
     }
 }

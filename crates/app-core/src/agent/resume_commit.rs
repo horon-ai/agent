@@ -157,11 +157,24 @@ impl Agent {
     /// that commit: it writes the whole session, including the mutation that
     /// asked for it, and fires `session_start` once.
     pub(crate) fn save_session(&mut self) -> Result<()> {
+        self.save_in_its_folder(|agent| {
+            if agent.pending_resume.is_some() {
+                return agent.finish_resume_persistence();
+            }
+            agent.session.save()
+        })
+    }
+
+    /// Run `save`, then go on in the folder the session has: `horon session
+    /// move` may have given it another one since it was read.
+    fn save_in_its_folder(&mut self, save: impl FnOnce(&mut Self) -> Result<()>) -> Result<()> {
         shell_dir::store(&mut self.session);
-        if self.pending_resume.is_some() {
-            return self.finish_resume_persistence();
+        let folder = self.session.working_dir.clone();
+        let saved = save(self);
+        if self.session.working_dir != folder {
+            self.working_dir_changed();
         }
-        self.session.save()
+        saved
     }
 
     /// Save what the next model request is built from, without waiting for the
@@ -173,14 +186,15 @@ impl Agent {
     /// changes anything runs after [`Self::save_before_calls`], and the turn ends
     /// with [`Self::confirm_conversation`].
     pub(crate) fn save_session_ahead(&mut self) -> Result<()> {
-        shell_dir::store(&mut self.session);
-        if self.pending_resume.is_some() {
-            // A `session_start` hook acts outside the session on the strength of
-            // this commit, so with one configured the disk confirms it first.
-            let confirmed = crate::hooks::hook_configured("session_start");
-            return self.commit_resume(if confirmed { Session::save } else { Session::save_ahead });
-        }
-        self.session.save_ahead()
+        self.save_in_its_folder(|agent| {
+            if agent.pending_resume.is_some() {
+                // A `session_start` hook acts outside the session on the strength of
+                // this commit, so with one configured the disk confirms it first.
+                let confirmed = crate::hooks::hook_configured("session_start");
+                return agent.commit_resume(if confirmed { Session::save } else { Session::save_ahead });
+            }
+            agent.session.save_ahead()
+        })
     }
 
     /// Save an answer that asks for `calls`, before any of them runs.

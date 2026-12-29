@@ -63,9 +63,17 @@ fn ensure_private_runtime_dir(path: &Path) {
     horon_agent_platform::fs::harden_dir_permissions(path);
 }
 
+/// The folder `HORON_HOME` names. A blank value names none: as a path it would
+/// be the current directory, or one called ` ` in it.
+pub fn configured_home() -> Option<PathBuf> {
+    std::env::var_os("HORON_HOME")
+        .filter(|home| !home.to_string_lossy().trim().is_empty())
+        .map(PathBuf::from)
+}
+
 pub fn horon_agent_dir() -> Result<PathBuf> {
-    if let Ok(path) = std::env::var("HORON_HOME") {
-        return Ok(PathBuf::from(path));
+    if let Some(home) = configured_home() {
+        return Ok(home);
     }
 
     let home = horon_agent_platform::paths::home_dir().ok_or_else(|| anyhow::anyhow!("No home directory"))?;
@@ -78,7 +86,7 @@ pub fn horon_agent_dir() -> Result<PathBuf> {
 /// Sandboxed runs must not consult machine-global resources, such as the macOS
 /// Keychain, that cannot be redirected beneath `HORON_HOME`.
 pub fn running_with_sandboxed_home() -> bool {
-    let Some(configured) = std::env::var_os("HORON_HOME").map(PathBuf::from) else {
+    let Some(configured) = configured_home() else {
         return false;
     };
     let Some(default) = horon_agent_platform::paths::home_dir().map(|home| home.join(".horon")) else {
@@ -94,11 +102,9 @@ pub fn running_with_sandboxed_home() -> bool {
 /// How a message names `relative` in the home folder: `~/.horon/...`, or the
 /// whole path when `HORON_HOME` is set.
 pub fn home_file(relative: &str) -> String {
-    match std::env::var_os("HORON_HOME") {
-        Some(home) if !home.is_empty() && home.to_str().is_none_or(|s| !s.trim().is_empty()) => {
-            Path::new(&home).join(relative).display().to_string()
-        }
-        _ => format!("~/.horon/{relative}"),
+    match configured_home() {
+        Some(home) => home.join(relative).display().to_string(),
+        None => format!("~/.horon/{relative}"),
     }
 }
 
@@ -133,8 +139,8 @@ pub fn durable_state_dir() -> PathBuf {
 /// `$HORON_HOME/config/horon-agent` so self-dev/tests do not leak into the user's
 /// real config directory.
 pub fn app_config_dir() -> Result<PathBuf> {
-    if let Ok(path) = std::env::var("HORON_HOME") {
-        return Ok(PathBuf::from(path).join("config").join("horon-agent"));
+    if let Some(home) = configured_home() {
+        return Ok(home.join("config").join("horon-agent"));
     }
 
     horon_agent_platform::paths::user_config_dir("horon-agent")
@@ -152,8 +158,8 @@ pub fn user_home_path(relative: impl AsRef<Path>) -> Result<PathBuf> {
         anyhow::bail!("user_home_path expects a relative path, got {}", relative.display());
     }
 
-    if let Ok(path) = std::env::var("HORON_HOME") {
-        return Ok(PathBuf::from(path).join("external").join(relative));
+    if let Some(home) = configured_home() {
+        return Ok(home.join("external").join(relative));
     }
 
     let home = horon_agent_platform::paths::home_dir().ok_or_else(|| anyhow::anyhow!("No home directory"))?;

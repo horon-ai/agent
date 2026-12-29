@@ -33,6 +33,22 @@ pub struct Summary {
     pub(crate) source: Option<Stamp>,
 }
 
+impl Summary {
+    /// The name this session goes by: the one a person gave, then the one its
+    /// work or a model gave.
+    pub fn given_title(&self) -> Option<&str> {
+        [
+            &self.custom_title,
+            &self.save_label,
+            &self.todo_title,
+            &self.generated_title,
+        ]
+        .into_iter()
+        .filter_map(|title| title.as_deref().map(str::trim))
+        .find(|title| !title.is_empty())
+    }
+}
+
 /// One entry under the store root that a listing refused.
 ///
 /// The reason is the store's own refusal, so it names the path and, where the

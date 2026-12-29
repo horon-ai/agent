@@ -157,6 +157,21 @@ impl App {
             .then(|| Action::Rename(title.to_owned()))
     }
 
+    /// Say that the session works in a folder that is gone, before its first
+    /// command fails there. Only a client on the harness's machine can look.
+    pub(super) fn warn_of_missing_folder(&mut self, directory: &str) {
+        let Some(id) = self.session_id.as_deref().filter(|_| self.workspace_is_local) else {
+            return;
+        };
+        if std::path::Path::new(directory).exists() {
+            return;
+        }
+        let text = i18n::screen(self.language, i18n::ScreenKey::NoticeSessionFolderGone)
+            .replace("{dir}", directory)
+            .replace("{id}", id);
+        self.warn(text);
+    }
+
     /// Take the flag that says the next attach answer started a fresh session.
     pub(crate) fn take_pending_new_session(&mut self) -> bool {
         std::mem::take(&mut self.new_session_pending)

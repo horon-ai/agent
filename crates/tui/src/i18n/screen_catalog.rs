@@ -162,6 +162,8 @@ pub enum ScreenKey {
     NoticeSessionStarted,
     /// Transcript notice when an existing session is resumed; `{id}` is the session id.
     NoticeSessionResumed,
+    /// Transcript warning when the session's folder is gone; `{dir}` and `{id}` are filled in.
+    NoticeSessionFolderGone,
     /// Transcript notice when messages stayed queued in the session left behind; `{n}` is the count.
     NoticeSessionLeftWaiting,
     /// Transcript notice when `/todos` opens without a daemon list revision.
@@ -339,6 +341,7 @@ impl ScreenKey {
         Self::NoticeSessionEmpty,
         Self::NoticeSessionStarted,
         Self::NoticeSessionResumed,
+        Self::NoticeSessionFolderGone,
         Self::NoticeSessionLeftWaiting,
         Self::NoticeTodoNoRevision,
         Self::ForkPreviewTitle,
@@ -828,6 +831,22 @@ pub const fn lookup(lang: Language, key: ScreenKey) -> Option<&'static str> {
         (L::Jp, K::NoticeSessionResumed) => "セッションを再開しました: {id}",
         (L::Zh, K::NoticeSessionResumed) => "已恢复会话: {id}",
         (L::Es, K::NoticeSessionResumed) => "sesión reanudada {id}",
+
+        (L::En, K::NoticeSessionFolderGone) => {
+            "the folder of this session no longer exists: {dir}\nif you renamed it, leave with /quit and run: horon session move {id} <new folder> --apply"
+        }
+        (L::Ko, K::NoticeSessionFolderGone) => {
+            "이 세션의 폴더가 더 이상 없습니다: {dir}\n이름을 바꿨다면 /quit으로 나간 뒤 실행하세요: horon session move {id} <새 폴더> --apply"
+        }
+        (L::Jp, K::NoticeSessionFolderGone) => {
+            "このセッションのフォルダはもうありません: {dir}\n名前を変えた場合は /quit で終了して実行してください: horon session move {id} <新しいフォルダ> --apply"
+        }
+        (L::Zh, K::NoticeSessionFolderGone) => {
+            "此会话的文件夹已不存在: {dir}\n如果改过名，请用 /quit 退出后运行: horon session move {id} <新文件夹> --apply"
+        }
+        (L::Es, K::NoticeSessionFolderGone) => {
+            "la carpeta de esta sesión ya no existe: {dir}\nsi la renombraste, sal con /quit y ejecuta: horon session move {id} <carpeta nueva> --apply"
+        }
 
         (L::En, K::NoticeSessionLeftWaiting) => "{n} message(s) sent into the session you left stay with that session",
         (L::Ko, K::NoticeSessionLeftWaiting) => "이전 세션에 보낸 메시지 {n}건은 그 세션에 남습니다",

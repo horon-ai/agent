@@ -369,6 +369,7 @@ pub fn launch_instance(options: &LaunchOptions) -> Result<LaunchedInstance> {
 /// Resolve the user's normal horon-agent home before a private instance overrides it.
 pub fn user_horon_agent_home() -> PathBuf {
     std::env::var_os("HORON_HOME")
+        .filter(|home| !home.to_string_lossy().trim().is_empty())
         .map(PathBuf::from)
         .unwrap_or_else(|| home_dir().join(".horon"))
 }

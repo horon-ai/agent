@@ -21,17 +21,7 @@ pub(super) struct ListRow {
 
 impl ListRow {
     fn from_summary(summary: store::catalog::Summary) -> Self {
-        let title = [
-            summary.custom_title.as_deref(),
-            summary.save_label.as_deref(),
-            summary.todo_title.as_deref(),
-            summary.generated_title.as_deref(),
-        ]
-        .into_iter()
-        .flatten()
-        .map(str::trim)
-        .find(|title| !title.is_empty())
-        .map(str::to_string);
+        let title = summary.given_title().map(str::to_string);
         Self {
             session_id: summary.session_id.as_str().to_string(),
             cwd: summary.working_dir,

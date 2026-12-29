@@ -466,3 +466,15 @@ fn a_damaged_session_says_how_to_save_the_readable_part() {
     assert_refused(&result, "nothing of session old was recovered");
     assert!(!nothing.exists());
 }
+
+#[test]
+fn the_piped_session_list_shows_the_name_a_session_was_given() {
+    let sandbox = Sandbox::new("renamed");
+    let home = sandbox.home("home");
+    write_legacy(&home, "named");
+    assert_ok(&sandbox.run(&home, &["session", "migrate", "named", "--apply"]));
+    assert_ok(&sandbox.run(&home, &["session", "rename", "named", "Quarterly report"]));
+    let listed = sandbox.run(&home, &["--resume"]);
+    assert_ok(&listed);
+    assert!(stdout(&listed).contains("named\tQuarterly report\t"), "{listed:?}");
+}

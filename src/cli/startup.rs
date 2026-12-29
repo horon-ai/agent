@@ -33,10 +33,12 @@ fn sync_output_style_from_config() {
 /// Run a CLI process with its own runtime. Clap handles help, version and usage
 /// errors during parsing, before any worker threads or TLS state are needed.
 pub fn run_standalone() -> Result<()> {
-    // Set but empty means unset, here and in every child: as a path it would be
-    // the current directory.
-    if std::env::var_os("HORON_HOME").is_some_and(|home| home.is_empty()) {
-        crate::env::remove_var("HORON_HOME");
+    // Set but blank means unset, here and in every child: as a path it would be
+    // the current directory, or a folder called ` ` in it.
+    for folder in ["HORON_HOME", "HORON_AGENT_RUNTIME_DIR", "XDG_RUNTIME_DIR", "TMPDIR"] {
+        if std::env::var_os(folder).is_some_and(|value| value.to_string_lossy().trim().is_empty()) {
+            crate::env::remove_var(folder);
+        }
     }
     let args = Args::parse();
     let prints_and_exits = prints_and_exits(&args);

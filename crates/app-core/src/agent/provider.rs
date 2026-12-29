@@ -658,11 +658,16 @@ impl Agent {
             return;
         }
         self.session.working_dir = Some(dir.to_string());
+        self.working_dir_changed();
+        self.log_env_snapshot("working_dir");
+    }
+
+    /// Bring what the agent keeps about its folder in line with the session's.
+    pub(super) fn working_dir_changed(&mut self) {
         self.session.shell_dir = None;
         crate::tool::bash::shell_dir::forget(&self.session.id);
         self.refresh_agents_md_snapshot();
         self.session.refresh_initial_session_context_message();
-        self.log_env_snapshot("working_dir");
     }
 
     /// Get the working directory for this session

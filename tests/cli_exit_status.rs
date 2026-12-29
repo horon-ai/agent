@@ -28,3 +28,22 @@ fn unknown_subcommand_exits_with_usage_error() {
     assert!(stderr.contains("unrecognized subcommand 'definitely-not-a-command'"));
     assert!(stderr.contains("Usage:"));
 }
+
+#[test]
+fn a_blank_folder_variable_puts_nothing_in_the_working_directory() {
+    let (home, project) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let output = Command::new(env!("CARGO_BIN_EXE_horon-agent"))
+        .current_dir(project.path())
+        .env_clear()
+        .env("HOME", home.path())
+        .env("HORON_HOME", "  ")
+        .env("HORON_AGENT_RUNTIME_DIR", " ")
+        .env("TMPDIR", "")
+        .args(["config", "check"])
+        .output()
+        .expect("run horon-agent CLI");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let config = home.path().join(".horon/config.toml");
+    assert!(stdout.contains(&config.display().to_string()), "{output:?}");
+    assert_eq!(std::fs::read_dir(project.path()).unwrap().count(), 0);
+}

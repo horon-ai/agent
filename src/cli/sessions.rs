@@ -272,12 +272,8 @@ pub(crate) fn list_sessions_for_resume() -> Result<()> {
     }
     let tz = crate::config::config().effective_timezone();
     for row in rows {
-        let title = row
-            .title
-            .as_deref()
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .unwrap_or("(untitled)");
+        let first_words = row.title.as_deref().map(str::trim).filter(|value| !value.is_empty());
+        let title = row.given_title().or(first_words).unwrap_or("(untitled)");
         let dir = row.working_dir.as_deref().unwrap_or("-");
         let updated = tz.format_wall_clock(row.updated_at);
         println!("{}\t{}\t{}\t{}", row.session_id.as_str(), title, dir, updated);

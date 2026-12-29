@@ -813,6 +813,7 @@ impl App {
             return;
         };
         self.workspace_known = true;
+        self.warn_of_missing_folder(directory);
         if self.cwd.as_deref() == Some(directory) {
             return;
         }

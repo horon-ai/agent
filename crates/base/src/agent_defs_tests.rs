@@ -308,6 +308,8 @@ fn home_file_agent_def_error_and_endorsed_source_honor_horon_home() {
 
     crate::env::set_var("HORON_HOME", "   ");
     assert_eq!(crate::storage::home_file("mcp.json"), "~/.horon/mcp.json");
+    // A blank value must not send files to the current directory either.
+    assert!(crate::storage::horon_agent_dir().unwrap().is_absolute());
 }
 
 #[test]

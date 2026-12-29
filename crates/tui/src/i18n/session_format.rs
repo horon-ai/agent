@@ -139,7 +139,7 @@ pub fn format_session_info(lang: Language, report: &SessionInfoReport) -> String
             out.push('\n');
             out.push_str(s(SessionKey::SessionStatus));
             out.push_str(": ");
-            out.push_str(status);
+            out.push_str(&localize_session_status(lang, status));
             out.push('\n');
         }
         SessionListingInfo::NotListed => {
