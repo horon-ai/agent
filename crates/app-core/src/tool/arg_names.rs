@@ -363,6 +363,22 @@ mod tests {
                 json!({"intent": "pick", "questions": [{"question": "Which?", "options": ["a", "b"], "multi": true}]})
             )
         );
+
+        let search_schema = json!({
+            "type": "object",
+            "properties": {"query": {"type": "string"}},
+            "required": ["query"],
+        });
+        assert_eq!(
+            settle(&search_schema, &json!({"q": "rust"})).map(|(input, _)| input),
+            Some(json!({"query": "rust"}))
+        );
+        assert_eq!(
+            settle(&search_schema, &json!({"search_query": "rust"})).map(|(input, _)| input),
+            Some(json!({"query": "rust"}))
+        );
+        assert_eq!(settle(&search_schema, &json!({"query": "a", "q": "b"})), None);
+        assert_eq!(settle(&search_schema, &json!({"q": "a", "search_query": "b"})), None);
     }
 
     #[test]

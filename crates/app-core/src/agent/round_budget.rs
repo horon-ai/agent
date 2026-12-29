@@ -142,7 +142,10 @@ impl RoundTokenBudget {
     /// would be left without a way to see them.
     pub(super) fn admit_for(&mut self, session_id: &str, tool_name: &str, output: ToolOutput) -> ToolOutput {
         let output = self.admit(tool_name, output);
-        let may_hold_reads = matches!(tool_name, "read" | "batch" | "toolbox");
+        let may_hold_reads = matches!(
+            crate::tool::Registry::resolve_tool_name(tool_name),
+            "read" | "batch" | "toolbox"
+        );
         if may_hold_reads
             && matches!(
                 output.verdict,

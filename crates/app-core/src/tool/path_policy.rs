@@ -386,13 +386,10 @@ pub(crate) fn named_path_texts<'a>(tool: &str, input: &'a Value) -> Vec<Cow<'a, 
             named.push(effective);
         }
     }
-    if tool == "ast_grep" {
+    if matches!(tool, "ast_grep" | "ast_edit") {
         for key in ["path", "paths"] {
             push_string_or_array(object.get(key), &mut named);
         }
-    }
-    if tool == "ast_edit" {
-        push_string_or_array(object.get("paths"), &mut named);
     }
     if tool == "generate_image" {
         push_string_or_array(object.get("input"), &mut named);
@@ -869,6 +866,13 @@ mod path_policy_tests {
         );
         assert_eq!(
             named_path_texts(
+                "ast_edit",
+                &json!({"pattern": "a", "rewrite": "b", "path": "secrets/auth.py"})
+            ),
+            vec!["secrets/auth.py"]
+        );
+        assert_eq!(
+            named_path_texts(
                 "generate_image",
                 &json!({"prompt": "edit", "input": ["secrets/private.png", "photo.png"]})
             ),
@@ -1090,6 +1094,25 @@ mod path_policy_tests {
             .is_some(),
             "browser file:// URL with ?query targeting .env must trigger restricted_paths"
         );
+        let ast_path_call = json!({"pattern": "a", "rewrite": "b", "path": ".env"});
+        assert!(
+            crate::approval_grants::restricted_match("ast_edit", &ast_path_call, Some(&workspace)).is_some(),
+            "ast_edit with path alias targeting .env must trigger restricted_paths"
+        );
+        let ast_paths = named_paths("ast_edit", &ast_path_call, Some(&workspace));
+        assert!(matches!(
+            crate::approval::evaluate(crate::approval::ApprovalCall {
+                tool: "ast_edit",
+                effects: crate::tool::ast_tools::AstEditTool::new().effects_for_input(&ast_path_call),
+                mode: crate::config::ApprovalMode::Write,
+                dual_confirm: &[],
+                danger: None,
+                bash_pattern: None,
+                paths: &ast_paths,
+                restricted: None,
+            }),
+            crate::approval::ApprovalEvaluation::RequiresApproval { .. }
+        ));
 
         // Hosted workspace containment must also reject TAB-header escape diffs.
         let escape_tab = "---\ta/../outside.txt\n+++\tb/../outside.txt\n@@ -1 +1 @@\n-a\n+b\n";

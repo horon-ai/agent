@@ -30,8 +30,7 @@ pub(crate) fn settle_paths(tool: &str, input: &mut Value, working_dir: Option<&P
         return;
     };
     let lists: &[&str] = match tool {
-        "ast_grep" => &["path", "paths"],
-        "ast_edit" => &["paths"],
+        "ast_grep" | "ast_edit" => &["path", "paths"],
         "generate_image" => &["input"],
         "debug" => &["breakpoints", "remove"],
         "bash" => &["cwd"],
@@ -145,6 +144,7 @@ mod tests {
             expanded("ast_edit", json!({"paths": ["~/a.rs", "b.rs"]}))["paths"],
             json!([at_home("a.rs"), "b.rs"])
         );
+        assert_eq!(expanded("ast_edit", json!({"path": "~/a.rs"}))["path"], at_home("a.rs"));
         let patch = "*** Begin Patch\n*** Update File: ~/a.txt\n@@\n-*** Add File: ~/x\n+b\n*** End Patch";
         assert_eq!(
             expanded("apply_patch", json!({"patch_text": patch}))["patch_text"],

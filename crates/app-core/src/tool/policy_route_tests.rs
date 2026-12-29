@@ -235,17 +235,71 @@ async fn unknown_tool_guidance_respects_hidden_tools_empty_profiles_and_mcp_boun
 fn a_call_that_starts_a_command_is_judged_like_bash() {
     let monitor = monitor::MonitorTool::new();
     let watch_command = json!({"action": "create", "kind": "command", "command": "make test"});
+    let watch_shorthand = json!({"command": "make test"});
+    let watch_kindless = json!({"action": "create", "command": "make test"});
     let watch_file = json!({"action": "create", "kind": "file", "path": "/tmp/a.log"});
     let rearm = json!({"action": "rearm", "id": "m1"});
     assert!(monitor.effects_for_input(&watch_command).processes());
+    assert!(monitor.effects_for_input(&watch_shorthand).processes());
+    assert!(monitor.effects_for_input(&watch_kindless).processes());
     assert!(monitor.effects_for_input(&rearm).processes());
     assert!(!monitor.effects_for_input(&watch_file).processes());
 
     let connect = json!({"action": "connect", "server": "x", "command": "node", "args": ["server.js"]});
-    let commands = [("monitor", &watch_command), ("mcp", &connect), ("write", &connect)]
-        .map(|(tool, input)| crate::approval::started_command(tool, input).map(|command| command.into_owned()));
+    let commands = [
+        ("monitor", &watch_command),
+        ("monitor", &watch_shorthand),
+        ("monitor", &watch_kindless),
+        ("mcp", &connect),
+        ("write", &connect),
+    ]
+    .map(|(tool, input)| crate::approval::started_command(tool, input).map(|command| command.into_owned()));
     assert_eq!(
         commands,
-        [Some("make test".to_string()), Some("node server.js".to_string()), None]
+        [
+            Some("make test".to_string()),
+            Some("make test".to_string()),
+            Some("make test".to_string()),
+            Some("node server.js".to_string()),
+            None,
+        ]
     );
+}
+
+#[tokio::test]
+async fn flat_ask_and_skill_content_alias_dispatch_through_registry() {
+    let session = "policy-route-flat-ask-skill";
+    let _cleanup = Cleanup(session);
+    let registry = Registry::new(Arc::new(MockProvider)).await;
+    let ask_out = registry
+        .execute(
+            "ask",
+            json!({"question": "Which?", "options": ["alpha", "beta"]}),
+            context(session),
+        )
+        .await
+        .expect("flat ask with plain string options should succeed under default recommended policy");
+    assert!(ask_out.output.contains("alpha"), "{}", ask_out.output);
+
+    let dup_err = registry
+        .execute(
+            "manage_skill",
+            json!({"action": "create", "name": "demo", "body": "a", "content": "b"}),
+            context(session),
+        )
+        .await
+        .expect_err("duplicate body and content must be rejected")
+        .to_string();
+    assert!(dup_err.contains("duplicate field"), "{dup_err}");
+
+    let alias_err = registry
+        .execute(
+            "manage_skill",
+            json!({"action": "create", "name": "Invalid Name!", "content": "# Demo\nbody"}),
+            context(session),
+        )
+        .await
+        .expect_err("content alias must deserialize cleanly and reach name validation")
+        .to_string();
+    assert!(alias_err.contains("Invalid skill name"), "{alias_err}");
 }

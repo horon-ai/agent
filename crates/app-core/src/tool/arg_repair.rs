@@ -140,8 +140,8 @@ fn prepare(source: &Value) -> Prepared {
 pub(crate) struct Repaired {
     /// The arguments the tool will run with.
     pub(crate) input: Value,
-    /// The arguments as the model sent them, present only when a repair was
-    /// applied and the result validated. This is the same clone `repair` already
+    /// The arguments as the model sent them, present whenever any repair or
+    /// settled name change was applied. This is the same clone `repair` already
     /// takes to fall back on, so recording costs no extra copy.
     pub(crate) original: Option<Value>,
     /// One note per change, empty when nothing was repaired.
