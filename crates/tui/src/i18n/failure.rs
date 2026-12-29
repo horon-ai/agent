@@ -15,6 +15,7 @@ enum Kind {
     Refused,
     Transport,
     Cut,
+    Timeout,
     Empty,
     Guardrail,
 }
@@ -42,7 +43,10 @@ pub fn turn_failure(lang: Language, message: &str) -> Cow<'_, str> {
                 shown.push_str(&format!(" (HTTP {status})"));
             }
             // What the server said comes before where it was asked.
-            match detail.split_once(": ").filter(|(address, _)| address.contains("://")) {
+            match detail
+                .split_once(": ")
+                .filter(|(address, _)| !address.contains(' ') && address.contains("://"))
+            {
                 Some((address, reason)) => shown.push_str(&format!(": {reason} ({address})")),
                 None if detail.is_empty() => {}
                 None => shown.push_str(&format!(": {detail}")),
@@ -50,7 +54,7 @@ pub fn turn_failure(lang: Language, message: &str) -> Cow<'_, str> {
             shown
         }
     };
-    if let Some(next) = next(kind) {
+    if let Some(next) = next(kind, message) {
         shown.push('\n');
         shown.push_str(offer(lang, next));
     }
@@ -64,6 +68,9 @@ fn read(message: &str) -> Option<(Kind, Option<&str>, &str)> {
     }
     if message.starts_with("Provider guardrail stopped the response") {
         return Some((Kind::Guardrail, None, ""));
+    }
+    if message.starts_with("Provider stream timed out") || message.starts_with("Provider stream idle timeout") {
+        return Some((Kind::Timeout, None, ""));
     }
     let after = |marker: &str| {
         message
@@ -85,13 +92,25 @@ fn read(message: &str) -> Option<(Kind, Option<&str>, &str)> {
     if let Some(rest) = after(" provider transport error at ") {
         return Some((Kind::Transport, None, rest));
     }
+    if after(" stream ended before the response finished").is_some() {
+        return Some((Kind::Cut, None, ""));
+    }
+    if let Some(rest) = after(" stream returned an error: ") {
+        return Some((Kind::Server, None, rest));
+    }
     after(" stream error: ").map(|rest| (Kind::Cut, None, rest))
 }
 
-fn next(kind: Kind) -> Option<Next> {
+fn is_limit_message(message: &str) -> bool {
+    let lower = message.to_ascii_lowercase();
+    lower.contains("context limit") || lower.contains("token limit") || lower.contains("plan limit")
+}
+
+fn next(kind: Kind, message: &str) -> Option<Next> {
     match kind {
         Kind::Key => Some(Next::CheckKey),
-        Kind::RateLimit | Kind::Server | Kind::Transport | Kind::Cut => Some(Next::Retry),
+        Kind::RateLimit | Kind::Server if is_limit_message(message) => None,
+        Kind::RateLimit | Kind::Server | Kind::Transport | Kind::Cut | Kind::Timeout => Some(Next::Retry),
         Kind::Empty => Some(Next::SendAgain),
         Kind::Refused | Kind::Guardrail => None,
     }
@@ -108,6 +127,7 @@ fn said(lang: Language, kind: Kind) -> &'static str {
             K::Refused => "모델 서버가 요청을 거절했습니다",
             K::Transport => "모델 서버에 연결하지 못했습니다",
             K::Cut => "모델 서버의 답이 중간에 끊겼습니다",
+            K::Timeout => "모델 서버 응답이 시간 초과되었습니다",
             K::Empty => "모델이 빈 답을 보냈습니다",
             K::Guardrail => "모델 제공자의 안전 장치가 답을 막았습니다. 요청을 다르게 쓰거나 맥락을 더 알려 주세요",
         },
@@ -118,6 +138,7 @@ fn said(lang: Language, kind: Kind) -> &'static str {
             K::Refused => "モデルサーバーがリクエストを拒否しました",
             K::Transport => "モデルサーバーに接続できませんでした",
             K::Cut => "モデルサーバーの応答が途中で切れました",
+            K::Timeout => "モデルサーバーの応答がタイムアウトしました",
             K::Empty => "モデルが空の応答を返しました",
             K::Guardrail => {
                 "モデル提供元の安全機構が応答を止めました。依頼を言い換えるか、背景をもう少し伝えてください"
@@ -130,6 +151,7 @@ fn said(lang: Language, kind: Kind) -> &'static str {
             K::Refused => "模型服务器拒绝了请求",
             K::Transport => "无法连接到模型服务器",
             K::Cut => "模型服务器的回答中途断开",
+            K::Timeout => "等待模型服务器响应超时",
             K::Empty => "模型返回了空回答",
             K::Guardrail => "模型提供方的安全机制拦截了回答。请换一种说法或补充更多背景",
         },
@@ -140,6 +162,7 @@ fn said(lang: Language, kind: Kind) -> &'static str {
             K::Refused => "El servidor del modelo rechazó la solicitud",
             K::Transport => "No se pudo conectar con el servidor del modelo",
             K::Cut => "La respuesta del servidor del modelo se cortó",
+            K::Timeout => "Se agotó el tiempo de espera de la respuesta del servidor del modelo",
             K::Empty => "El modelo devolvió una respuesta vacía",
             K::Guardrail => "La protección del proveedor detuvo la respuesta. Reformule la solicitud o dé más contexto",
         },
@@ -158,7 +181,7 @@ fn offer(lang: Language, next: Next) -> &'static str {
         (Language::Jp, Next::Retry) => "/retry でこのターンを続けて実行できます。",
         (Language::Jp, Next::SendAgain) => "メッセージをもう一度送ってみてください。",
         (Language::Zh, Next::CheckKey) => "请检查该提供方的 API 密钥。",
-        (Language::Zh, Next::Retry) => "用 /retry 可以接着执行这一回合。",
+        (Language::Zh, Next::Retry) => "用 /retry 可以接着执行这一轮次。",
         (Language::Zh, Next::SendAgain) => "请尝试再次发送消息。",
         (Language::Es, Next::CheckKey) => "Compruebe la clave de API de este proveedor.",
         (Language::Es, Next::Retry) => "/retry continúa este turno desde aquí.",
@@ -185,6 +208,31 @@ mod tests {
         assert_eq!(
             turn_failure(Language::Ko, cut),
             "모델 서버의 답이 중간에 끊겼습니다: connection reset\n/retry로 이 턴을 이어서 실행할 수 있습니다."
+        );
+        let eof = "OpenAI Responses stream ended before the response finished (no response.completed event)";
+        assert_eq!(
+            turn_failure(Language::Ko, eof),
+            "모델 서버의 답이 중간에 끊겼습니다\n/retry로 이 턴을 이어서 실행할 수 있습니다."
+        );
+        let sse_err = "Anthropic-compatible stream returned an error: overloaded_error";
+        assert_eq!(
+            turn_failure(Language::Ko, sse_err),
+            "모델 서버에 오류가 났습니다: overloaded_error\n/retry로 이 턴을 이어서 실행할 수 있습니다."
+        );
+        let timeout = "Provider stream idle timeout waiting for the next meaningful event";
+        assert_eq!(
+            turn_failure(Language::Ko, timeout),
+            "모델 서버 응답이 시간 초과되었습니다\n/retry로 이 턴을 이어서 실행할 수 있습니다."
+        );
+        let limit = "OpenAI-compatible provider rate limit exceeded (HTTP 429) at https://a.b/v1: plan limit reached";
+        assert_eq!(
+            turn_failure(Language::Ko, limit),
+            "모델 서버의 사용 한도에 걸렸습니다 (HTTP 429): plan limit reached (https://a.b/v1)"
+        );
+        let reqwest_url = "OpenAI stream error: error decoding response body for url (https://a.b/v1): unexpected EOF";
+        assert_eq!(
+            turn_failure(Language::Ko, reqwest_url),
+            "모델 서버의 답이 중간에 끊겼습니다: error decoding response body for url (https://a.b/v1): unexpected EOF\n/retry로 이 턴을 이어서 실행할 수 있습니다."
         );
     }
 

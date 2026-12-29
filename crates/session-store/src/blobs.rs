@@ -167,11 +167,13 @@ pub(crate) fn unsafe_path(path: &Path) -> StoreError {
     if let Ok(metadata) = fs::symlink_metadata(path)
         && metadata.is_dir()
         && let Some(mode) = horon_agent_platform::fs::mode_bits(&metadata)
-        && mode & 0o777 != 0o700
     {
-        message.push_str(&format!(
-            " (its mode is {mode:o} and has to be 700; `chmod 700` sets it)"
-        ));
+        let perm = mode & 0o777;
+        if perm != 0o700 {
+            message.push_str(&format!(
+                " (its mode is {perm:03o} and has to be 700; `chmod 700` sets it)"
+            ));
+        }
     }
     StoreError::invalid_request(StoreErrorCode::UnsafePath, message)
 }

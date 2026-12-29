@@ -74,17 +74,37 @@ fn closed_folder(home: &std::path::Path) -> Option<String> {
                 _ => None,
             },
         )?;
+    let has_unix_mode = horon_agent_platform::fs::mode_bits(&metadata).is_some();
+    let owned_by_user = horon_agent_platform::fs::verify_private_dir_metadata(&metadata).is_ok();
+    Some(format_closed_folder(home, &folder, has_unix_mode, owned_by_user))
+}
+
+fn shell_quote(path: &std::path::Path) -> String {
+    format!("'{}'", path.display().to_string().replace('\'', "'\\''"))
+}
+
+fn format_closed_folder(
+    home: &std::path::Path,
+    folder: &std::path::Path,
+    has_unix_mode: bool,
+    owned_by_user: bool,
+) -> String {
     let shown = folder.display();
-    if horon_agent_platform::fs::verify_private_dir_metadata(&metadata).is_ok() {
-        return Some(format!(
-            "Horon cannot open {shown}: its permissions keep you out. `chmod 700 '{shown}'` opens it."
-        ));
+    if !has_unix_mode {
+        return format!(
+            "Horon cannot open {shown}: its permissions or owner keep you out. \
+             Check the folder's permissions and owner."
+        );
     }
-    Some(format!(
+    if owned_by_user {
+        let quoted = shell_quote(folder);
+        return format!("Horon cannot open {shown}: its permissions keep you out. `chmod 700 -- {quoted}` opens it.");
+    }
+    let quoted = shell_quote(home);
+    format!(
         "Horon cannot open {shown}: it belongs to another user, as after a run with sudo. \
-         `sudo chown -R \"$(id -un)\" '{}'` gives it back to you.",
-        home.display()
-    ))
+         `sudo chown -R \"$(id -un)\" -- {quoted}` gives it back to you."
+    )
 }
 
 /// Warn once when the daemon on `socket` is not one this Horon home knows.
@@ -117,7 +137,8 @@ pub(super) async fn warn_about_another_home(socket: &std::path::Path) {
 
 #[cfg(test)]
 mod tests {
-    use super::closed_folder;
+    use super::{closed_folder, format_closed_folder};
+    use std::path::Path;
 
     #[test]
     fn a_home_that_opens_or_is_not_there_is_no_reason_to_stop() {
@@ -126,5 +147,32 @@ mod tests {
         std::fs::create_dir(home.path().join("sessions")).unwrap();
         assert_eq!(closed_folder(home.path()), None);
         assert_eq!(closed_folder(&home.path().join("not-yet")), None);
+    }
+
+    #[test]
+    fn closed_folder_messages_quote_paths_and_omit_unix_commands_without_mode_bits() {
+        let home = Path::new("/tmp/o'neil/.horon");
+        let sessions = Path::new("/tmp/o'neil/.horon/sessions");
+
+        let own_unix = format_closed_folder(home, sessions, true, true);
+        assert!(
+            own_unix.contains("chmod 700 -- '/tmp/o'\\''neil/.horon/sessions'"),
+            "{own_unix}"
+        );
+
+        let sudo_unix = format_closed_folder(home, sessions, true, false);
+        assert!(
+            sudo_unix.contains("sudo chown -R \"$(id -un)\" -- '/tmp/o'\\''neil/.horon'"),
+            "{sudo_unix}"
+        );
+
+        let windows = format_closed_folder(
+            Path::new(r"C:\Users\o'neil\.horon"),
+            Path::new(r"C:\Users\o'neil\.horon\sessions"),
+            false,
+            true,
+        );
+        assert!(!windows.contains("chmod") && !windows.contains("sudo"), "{windows}");
+        assert!(windows.contains("permissions and owner"), "{windows}");
     }
 }
