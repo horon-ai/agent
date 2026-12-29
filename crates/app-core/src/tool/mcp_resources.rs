@@ -19,10 +19,13 @@ const NO_CONNECTED_SERVERS: &str =
 
 impl McpManagementTool {
     /// `resources`: list the resources of one server, or of every connected one.
-    pub(super) async fn resources_action(&self, params: McpToolInput) -> Result<ToolOutput> {
+    pub(super) async fn resources_action(&self, params: McpToolInput, session_id: &str) -> Result<ToolOutput> {
+        if let Some(server) = params.server.as_deref() {
+            ensure_mcp_server_allowed(session_id, server)?;
+        }
         let handles = {
             let manager = self.manager.read().await;
-            let servers = listing_targets(&manager, params.server.as_deref()).await;
+            let servers = listing_targets(&manager, params.server.as_deref(), session_id).await;
             if servers.is_empty() {
                 return Ok(ToolOutput::new(NO_CONNECTED_SERVERS).with_title("MCP: Resources"));
             }
@@ -61,11 +64,13 @@ impl McpManagementTool {
         &self,
         params: McpToolInput,
         accept_large_output: bool,
+        session_id: &str,
     ) -> Result<ToolOutput> {
         let server = params
             .server
             .clone()
             .ok_or_else(|| anyhow::anyhow!("'server' is required for action=read_resource"))?;
+        ensure_mcp_server_allowed(session_id, &server)?;
         let uri = params
             .uri
             .clone()
@@ -84,10 +89,13 @@ impl McpManagementTool {
     }
 
     /// `prompts`: list the prompts of one server, or of every connected one.
-    pub(super) async fn prompts_action(&self, params: McpToolInput) -> Result<ToolOutput> {
+    pub(super) async fn prompts_action(&self, params: McpToolInput, session_id: &str) -> Result<ToolOutput> {
+        if let Some(server) = params.server.as_deref() {
+            ensure_mcp_server_allowed(session_id, server)?;
+        }
         let handles = {
             let manager = self.manager.read().await;
-            let servers = listing_targets(&manager, params.server.as_deref()).await;
+            let servers = listing_targets(&manager, params.server.as_deref(), session_id).await;
             if servers.is_empty() {
                 return Ok(ToolOutput::new(NO_CONNECTED_SERVERS).with_title("MCP: Prompts"));
             }
@@ -123,11 +131,13 @@ impl McpManagementTool {
         &self,
         params: McpToolInput,
         accept_large_output: bool,
+        session_id: &str,
     ) -> Result<ToolOutput> {
         let server = params
             .server
             .clone()
             .ok_or_else(|| anyhow::anyhow!("'server' is required for action=get_prompt"))?;
+        ensure_mcp_server_allowed(session_id, &server)?;
         let name = params
             .name
             .clone()
@@ -151,13 +161,48 @@ impl McpManagementTool {
     }
 }
 
+/// Whether `server` is permitted by `session_id`'s registered tool policy.
+pub(super) fn mcp_server_allowed_in_session(session_id: &str, server: &str) -> bool {
+    let Some(policy) = crate::tool::session_tool_policy(session_id) else {
+        return true;
+    };
+    !crate::tool::tool_names::mcp_server_is_disabled(&policy.disabled_tools, server)
+}
+
+/// Fail closed when a session's tool policy disables `mcp__<server>` or `mcp`.
+pub(super) fn ensure_mcp_server_allowed(session_id: &str, server: &str) -> Result<()> {
+    anyhow::ensure!(
+        mcp_server_allowed_in_session(session_id, server),
+        "MCP server '{server}' is disabled by this session's tool policy"
+    );
+    Ok(())
+}
+
+/// Whether `bash` is allowed by `session_id`'s registered tool policy; ad-hoc
+/// stdio MCP `command` launches require process-execution permission.
+pub(super) fn bash_allowed_in_session(session_id: &str) -> bool {
+    let Some(policy) = crate::tool::session_tool_policy(session_id) else {
+        return true;
+    };
+    !crate::tool::tool_names::tool_name_is_disabled(&policy.disabled_tools, "bash")
+        && policy
+            .allowed_tools
+            .as_ref()
+            .is_none_or(|allowed| crate::tool::tool_names::tool_name_is_allowed(allowed, "bash"))
+}
+
 /// Servers a listing covers: the named one, or every connected one in a stable
 /// order so repeated calls are comparable.
-async fn listing_targets(manager: &McpManager, server: Option<&str>) -> Vec<String> {
+async fn listing_targets(manager: &McpManager, server: Option<&str>, session_id: &str) -> Vec<String> {
     match server {
         Some(server) => vec![server.to_string()],
         None => {
-            let mut connected = manager.connected_servers().await;
+            let mut connected: Vec<String> = manager
+                .connected_servers()
+                .await
+                .into_iter()
+                .filter(|name| mcp_server_allowed_in_session(session_id, name))
+                .collect();
             connected.sort();
             connected
         }

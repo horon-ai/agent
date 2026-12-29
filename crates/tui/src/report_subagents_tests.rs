@@ -129,23 +129,28 @@ fn role_notes_from_daemon_data_are_rendered_under_the_role() {
         "name": "reviewer", "source": "user", "path": "/x/reviewer.md", "builtin": false,
         "description": "Reviews a change",
         "tools": ["read", "Glob"],
+        "without": ["write", "edit", "bash"],
         "notes": [
-            "Not read from the header: disallowedTools. No tool is taken away by it: list the tools it may use under `tools`.",
             "\"Glob\" gives a `task` subagent nothing: it has no such tool"
         ],
         "model": null, "model_from": "parent",
         "effort": null, "effort_from": "parent",
     });
     let report = Report::from_answer(RuntimeCommand::Subagents, &data, "reviewer (user): Reviews a change").unwrap();
-    let rows = drawn(&report, 120, Language::En);
+    let en_rows = drawn(&report, 120, Language::En);
     assert!(
-        rows.iter()
-            .any(|row| row.contains("Not read from the header: disallowedTools")),
-        "{rows:?}"
+        en_rows.iter().any(|row| row.contains("without  write, edit, bash")),
+        "{en_rows:?}"
     );
     assert!(
-        rows.iter()
+        en_rows
+            .iter()
             .any(|row| row.contains("\"Glob\" gives a `task` subagent nothing")),
-        "{rows:?}"
+        "{en_rows:?}"
+    );
+    let ko_rows = drawn(&report, 120, Language::Ko);
+    assert!(
+        ko_rows.iter().any(|row| row.contains("제외 도구  write, edit, bash")),
+        "{ko_rows:?}"
     );
 }

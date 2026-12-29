@@ -3,7 +3,7 @@
 mod advisor;
 mod call_ids;
 mod compaction;
-mod consult;
+pub(crate) mod consult;
 mod conversation_reset;
 mod degradation_event;
 #[cfg(test)]

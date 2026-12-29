@@ -19,6 +19,7 @@ mod inputs;
 mod resources;
 
 use inputs::{McpCallInput, McpSearchInput, McpToolInput};
+use resources::{bash_allowed_in_session, ensure_mcp_server_allowed, mcp_server_allowed_in_session};
 
 #[derive(Debug, Serialize)]
 struct McpSearchResult {
@@ -632,13 +633,13 @@ impl Tool for McpManagementTool {
         let result = match params.action.as_str() {
             "list" => self.list_servers(&ctx.session_id).await,
             "connect" => self.connect_server(params, &ctx.session_id).await,
-            "disconnect" => self.disconnect_server(params).await,
+            "disconnect" => self.disconnect_server(params, &ctx.session_id).await,
             "reload" => self.reload_config(&ctx.session_id).await,
-            "status" | "logout" => self.oauth_action(params).await,
-            "resources" => self.resources_action(params).await,
-            "read_resource" => self.read_resource_action(params, accept_large_output).await,
-            "prompts" => self.prompts_action(params).await,
-            "get_prompt" => self.get_prompt_action(params, accept_large_output).await,
+            "status" | "logout" => self.oauth_action(params, &ctx.session_id).await,
+            "resources" => self.resources_action(params, &ctx.session_id).await,
+            "read_resource" => self.read_resource_action(params, accept_large_output, &ctx.session_id).await,
+            "prompts" => self.prompts_action(params, &ctx.session_id).await,
+            "get_prompt" => self.get_prompt_action(params, accept_large_output, &ctx.session_id).await,
             "login" => anyhow::bail!(
                 "Interactive MCP OAuth login is CLI-only. Run `horon-agent mcp login <configured-server>` in a terminal (add --no-browser to print the authorization URL). No browser was opened."
             ),
@@ -703,7 +704,10 @@ impl McpManagementTool {
 }
 
 impl McpManagementTool {
-    async fn oauth_action(&self, params: McpToolInput) -> Result<ToolOutput> {
+    async fn oauth_action(&self, params: McpToolInput, session_id: &str) -> Result<ToolOutput> {
+        if let Some(server) = params.server.as_deref() {
+            ensure_mcp_server_allowed(session_id, server)?;
+        }
         let configured = if let Some(name) = params.server.as_deref().filter(|_| params.url.is_none()) {
             self.manager.read().await.config().servers.get(name).cloned()
         } else {
@@ -750,7 +754,12 @@ impl McpManagementTool {
             })?;
         }
         let manager = self.manager.read().await;
-        let servers = manager.connected_servers().await;
+        let servers: Vec<String> = manager
+            .connected_servers()
+            .await
+            .into_iter()
+            .filter(|name| mcp_server_allowed_in_session(session_id, name))
+            .collect();
         let all_tools = manager.all_tools().await;
         // Configured-but-not-connected servers, including disabled ones
         // (issue #436), so the full config state is visible.
@@ -758,7 +767,7 @@ impl McpManagementTool {
             .config()
             .servers
             .iter()
-            .filter(|(name, _)| !servers.contains(name))
+            .filter(|(name, _)| !servers.contains(name) && mcp_server_allowed_in_session(session_id, name))
             .map(|(name, cfg)| (name.clone(), cfg.is_enabled()))
             .collect();
         configured.sort();
@@ -851,6 +860,7 @@ impl McpManagementTool {
             .server
             .clone()
             .ok_or_else(|| anyhow::anyhow!("'server' is required for connect action"))?;
+        ensure_mcp_server_allowed(session_id, &server_name)?;
 
         // Explicit command/URL is ad hoc. Otherwise use the named config,
         // including disabled entries, without changing persistent configuration.
@@ -859,6 +869,11 @@ impl McpManagementTool {
         if params.command.is_some() && crate::sandbox::enabled() {
             anyhow::bail!(
                 "`[sandbox]` is on: a server named by its command would run outside it. A person can add the server to the MCP configuration; then connect it by name"
+            );
+        }
+        if params.command.is_some() && !bash_allowed_in_session(session_id) {
+            anyhow::bail!(
+                "Ad-hoc stdio MCP server commands are disabled when `bash` is not allowed in this session's tool policy"
             );
         }
 
@@ -991,10 +1006,11 @@ impl McpManagementTool {
         }
     }
 
-    async fn disconnect_server(&self, params: McpToolInput) -> Result<ToolOutput> {
+    async fn disconnect_server(&self, params: McpToolInput, session_id: &str) -> Result<ToolOutput> {
         let server_name = params
             .server
             .ok_or_else(|| anyhow::anyhow!("'server' is required for disconnect action"))?;
+        ensure_mcp_server_allowed(session_id, &server_name)?;
 
         let manager = self.manager.read().await;
         let connected = manager.connected_servers().await;

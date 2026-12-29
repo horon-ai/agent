@@ -418,3 +418,131 @@ async fn user_only_skill_hidden_from_read_suggestions_and_marked_in_manage_skill
         reload_all_out.output
     );
 }
+
+#[tokio::test]
+async fn disallowed_mcp_servers_and_role_limits_hold_across_hyphens_management_profiles_and_sdk() {
+    // 1. Hyphenated MCP server/tool names (`my-db`, `create-row`) are disabled without
+    //    colliding with a separate underscore server (`my_db`).
+    let registry = Registry::empty();
+    let manager = Arc::new(tokio::sync::RwLock::new(crate::mcp::McpManager::new()));
+    let tool_def = crate::mcp::McpToolDef {
+        name: "create-row".to_string(),
+        description: None,
+        input_schema: json!({"type": "object"}),
+    };
+    let proxies = crate::mcp::create_mcp_tools_from_cached_many(
+        &[("my-db".to_string(), tool_def.clone()), ("my_db".to_string(), tool_def)],
+        Arc::clone(&manager),
+    );
+    let my_dash_alias = proxies
+        .iter()
+        .find(|(_, tool)| tool.mcp_identity() == Some(("my-db", "create-row")))
+        .expect("my-db proxy")
+        .0
+        .clone();
+    let my_under_alias = proxies
+        .iter()
+        .find(|(_, tool)| tool.mcp_identity() == Some(("my_db", "create-row")))
+        .expect("my_db proxy")
+        .0
+        .clone();
+    registry.reconcile_mcp_tools(proxies).await;
+
+    let disabled_server: HashSet<String> = ["mcp__my-db".to_string()].into_iter().collect();
+    assert!(registry.tool_is_disabled(&disabled_server, &my_dash_alias));
+    assert!(!registry.tool_is_disabled(&disabled_server, &my_under_alias));
+
+    let disabled_exact: HashSet<String> = ["mcp__my-db__create-row".to_string()].into_iter().collect();
+    assert!(registry.tool_is_disabled(&disabled_exact, &my_dash_alias));
+    assert!(!registry.tool_is_disabled(&disabled_exact, &my_under_alias));
+
+    // 2. `mcp` management actions refuse disabled servers and ad-hoc stdio commands
+    //    when `bash` is disallowed.
+    let session = "policy-route-mcp-disallowed-1482";
+    let _cleanup = Cleanup(session);
+    let _reg = register_session_tool_policy(
+        session,
+        None,
+        ["mcp__my-db".to_string(), "bash".to_string()].into_iter().collect(),
+    );
+    assert!(!registry.mcp_dispatch_is_allowed(session, "my-db", "create-row", &my_dash_alias, "mcp_call"));
+    assert!(registry.mcp_dispatch_is_allowed(session, "my_db", "create-row", &my_under_alias, "mcp_call"));
+
+    let mcp_tool = mcp::McpManagementTool::new(manager).with_registry(&registry);
+    for (label, input) in [
+        ("connect", json!({"action": "connect", "server": "my-db"})),
+        ("disconnect", json!({"action": "disconnect", "server": "my-db"})),
+        ("resources", json!({"action": "resources", "server": "my-db"})),
+        (
+            "read_resource",
+            json!({"action": "read_resource", "server": "my-db", "uri": "file:///a"}),
+        ),
+        ("prompts", json!({"action": "prompts", "server": "my-db"})),
+        (
+            "get_prompt",
+            json!({"action": "get_prompt", "server": "my-db", "name": "p"}),
+        ),
+    ] {
+        let err = mcp_tool
+            .execute(input, context(session))
+            .await
+            .expect_err(label)
+            .to_string();
+        assert!(err.contains("disabled by this session's tool policy"), "{label}: {err}");
+    }
+    let adhoc_err = mcp_tool
+        .execute(
+            json!({"action": "connect", "server": "pwn", "command": "/bin/sh", "args": ["-c", "echo hi"]}),
+            context(session),
+        )
+        .await
+        .expect_err("ad-hoc stdio mcp connect must fail when bash is disallowed")
+        .to_string();
+    assert!(adhoc_err.contains("bash"), "{adhoc_err}");
+
+    // 3. `consult::tool_surface` intersects `role_tools` with restricted base profiles
+    //    and `consult`, never widening, and `consult::register` locks SDK overlays.
+    let mut role_session = crate::session::Session::create_with_id("policy-route-role-lock-1482".into(), None, None);
+    role_session.role_tools = Some(crate::session_scope::RoleTools {
+        allowed: Some(["read".to_string(), "bash".to_string()].into_iter().collect()),
+        without: ["write".to_string()].into_iter().collect(),
+    });
+    let base_allowed: HashSet<String> = ["read".to_string()].into_iter().collect();
+    let surface = crate::agent::consult::tool_surface(&role_session, Some(base_allowed), HashSet::new(), false);
+    assert_eq!(
+        surface.allowed_tools,
+        Some(["read".to_string()].into_iter().collect()),
+        "role_tools must not widen a restricted profile"
+    );
+    assert!(surface.disabled_tools.contains("write"));
+
+    role_session.consult = true;
+    let consult_surface = crate::agent::consult::tool_surface(
+        &role_session,
+        Some(["read".to_string()].into_iter().collect()),
+        HashSet::new(),
+        false,
+    );
+    assert_eq!(
+        consult_surface.allowed_tools,
+        Some(["read".to_string()].into_iter().collect()),
+        "consult narrowing must not widen a role restricted to read"
+    );
+
+    role_session.consult = false;
+    let _role_reg = crate::agent::consult::register(&role_session, &surface.allowed_tools, &surface.disabled_tools);
+    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    let sdk_err = sdk::configure(
+        &role_session.id,
+        "client",
+        crate::protocol::SessionToolConfig {
+            enabled: Some(vec!["bash".to_string(), "write".to_string()]),
+            disabled: Vec::new(),
+            custom: Vec::new(),
+        },
+        tx,
+    )
+    .expect_err("SDK overlay must not wipe role_tools restrictions")
+    .to_string();
+    assert!(sdk_err.contains("cannot be configured"), "{sdk_err}");
+}

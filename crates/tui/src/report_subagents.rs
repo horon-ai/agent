@@ -44,6 +44,8 @@ struct Role {
     effort_from: Option<String>,
     /// `None` when the role may use every tool.
     tools: Option<Vec<String>>,
+    /// Tools removed from the role by `disallowedTools`.
+    without: Vec<String>,
     /// Warnings about header keys or tools that have no effect here.
     notes: Vec<String>,
     /// Present only when one role was shown.
@@ -91,6 +93,18 @@ impl Role {
                 .get("tools")
                 .and_then(Value::as_array)
                 .map(|tools| tools.iter().filter_map(Value::as_str).map(str::to_string).collect()),
+            without: value
+                .get("without")
+                .and_then(Value::as_array)
+                .map_or_else(Vec::new, |items| {
+                    items
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(str::trim)
+                        .filter(|tool| !tool.is_empty())
+                        .map(str::to_string)
+                        .collect()
+                }),
             notes: value
                 .get("notes")
                 .and_then(Value::as_array)
@@ -139,7 +153,14 @@ pub(crate) fn lines(view: &Roles, look: &Look<'_>) -> Vec<Indented> {
         i18n::ui(lang, UiKey::RolesEffort),
         i18n::ui(lang, UiKey::RolesTools),
     ];
-    let label_width = labels.iter().map(|label| label.width()).max().unwrap_or(0);
+    let without_label = without_label(lang);
+    let any_without = view.roles.iter().any(|role| !role.without.is_empty());
+    let label_width = labels
+        .iter()
+        .map(|label| label.width())
+        .chain(any_without.then_some(without_label.width()))
+        .max()
+        .unwrap_or(0);
     let value_column = INDENT + label_width + GAP;
     let label_span = |label: &str| {
         let pad = " ".repeat(label_width.saturating_sub(label.width()) + GAP);
@@ -209,6 +230,15 @@ pub(crate) fn lines(view: &Roles, look: &Look<'_>) -> Vec<Indented> {
                 value_column,
             ));
         }
+        if !role.without.is_empty() {
+            out.push(Indented::new(
+                Line::from(vec![
+                    label_span(without_label),
+                    Span::styled(role.without.join(", "), warning),
+                ]),
+                value_column,
+            ));
+        }
         for note in &role.notes {
             out.push(Indented::new(
                 Line::from(vec![Span::raw(" ".repeat(INDENT)), Span::styled(note.clone(), warning)]),
@@ -245,6 +275,17 @@ pub(crate) fn lines(view: &Roles, look: &Look<'_>) -> Vec<Indented> {
         out.push(Indented::plain(Line::from(Span::styled(hint, muted))));
     }
     out
+}
+
+/// Label for tools removed by `disallowedTools`, in the interface language.
+fn without_label(lang: horon_agent_tool_types::Language) -> &'static str {
+    match lang {
+        horon_agent_tool_types::Language::En => "without",
+        horon_agent_tool_types::Language::Ko => "제외 도구",
+        horon_agent_tool_types::Language::Jp => "除外ツール",
+        horon_agent_tool_types::Language::Zh => "排除工具",
+        horon_agent_tool_types::Language::Es => "sin",
+    }
 }
 
 /// Where a definition was found, in the interface language.

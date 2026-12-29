@@ -61,12 +61,16 @@ pub(crate) fn narrow(
     core_listed: bool,
 ) -> Option<HashSet<String>> {
     let allowed_tools = if session.consult {
-        Some(
-            crate::session_scope::CONSULT_TOOLS
-                .iter()
-                .map(|tool| (*tool).to_string())
-                .collect(),
-        )
+        let consult: HashSet<String> = crate::session_scope::CONSULT_TOOLS
+            .iter()
+            .filter(|tool| {
+                allowed_tools
+                    .as_ref()
+                    .is_none_or(|base| crate::tool::tool_names::tool_name_is_allowed(base, tool))
+            })
+            .map(|tool| (*tool).to_string())
+            .collect();
+        Some(consult)
     } else {
         allowed_tools
     };
@@ -84,18 +88,26 @@ fn apply_role(
         return (allowed_tools, disabled_tools, default_core_profile);
     };
     disabled_tools.extend(role.without.iter().cloned());
-    match &role.allowed {
-        Some(allowed) => (Some(allowed.iter().cloned().collect()), disabled_tools, false),
-        None => (allowed_tools, disabled_tools, default_core_profile),
+    match (&allowed_tools, &role.allowed) {
+        (Some(base), Some(allowed)) => {
+            let narrowed: HashSet<String> = allowed
+                .iter()
+                .filter(|tool| crate::tool::tool_names::tool_name_is_allowed(base, tool))
+                .cloned()
+                .collect();
+            (Some(narrowed), disabled_tools, false)
+        }
+        (None, Some(allowed)) => (Some(allowed.iter().cloned().collect()), disabled_tools, false),
+        (_, None) => (allowed_tools, disabled_tools, default_core_profile),
     }
 }
 
 /// What a session may call and how each tool is offered.
-pub(super) struct ToolSurface {
-    pub(super) allowed_tools: Option<HashSet<String>>,
-    pub(super) disabled_tools: HashSet<String>,
-    pub(super) load_tiers: ToolLoadTiers,
-    pub(super) default_core_profile: bool,
+pub(crate) struct ToolSurface {
+    pub(crate) allowed_tools: Option<HashSet<String>>,
+    pub(crate) disabled_tools: HashSet<String>,
+    pub(crate) load_tiers: ToolLoadTiers,
+    pub(crate) default_core_profile: bool,
 }
 
 /// `default_core_profile` is already "the untouched default `core` profile and
@@ -103,7 +115,7 @@ pub(super) struct ToolSurface {
 /// list. Listing the core tools additionally needs the dispatcher that reaches
 /// them, so an operator who removed `toolbox` gets every core tool eager again
 /// instead of tools nothing can call.
-pub(super) fn tool_surface(
+pub(crate) fn tool_surface(
     session: &Session,
     allowed_tools: Option<HashSet<String>>,
     disabled_tools: HashSet<String>,
@@ -160,7 +172,7 @@ pub(crate) fn register(
 ) -> crate::tool::SessionToolPolicyRegistration {
     let registration =
         crate::tool::register_session_tool_policy(&session.id, allowed_tools.clone(), disabled_tools.clone());
-    if session.consult {
+    if is_limited(session) {
         crate::tool::mark_session_consult_policy(&session.id);
     }
     if session.is_memory_only() {

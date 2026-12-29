@@ -109,7 +109,7 @@ mod task;
 pub(crate) use task::{bind_task_parent, session_model_preset};
 mod todo;
 pub use todo::todo_call_plan;
-mod tool_names;
+pub(crate) mod tool_names;
 use tool_names::is_fixed_mcp_tool;
 pub(crate) use tool_names::{tool_name_is_allowed, tool_name_is_disabled};
 mod toolbox;
@@ -2504,6 +2504,9 @@ impl Registry {
 
     pub(crate) fn tool_is_disabled(&self, disabled: &HashSet<String>, name: &str) -> bool {
         self.any_policy_name(name, |known| tool_name_is_disabled(disabled, known))
+            || self
+                .mcp_identity_for_alias(name)
+                .is_some_and(|(server, raw)| tool_names::mcp_identity_is_disabled(disabled, &server, &raw))
     }
 
     /// Original `(server, tool)` for a registered MCP alias. Aliases are
@@ -2540,9 +2543,10 @@ impl Registry {
         names.insert(alias.to_string());
         policy.allowed_tools.as_ref().is_none_or(|allowed| {
             allowed.contains(surface) || names.iter().any(|name| tool_name_is_allowed(allowed, name))
-        }) && !names
-            .iter()
-            .any(|name| tool_name_is_disabled(&policy.disabled_tools, name))
+        }) && !tool_names::mcp_identity_is_disabled(&policy.disabled_tools, server, raw)
+            && !names
+                .iter()
+                .any(|name| tool_name_is_disabled(&policy.disabled_tools, name))
     }
 
     /// Refresh connected servers, retaining cached proxies for offline servers.
