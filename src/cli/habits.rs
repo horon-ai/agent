@@ -1,15 +1,18 @@
 //! Command lines people know from other agents, and what they are called here.
 
-use clap::Parser;
+use std::ffi::OsString;
+
 use clap::error::{ContextKind, ContextValue, ErrorKind};
+use clap::{CommandFactory, Parser};
 
 use super::args::Args;
 
 /// Parse the command line. A usage error that looks like another agent's way of
 /// saying something ends with the way horon says it.
 pub(super) fn parse_args() -> Args {
-    Args::try_parse().unwrap_or_else(|error| {
-        let Some(instead) = instead_of(&error) else {
+    let argv: Vec<OsString> = std::env::args_os().collect();
+    Args::try_parse_from(&argv).unwrap_or_else(|error| {
+        let Some(instead) = instead_of(&error, &argv) else {
             error.exit();
         };
         if error.print().is_ok() {
@@ -19,7 +22,7 @@ pub(super) fn parse_args() -> Args {
     })
 }
 
-fn instead_of(error: &clap::Error) -> Option<String> {
+fn instead_of(error: &clap::Error, argv: &[OsString]) -> Option<String> {
     const SEND: &str = "horon run \"<message>\"";
     let text = |kind| match error.get(kind) {
         Some(ContextValue::String(text)) => text.as_str(),
@@ -36,6 +39,24 @@ fn instead_of(error: &clap::Error) -> Option<String> {
     };
     let at_root = || usage_subcommand().is_none();
     let in_mcp = || usage_subcommand().as_deref() == Some("mcp");
+    let root_short_p = || {
+        let cmd = Args::command();
+        for arg in argv.iter().skip(1) {
+            let Some(token) = arg.to_str() else {
+                continue;
+            };
+            if token == "-p" || (token.starts_with("-p") && !token.starts_with("--")) {
+                return true;
+            }
+            if cmd
+                .get_subcommands()
+                .any(|sub| sub.get_name() == token || sub.get_all_aliases().any(|alias| alias == token))
+            {
+                return false;
+            }
+        }
+        false
+    };
     let is_message = |text: &str| text.contains(char::is_whitespace) || !text.is_ascii();
     let known = match error.kind() {
         ErrorKind::InvalidSubcommand => match text(ContextKind::InvalidSubcommand) {
@@ -56,7 +77,9 @@ fn instead_of(error: &clap::Error) -> Option<String> {
             _ => None,
         },
         // `-p` is the provider here and "print" elsewhere.
-        ErrorKind::ValueValidation if at_root() && text(ContextKind::InvalidArg).starts_with("--provider") => {
+        ErrorKind::ValueValidation
+            if at_root() && root_short_p() && text(ContextKind::InvalidArg).starts_with("--provider") =>
+        {
             is_message(text(ContextKind::InvalidValue)).then_some(SEND)
         }
         _ => None,
@@ -71,8 +94,12 @@ mod tests {
     #[test]
     fn a_command_line_from_another_agent_names_the_one_here() {
         let said = |line: &[&str]| {
-            let error = Args::try_parse_from([&["horon"], line].concat()).expect_err("not a horon command line");
-            instead_of(&error)
+            let argv: Vec<OsString> = std::iter::once("horon")
+                .chain(line.iter().copied())
+                .map(OsString::from)
+                .collect();
+            let error = Args::try_parse_from(&argv).expect_err("not a horon command line");
+            instead_of(&error, &argv)
         };
         let send = Some("horon run \"<message>\"".to_string());
         for line in [
@@ -81,6 +108,7 @@ mod tests {
             &["-p", "fix it"],
             &["--print", "x"],
             &["exec", "x"],
+            &["exec", "run"],
         ] {
             assert_eq!(said(line), send, "{line:?}");
         }
@@ -91,8 +119,9 @@ mod tests {
             &["session", "add"][..],
             &["sesion"],
             &["-p", "nope"],
+            &["--provider", "fix it"],
             &["--timezone", "Asia Seoul"],
-            &["--language", "한국어"],
+            &["--language", "없는언어"],
             &["run", "--max-cost", "5 USD", "hi"],
             &["run", "-p", "fix it"],
             &["run", "--print", "hi"],
