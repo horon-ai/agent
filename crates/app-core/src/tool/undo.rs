@@ -385,6 +385,14 @@ impl Tool for UndoTool {
             anyhow::bail!("{}", refusal("Undo", &unit_id, &stale, true));
         }
 
+        let writing_paths = recorded
+            .iter()
+            .filter(|file| matches!(file.before, FileContent::Bytes(_)))
+            .map(|file| file.path.as_path());
+        if let Some(dir) = super::gone_dir::missing_working_dir_for(&ctx, writing_paths) {
+            return Err(super::ToolRejected(super::gone_dir::write_refusal(dir, &ctx.session_id)).into());
+        }
+
         let entry = RedoEntry {
             tool_call_id: unit_id.clone(),
             files: recorded,
@@ -489,6 +497,16 @@ impl Tool for RedoTool {
             let message = refusal("Redo", &entry.tool_call_id, &stale, true);
             lock(&journal).redo.push(entry);
             anyhow::bail!("{message}");
+        }
+
+        let writing_paths = entry
+            .files
+            .iter()
+            .filter(|file| matches!(file.after, FileContent::Bytes(_)))
+            .map(|file| file.path.as_path());
+        if let Some(dir) = super::gone_dir::missing_working_dir_for(&ctx, writing_paths) {
+            lock(&journal).redo.push(entry);
+            return Err(super::ToolRejected(super::gone_dir::write_refusal(dir, &ctx.session_id)).into());
         }
 
         let wanted: Vec<_> = entry

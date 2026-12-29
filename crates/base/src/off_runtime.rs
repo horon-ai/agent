@@ -34,6 +34,10 @@ mod tests {
     /// an answer comes later, so whoever drives the connection must still run.
     fn serve(listener: std::net::TcpListener) {
         let (mut stream, _) = listener.accept().expect("a connection");
+        // Drop the listener immediately so any second request that races ahead
+        // of the connection returning to the idle pool fails fast with
+        // ECONNREFUSED instead of hanging in the OS listen backlog.
+        drop(listener);
         let mut buffer = [0; 4096];
         while stream.read(&mut buffer).is_ok_and(|read| read > 0) {
             let head = b"HTTP/1.1 200 OK\r\ncontent-length: 4\r\n\r\nab";
@@ -53,23 +57,31 @@ mod tests {
         let url = format!("http://{}", listener.local_addr().unwrap());
         std::thread::spawn(move || serve(listener));
         let client = reqwest::Client::builder().no_proxy().build().unwrap();
-        async fn ask(client: reqwest::Client, url: String) -> String {
-            client.get(url).send().await.unwrap().text().await.unwrap()
+        async fn ask(client: reqwest::Client, url: String) -> Result<String, reqwest::Error> {
+            client.get(url).send().await?.text().await
         }
 
         let first = ask(client.clone(), url.clone());
         let first = std::thread::spawn(move || super::handle().unwrap().block_on(first));
-        assert_eq!(first.join().unwrap(), "abcd");
-        // The server takes one connection, so an answer comes over the same one.
-        // The client may still be putting it back when the next request starts;
-        // that request waits on a new connection for ever, and another one works.
-        for _ in 0..20 {
-            let next = ask(client.clone(), url.clone());
-            if let Ok(answer) = tokio::time::timeout(Duration::from_secs(1), next).await {
-                assert_eq!(answer, "abcd");
-                return;
+        assert_eq!(first.join().unwrap().unwrap(), "abcd");
+        // The listener was dropped after accepting the first connection, so any
+        // answer proves the kept-alive connection on `off-runtime` was reused.
+        // If hyper has not yet returned it to the pool, reqwest gets an immediate
+        // connect error instead of hanging on a backlogged socket; retry briefly
+        // only on connect errors while keeping a generous 10s read timeout.
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+        loop {
+            match tokio::time::timeout(Duration::from_secs(10), ask(client.clone(), url.clone())).await {
+                Ok(Ok(answer)) => {
+                    assert_eq!(answer, "abcd");
+                    return;
+                }
+                Ok(Err(error)) if error.is_connect() && tokio::time::Instant::now() < deadline => {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+                Ok(Err(error)) => panic!("second request failed: {error}"),
+                Err(_) => panic!("second request timed out over the kept connection"),
             }
         }
-        panic!("no answer came over the kept connection");
     }
 }

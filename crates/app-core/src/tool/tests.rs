@@ -63,20 +63,122 @@ async fn a_write_does_not_bring_a_renamed_project_folder_back() {
     let _env = crate::storage::lock_test_env();
     let place = tempfile::tempdir().unwrap();
     let gone = place.path().join("old-name");
+    let renamed = place.path().join("new-name");
+    std::fs::create_dir_all(&renamed).unwrap();
     let registry = Registry::new(Arc::new(MockProvider)).await;
-    let write = |path: String| {
+    let write = |path: String, working_dir: &std::path::Path| {
         let input = serde_json::json!({"file_path": path, "content": "hi"});
-        registry.execute("write", input, mcp_test_context(&gone))
+        registry.execute("write", input, mcp_test_context(working_dir))
     };
     let absolute = gone.join("src/a.txt").to_string_lossy().into_owned();
-    for path in ["a.txt".to_string(), absolute] {
-        let refused = write(path).await.unwrap_err().to_string();
+    let via_dotdot = renamed.join("../old-name/src/b.txt").to_string_lossy().into_owned();
+    let via_canonical = std::fs::canonicalize(place.path())
+        .unwrap()
+        .join("old-name/src/c.txt")
+        .to_string_lossy()
+        .into_owned();
+    for path in ["a.txt".to_string(), absolute, via_dotdot, via_canonical] {
+        let refused = write(path, &gone).await.unwrap_err().to_string();
         assert!(refused.contains("horon session move"), "{refused}");
+        assert!(!refused.contains("Create it"), "must not invite mkdir: {refused}");
     }
     assert!(!gone.exists());
-    let elsewhere = place.path().join("new-name/a.txt");
-    write(elsewhere.to_string_lossy().into_owned()).await.unwrap();
+
+    // A write outside the missing folder works, and a hashline `edit` with
+    // empty `move_to: ""` on that external file is not falsely refused.
+    let elsewhere = renamed.join("a.txt");
+    write(elsewhere.to_string_lossy().into_owned(), &gone).await.unwrap();
     assert!(elsewhere.exists());
+    let read_out = registry
+        .execute(
+            "read",
+            serde_json::json!({"file_path": elsewhere.to_string_lossy()}),
+            mcp_test_context(&gone),
+        )
+        .await
+        .unwrap();
+    let anchor = read_out
+        .output
+        .lines()
+        .find_map(|line| {
+            let token = line.split_whitespace().next()?.trim_end_matches(':');
+            token.contains('#').then(|| token.to_string())
+        })
+        .unwrap_or_else(|| panic!("no anchor in read output: {}", read_out.output));
+    registry
+        .execute(
+            "edit",
+            serde_json::json!({
+                "file_path": elsewhere.to_string_lossy(),
+                "ops": [{"start_anchor": anchor, "new_text": "hello"}],
+                "move_to": ""
+            }),
+            mcp_test_context(&gone),
+        )
+        .await
+        .unwrap();
+    assert_eq!(std::fs::read_to_string(&elsewhere).unwrap(), "hello");
+
+    // Empty working_dir must never act as a universal prefix.
+    let empty_cwd_target = renamed.join("empty-cwd.txt");
+    write(
+        empty_cwd_target.to_string_lossy().into_owned(),
+        std::path::Path::new(""),
+    )
+    .await
+    .unwrap();
+    assert!(empty_cwd_target.exists());
+
+    // `redo` must not recreate a folder removed after an undo.
+    let transient = place.path().join("transient");
+    std::fs::create_dir_all(&transient).unwrap();
+    let transient_file = transient.join("note.txt");
+    let mut ctx = mcp_test_context(&transient);
+    ctx.session_id = crate::session::Session::create(None, None).id;
+    registry
+        .execute(
+            "write",
+            serde_json::json!({"file_path": transient_file.to_string_lossy(), "content": "v1"}),
+            ctx.clone(),
+        )
+        .await
+        .unwrap();
+    registry
+        .execute("undo", serde_json::json!({}), ctx.clone())
+        .await
+        .unwrap();
+    std::fs::remove_dir_all(&transient).unwrap();
+    let redo_err = registry
+        .execute("redo", serde_json::json!({}), ctx.clone())
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(redo_err.contains("horon session move"), "{redo_err}");
+    assert!(!transient.exists(), "redo must not recreate the removed folder");
+
+    // `undo` (even with `force: true`) must not recreate a removed folder either.
+    let undo_dir = place.path().join("undo-transient");
+    std::fs::create_dir_all(&undo_dir).unwrap();
+    let undo_file = undo_dir.join("note.txt");
+    std::fs::write(&undo_file, "before").unwrap();
+    let mut undo_ctx = mcp_test_context(&undo_dir);
+    undo_ctx.session_id = crate::session::Session::create(None, None).id;
+    registry
+        .execute(
+            "write",
+            serde_json::json!({"file_path": undo_file.to_string_lossy(), "content": "after"}),
+            undo_ctx.clone(),
+        )
+        .await
+        .unwrap();
+    std::fs::remove_dir_all(&undo_dir).unwrap();
+    let undo_err = registry
+        .execute("undo", serde_json::json!({"force": true}), undo_ctx.clone())
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(undo_err.contains("horon session move"), "{undo_err}");
+    assert!(!undo_dir.exists(), "undo must not recreate the removed folder");
 }
 
 fn mcp_test_context(working_dir: &std::path::Path) -> ToolContext {

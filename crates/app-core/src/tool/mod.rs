@@ -1944,7 +1944,7 @@ impl Registry {
             return Err(ToolRejected(crate::plan_mode::block_message(resolved_name)).into());
         }
         lost_secret::refuse(&*tool, &input, approval_effects, policy_on_self, &ctx)?;
-        gone_dir::refuse(resolved_name, &input, approval_effects, &ctx)?;
+        gone_dir::refuse((name, resolved_name), &input, approval_effects, policy_on_self, &ctx)?;
         // Approval comes before `pre_tool`: a call that must ask reaches no hook.
         let refusal = if policy_on_self {
             let tools_cfg = &crate::config::config().tools;

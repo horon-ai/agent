@@ -798,7 +798,7 @@ fn resolve_bash_start_dir(explicit: Option<&str>, ctx: &ToolContext, session_cwd
         return Ok(Some(dir));
     }
     if let Some(dir) = ctx.working_dir.as_deref().filter(|dir| !dir.is_dir()) {
-        anyhow::bail!(super::gone_dir::message(dir, &ctx.session_id));
+        anyhow::bail!(super::gone_dir::bash_message(dir, &ctx.session_id));
     }
     Ok(ctx.working_dir.clone())
 }

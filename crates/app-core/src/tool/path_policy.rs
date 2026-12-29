@@ -375,7 +375,7 @@ pub(crate) fn named_path_texts<'a>(tool: &str, input: &'a Value) -> Vec<Cow<'a, 
             // (`agent://`, `artifact://`, `history://`, `horon://`, `issue://`, `memory://`, `pr://`, `rule://`, `skill://`), not a file
             // in the working directory; a deny rule on the literal text would
             // reject the whole read. The `skill://` reader checks the real file.
-            if is_local_uri(path) {
+            if path.trim().is_empty() || is_local_uri(path) {
                 continue;
             }
             let effective = if tool == "read" {

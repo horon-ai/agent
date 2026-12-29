@@ -167,39 +167,39 @@ mod tests {
         use super::super::store::{self, Changes, Roots, Scope};
 
         // A rename also reads and writes the settings of the current home.
-        let _lock = crate::storage::lock_test_env();
-        let dir = tempfile::tempdir().unwrap();
-        let roots = Roots {
-            project: None,
-            home: dir.path().to_path_buf(),
-        };
-        let agents_dir = dir.path().join("agents");
-        std::fs::create_dir_all(&agents_dir).unwrap();
-        std::fs::write(
-            agents_dir.join("review.md"),
-            "---\nname: review\ndescription: Checks code\ntools: [read]\ndisallowedTools: Write\ncolor: blue\n---\nCheck it.\n",
-        )
-        .unwrap();
+        crate::memory::memory_test_support::TempHome::with(|home| {
+            let roots = Roots {
+                project: None,
+                home: home.path().to_path_buf(),
+            };
+            let agents_dir = home.path().join("agents");
+            std::fs::create_dir_all(&agents_dir).unwrap();
+            std::fs::write(
+                agents_dir.join("review.md"),
+                "---\nname: review\ndescription: Checks code\ntools: [read]\ndisallowedTools: Write\ncolor: blue\n---\nCheck it.\n",
+            )
+            .unwrap();
 
-        store::edit(
-            &roots,
-            "review",
-            Scope::User,
-            Changes {
-                description: Some("Checks code closely".into()),
-                ..Changes::default()
-            },
-        )
-        .unwrap();
-        let edited = roots.discover().into_iter().find(|d| d.name == "review").unwrap();
-        assert_eq!(edited.description.as_deref(), Some("Checks code closely"));
-        assert!(edited.unread.contains_key("disallowedTools"));
-        assert!(edited.unread.contains_key("color"));
+            store::edit(
+                &roots,
+                "review",
+                Scope::User,
+                Changes {
+                    description: Some("Checks code closely".into()),
+                    ..Changes::default()
+                },
+            )
+            .unwrap();
+            let edited = roots.discover().into_iter().find(|d| d.name == "review").unwrap();
+            assert_eq!(edited.description.as_deref(), Some("Checks code closely"));
+            assert!(edited.unread.contains_key("disallowedTools"));
+            assert!(edited.unread.contains_key("color"));
 
-        store::rename(&roots, "review", "audit").unwrap();
-        let renamed = roots.discover().into_iter().find(|d| d.name == "audit").unwrap();
-        assert!(renamed.unread.contains_key("disallowedTools"));
-        assert!(renamed.unread.contains_key("color"));
-        assert!(renamed.without().contains("write"));
+            store::rename(&roots, "review", "audit").unwrap();
+            let renamed = roots.discover().into_iter().find(|d| d.name == "audit").unwrap();
+            assert!(renamed.unread.contains_key("disallowedTools"));
+            assert!(renamed.unread.contains_key("color"));
+            assert!(renamed.without().contains("write"));
+        });
     }
 }
