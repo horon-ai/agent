@@ -50,6 +50,9 @@ Automatic structured compaction starts above the prompt budget, not at equality.
 
 - `shift+tab` or `/effort` sets the session's reasoning effort. Prompt words like "think hard" raise it for one turn (`[features] effort_keywords`).
 - `[prewalk] enabled = true` with `into = "<model>"` or `"role:<name>"` plans on the session model, then switches once to the execution model.
+- `/fast`, `/advisor`, `/trim`, `/memory` (`view`, `status`, `on`/`off`/`toggle`, `backend [global] <kind>`, `stats`, `diagnose`, `queue`, `sync`, `enqueue`, `rebuild`, `clear`, `reset`, `mm`), and `/plan` (`on`, `off`, read-only `status`/`review`, `approve`, `reject`) persist per-session choices across restarts and forks (`horon run --plan` is run-scoped).
+- `[autoreview] enabled = true` (or `/autoreview on`) launches an asynchronous, non-blocking read-only review after any turn that edited files with the file tools (`ReviewSlot` runs one review at a time per session without holding the agent lock, naming up to 40 changed files).
+- `[features] stream_rules = true` evaluates text `[[stream_rules]]` on blocking `horon run` and `horon repl` turns as well as streaming sessions.
 
 ## Goals and todos
 
@@ -78,7 +81,7 @@ Automatic structured compaction starts above the prompt budget, not at equality.
 | Stop | `/loop stop` for all of them, `/loop stop <id>` for one. A turn that is running goes on. |
 | Let the agent do it | The `schedule` tool: `wake_in_minutes` or `wake_at` runs a task once (a time that is over is refused), `every_minutes` repeats it, `action: "cancel"` ends it. The agent can end a loop itself when it has nothing left to do. Each run starts with a line that names the task or loop behind it. |
 
-- A loop belongs to the daemon: it goes on after the client closed and after the daemon restarted. It ends after 7 days, after its last run, or with its session.
+- A loop belongs to the daemon: it goes on after the client closed and after the daemon restarted, and headless scheduled items can still deliver to closed sessions while ambient-targeted due tasks wake the ambient runner instead of a user session. It ends after 7 days, after its last run, or with its session.
 - It never interrupts. When its session is at work, it waits until the turn is over, and runs it missed are not made up for.
 - Every run is a normal turn: it costs tokens, and a tool that asks for approval asks ([safety.md](safety.md)).
 

@@ -41,7 +41,7 @@ Review Queue (queue.json)
 Transcript Logger -> Session Reporter
 ```
 
-There is no review screen in this build. `horon permissions` lists the queue, and `horon permissions approve <id>` and `horon permissions deny <id>` answer a request of it (`src/cli/commands/ambient_cli.rs`). It refuses to answer from an agent's own shell. The TUI review panel went away when the TUI crate was first removed. The TUI binary `horon-tui` that came back asks inline about the requests the session it is attached to is waiting on, one at a time: a second approval waits behind the one on screen, which adds a line counting the rest (`crates/tui/src/app/prompts.rs`, `crates/tui/src/prompts.rs`), and the daemon records that answer with `record_permission_via_file` (`crates/app-core/src/server/client_ask.rs`). Otherwise a notification tells the user that a request is waiting, and the decision is recorded by calling `SafetySystem::record_decision` (`crates/base/src/safety.rs:609`), which is also what `horon-agent approvals resolve` calls for an unattended run that stopped waiting on a person.
+There is no review screen in this build. `horon permissions` lists the queue, and `horon permissions approve <id>` and `horon permissions deny <id>` answer a request of it (`src/cli/commands/ambient_cli.rs`). It refuses to answer from an agent's own shell. The TUI review panel went away when the TUI crate was first removed. The TUI binary `horon-tui` that came back asks inline about the requests the session it is attached to is waiting on, one at a time: a second approval waits behind the one on screen, which adds a line counting the rest (`crates/tui/src/app/prompts.rs`, `crates/tui/src/prompts.rs`), and the daemon records that answer with `record_permission_via_file` (`crates/app-core/src/server/client_ask.rs`). Otherwise a notification tells the user that a request is waiting, and the decision is recorded by calling `SafetySystem::record_decision` (`crates/base/src/safety.rs:605`), which is also what `horon-agent approvals resolve` calls for an unattended run that stopped waiting on a person.
 
 ---
 
@@ -49,7 +49,7 @@ There is no review screen in this build. `horon permissions` lists the queue, an
 
 Every action the agent wants to take is classified into one of two tiers. There is no "always denied" tier. Once the user approves, the agent may do the work. The safety system's job is to guarantee that the user is asked, not to block actions outright.
 
-Classification is name based. `classify` lowercases the action name and compares it with the auto-allowed list, and anything not on the list is treated as requiring permission (`crates/base/src/safety.rs:376-386`). The auto-allowed list holds eleven names: `read`, `glob`, `grep`, `ls`, `memory`, `todo`, `todowrite`, `todoread`, `conversation_search`, `session_search`, `codesearch` (`crates/base/src/safety.rs:318-329`).
+Classification is name based. `classify` lowercases the action name and compares it with the auto-allowed list, and anything not on the list is treated as requiring permission (`crates/base/src/safety.rs:368-375`). The auto-allowed list holds eleven names: `read`, `glob`, `grep`, `ls`, `memory`, `todo`, `todowrite`, `todoread`, `conversation_search`, `session_search`, `codesearch` (`crates/base/src/safety.rs:310-322`).
 
 #### Tier 1: auto-allowed (no permission needed)
 
@@ -99,7 +99,7 @@ Actions that leave a trace outside the local sandbox, affect shared state, or ar
 
 #### Custom rules
 
-This build has no rule table that promotes or demotes actions. There are no subtables such as `[safety.rules]` or `[safety.notifications]` either. Every field of `SafetyConfig` sits flat under `[safety]` (`crates/config-types/src/lib.rs:1368-1388`), and the approval-wait policy lives under `[ambient]` (`:1298-1366`).
+This build has no rule table that promotes or demotes actions. There are no subtables such as `[safety.rules]` or `[safety.notifications]` either. Every field of `SafetyConfig` sits flat under `[safety]` (`crates/config-types/src/lib.rs:1217-1234`), and the approval-wait policy lives under `[ambient]` (`:1144-1212`).
 
 ```toml
 [safety]
@@ -113,7 +113,7 @@ desktop_notifications = true
 # approval_for_clientless_runs = false
 ```
 
-`approval_timeout_secs` defaults to 1800 seconds (`crates/config-types/src/lib.rs:1326`, `:1340-1342`). When it elapses, `approval_default_on_timeout` applies, and its default is `"deny"` (`:1331`, `:1344-1346`). A pending request that expires leaves a record, and a history that cannot be audited closes approvals toward denial (`crates/base/src/safety.rs:352-372`).
+`approval_timeout_secs` defaults to 1800 seconds (`crates/config-types/src/lib.rs:1171`, `:1185-1187`). When it elapses, `approval_default_on_timeout` applies, and its default is `"deny"` (`:1176`, `:1189-1191`). A pending request that expires leaves a record, and a history that cannot be audited closes approvals toward denial (`crates/base/src/safety.rs:344-365`).
 
 ---
 
@@ -137,7 +137,7 @@ desktop_notifications = true
 
 #### The `request_permission` tool
 
-This tool is not part of the default `core` surface. The ambient runner registers it, and the session's tool allowlist has to admit it for the call to happen. For unattended runs with no client attached, it joins the allowlist only when `[ambient] approval_for_clientless_runs` is on (`crates/base/src/config.rs` `CLIENTLESS_APPROVAL_TOOL`, `crates/base/src/config/tool_selection.rs`). The default is off, so the default surface does not include it (`crates/base/src/config.rs` `CORE_TOOLS`, `CORE_DISCOVERABLE_TOOLS`, tests in `crates/base/src/config_tool_tiers_tests.rs`).
+This tool is not part of the default `core` surface. The ambient runner registers it, and an ambient cycle under the `core` profile admits the ambient tools while still honoring explicit restrictions (`[tools] disabled`, `managed.toml`, `[tools.load_mode] <tool> = "off"`, and `profile = "none"`). For unattended runs with no client attached, `request_permission` joins the allowlist only when `[ambient] approval_for_clientless_runs` is on (`crates/base/src/config.rs` `CLIENTLESS_APPROVAL_TOOL`, `crates/base/src/config/tool_selection.rs`). The default is off, so the default surface does not include it (`crates/base/src/config.rs` `CORE_TOOLS`, `CORE_DISCOVERABLE_TOOLS`, tests in `crates/base/src/config_tool_tiers_tests.rs`).
 
 Calling it outside an ambient session is refused with the error "request_permission is only available to ambient sessions" (`crates/app-core/src/tool/ambient.rs:115-121`).
 
@@ -217,7 +217,7 @@ desktop_notifications = true
 # ntfy_server = "https://ntfy.sh"
 ```
 
-This build has two notification channels: ntfy.sh and desktop notifications. Email, messenger bot, and cloud relay channels were removed, and `SafetyConfig` has no keys for them (`crates/config-types/src/lib.rs:1368-1388`). If an old config file still contains those keys, it loads and ignores them as unknown fields.
+This build has two notification channels: ntfy.sh and desktop notifications. Email, messenger bot, and cloud relay channels were removed, and `SafetyConfig` has no keys for them (`crates/config-types/src/lib.rs:1217-1234`). If an old config file still contains those keys, it loads and ignores them as unknown fields.
 
 Preferences such as bundling intervals, quiet hours, and minimum urgency do not exist in this build either.
 
@@ -259,11 +259,11 @@ The full record of every action performed, with its context.
 }
 ```
 
-The record types are `AmbientTranscript` and `ActionLog` (`crates/base/src/safety.rs:277-312`). `save_transcript` handles persistence (`:678`).
+The record types are `AmbientTranscript` and `ActionLog` (`crates/base/src/safety.rs:269-304`). `save_transcript` handles persistence (`:686`).
 
 #### Summary
 
-A human-readable summary sent to the configured notification channel. `generate_summary` builds the string (`crates/base/src/safety.rs:646`).
+A human-readable summary sent to the configured notification channel. `generate_summary` builds the string (`crates/base/src/safety.rs:642`).
 
 ```text
 Ambient cycle completed (4m 56s)
@@ -296,17 +296,17 @@ Next cycle: ~35 minutes
 └── history.json            # Past decisions
 ```
 
-`queue_path` and `history_path` decide the paths (`crates/base/src/safety.rs:710-716`).
+`queue_path` and `history_path` decide the paths (`crates/base/src/safety.rs:706-713`).
 
 #### Review interface
 
 **1. File-based decision recording**
 
-When an external tool records a decision, it uses `record_permission_via_file` (`crates/base/src/safety.rs:919`). Expiry cleanup is handled by `expire_stale_permissions_via_file` (`:944`).
+When an external tool records a decision, it uses `record_permission_via_file` (`crates/base/src/safety.rs:915`). Expiry cleanup is handled by `expire_stale_permissions_via_file` (`:952`).
 
 **2. Library call**
 
-`SafetySystem::record_decision` records a decision inside the process and wakes a waiting caller (`crates/base/src/safety.rs:609`).
+`SafetySystem::record_decision` records a decision inside the process and wakes a waiting caller (`crates/base/src/safety.rs:605`).
 
 This build has no review panel, in `horon-tui` or anywhere else, and no `horon safety review` CLI. Three narrower surfaces exist: `horon permissions` lists the queue and answers it with `approve <id>` or `deny <id>`, `horon-tui` answers the requests its attached session is waiting on, one at a time, through path 1, and `horon-agent approvals resolve --request-id <id> [--tool-call-id <id>] --verdict retry|skip` records a per-call verdict for a stopped unattended run, through path 2 (`src/cli/dispatch.rs`). For a call that the approval mode held, the record names the call and carries the gate's decision key (`crates/app-core/src/tool/approval_record.rs`). The process that asked may be gone, so the gate looks the answer up by that key when the session asks for the same call again: a `retry` releases it once, a `skip` keeps refusing it, and a request that a sweep expired unanswered still takes the verdict. Nothing resumes by itself; `horon --resume <id> run` continues the session.
 
@@ -325,7 +325,7 @@ Past decisions are stored so they can be audited.
 }
 ```
 
-If the history is corrupt and cannot be read, approvals close as denial. The point is not to let an approval through in a state that cannot be audited (`crates/base/src/safety.rs:352-372`, `:504`).
+If the history is corrupt and cannot be read, approvals close as denial. The point is not to let an approval through in a state that cannot be audited (`crates/base/src/safety.rs:344-365`, `:508`).
 
 ---
 
@@ -335,15 +335,15 @@ The path policy in this section and the `ask` contract below arrived in the same
 
 #### Deny-first hook
 
-A session can register one predicate that `read`, `write`, `edit`, `replace`, `apply_patch`, `ls`, and `agentgrep` consult when they touch a path (`crates/app-core/src/tool/path_policy.rs:1-6`). The predicate can only deny. There is no path that flips a denial into an allowance. A session that registers nothing behaves exactly as it did before this hook existed.
+A session can register one predicate that `read` (including archive, SQLite, and selector targets), `write`, `edit`, `replace`, `apply_patch`, `ls`, `agentgrep`, `ast_grep`, `ast_edit`, `lsp`, `debug`, `monitor`, `generate_image`, and `browser` `file://` URLs consult when they touch a path (`crates/app-core/src/tool/path_policy.rs`). The predicate can only deny. There is no path that flips a denial into an allowance. A session that registers nothing behaves exactly as it did before this hook existed.
 
 ```rust
 pub type PathDenyPredicate = Arc<dyn Fn(&Path) -> Option<String> + Send + Sync>;
 ```
 
-Returning `Some(reason)` denies the call and shows that reason to the caller. `None` falls through to the tool's own checks. There is no way for the predicate to allow a path the tool would otherwise deny, and that is what "deny-first" means (`crates/app-core/src/tool/path_policy.rs:23-28`). Registration goes through `register_session_path_policy` (`:63`), and when the registration token is dropped the session's policy disappears (`:43-60`).
+Returning `Some(reason)` denies the call and shows that reason to the caller. `None` falls through to the tool's own checks. There is no way for the predicate to allow a path the tool would otherwise deny, and that is what "deny-first" means (`crates/app-core/src/tool/path_policy.rs`). Registration goes through `register_session_path_policy`, and when the registration token is dropped the session's policy disappears. Alongside the predicate, `path_policy` enforces `refuse_special_file` against FIFOs and other non-regular files and resolves dangling symlinks via `resolve_target_realpath` for `restricted_paths`, workspace containment, and approval grants.
 
-The limits are written in the source. `bash` reaches every path through a shell and is outside this hook, and a symlink can point at an allowed path while resolving to a denied one. This is a guard against mistakes, not a sandbox (`crates/app-core/src/tool/path_policy.rs:9-11`).
+The limits remain explicit: `bash` reaches paths through a shell and is outside this hook, and a custom deny predicate is a guard against mistakes rather than an OS sandbox (`crates/app-core/src/tool/path_policy.rs:9-14`).
 
 ---
 
@@ -376,7 +376,7 @@ pub enum AskPolicy {
 - `recommended` (the default): answers each question with the recommendation the model produced. If the model produced none, it uses the first option. The tool text states that the choice was automatic so the model knows (`crates/app-core/src/tool/ask.rs:203-214`).
 - `error`: when no client can answer, or no answer arrived, it refuses the call with an explanation. The model then decides for itself and continues (`crates/app-core/src/tool/ask.rs:367-372`, `:379-381`).
 
-The config field's comment documents the same distinction. `recommended` picks the model's recommendation and says so. `error` refuses the call. The comment also covers the attached-client case. It asks a client that advertised `supports_ask_requests` first, waits up to 300 seconds, and then falls back to the policy (`crates/base/src/config.rs:905-907`). The field is `pub ask_policy: AskPolicy` (`:908`), and the default is `AskPolicy::Recommended` (`:1016`). The type is defined in `crates/tool-types` and re-exported from `crates/base/src/config.rs:19`.
+The config field's comment documents the same distinction. `recommended` picks the model's recommendation and says so. `error` refuses the call. The comment also covers the attached-client case. It asks a client that advertised `supports_ask_requests` first, waits up to 300 seconds, and then falls back to the policy (`crates/base/src/config.rs:836-838`). The field is `pub ask_policy: AskPolicy` (`:839`), and the default is `AskPolicy::Recommended` (`:954`). The type is defined in `crates/tool-types` and re-exported from `crates/base/src/config.rs:19`.
 
 #### Request limits
 
@@ -450,10 +450,10 @@ Notifications are handled by separate functions. `dispatch_permission_notificati
 This section is the plan from design time. It splits what is in the tree now from what is not.
 
 #### Stage 1: foundation
-- [x] Action classifier (auto-allowed list and requires-permission tiers, `crates/base/src/safety.rs:318-386`)
-- [x] Review queue (persistent storage, `crates/base/src/safety.rs:710-720`)
+- [x] Action classifier (auto-allowed list and requires-permission tiers, `crates/base/src/safety.rs:310-375`)
+- [x] Review queue (persistent storage, `crates/base/src/safety.rs:706-716`)
 - [x] `request_permission` tool for the agent (`crates/app-core/src/tool/ambient.rs:548-702`)
-- [x] Transcript logger and session summary (`crates/base/src/safety.rs:639-702`)
+- [x] Transcript logger and session summary (`crates/base/src/safety.rs:635-702`)
 
 #### Stage 2: notification channels
 - [x] Desktop notifications (`crates/app-core/src/notifications.rs:1-7`)
@@ -467,13 +467,13 @@ This section is the plan from design time. It splits what is in the tree now fro
 - [ ] CLI commands (`horon safety review/list/approve/deny/log`)
 
 #### Stage 4: configuration
-- [x] `[safety]` config section (`crates/base/src/config/default_file.rs:765`)
-- [x] `[ambient]` approval policy (`crates/config-types/src/lib.rs:1298-1366`)
+- [x] `[safety]` config section (`crates/base/src/config/default_file.rs:893`)
+- [x] `[ambient]` approval policy (`crates/config-types/src/lib.rs:1144-1212`)
 - [ ] Custom classification rules (promote or demote actions)
 - [ ] Per-project overrides
 
 #### Stage 5: intelligence
-- [x] Decision history tracking (`crates/base/src/safety.rs:714-716`)
+- [x] Decision history tracking (`crates/base/src/safety.rs:710-713`)
 - [ ] Pattern detection (suggest promotions automatically)
 - [ ] Inferring urgency from context
 

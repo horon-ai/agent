@@ -395,3 +395,8 @@ post_tool     = "~/bin/horon-agent-event-log"
   설정됐는지 확인하므로 설정되지 않은 훅은 거의 비용이 들지 않는다.
 - 재귀 방지(`HORON_AGENT_HOOKS_DISABLED=1`) 덕분에 훅은 중첩 프로세스에서 훅을 다시
   발동시키지 않고 `horon-agent` CLI 명령을 호출할 수 있다.
+- 동기 훅(`crates/base/src/hooks.rs`의 `exchange_with_timeout`)은 표준 입력을 쓰면서
+  표준 출력과 표준 오류를 동시에 비우므로 훅이 일찍 끝나도 `BrokenPipe`로 출력을 잃지
+  않는다. 훅 프로세스가 시간 제한 안에 종료하면 남은 파이프 출력은 호출 시간 제한 밖에서
+  비우므로, 표준 출력이나 표준 오류를 열어 둔 백그라운드 자식 때문에 이미 결정된 종료
+  (예: `pre_tool` 종료 코드 2 차단)가 시간 초과로 바뀌지 않는다.

@@ -39,7 +39,15 @@ The originals of session content are `events.jsonl` and `blobs/`. Four local
 state files the log cannot reproduce are originals as well: `local-head.json`,
 `local-head-explicit.json`, `local-explicit-source.json` and `local-runtime.json`.
 A session read from an explicit snapshot stays bound to the bytes it was read
-from, and a source file that changed is refused as `SourceConflict`. Archive,
+from, and a source file that changed is refused as `SourceConflict`. Open
+sessions adopt metadata-only tail updates written outside the live writer
+(`adopt_metadata_tail`) before turns, resumes, subscribe/attach, and aging,
+while unmerged non-metadata divergence still fails closed as `SourceConflict`.
+Persisted per-session choices survive restarts even on zero-message sessions,
+and forks and handoffs inherit them (`Session::inherit_choices`: `plan-mode/`,
+`memory_off`/`memory_backend`, `trim_chars`, `shell_dir`, `service_tier`,
+`advisor`, effort, `autoreview`/`autojudge`, `--add-dir`, subagent models and
+preset, language, timezone, persona, and monotonic `consult`). Archive,
 compaction and rewind append records and never delete an original. Derived caches
 can be rebuilt, so a crash never costs content: only the caches are discarded on
 load when their stamp does not match.
@@ -53,19 +61,32 @@ never overwritten.
 
 ```sh
 horon session inspect <id>     # layout, heads, archive state, damage (read-only)
-horon session doctor [<id>]    # validate originals without repairing
+horon session doctor [<id>]    # validate originals (torn_tail_bytes, messages=<n>, migration_required=true)
+horon session recover-to <id> --output <dir>  # salvage verified prefix before damage
 horon session select <id> <head>  # continue one branch of a session that has several
+horon session rename <id> <name>  # set or --clear a session title
+horon session move <id> <dir> [--apply]  # change working root (--apply clears shell_dir)
+horon session worktrees        # list Git worktrees around the current directory
+horon session move-to-worktree <id> --branch <name> [--apply]  # move session into a managed worktree
+horon session remove-worktree <path> --apply  # remove a clean managed worktree
+horon session cache [--apply]  # preview or reclaim derived cache files of inactive sessions
 horon session migrate --all    # migrate legacy originals (dry run unless --apply)
+horon session anonymize <id> [--output <dir>]  # structure-preserving anonymized export
+horon session import-transcript <file> [--apply]  # import a Claude Code or Codex transcript
 horon export <id> --out file.md   # Markdown transcript; secrets redacted
 horon export <id> --json --out file.json  # JSON payload to file; JSON summary to stdout
 horon export <id> --html --out report.html  # offline HTML report; secrets redacted
 horon session export <id> --output <dir>  # events and blobs as a bundle
+horon session archive <id>     # hide a session without deleting
 horon session restore <id>     # restore an archived session
 horon session delete <id> --yes   # permanent; refuses a session a daemon has open
 ```
 
-`horon export` is the Markdown transcript, and tool results over 4 KiB are
-truncated in it, matching the `export_session_markdown` harness API reply.
+`horon export` is the Markdown transcript: it skips `<system-reminder>` rows,
+strips 7-bit and 8-bit ANSI escape sequences before secret redaction, removes
+trailing swarm reminders, refuses FIFO and special-file `--out` targets, and
+truncates tool results over 4 KiB, matching the `export_session_markdown`
+harness API reply.
 `--html` writes that same redacted projection as one standalone report instead:
 stored markup is escaped, the stylesheet is inline, a Content-Security-Policy
 forbids network loads, so the saved file opens offline; an `--out` path that
@@ -81,6 +102,11 @@ to `<path>` and prints the JSON summary (`session_id`, `out`, `format`,
 back; both append a record and neither deletes anything. `horon session delete
 <id> --yes` removes the transcript, todos, the goal attachment, artifacts and the
 runtime journal for good, and asks for confirmation unless `--yes` is given.
+Commands that mutate a stored session (`delete`, `move`, `rename`, `migrate`,
+`move-to-worktree`) refuse a session held open elsewhere with
+`the session is open in horon-tui or another Horon process; leave it there and
+try again`. Resuming a damaged session prints the `horon session recover-to`
+command so the verified prefix can be salvaged without overwriting originals.
 
 ## Runtime state
 

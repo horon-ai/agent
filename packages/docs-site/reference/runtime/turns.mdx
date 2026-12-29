@@ -77,7 +77,7 @@ The `/judge` command is a different workload. It spawns a reviewer worker inside
 
 ### At most two auto continuations per turn
 
-Synthetic continuations are capped by `MAX_AUTO_CONTINUATIONS = 2` (`crates/agent-runtime/src/turn_recovery.rs:31`). `TurnState` never exceeds that value (`crates/agent-runtime/src/turn_state.rs:713-716`; `record_auto_continuation` clamps at the ceiling), and a new turn starts at 0 with `TurnState::new()`, so the budget resets (`crates/agent-runtime/src/turn_state.rs:489-491`, test `crates/agent-runtime/src/turn_state_tests.rs:200-208`). Once the limit is used up, recovery stops and the user is told (`crates/app-core/src/agent/turn_recovery_wiring.rs:167-179`).
+Synthetic continuations are capped by `MAX_AUTO_CONTINUATIONS = 2` (`crates/agent-runtime/src/turn_recovery.rs:31`). `TurnState` never exceeds that value (`crates/agent-runtime/src/turn_state.rs:734-736`; `record_auto_continuation` clamps at the ceiling), and a new turn starts at 0 with `TurnState::new()`, so the budget resets (`crates/agent-runtime/src/turn_state.rs:570`). Once the limit is used up, recovery stops and the user is told (`crates/app-core/src/agent/turn_recovery_wiring.rs:167-179`).
 
 ### Tool calls written as text
 
@@ -269,7 +269,7 @@ Nothing is injected when the user cancels a turn. `inject_soft_interrupts` retur
 
 ### Relationship to stream rule injection
 
-With `[features] stream_rules` on, a rule violation detected mid-stream injects a message over the same event channel. That path uses the point name `S` (`crates/app-core/src/agent/stream_rules.rs:42`, `crates/app-core/src/agent/turn_streaming_mpsc.rs:738-780`). It is separate from the user input queue, and when the switch is off the matcher is never created (`crates/app-core/src/agent/stream_rules.rs:83-90`).
+With `[features] stream_rules` on, a rule violation detected mid-stream injects a message over the same event channel. That path uses the point name `S` (`crates/app-core/src/agent/stream_rules.rs:42`, `crates/app-core/src/agent/turn_streaming_mpsc.rs:738-780`). Blocking `horon run` and `horon repl` turns also evaluate text `[[stream_rules]]` (`BlockingTextGuardOutcome` in `crates/app-core/src/agent/turn_loops.rs`). It is separate from the user input queue, and when the switch is off the matcher is never created (`crates/app-core/src/agent/stream_rules.rs:83-90`).
 
 Run `horon stream-rules` to validate configured rule IDs, patterns, scopes, and path globs offline. `horon stream-rules 'sample response'` previews which text rules match and shows their delivery modes. Pass `-` to read up to 64 KiB of UTF-8 from stdin. The preview uses the runtime's rolling text window and an empty turn history. It runs even with `[features] stream_rules` off, applies no deliveries, and leaves sessions untouched.
 
@@ -302,8 +302,8 @@ Urgent mode (`urgent = true`) means the remaining tools may be skipped at point 
 
 The harness API advertises this feature only when the connected daemon's safety-feature probe reports `runtime_commands`.
 Older daemons return an explicit unsupported error.
-This is an additive API (the current minor version is 32), available from all three SDKs
-(`crates/harness-api/src/lib.rs:102`).
+This is an additive API (the current minor version is 35), available from all three SDKs
+(`crates/harness-api/src/lib.rs:114`).
 
 ```rust,no_run
 use horon_agent_sdk::{HoronAgentClient, RuntimeCommand};
@@ -336,8 +336,9 @@ session's runtime host, including SSH and managed remote runtimes.
   provider, and runs no inference.
 - `info`: the real provider and session identity plus token and cache counters.
   Cache expiry and content inspection are unavailable and say so.
-- `memory`: toggle, explicit on/off/status, or schedule an `extract`. An extraction
-  response means scheduled, not finished.
+- `memory`: inspect or control the session's memory (`view`, `status`, `on`, `off`, `toggle`,
+  `backend [global] <kind>`, `stats`, `diagnose`, `queue`, `sync`, `enqueue`, `rebuild`,
+  `clear`, `reset`, `mm`, or `extract`; an extraction response means scheduled, not finished).
 - `swarm`: status only (`status`, `show` or `stats`), read from native membership management.
 - `agents [global] [swarm|review|judge|memory|ambient] [<model>|default]`: read defaults and
   session overrides, or set one; `default` clears the override for that scope.
@@ -347,13 +348,17 @@ session's runtime host, including SSH and managed remote runtimes.
   effective model and effort, or manage definitions and `[subagents.<name>]` settings through
   the same store as `horon agents`; a change refreshes the session's role roster.
 - `autoreview`, `autojudge`: show status and keep explicit on/off/toggle. With
-  `autoreview` on, a turn you started that changed files with the file tools is followed by a
-  `review` of those files. Its report comes to the session and starts no turn. One review runs
-  at a time per session: what changes meanwhile is part of the next one.
+  `autoreview` on, a turn you started that changed files with the file tools snapshots those
+  files and spawns an asynchronous, non-blocking read-only `review` (`PendingReview` and
+  `ReviewSlot` in `crates/app-core/src/server/autoreview.rs`) after releasing the `Agent` lock,
+  listing up to 40 changed files (`NAMED_FILES = 40`, plus `and N more`). Its report comes to
+  the session and starts no turn. One review runs at a time per session: what changes meanwhile
+  is part of the next one.
 - `advisor`: show whether this session's advisor runs (`enabled`, with the configured
   `default_enabled`), or turn it on or off for this session with `on`/`off`. Off stops new
-  advisor work for this session at once. The choice stays with the session when it is resumed or
-  forked, and does not change `[advisor] enabled` or any other session. `horon run --advisor on|off` sets the
+  advisor work for this session at once. The choice persists with the session (even on
+  zero-message sessions) when it is resumed or forked, re-checks `managed.toml` live, and does
+  not change `[advisor] enabled` or any other session. `horon run --advisor on|off` sets the
   same choice for a single run and is not stored.
 - `dirs`: list the session's extra workspace directories beside its working directory, or
   `add <path>` and `remove <path>` one. An added path is resolved (symlinks and `..`
@@ -365,9 +370,11 @@ session's runtime host, including SSH and managed remote runtimes.
   `horon --add-dir <path>` and `horon run --add-dir <path>` (both repeatable) set the list
   when the session starts; it is a context root, not an approval grant.
 - `plan`: read and change plan mode state. No argument or `status` returns the current
-  state, `on`/`off` turn plan mode on and off, and `approve`/`reject` approve or reject the
-  plan pending in the session. When configuration has plan mode off, `on` and `approve`
-  answer with an error (`crates/app-core/src/plan_mode.rs`).
+  state, `review` runs a read-only check on the pending plan without recording a decision,
+  `on`/`off` turn plan mode on and off, and `approve`/`reject` approve or reject the
+  plan pending in the session. Plan mode state persists across restarts and is inherited on
+  forks and handoffs, while `horon run --plan` is scoped to that single run. When configuration
+  has plan mode off, `on` and `approve` answer with an error (`crates/app-core/src/plan_mode.rs`).
 - `transport`: only the name remains, and there is nothing to switch. On the `Provider`
   trait `transport` is `None`, `set_transport` returns the error "This provider does not
   support transport switching", and `available_transports` defaults to an empty array
@@ -376,12 +383,13 @@ session's runtime host, including SSH and managed remote runtimes.
   `{"transport": null, "provider": ...}`, and passing `auto`, `https`, or `websocket`
   raises the error above (`crates/app-core/src/server/runtime_commands.rs:200-210`).
   `openai_transport` in the configuration file and the environment only stores a value,
-  and no provider reads it (`crates/config-types/src/lib.rs:1249`,
+  and no provider reads it (`crates/config-types/src/lib.rs:1012`,
   `crates/base/src/config/env_overrides.rs:491-495`).
 - `fast`: the no-argument command toggles `priority` and `off`, and explicit `on`/`off`/`priority`/`status`
   are supported (`flex`/`auto` are forwarded to providers that accept them; OpenAI Chat Completions
   and Responses accept `priority` and `off`, and providers that cannot apply a tier return the real
-  error). The choice stays with the session when it is resumed or forked.
+  error). The choice (like `/trim` and `/advisor`) persists across restarts even on zero-message
+  sessions and is inherited when the session is resumed or forked.
 - `refresh_model_list`: a real provider catalog refresh.
 - `continue`, `resume_all`: native continuation of interrupted live sessions. Busy,
   completed, and new sessions are untouched.
@@ -606,7 +614,7 @@ the older-file load.
 
 - **Next run.** Taking a due item leaves its next occurrence in the queue in the same write (`ScheduledItem::after_delivery`). The interval counts from the delivery, so a daemon that was away delivers once and does not catch up.
 - **No interruption.** The runner sends `NotifySession` with `only_if_idle`. A session at work answers with an error, and the same run comes back after 15 seconds (`AmbientManager::postpone`), unless the loop was stopped meanwhile. A one-time task still enters the running turn as an interrupt.
-- **Limits.** One minute at least between runs, 7 days in all, and the count `xN` when there is one. A loop whose session is gone ends at its next delivery.
+- **Limits.** One minute at least between runs, 7 days in all, and the count `xN` when there is one. Headless schedules can deliver to closed sessions while direct session targets stay separated from ambient-targeted due tasks (`crates/app-core/src/ambient/due.rs`), and a loop whose session is gone ends at its next delivery.
 - **Stopping.** `loop` is a lock-free runtime command (`session_resources.rs::lock_free`), because the session's agent is locked while a run is under way.
 
 Tests: `crates/app-core/src/server/loop_command_tests.rs`.

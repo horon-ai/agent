@@ -75,13 +75,18 @@ Combined: "🔥 blazing 🦊 fox" = server + session
 `HORON_AGENT_SERVER_DISPLAY_NAME` 환경변수도 받는다. CLI 입력이 환경변수 입력을 이긴다. 이름은 레지스트리에 안전한 소문자
 이름표로 정규화되므로 `mount-cloud/fabian`은 `mount-cloud-fabian`으로 표시된다.
 
-호스팅 프로세스도 같은 서버를 쓴다. 차이는 시작 정책 검사(`hosted_tenant::enforce_at_startup`)다. `Server::run`, `horon-agent run`, `horon-agent mcp`는 모두 `HORON_AGENT_HOSTING_MODE`를 검증해 알 수 없는 값이면 종료 코드 `1`로 끝낸다. 값이 `per-user-container`면 소켓을 열거나 실행하기 전에 호스팅 경계를 확인해 홈 볼륨·런타임 디렉터리·게이트웨이 상태·테넌트 id가 조건을 만족하지 않으면 종료 코드 `1`로 끝나고, `shared-worker`에서는 `horon mcp list`도 `HOSTED_POLICY`(종료 코드 `1`)로 거부한다. 변수가 없으면 검사는 아무것도 하지 않는다. 계약, 이미지와 볼륨 배치, 삭제 절차는 [`hosting.mdx`](/ko/reference/architecture/hosting)에 있다.
+호스팅 프로세스도 같은 서버를 쓴다. 차이는 시작 정책 검사다. `hosted_tenant::confirm_before_side_effects()`(`src/cli/startup.rs:169-188`, `crates/app-core/src/server/hosted_tenant.rs:48-57`)가 **모든** 로컬 온라인 명령에서 소켓 생성, 로그 초기화, 권한 변경, 설정 마이그레이션보다 먼저 실행되어 알 수 없는 `HORON_AGENT_HOSTING_MODE`나 깨진 `per-user-container` 경계에서 종료 코드 `1`로 끝낸다(`horon run --json`과 `--ndjson`에서는 구조화된 JSON·NDJSON 오류를 출력한다). 설정을 읽은 뒤 `hosted_tenant::enforce_at_startup()`이 `[gateway] enabled`까지 확인하고 활성 정책을 고정하며, `shared-worker`에서는 `horon mcp list`도 `HOSTED_POLICY`(종료 코드 `1`)로 거부한다. 변수가 없으면 검사는 아무것도 하지 않는다. 계약, 이미지와 볼륨 배치, 삭제 절차는 [`hosting.mdx`](/ko/reference/architecture/hosting)에 있다.
+
+자동 실행한 데몬이나 하네스 API 브리지가 곧바로 종료하면(예: 잘못된 `config.toml`이나 거부된 호스팅 경계), `crates/agent-sdk/src/launch.rs`는 시작 제한 시간까지 기다리지 않고 즉시 대기를 끝낸 뒤 stderr 마지막 4,000바이트를 잡아 그 이유를 담은 `LaunchFailed` 오류를 돌려준다. 재연결 루프는 10초 `LAUNCH_FAILURE_COOLDOWN`(`crates/tui/src/sdk_bridge/reconnect.rs`)을 적용해 깨진 설정으로 계속 재시작하지 않게 한다.
+
+오래 도는 데몬은 플랫폼 리소스 프로브(`logging::watchdog::set_resource_probe`와 `process_memory_facts`, Linux·Windows뿐 아니라 macOS 포함)를 등록해 `watchdog.alive`와 `watchdog.stall`에 실제 RSS, 스레드 수, 열린 파일 디스크립터 수를 기록한다. 데몬이 자정을 넘기면 `crates/logging/src/output.rs`가 버퍼를 비우고 새 날짜 로그 파일로 회전한다.
 
 ### 서버 종료
 
 서버는 다음 경우에 종료한다.
 - **유휴 기한**은 클라이언트, 열린 세션과 실행 중인 작업이 모두 사라진 뒤 5분이다. 공유 서버의 기한은 `crates/app-core/src/server.rs`의 `IDLE_TIMEOUT_SECS`로 정해지며 `[server]`로 바꿀 수 없다. 10초마다 확인하므로 종료가 조금 늦을 수 있다.
 - **정상 종료 신호(Linux와 macOS의 `SIGTERM` 또는 `SIGINT`):** 데몬이 정리 순서를 한 번만 실행한다. 백그라운드 압축을 취소하고 진행 중인 세션 저장을 비운 뒤(최대 5초), `servers.json`에서 등록을 해제하고 주·디버그 소켓, 임시 메타데이터, 빌드 해시 곁파일, 보유 중인 데몬 잠금을 지운 뒤 종료 코드 `0`으로 끝난다. 저장 비우기 도중 두 번째 신호가 와도 정리를 중단하거나 다시 실행하지 않는다. Windows에는 POSIX 종료 신호가 없어 신호 감시자가 대기 상태로 남는다.
+- **수동 종료(`horon server stop --force`):** 멈춘 데몬을 정리하기 위해 `SIGTERM`(이후 `SIGKILL`로 격상)을 보내고 소켓을 지운다. 데몬을 멈추면 살아 있는 헤드리스·스웜 세션이 끊기므로 `--force`가 필수다(`src/cli/args.rs:762-768`). 업그레이드 뒤에는 `horon server reload`를 우선 쓴다.
 - **다시 읽기:** 서버가 새 바이너리로 exec할 때(소켓 경로는 같다)
 
 디버그 제어 서버는 공유 서버 유휴 감시를 끈다. 임시 서버는 별도 수명 정책을 쓴다.
@@ -162,7 +167,7 @@ horon --socket /tmp/horon-agent.sock -C /local/checkout --remote-working-dir /re
 
 ## 소켓 경로
 
-디렉터리는 `HORON_AGENT_RUNTIME_DIR`, `XDG_RUNTIME_DIR`, 플랫폼의 사용자별 런타임 디렉터리(macOS에서는 사설 `TMPDIR`) 순서로 정하고, 모두 없으면 임시 디렉터리 아래 `horon-agent-<사용자 식별자>`를 쓴다(`crates/storage/src/lib.rs:36-52`, `crates/harness-api/src/sockets.rs:15-27`와 같은 규칙). `XDG_RUNTIME_DIR`이 설정된 Linux에서는 `/run/user/$UID`다.
+디렉터리는 `HORON_AGENT_RUNTIME_DIR`, `XDG_RUNTIME_DIR`, 플랫폼의 사용자별 런타임 디렉터리(macOS에서는 사설 `TMPDIR`) 순서로 정하고, 모두 없으면 임시 디렉터리 아래 `horon-agent-<사용자 식별자>`를 쓴다(`crates/storage/src/lib.rs:42-56`, 36-40행의 `non_blank_env_path`가 공백만 있는 환경변수를 미설정으로 거르며 `crates/harness-api/src/sockets.rs:15-27`과 같은 규칙). `XDG_RUNTIME_DIR`이 설정된 Linux에서는 `/run/user/$UID`다.
 
 ```text
 <runtime dir>

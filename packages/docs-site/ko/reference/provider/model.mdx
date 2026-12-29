@@ -33,7 +33,7 @@ description: "에이전트는 모델 요청을 프로파일이 쓰는 방식의 
 
 effort는 방식마다 다르게 실린다. `openai-compatible`은 `reasoning_effort`를, `openai-responses`는 `reasoning.effort`를 보낸다. `anthropic-compatible`은 받는 모델에 적응형 사고를 쓰는 `output_config.effort`를, 직접 예산을 받는 모델에 `thinking.budget_tokens`를 보내며(low 4096, medium 10000, high·xhigh·max 32000), Claude가 아닌 모델에는 아무것도 보내지 않는다. `gemini-compatible`은 `generationConfig.thinkingConfig`에 `gemini-2.5*` 모델이면 `thinkingBudget`을(minimal 512, low 1024, medium 8192, high·xhigh 24576), 그 밖이면 `thinkingLevel`을 넣고 언제나 `includeThoughts: true`를 함께 넣는다. 문서에 `XHIGH`가 없는 모델(3세대와 `gemini-4-argon`)에는 `xhigh`와 `max`를 `HIGH`로, `MINIMAL`이 없는 모델(3.8 Flash, 3.x Pro, `gemini-4-argon`, `gemini-4-neon`)에는 `minimal`을 `LOW`로 보낸다.
 
-Gemini는 PNG, JPEG, WebP, HEIC, HEIF 이미지를 읽는다. GIF처럼 다른 형식의 이미지는 보내지 않고, 그 사실을 적은 한 줄로 바꾼다.
+Gemini는 PNG, JPEG, WebP, HEIC, HEIF 이미지를 읽는다. GIF처럼 다른 형식의 이미지는 보내지 않고, 그 사실을 적은 한 줄로 바꾼다. Chat Completions에서는 DeepSeek과 Kimi 모델에 기본적으로 `reasoning_content`를 다시 실어 보내며, 다른 엔드포인트가 HTTP 400/422로 그 필드를 요구하면 보내기 시작하고 거부하면 보내지 않도록 학습한다(`crates/provider-openai/src/chat/reasoning_replay.rs`). 서버가 컨텍스트 한도 초과를 거절하면서 더 작은 창 크기를 알려 주면 세션은 이후 턴부터 그 학습된 창 크기를 따르고, 모델이 이미지를 받지 않는다고 답하면 각 이미지를 텍스트 안내로 바꿔 재시도하며 세션 기록의 이미지는 유지한 채 그 모델을 텍스트 전용으로 기억한다(`crates/provider-openai/src/chat/text_only.rs`).
 
 Anthropic 엔드포인트가 돌려준 사고 블록은 바꾸지 않고 제자리에 넣어, 서명한 모델에만 다시 보낸다. 서명은 그 블록 앞의 시스템 프롬프트, 도구, 메시지를 모두 포함하므로 압축, `AGENTS.md` 수정, 새 스킬, 다른 페르소나가 있으면 최신 모델이 블록을 거절할 수 있다. 그러면 그 기록의 사고 블록을 빼고 요청을 한 번 더 보내며, 프로세스가 끝날 때까지 다시 넣지 않는다.
 
@@ -232,7 +232,7 @@ aux = "my-small-model"
 
 ### 보조 호출은 활성 프로파일 안에 머문다
 
-모든 보조 작업은 세션이 실행 중인 프로파일 안에서 모델을 정한다. `advisor`는 세션의 provider를 복제해 모델만 바꾸고, `prewalk`는 그 프로파일의 모델 id나 `role:<name>`만 받으며, `judge`, `aux`, `plan`, `image`는 그 프로파일의 `roles`를 읽는다. `beta/aux-model`처럼 다른 프로파일의 모델처럼 보이는 역할 값도 모델 id로서 활성 프로파일 자신의 엔드포인트에 그 프로파일의 자격 증명으로 전송된다. 두 번째 프로파일을 고르는 보조 호출은 없으므로 어느 것도 다른 프로파일의 엔드포인트에 접속하지 않으며 `[ambient] provider`는 provider를 고르는 데 읽히지 않는다. 이는 모델 제공자 라우팅에 한정된 설명이며 셸 명령, MCP 서버, 그 밖의 네트워크 접근은 다루지 않는다. `crates/base/src/provider/aux_boundary_tests.rs`가 로컬 서버 두 개로 이를 확인한다.
+모든 보조 작업은 세션이 실행 중인 프로파일 안에서 모델을 정한다. `advisor`는 세션의 provider를 복제해 모델만 바꾸고, `prewalk`는 그 프로파일의 모델 id나 `role:<name>`만 받으며, `judge`, `aux`, `plan`, `image`는 그 프로파일의 `roles`를 읽는다. `beta/aux-model`처럼 다른 프로파일의 모델처럼 보이는 역할 값도 모델 id로서 활성 프로파일 자신의 엔드포인트에 그 프로파일의 자격 증명으로 전송된다. 두 번째 프로파일을 고르는 보조 호출은 없으므로 어느 것도 다른 프로파일의 엔드포인트에 접속하지 않는다. 이와 별도로 최상위 ambient 주기는 `[ambient] provider`와 `[ambient] model`을 함께 읽는다(`crates/app-core/src/ambient/runner.rs:56-75`, `configured_model`). `provider`가 설정되어 있으면 runner가 `<provider>:<model>`을 조합하고(`[ambient] model`이 비어 있으면 해당 프로파일의 `default_model` 사용), 그 프로파일이 존재하는지 검증한 뒤 `set_model`이 실패하면 해당 주기를 실패 처리한다. 이는 모델 제공자 라우팅에 한정된 설명이며 셸 명령, MCP 서버, 그 밖의 네트워크 접근은 다루지 않는다. `crates/base/src/provider/aux_boundary_tests.rs`가 로컬 서버 두 개로 보조 호출 경계를 확인한다.
 
 ### 폴백과 페일오버 순서
 
@@ -270,10 +270,10 @@ aux = "my-small-model"
 
 - **같은** 프로파일의 `POST {base_url}/images/generations`에 JSON 본문으로, 또는 `POST {base_url}/images/edits`에 멀티파트 본문으로 보낸다. base URL, 자격 증명, `auth`, `extra_body`가 모두 같다.
 - `openai-compatible` 또는 `openai-responses` 종류의 프로파일만 이 경로를 받는다. Anthropic이나 Gemini 방식의 프로파일은 두 방식 모두 Images 엔드포인트를 두지 않으므로 이 경로를 처리할 수 없다. `roles.image`가 모델을 가리키면 도구는 등록되지만, 호출할 때마다 답할 수 없는 URL로 요청을 보내는 대신 프로파일과 그 종류를 이름으로 밝힌 오류로 끝난다(`crates/base/src/provider/external.rs`의 `image_endpoint`).
-- 공급자 런타임 하나가 요청을 직접 보낸다. `crates/provider-openai/src/images.rs`는 `chat/` 옆에서 이미지 요청을 만든다. 사용자 설치 패키지(`packages/docs-site/ko/reference/runtime/packages.mdx`)는 모델 경로 밖에 둔다.
+- 공급자 런타임 하나가 요청을 직접 보낸다. `crates/provider-openai/src/images.rs`는 `chat/` 옆에서 이미지 요청을 만들고, `crates/base/src/image_tool.rs`는 공유 플랫폼 TLS 신뢰 저장소와 루프백 프록시 우회 설정으로 HTTP 클라이언트를 구성한다. 사용자 설치 패키지(`packages/docs-site/ko/reference/runtime/packages.mdx`)는 모델 경로 밖에 둔다.
 - 모델은 `roles.image`에서 온다. 도구는 그 항목이 있고 `[tools] generate_image = true`일 때만 등록된다. 둘 다 필요하다. 스위치만 있으면 모든 호출이 실패하는 도구를 광고하고, 역할만 있으면 요청하지도 않은 세션에 등록된다.
 - 호출은 `WRITE | NETWORK`를 선언한다. 그래서 `approval_mode = "write"`는 먼저 확인하고, 승인 없는 무인 실행은 돈을 쓰지 않는다.
-- 모델은 이미지 바이트를 받지 않는다. 파일은 `~/.horon/generated-images/`에 놓이고 결과는 경로, 크기, MIME 타입을 알린다. 한 호출이 컨텍스트와 저장 이벤트 로그에 메가바이트를 넣지 않고 수백 토큰으로 끝나는 이유다.
+- 모델은 이미지 바이트를 받지 않는다. 파일은 `~/.horon/generated-images/`에 놓이고 결과는 경로, 크기, MIME 타입을 알린다. 한 호출이 컨텍스트와 저장 이벤트 로그에 메가바이트를 넣지 않고 수백 토큰으로 끝나는 이유다. `b64_json` 항목이 전체 `data:<mime>;base64,…` URI로 와도 바로 디코딩하며, 엔드포인트가 인라인 데이터 대신 원격 `url`을 돌려주면 Horon이 다른 호스트에 몰래 접속하지 않고 다운로드 URL을 포함한 오류를 돌려준다.
 - 출력은 OpenAI Images 형태로 한정한다. 그 형태를 말하는 게이트웨이는 그대로 동작하고 Horon AI Gateway도 포함된다. Gemini 자체 이미지 API와 Responses API의 `image_generation` 도구는 범위 밖이고, 이 경로가 다루지 못하는 것은 `packages/docs-site/ko/reference/provider/integrations.mdx`의 MCP 레시피가 맡는다.
 
 ### 실제로 쓰이는 `judge` 역할
@@ -357,7 +357,7 @@ Anthropic Messages는 고정 시스템 문구, 즉시 로드한 도구, 최신 �
 | `config.toml` | `HORON_HOME`이 있으면 `<홈>/config.toml`, 없으면 `~/.horon/config.toml` |
 | 키 파일 | `HORON_HOME`이 있으면 `<홈>/config/horon-agent/<env_file>`, 없으면 플랫폼 설정 디렉터리 아래 `horon-agent/<env_file>`(macOS는 `~/Library/Application Support/horon-agent/`, Linux는 `~/.config/horon-agent/`) |
 
-키 파일은 읽을 때 권한을 좁힌다. 키 값을 `config.toml`의 `api_key`에 직접 적을 수도 있지만, 파일이 그대로 복사되기 쉬우므로 `provider add --api-key-stdin`으로 키 파일에 저장하는 편을 권한다.
+키 파일은 읽기 전에 권한을 `0600`(Unix)으로 좁히며, `read_secret_text`(`crates/storage/src/lib.rs`)가 심볼릭 링크를 따라가지 않는 비차단 모드(`O_NOFOLLOW | O_NONBLOCK`)로 `env_file`을 열어 심볼릭 링크, 디렉터리, FIFO 및 기타 비정규 파일을 거부한다(`crates/platform/src/fs.rs`의 소유자 전용 `0600`/`0400` 검증인 `open_verified_owner_only_secret_file`과 같은 방어선이다). 키 값을 `config.toml`의 `api_key`에 직접 적을 수도 있지만, 파일이 그대로 복사되기 쉬우므로 `provider add --api-key-stdin`으로 키 파일에 저장하는 편을 권한다.
 
 ## 프로파일 만들기
 
@@ -406,7 +406,7 @@ horon provider current --json
 
 ## 내장 프로파일
 
-`crates/provider-metadata/src/catalog.rs`에 OpenAI 호환 프로파일 43개가 있다. `openrouter`, `zai`, `kimi`, `cerebras`, `ollama`, `lmstudio`, `nvidia-nim` 같은 id를 `[provider] default_provider`에 그대로 쓸 수 있고, 어느 id든 `--provider <id>`로도 고를 수 있다. 각 프로파일은 자기 `base_url`, 키 환경 변수, 키 파일 이름을 정해 두고, 대부분은 기본 모델도 정해 둔다. 기본 모델이 없는 프로파일은 게이트웨이(`openrouter`, `orcarouter`, `conifer`, `chutes`), 로컬 런타임(`ollama`, `lmstudio`), 범용 `openai-compatible`, 그리고 `openai-api`·`anthropic-api`이며, 이때는 `--model`을 주거나 `[provider] default_model`을 적어야 한다. `[providers.<name>]` 표를 직접 만들었다면 그 표의 `default_model`이 같은 역할을 한다. `--provider-profile`은 `[providers.<name>]` 표를 고르는 플래그이므로 사용자가 정의한 이름에만 쓴다. 내장 프로파일과 같은 이름의 표를 두면 내장 프로파일이 먼저 잡히므로 다른 이름을 쓴다.
+`crates/provider-metadata/src/catalog.rs`에 OpenAI 호환 프로파일 43개가 있다. `openrouter`, `zai`, `kimi`, `cerebras`, `ollama`, `lmstudio`, `nvidia-nim` 같은 id를 `[provider] default_provider`에 그대로 쓸 수 있고, 어느 id든 `--provider <id>`로도 고를 수 있다. 각 프로파일은 자기 `base_url`, 키 환경 변수, 키 파일 이름을 정해 두고, 대부분은 기본 모델도 정해 둔다. 기본 모델이 없는 프로파일은 게이트웨이(`openrouter`, `orcarouter`, `conifer`, `chutes`), 로컬 런타임(`ollama`, `lmstudio`), 범용 `openai-compatible`, 그리고 `openai-api`·`anthropic-api`이며, 이때는 `--model`을 주거나 `[provider] default_model`을 적어야 한다. `[providers.<name>]` 표를 직접 만들었다면 그 표의 `default_model`이 같은 역할을 한다. `--provider-profile`은 `[providers.<name>]` 표를 고르는 플래그이므로 사용자가 정의한 이름에만 쓴다. 내장 프로파일과 같은 이름으로 사용자가 `[providers.<name>]` 표를 작성하면 시작, 재개, `/model` 모두에서 사용자 표가 내장 프로파일보다 우선한다(`crates/base/src/provider/mod.rs:335-346`).
 
 ## 컨텍스트 압축
 

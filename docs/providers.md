@@ -43,7 +43,7 @@ A `base_url` that already ends with the wire path is used as is. `open-router` i
 | --- | --- |
 | `base_url` | Required; include the API prefix such as `/v1` |
 | `api_key_env` | Variable holding the key, checked first |
-| `env_file` | Key file in the config directory, `NAME=value` lines |
+| `env_file` | Key file in the config directory, `NAME=value` lines (narrowed to `0600` on Unix; symlinks, FIFOs, and non-regular files are refused) |
 | `auth` | `bearer`, `header` (with `auth_header`), or `none`; omitted means the type default |
 | `requires_api_key` | `false` for a keyless local endpoint |
 | `default_model` | Model used when none is chosen |
@@ -110,6 +110,8 @@ image = "my-image-model"    # registers generate_image
 
 `--role <name>=<model>` is a global launch flag (`horon --role plan=<model>` or `horon run --role plan=<model>`) that overrides one role for that launch.
 
+`generate_image` posts to the same profile's `/images/generations` or `/images/edits` (with platform TLS and loopback proxy bypass), decodes `b64_json` including `data:<mime>;base64,…` URIs, and never silently fetches a second host when an endpoint returns a remote `url` instead—returning an error with that URL so you can fetch it explicitly.
+
 ## When a provider fails
 
 After its own retries and the profile's `fallback_models`, a prompt the active profile cannot serve (rate limit, quota, credential, 5xx, overloaded, no connection) can go to another `[providers.<name>]` profile. The session then stays there; `/model <profile>:<model>` moves it back.
@@ -127,7 +129,7 @@ After its own retries and the profile's `fallback_models`, a prompt the active p
 
 - `HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY` and `NO_PROXY` apply to every request Horon sends. A model server, an MCP server or a memory backend on this machine (`localhost`, `127.0.0.1`, `::1`) is always reached directly.
 - Certificates come from the trust store of the operating system. On Linux, `SSL_CERT_FILE` or `SSL_CERT_DIR` names another one.
-- The daemon keeps the variables it was started with. Set them where it starts, then stop it with `horon server stop`; the next client starts it again.
+- The daemon keeps the variables it was started with. Set them where it starts, then stop it with `horon server stop --force`; the next client starts it again.
 
 ## Effort
 

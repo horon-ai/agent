@@ -205,9 +205,10 @@ Both values read the package generation the session captured at its turn
 boundary. A listing names that generation, and a run refuses an entry whose
 package left it before reading a file or starting a child; the error says the
 entry is stale. Executable commands consult plan mode, the approval mode, the
-session's disabled names and the `pre_tool` hook, and they do not consult the
-tool allow-list, which names the tools a model may call rather than the commands
-a user types. The policy name is `ext__<package id>__<command>`.
+session's disabled names, the `lost_secret` gate, and the `pre_tool` hook, and
+they do not consult the tool allow-list, which names the tools a model may call
+rather than the commands a user types. The policy name is
+`ext__<package id>__<command>`.
 
 The three SDKs expose the pair as `list_package_commands` and
 `run_package_command` in Rust and Python, and as `listPackageCommands` and
@@ -957,9 +958,9 @@ A session holds several heads after a branched import or after a turn is appende
 
 ### Markdown transcript
 
-`export_session_markdown` takes `session_id` and replies with a `session_markdown` event carrying the whole readable transcript in `markdown`. Each message is a `### User`, `### Assistant` or, for tool results, `### Tool` heading followed by its content: text verbatim, a tool call as a fenced JSON block, a tool result as a fenced block, and an image or audio block as a short placeholder. Secrets are redacted with the same pattern table the disk path uses, so a token that never reached the event log cannot appear in the transcript. A tool result longer than 4 KiB is cut at a UTF-8 boundary and replaced with a `… (truncated, N bytes total)` marker.
+`export_session_markdown` takes `session_id` and replies with a `session_markdown` event carrying the whole readable transcript in `markdown`. Each message is a `### User`, `### Assistant` or, for tool results, `### Tool` heading followed by its content: text verbatim, a tool call as a fenced JSON block, a tool result as a fenced block, and an image or audio block as a short placeholder. `<system-reminder>` rows and trailing swarm reminders are omitted, and 7-bit and 8-bit ANSI escape sequences are stripped before secrets are redacted with the same pattern table the disk path uses, so a token that never reached the event log cannot appear in the transcript. A tool result longer than 4 KiB is cut at a UTF-8 boundary and replaced with a `… (truncated, N bytes total)` marker.
 
-The reply is not part of the replication protocol and needs no `protocol_version`. It requires `session_replication_v1`, the capability that already gates the other stored-session reads. An unknown session answers `unknown_session`, the same error the other reads use. `horon export <session-id> [--out <path>]` writes identical bytes, because both call one renderer; `--json` wraps them as `{"session_id": ..., "markdown": ...}`, and `--json --out <path>` writes that JSON payload to `<path>` (overwriting an existing Markdown target) while printing a JSON summary (`session_id`, `out`, `format`, `bytes`) to stdout.
+The reply is not part of the replication protocol and needs no `protocol_version`. It requires `session_replication_v1`, the capability that already gates the other stored-session reads. An unknown session answers `unknown_session`, the same error the other reads use. `horon export <session-id> [--out <path>]` writes identical bytes (refusing FIFO and special-file `--out` targets via `refuse_special_output`), because both call one renderer; `--json` wraps them as `{"session_id": ..., "markdown": ...}`, and `--json --out <path>` writes that JSON payload to `<path>` (overwriting an existing Markdown target) while printing a JSON summary (`session_id`, `out`, `format`, `bytes`) to stdout.
 
 ### HTML report (protocol 1.27)
 
@@ -1076,7 +1077,7 @@ All three requests are additive. A client that sends none of them keeps working,
 - A request that names a session takes `session_id`. A missing session answers `unknown_session` rather than an empty result, because "this session wrote nothing" and "no such session exists" are different facts.
 - A message sent while another client's turn runs waits for it. The end of that turn arrives as `turn_done` with `message_pending: true`; the turn of the waiting message follows and ends with a `turn_done` without the field.
 - When another client starts a turn, protocol 1.35 sends its message as `peer_user_message` with `session_id` and `text`, before the events of the turn. The client that sent the message does not get the event.
-- When another client clears or rewinds the session, a `history` event brings the messages that remain, none after `clear`. A model or effort another client chooses arrives as `model_info`.
+- When another client clears or rewinds the session, a `history` event brings the messages that remain, none after `clear`. A model or effort another client chooses arrives as `model_info`. When outside metadata sync (`adopt_metadata_tail`) changes a session's working directory, the bridge refreshes its `session_dirs` cache from the daemon's updated `working_dir` (`crates/harness-api-server/src/translate.rs`).
 - A connection is on one session. `create_session` and `attach_session` move it, and a request for the session it was on is `unknown_session` from the moment the move is sent. Use one connection for each session you run at the same time.
 - A client may attach while a turn runs. After the `attached` reply it receives the running response from its beginning, as ordinary `reasoning_delta`, `text_delta` and tool events, and then the live events. `get_history` holds everything before that response. No event of the turn comes before the reply, and `turn_done` arrives when the turn really ends.
 - `session_id` also accepts a unique leading prefix of at least 6 characters. A full id always wins, and an id the connection already knows is never rewritten. A prefix several sessions share answers `unknown_session` with up to 10 candidates in `details.accepted_ids` and `details.store_code` set to `ambiguous_session`; the code itself stays `unknown_session`, so a client built against an older build still decodes the frame. A prefix that matches nothing keeps the plain `unknown_session` answer.
@@ -1339,7 +1340,7 @@ The four surfaces added by protocol minor 14. All four are **additive**, so a cl
 - Event definitions: `SnapshotMarker`, `Snapshot`, `RuntimeStateSummary` and `ControlReceipt` in `crates/harness-api/src/events.rs`, and the typed `approval_ack` and `failover_ack` events in the same file
 - Implementation: `crates/app-core/src/server/control_receipts.rs`, `crates/app-core/src/server/session_observation.rs`, `crates/base/src/durable_runtime/`
 - Capability constants: `CAPABILITY_DURABLE_RUNTIME_V1`, `CAPABILITY_MONITOR_V1`, `CAPABILITY_SNAPSHOT_MARKER_V1`, `CAPABILITY_ASK_RECEIPTS_V1` and `CAPABILITY_A2UI_V1` in `crates/harness-api/src/lib.rs`
-- Protocol version: `API_VERSION_MAJOR = 1`, `API_VERSION_MINOR = 34`
+- Protocol version: `API_VERSION_MAJOR = 1`, `API_VERSION_MINOR = 35` (`crates/harness-api/src/lib.rs:114`)
 - A2UI surface & bridge translation: `ConfigureA2ui` and `A2uiEvent` in `crates/harness-api/src/requests.rs`, `A2uiEnvelope` in `crates/harness-api/src/events.rs`, `A2uiSessionCapabilities` in `crates/tool-types/src/a2ui.rs`, translated by `crates/harness-api-server/src/translate/a2ui.rs`
 - `[messages]` modes: `GetMessageModes` in `crates/harness-api/src/requests.rs`, the `MessageModes` reply in `crates/harness-api/src/events.rs`, answered by the bridge itself in `crates/harness-api-server/src/message_modes.rs`
 - Effective settings: `GetEffectiveSettings` in `crates/harness-api/src/requests.rs`, the `EffectiveSettings` reply and `EffectiveSetting` row in `crates/harness-api/src/effective_settings.rs`, answered by the daemon in `crates/base/src/effective_settings.rs` and `crates/app-core/src/server/effective_settings.rs`, forwarded by the bridge in `crates/harness-api-server/src/translate.rs`, gated by `CAPABILITY_EFFECTIVE_SETTINGS_V1` in `crates/harness-api/src/lib.rs`

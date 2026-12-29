@@ -57,7 +57,7 @@ Unknown keys are refused by name. Values must be single lines. Text that looks l
 | The selected persona is missing or invalid | The session uses `horon` and logs one warning |
 | `/fork`, `/side`, a handoff | The child keeps the parent's persona |
 | A `task` subagent or `swarm` worker | It gets the name only, not the voice section |
-| Any other child session (scheduled and overnight runs) | The default persona, in full; the advisor has its own prompt and carries no persona |
+| Scheduled ambient runs and overnight coordinator sessions | The parent session's persona, in full (along with language and timezone); the advisor has its own prompt and carries no persona |
 | `--language`, `[display] language` or `/language session` is set | That language wins over the persona's `language` |
 | `run --system-prompt` replaces the whole prompt | No persona is applied |
 | The session moves to another working directory while a `project:<id>` persona is selected | The selection now names `<id>` in the new directory; if that directory has none, `horon` applies with a warning |

@@ -24,14 +24,14 @@
 - Inside a git repository it honors `.gitignore`; outside one it walks everything, including `node_modules`. Pass `path` and `glob` to narrow it.
 - `type` takes a type name of ripgrep (`python`, `yaml`, `make`), an extension (`tsx`), or several with commas.
 - UTF-16 files with a byte order mark are searched too.
-- `path` or `file` with one file searches that file alone, even an ignored one. A `glob` follows ripgrep's `-g`: `*.log` also finds ignored logs, and `!dist/` leaves out the folder.
-- Paths in the result use `/` on every system.
+- `path` or `file` with one file searches that file alone, even an ignored one; a missing or unreadable `path` returns an explicit error. A `glob` follows ripgrep's `-g`, strips leading `./`, and splits comma-separated patterns (`*.log` also finds ignored logs, and `!dist/` leaves out the folder).
+- Paths in the result are workspace-relative and use `/` on every system. `find` mode counts binary files accurately, zero-match searches append a `searched_note` explaining where they looked (`paths_only: true` keeps pure paths), and entries matching `[tools] restricted_paths` are omitted with `Files that match restricted_paths were left out; name one by its path to ask for it.`
 - Each output line is capped at 240 bytes (`[line cut]` marks a cut line); the whole result is capped at 48 KiB, with the rest in an `artifact://` address.
 - `locate` is local and deterministic; its result starts with `confidence: ok|low|none`.
 
 ## `ast_grep`
 
-`pattern`, optional `lang`, and `path` (or `paths`; one string or an array; default the working directory). Metavariables work in Python, Go, Rust, TypeScript and the other supported languages. A search that finds nothing says where it looked and how many files of a supported language it scanned, so a zero from the wrong folder is visible.
+`pattern`, optional `lang`, and `path` (or `paths`; one string or an array; default the working directory). Results use workspace-relative paths, and entries matching `[tools] restricted_paths` are omitted with the withheld notice (`Files that match restricted_paths were left out; name one by its path to ask for it.`). Metavariables work in Python, Go, Rust, TypeScript and the other supported languages. A search that finds nothing says where it looked and how many files of a supported language it scanned, so a zero from the wrong folder is visible.
 
 ## `lsp`
 
@@ -50,16 +50,16 @@ Once a server runs, it also checks every file the model changes below its root. 
 ## `web_search`
 
 - Engines: `duckduckgo`, `bing`, `searxng`, `custom` (`[websearch] custom`, an HTTP JSON endpoint). With no `engine` the configured order is tried. Each gets 30 seconds.
-- `num_results` defaults to 8, at most 20. `bing_market` (or `HORON_AGENT_BING_MARKET`) picks the Bing market.
+- `num_results` defaults to 8 and clamps to `1..=20`. `bing_market` (or `HORON_AGENT_BING_MARKET`) picks the Bing market. HTML entities in titles and snippets are decoded.
 - An answer without results names the engines tried and what went wrong; try another engine before concluding nothing exists. Results that come from a fallback engine say so.
 - Titles are cut at 200 characters and snippets at 600. Read the page itself with `webfetch`.
 
 ## `webfetch`
 
-Downloads up to 5 MB and returns at most 40,000 bytes of text, with the full body in an `artifact://` address. Loopback and private addresses are refused.
+Downloads up to 5 MB and returns at most 40,000 bytes of text, with the full body in an `artifact://` address. Loopback and private addresses are refused. `timeout` clamps to `1..=120` seconds, an optional `prompt` field is accepted, and HTTP error responses include up to 500 characters of the response body.
 
 - `format`: `markdown` (default) keeps headings, lists, tables, code blocks and links, `text` drops the marks, `html` is the page as sent. Menus, side notes and form controls are left out of the first two.
-- JSON and other text comes back unchanged. Pages in other encodings, such as EUC-KR, are converted.
+- JSON and other text comes back unchanged. Pages in other encodings, such as EUC-KR, are converted (scanning the first 8 KiB for `<meta charset>`).
 - A picture, PDF or other binary file is refused: save it with `bash` and open it with `read`.
 - Scripts don't run. A page that is drawn by one needs `browser`.
 
@@ -69,7 +69,7 @@ Opens pages in a real browser and shows them as text: Chrome, Chromium, Edge or 
 
 | Action | Use |
 | --- | --- |
-| `open` (`url`, `size` such as `390x844`, `visible`) | A web address, `localhost:3000` or `file:///path`. The answer is the page's text, with a mark such as `[e12]` on everything that can be used |
+| `open` (`url`, `size` such as `390x844`, `visible`) | A validated web address, `localhost:3000` or `file:///path` (`file://` enforces `[tools] restricted_paths`). The answer is the page's text, with a mark such as `[e12]` on everything that can be used |
 | `click`, `type` (`text`, `submit`, `keep`), `press` (`key`), `select` (`text`), `scroll` (`to`) | Act on `target`, a mark or a CSS selector. The answer shows only the lines that changed |
 | `look` (`target`) | The page again, or one part of it. A text over 600 characters is cut in the page and whole in its part |
 | `wait` (`text` or `target`, `gone`) | Until something is there, or no longer is |
