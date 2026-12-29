@@ -194,6 +194,9 @@ async fn run_with_args(args: Args, profile_applied: bool) -> Result<()> {
         // Standalone management works without provider or daemon startup.
         match args.command {
             Some(Command::Package { action }) => {
+                if args.plan && matches!(&action, super::args::PackageCommand::Invoke { .. }) {
+                    anyhow::bail!("package invoke cannot start an extension in plan mode");
+                }
                 if let Some(cwd) = &args.cwd {
                     enter_working_dir(cwd)?;
                 }

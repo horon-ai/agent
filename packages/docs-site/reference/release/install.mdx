@@ -54,7 +54,7 @@ FreeBSD is the one platform with no interactive client: the release publishes th
 
 ## Package support
 
-The table covers the native example. JavaScript and TypeScript packages also require Node.js at runtime.
+The table covers the native example. JavaScript and TypeScript packages also require Node.js at runtime. [Pi extensions](/reference/runtime/packages) need Node.js 22.18+ and npm during installation. The Linux x86_64 job exercises public examples with `node --test tests/pi-extensions.test.mjs`.
 
 A user-installed package (an extension or a plugin) runs as a child process of the agent, so a platform is supported only where the package was installed, called and removed. The `Package compat` workflow (`.github/workflows/package-compat.yml`) builds the agent binary and the worked example `tests/fixtures/package-example` on a native runner for each target below, then runs `cargo test --locked --test package_end_to_end` against them. The report covers both kinds: the install, a tool call from a later turn, a plugin resource call, a cancelled call, a replacement, removal with new calls refused, every descendant process reaped, a refused wrong target and a refused corrupted copy.
 

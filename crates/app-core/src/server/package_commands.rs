@@ -9,7 +9,7 @@
 //!
 //! Both the listing and the run read the session's current package snapshot
 //! ([`crate::extensions::package_snapshot`]), which is the generation the turn
-//! boundary captured. A command whose package the snapshot no longer lists is
+//! boundary or the first command captured. A command whose package the snapshot no longer lists is
 //! refused before anything is read from disk or sent to a child, with a message
 //! that says the entry is stale.
 
@@ -23,13 +23,26 @@ use serde_json::{Value, json};
 use crate::agent::Agent;
 use crate::extensions::invoke;
 use crate::extensions::package_snapshot;
-use crate::packages::{PackageCommand, PackageTextResources};
+use crate::packages::{PackageCommand, PackageStore, PackageTextResources};
+
+/// A client can ask for commands before the first model turn or even before
+/// the asynchronous session-start observer has opened the package area. Pin
+/// just the catalog here, leaving tool and MCP registration to the turn.
+async fn ensure_snapshot(agent: &Agent) -> Result<()> {
+    if agent.package_snapshot().is_none() {
+        let session = package_snapshot::open_for(agent.session_id(), PackageStore::for_current_user()?);
+        let workspace = agent.working_dir().map(PathBuf::from);
+        session.enter_turn(workspace.as_deref()).await?;
+    }
+    Ok(())
+}
 
 /// Every package command this session currently provides.
 ///
 /// The daemon's runtime-command dispatch calls this; integration tests drive
 /// the same code with the agent a turn hands it.
 pub async fn list(agent: &Agent) -> Result<(Value, String)> {
+    ensure_snapshot(agent).await?;
     let listing = generate(agent).await;
     let value = serde_json::to_value(&listing)?;
     let message = serde_json::to_string_pretty(&value)?;
@@ -45,6 +58,7 @@ pub async fn run(agent: &mut Agent, args: &[String]) -> Result<(Value, String)> 
         bail!("A package command names a package and a command.");
     };
     let arguments = rest.join(" ");
+    ensure_snapshot(agent).await?;
     let session = package_snapshot::for_session(agent.session_id())
         .context("This session has no package generation, so it supplies no package commands.")?;
     let snapshot = session

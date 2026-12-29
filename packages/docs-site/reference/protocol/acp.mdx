@@ -156,7 +156,7 @@ The `tool_call_update` that ends a call also names the call's verdict, as `"_met
 
 `notice` and `compaction_update` are sent only when the client announced `session.notices` and `session.compaction` in `clientCapabilities`. Without that announcement they are not sent. After compaction finishes the `compactionId` has the form `<turn id>-cmp-<sequence>`.
 
-There are three slash commands: `/model`, `/models` and `/effort`. With one leading space the line is not interpreted as a command and goes to the model untouched.
+The standard menu lists `/model`, `/models` and `/effort`. Both v1 and v2 also accept explicitly addressed pi commands such as `/pi-event-bus:emit hello` under the package policy. An unknown command in the `pi-` package namespace returns an error and never reaches the model. With one leading space the line is not interpreted as a command and goes to the model untouched.
 
 A client that names itself `tern` gets the whole catalog the terminal client lists (`crates/tool-types/src/slash`), built in `src/cli/acp/tern/menu.rs` and run in `src/cli/acp/tern/run.rs`:
 

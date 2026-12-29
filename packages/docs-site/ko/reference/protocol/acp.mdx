@@ -156,7 +156,7 @@ Neovim과 VS Code의 ACP 플러그인도 같은 두 값(command, args)을 받는
 
 `notice`와 `compaction_update`는 클라이언트가 `session.notices`, `session.compaction`을 `clientCapabilities`로 알린 경우에만 보낸다. 알리지 않으면 보내지 않는다. 압축이 끝나면 `compactionId`는 `<턴 id>-cmp-<순번>` 모양이다.
 
-슬래시 명령은 `/model`, `/models`, `/effort` 세 가지다. 문장 맨 앞에 공백을 하나 두면 명령으로 해석하지 않고 모델에 그대로 보낸다.
+기본 메뉴에는 `/model`, `/models`, `/effort`가 있다. v1과 v2 모두 설치한 pi 명령을 `/pi-event-bus:emit hello`처럼 직접 입력하면 패키지 권한을 검사하고 실행한다. `pi-`로 시작하는 패키지 명령을 찾지 못하면 오류를 표시하고 모델에 전달하지 않는다. 문장 맨 앞에 공백을 하나 두면 명령으로 해석하지 않고 모델에 그대로 보낸다.
 
 이름을 `tern`으로 알린 클라이언트에는 터미널 클라이언트가 보여 주는 명령 전체(`crates/tool-types/src/slash`)를 보낸다. 목록은 `src/cli/acp/tern/menu.rs`가 만들고 `src/cli/acp/tern/run.rs`가 실행한다.
 

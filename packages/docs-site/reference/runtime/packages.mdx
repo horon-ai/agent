@@ -64,9 +64,36 @@ entry = "hello.mjs"
 
 Install `tests/fixtures/package-node` with `horon package install tests/fixtures/package-node`. Call `ext__node-hello__greet` with `{"name":"Alex"}`. For TypeScript, rename `hello.mjs` to `hello.mts` and change `entry` to match before installation. The `package_tools` integration test runs both languages as extensions and plugins.
 
-Ship a single `.js`, `.mjs`, `.cjs`, `.ts`, `.mts` or `.cts` file. Node strips erasable types without checking them. Bundle imports beyond Node built-ins and compile JSX or TypeScript that needs code generation to JavaScript first. The installer copies declared files only and never runs npm.
+Ship a single `.js`, `.mjs`, `.cjs`, `.ts`, `.mts` or `.cts` file. Node strips erasable types without checking them. Bundle imports beyond Node built-ins and compile JSX or TypeScript that needs code generation to JavaScript first. For a Horon manifest, the installer copies declared files only and never runs npm.
 
 The host verifies the installed script's SHA-256 before launch. It finds Node in absolute `PATH` directories outside the installed copy and starts `node -- <script> <root> [args...]` without a shell. The interpreter is provided by the host and is outside the package digest. The script reads the package root from `process.argv[2]` and uses the same JSON-RPC handshake as a native package. Keep stdout for protocol messages and use stderr for diagnostics.
+
+## Pi extensions
+
+Use Node.js 22.18+ and npm on `PATH`. Review the source and dependencies first. The local examples below come from [pi 1.12.0](https://www.npmjs.com/package/@earendil-works/pi-coding-agent/v/1.12.0), under `examples/extensions`. The last line selects a trusted project directory.
+
+```sh
+horon package install ./hello.ts
+horon package install ./with-deps
+horon package install npm:@fitchmultz/pi-calculator@4.1.24
+horon package install ./event-bus.ts
+horon package invoke pi-event-bus:emit hello
+horon package install --pi .pi/extensions --project .
+```
+
+`src/cli/packages/pi.rs` recognizes a script, `npm:` registry spec or local `package.json` with `pi.extensions`. A Horon manifest takes precedence by default. With `--pi`, select one directory explicitly, including `~/.pi/agent/extensions` or `.pi/extensions`. The importer resolves declared files, then index files or a one-level directory scan if no entries were declared. A scan uses `extensions/` when present. It deduplicates resolved entries within one installation. It does not monitor pi settings, clone git repositories, run workspace files at startup or process raw pi sources through the inbox. Reinstall the same source with `--replace` and the same `--project` scope to update. Choose a different filename or package name for a collision.
+
+| Surface | Behavior and limits |
+|---|---|
+| Modules | esbuild bundles JS, TS and compatible npm dependencies. The bridge maps selected `@earendil-works` and `@mariozechner` imports, `Type`, `StringEnum`, `defineTool` and TypeBox. Peer ranges are checked against the targeted pi versions 1.12.0 and 0.73.1. A passing range cannot guarantee API coverage. Conflicting local dependency specs require separate installs. |
+| Tools | `registerTool` produces `ext__pi-hello__hello` for `hello.ts`. `execute` gets a request ID, checked arguments, cancellation signal, text updates and isolated context. Results preserve content, details and structured data as JSON. The bridge checks declared output schemas. Renderers and turn termination are unsupported. Profiles, explicit denials and approvals still apply. |
+| Commands and display | Use `/pi-event-bus:emit hello` in TUI, ACP v1/v2 and Tern. `invoke` starts a fresh session without a model. `notify` and status text are available through `/pi-event-bus:pi-status` in the originating session. `hasUI` is false. Interactive prompts, overlays and terminal control are unavailable. |
+| Events | `session_start` runs once per load, including registration probing, so startup tools can be declared. Later changes to the tool set are refused. `session_shutdown`, `turn_start`, `turn_end`, `agent_start`, `agent_end`, `tool_execution_start` and `tool_execution_end` use best-effort Horon metadata. Agent events follow turn boundaries. No tool payload or conversation is sent. |
+| Context and trust | `pi.events`, flags with defaults, `appendEntry` and entry reads are local to one package child. Restart or replacement clears them. No provider credentials, live model, host memory or history are available. There is no shared bus between separate installs. Blocking `tool_call`, `input`, `context` and provider mutation hooks fail registration because a one-way observer cannot change a decision. Unsupported APIs reached later fail on use. |
+
+Installation uses a private build directory with a cleared environment, pinned tool versions and npm lifecycle scripts disabled. npm and the compiler are trusted host programs and require network access. Install locally outside hosted mode. `src/cli/packages/pi/host.cjs` runs the extension inside QuickJS in a Node worker during the probe and at runtime. Guest code has no Node handles, host timers, shell, file or network API. The interpreter has a 48 MiB heap ceiling and a 2-second interruption deadline per request. A 4-second watchdog also stops the process. Queued calls can be cancelled before dispatch. Active asynchronous calls receive an abort notification and cancelled replies are discarded. A failed probe leaves the catalog unchanged. Once installed, the normal digest checks, supervised child and revocation rules apply. The first listing or command can pin a catalog before the first model turn.
+
+`tests/pi-extensions.test.mjs` exercises the official `hello`, `with-deps`, `event-bus` and `status-line` examples, the public calculator, rejection of `protected-paths`, update failures, cancellation and client calls. The upstream [extension guide](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/extensions.md) describes the broader pi API.
 
 ## The author SDK
 
@@ -256,6 +283,8 @@ have finished.
 | `horon package install <dir> [--project <root>] [--replace]` | validate, copy and register |
 | `horon package list [--kind extension\|plugin]` | show source, version, scope, kind and state |
 | `horon package verify` | re-check every published copy in the catalog against its recorded hashes |
+| `horon package invoke <id>:<command> [args...]` | run in a fresh session or print the template expansion |
+| `horon package enable <id>` | reactivate the retained copy |
 | `horon package disable <id>` | keep the copy and stop loading it |
 | `horon package remove <id>` | revoke the record and keep user-held originals |
 

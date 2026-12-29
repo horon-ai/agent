@@ -132,6 +132,12 @@ struct UnconfiguredProvider {
     reason: String,
 }
 
+pub(super) fn offline_provider() -> Arc<dyn provider::Provider> {
+    Arc::new(UnconfiguredProvider {
+        reason: "Package commands have no model connection".to_owned(),
+    })
+}
+
 #[async_trait::async_trait]
 impl provider::Provider for UnconfiguredProvider {
     async fn complete(
