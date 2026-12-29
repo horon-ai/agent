@@ -441,10 +441,16 @@ spawn과 `task` 할당은 역할을 매번 다시 적지 않고 이름으로 부
 `description`, `tools`(허용 목록), `model`, `effort`, `output_schema`(JSON 스키마)다. Markdown
 본문이 역할 프롬프트다. `tools`는 YAML 시퀀스나 쉼표로 구분한 문자열을 받는다.
 
-다른 키는 읽지 않으며 그 키가 거는 제한도 적용되지 않는다. `disallowedTools`를 적어도 빠지는 도구는
-없다. `horon agents`, `/subagents`, `list_agent_defs`, 그리고 `task` 결과 행의 `definition_note`가 이런
-키를 알려 준다. `horon agents`와 `/subagents`는 `tools` 항목 가운데 `task` 자식에게 아무것도 주지 않는
-것도 알려 준다.
+Claude Code용으로 쓴 정의의 `disallowedTools`는 자식에게서 도구를 뺀다. `Bash`는 명령을 실행하는 도구를
+모두 빼고(`bash`, `monitor`, `eval`, `debug`), `Edit`와 `Write`는 그 방식으로 파일을 바꾸는 도구를 모두
+뺀다(`edit`, `replace`, `apply_patch`, `ast_edit`와 `write`, `apply_patch`). `mcp__<서버>`는 그 서버의
+도구를 모두 뺀다. `Bash(git push:*)`처럼 도구의 일부만 적은 항목은 아무것도 빼지 않으며,
+`horon agents`와 `/subagents`가 그렇게 알려 준다. 역할의 제한은 `swarm` 자식과 함께 저장되므로 이어서
+쓰거나 갈라 내도 그대로 적용된다. 그 자식이 다시 시작한 자식에게는 전해지지 않는다.
+
+다른 키는 읽지 않으며 그 키가 거는 제한도 적용되지 않는다. `horon agents`, `/subagents`,
+`list_agent_defs`, 그리고 `task` 결과 행의 `definition_note`가 이런 키를 알려 준다. `horon agents`와
+`/subagents`는 `tools` 항목 가운데 `task` 자식에게 아무것도 주지 않는 것도 알려 준다.
 
 역할에 `output_schema`가 있는 `task` 자식은 `yield`로 완전한 결과를 내면 턴을 끝내므로 마무리 요청을 보내지
 않는다. 결과 없이 턴을 끝내면 두 번까지 결과를 요청받는다. `swarm` 자식은 마지막 글도 보고에 들어가므로

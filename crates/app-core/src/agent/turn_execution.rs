@@ -1429,7 +1429,7 @@ impl Agent {
         }
         self.provider_session_id = session.provider_session_id.clone();
         let replaced_session_id = self.session.id.clone();
-        self.install_restored_session(session);
+        self.replace_session(session);
         // The replacement session may live in a different working directory, so
         // its trusted `.horon/memory.toml` can pin a different backend: the
         // memory policy and the registered dispatch gate follow it before the

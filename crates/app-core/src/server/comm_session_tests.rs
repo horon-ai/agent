@@ -142,6 +142,7 @@ async fn schema_spawn_installs_yield_on_the_child_only() {
             super::SpawnExtras {
                 output_schema: Some(schema),
                 allowed_tools: None,
+                disallowed_tools: Vec::new(),
                 source_session: None,
                 shared_context: None,
             },

@@ -92,7 +92,8 @@ pub struct AgentDefinition {
     pub effort: Option<String>,
     /// JSON Schema the child's structured result must satisfy.
     pub output_schema: Option<serde_json::Value>,
-    /// Header lines that mean nothing here; [`AgentDefinition::notes`] tells them.
+    /// The other header lines, kept as written. `disallowedTools` is read by
+    /// [`AgentDefinition::without`]; [`AgentDefinition::notes`] tells the rest.
     pub unread: BTreeMap<String, serde_yaml::Value>,
     /// The Markdown body, used as the child's role prompt.
     pub prompt: String,

@@ -12,7 +12,13 @@ pub(crate) fn tool_name_is_allowed(allowed: &HashSet<String>, name: &str) -> boo
 }
 
 pub(crate) fn tool_name_is_disabled(disabled: &HashSet<String>, name: &str) -> bool {
-    disabled.contains(name) || (disabled.contains("mcp") && is_mcp_tool_name(name))
+    disabled.contains(name)
+        || (disabled.contains("mcp") && is_mcp_tool_name(name))
+        // `mcp__<server>` names every tool of that server.
+        || (name.starts_with("mcp__")
+            && disabled
+                .iter()
+                .any(|entry| entry.starts_with("mcp__") && name.starts_with(&format!("{entry}__"))))
 }
 
 pub(crate) fn is_fixed_mcp_tool(name: &str) -> bool {

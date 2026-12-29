@@ -68,7 +68,7 @@ pub(super) async fn maybe_handle_session_admin_command(
             None,
             None,
             None,
-            None,
+            crate::session_scope::RoleTools::default(),
             // A debug session forks nothing.
             None,
             None,

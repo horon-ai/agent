@@ -126,7 +126,8 @@ async fn repeated_ids_do_not_stop_the_second_round() {
             .register("read".to_string(), Arc::new(Echo) as Arc<dyn Tool>)
             .await;
         let provider: Arc<dyn Provider> = Arc::new(CountsFromZero::default());
-        let mut agent = Agent::new_with_parent_and_initial_working_dir(provider, registry, None, None, None);
+        let mut agent =
+            Agent::new_with_parent_and_initial_working_dir(provider, registry, None, None, Default::default());
         let ran = if streaming {
             let (events, _seen) = tokio::sync::mpsc::unbounded_channel();
             agent.run_once_streaming_mpsc("go", vec![], None, events).await

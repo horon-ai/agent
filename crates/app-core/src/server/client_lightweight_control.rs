@@ -577,6 +577,7 @@ pub(super) async fn handle_lightweight_control_request(
             iso_apply,
             output_schema,
             allowed_tools,
+            disallowed_tools,
             source_session,
             shared_context,
         } => {
@@ -599,6 +600,7 @@ pub(super) async fn handle_lightweight_control_request(
                 super::comm_session::SpawnExtras {
                     output_schema,
                     allowed_tools,
+                    disallowed_tools,
                     source_session,
                     shared_context,
                 },

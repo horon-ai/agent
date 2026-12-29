@@ -251,6 +251,10 @@ fn write_entry(out: &mut impl Write, definition: &AgentDefinition, selection: &S
     if let Some(tools) = &definition.tools {
         writeln!(out, "  configured tools: {tools:?}")?;
     }
+    let without = Vec::from_iter(definition.without());
+    if !without.is_empty() {
+        writeln!(out, "  tools taken away: {without:?}")?;
+    }
     for note in definition.notes() {
         writeln!(out, "    {note}")?;
     }
@@ -281,6 +285,7 @@ fn entry_json(definition: &AgentDefinition, selection: &Selection, with_prompt: 
         "builtin": store::is_builtin(&definition.name),
         "description": definition.description,
         "tools": definition.tools,
+        "without": definition.without(),
         "notes": definition.notes(),
         "model": selection.model,
         "model_from": selection.model_from.as_str(),

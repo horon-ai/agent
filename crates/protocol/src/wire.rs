@@ -858,6 +858,9 @@ pub enum Request {
         /// configured profile decides; `Some(list)` narrows it to `list`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         allowed_tools: Option<Vec<String>>,
+        /// Tools a named agent definition takes away from the child.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        disallowed_tools: Vec<String>,
         /// Optional session to fork a consult child from. The child starts with
         /// a copy of that transcript and can only read; the source session is
         /// never written to.

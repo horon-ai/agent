@@ -16,6 +16,7 @@ use crate::config::{MemoryBackendKind, SwarmSpawnMode};
 use crate::protocol::{NotificationType, ServerEvent};
 use crate::provider::Provider;
 use crate::session::Session;
+use crate::session_scope::RoleTools;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex as StdMutex, OnceLock, Weak};
 use tokio::sync::{Mutex, RwLock, broadcast, mpsc};
@@ -358,6 +359,7 @@ pub(super) async fn spawn_swarm_agent(
     let SpawnExtras {
         output_schema,
         allowed_tools,
+        disallowed_tools,
         source_session,
         shared_context,
     } = extras;
@@ -446,7 +448,7 @@ pub(super) async fn spawn_swarm_agent(
         spawn_route_api_method.clone(),
         spawn_effort.clone(),
         output_schema,
-        allowed_tools.map(|tools| tools.into_iter().collect()),
+        RoleTools::new(allowed_tools, disallowed_tools),
         source_session,
         shared_context,
         Some(Arc::clone(mcp_pool)),
@@ -682,10 +684,7 @@ pub(super) async fn handle_comm_spawn(
                 .as_ref()
                 .map(|schema| schema.to_string())
                 .unwrap_or_default(),
-            extras
-                .allowed_tools
-                .as_ref()
-                .map_or_else(String::new, |tools| tools.join(",")),
+            format!("{:?} {:?}", extras.allowed_tools, extras.disallowed_tools),
             format!("{:?}", extras.shared_context),
         ],
     );

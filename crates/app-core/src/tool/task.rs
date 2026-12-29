@@ -154,11 +154,13 @@ impl Assignment {
             "Invalid task label"
         );
         let role_tools = role.tools.as_deref();
+        let without = role.without();
         let allowed: Vec<String> = permitted
             .iter()
             .copied()
             .filter(|name| role_tools.is_some() || !MEMORY_CHILD_TOOLS.contains(name))
             .filter(|name| grants(role_tools, name) && grants(self.tools.as_deref(), name))
+            .filter(|name| !without.contains(*name))
             .map(str::to_owned)
             .collect();
         if allowed.is_empty() {

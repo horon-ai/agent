@@ -1,5 +1,6 @@
 //! A spawn's `SpawnExtras` reaches the child: an allow list narrows the child
-//! registry and never widens it.
+//! registry and never widens it, and an agent built for the child later has the
+//! same tools.
 
 use crate::agent::Agent;
 use crate::provider::Provider;
@@ -47,7 +48,8 @@ async fn allow_list_spawn_narrows_the_child_registry() {
             IsoApply::Apply,
             SpawnExtras {
                 output_schema: None,
-                allowed_tools: Some(vec!["read".to_string(), "ls".to_string()]),
+                allowed_tools: Some(["read", "ls", "write"].map(str::to_string).to_vec()),
+                disallowed_tools: vec!["write".to_string()],
                 source_session: None,
                 shared_context: None,
             },
@@ -82,8 +84,30 @@ async fn allow_list_spawn_narrows_the_child_registry() {
         );
         assert!(
             !names.contains(&"write"),
-            "a tool outside the definition's list must not be advertised: {names:?}"
+            "a tool the definition takes away must not be advertised: {names:?}"
         );
+        // A restart builds the agent again from the stored session, and a client
+        // that opens the child puts it in the place of another one.
+        let stored = crate::session::Session::load(&child_id).expect("the child is stored");
+        let registry = Registry::new(provider.clone()).await;
+        let again = Agent::new_with_session(provider.clone(), registry.clone(), stored, None);
+        let mut opened = Agent::new(provider.clone(), registry);
+        let before = opened.tool_definitions_for_debug().await.len();
+        opened.restore_session(&child_id).expect("open the child");
+        for agent in [&again, &opened] {
+            let tools = agent.tool_definitions_for_debug().await;
+            assert_eq!(names, tools.iter().map(|tool| tool.name.as_str()).collect::<Vec<_>>());
+        }
+        let mut other = crate::session::Session::create(None, None);
+        let text = "hi".to_string();
+        let block = crate::message::ContentBlock::Text {
+            text,
+            cache_control: None,
+        };
+        other.add_message(crate::message::Role::User, vec![block]);
+        other.save().unwrap();
+        opened.restore_session(&other.id).expect("open another session");
+        assert_eq!(before, opened.tool_definitions_for_debug().await.len());
     }
 
     if let Some(previous) = previous {
@@ -172,6 +196,7 @@ impl ConsultSandbox {
                 SpawnExtras {
                     output_schema: None,
                     allowed_tools: None,
+                    disallowed_tools: Vec::new(),
                     source_session: Some(source_session),
                     shared_context: None,
                 },

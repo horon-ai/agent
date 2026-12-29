@@ -61,7 +61,13 @@ fn agent_fixture(stall: bool, parent: Option<String>) -> (Agent, Arc<BudgetFixtu
         requests: Arc::new(AtomicUsize::new(0)),
         stall,
     });
-    let agent = Agent::new_with_parent_and_initial_working_dir(provider.clone(), Registry::empty(), None, parent, None);
+    let agent = Agent::new_with_parent_and_initial_working_dir(
+        provider.clone(),
+        Registry::empty(),
+        None,
+        parent,
+        Default::default(),
+    );
     (agent, provider)
 }
 

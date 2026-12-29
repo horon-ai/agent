@@ -1,6 +1,7 @@
 //! What a definition asks for that a subagent will not get.
 
-use super::AgentDefinition;
+use super::{AgentDefinition, ToolList};
+use std::collections::BTreeSet;
 
 /// The tools a `task` subagent can be given.
 pub const CHILD_TOOLS: &[&str] = &[
@@ -38,6 +39,11 @@ impl AgentDefinition {
     /// One line for each header key that is not read and each tool that gives
     /// the subagent nothing.
     pub fn notes(&self) -> Vec<String> {
+        let taken = self
+            .disallowed()
+            .into_iter()
+            .filter(|tool| taken_by(tool).is_empty())
+            .map(|tool| format!("{tool:?} takes nothing away: name a whole tool"));
         let tools = self.tools.iter().flatten().filter_map(|tool| {
             let name = tool.trim();
             let known = horon_agent_tool_types::resolve_tool_name(name);
@@ -49,30 +55,55 @@ impl AgentDefinition {
                 Some(format!("{name:?} gives a `task` subagent nothing: it has no such tool"))
             }
         });
-        self.unread_note().into_iter().chain(tools).collect()
+        self.unread_note().into_iter().chain(taken).chain(tools).collect()
     }
 
-    /// The header keys that are not read. A definition written for another agent
-    /// may take tools away with one of them, and here it does not.
+    /// What the definition lists under `disallowedTools`, as it is written there.
+    fn disallowed(&self) -> Vec<String> {
+        self.unread
+            .iter()
+            .filter(|(key, _)| is_disallowed(key))
+            .flat_map(|(_, value)| serde_yaml::from_value::<ToolList>(value.clone()))
+            .flat_map(ToolList::into_tools)
+            .collect()
+    }
+
+    /// The tools `disallowedTools` takes away from the subagent.
+    pub fn without(&self) -> BTreeSet<String> {
+        self.disallowed().iter().flat_map(|tool| taken_by(tool)).collect()
+    }
+
+    /// The header keys that are not read.
     pub fn unread_note(&self) -> Option<String> {
         let keys: Vec<&str> = self
             .unread
             .keys()
             .map(String::as_str)
-            .filter(|key| !PLAIN_KEYS.contains(key))
+            .filter(|key| !PLAIN_KEYS.contains(key) && !(is_disallowed(key) && !self.disallowed().is_empty()))
             .collect();
-        if keys.is_empty() {
-            return None;
-        }
-        let mut note = format!("Not read from the header: {}.", keys.join(", "));
-        if keys
-            .iter()
-            .any(|key| key.to_ascii_lowercase().starts_with("disallowed"))
-        {
-            note.push_str(" No tool is taken away by it: list the tools it may use under `tools`.");
-        }
-        Some(note)
+        (!keys.is_empty()).then(|| format!("Not read from the header: {}.", keys.join(", ")))
     }
+}
+
+fn is_disallowed(key: &str) -> bool {
+    key.replace(['-', '_'], "").eq_ignore_ascii_case("disallowedTools")
+}
+
+/// The tools one entry of `disallowedTools` takes away. Running a command and
+/// changing a file are one tool elsewhere and several here, so `Bash`, `Edit`
+/// and `Write` take each of them.
+fn taken_by(entry: &str) -> Vec<String> {
+    let name = entry.strip_suffix("__*").unwrap_or(entry);
+    if name.contains(['(', '*']) {
+        return Vec::new();
+    }
+    let tools: &[&str] = match horon_agent_tool_types::resolve_tool_name(name) {
+        "bash" => &["bash", "monitor", "eval", "debug"],
+        "edit" => &["edit", "replace", "apply_patch", "ast_edit"],
+        "write" => &["write", "apply_patch"],
+        other => &[other],
+    };
+    tools.iter().map(|tool| (*tool).to_string()).collect()
 }
 
 #[cfg(test)]
@@ -95,12 +126,21 @@ mod tests {
     fn a_definition_says_what_it_does_not_give() {
         assert_eq!(notes("tools: Read, Grep, recall\ncolor: blue"), Vec::<String>::new());
         let said = notes("tools: [Read, Blah, Bash(git log)]\ndisallowedTools: Write");
-        assert_eq!(said.len(), 3, "{said:?}");
+        assert_eq!(said.len(), 2, "{said:?}");
+        assert!(said[0].contains("Blah") && said[1].contains("whole tools"), "{said:?}");
+        let said = notes("disallowedTools: [Bash(git push:*), Bash]\npermissionMode: plan");
+        assert_eq!(said.len(), 2, "{said:?}");
         assert!(
-            said[0].contains("disallowedTools") && said[0].contains("under `tools`"),
+            said[0].contains("header: permissionMode.") && said[1].contains("Bash(git push:*)"),
             "{said:?}"
         );
-        assert!(said[1].contains("Blah") && said[2].contains("whole tools"), "{said:?}");
+        // Each of these changes files.
+        let (frontmatter, body) = parse_text("---\nname: a\ndisallowedTools: Edit, mcp__db__*\n---\nDo it.").unwrap();
+        let source = AgentDefinitionSource::User;
+        let definition = AgentDefinition::from_parts("a".into(), frontmatter, body, source, "a.md".into());
+        let without = Vec::from_iter(definition.without());
+        assert_eq!(without, ["apply_patch", "ast_edit", "edit", "mcp__db", "replace"]);
+        assert_eq!(definition.notes(), Vec::<String>::new());
         // A misspelled `tools` would leave the subagent with every tool.
         assert!(notes("tool: read")[0].contains("header: tool."));
         for definition in bundled::definitions() {
@@ -144,10 +184,6 @@ mod tests {
         let renamed = roots.discover().into_iter().find(|d| d.name == "audit").unwrap();
         assert!(renamed.unread.contains_key("disallowedTools"));
         assert!(renamed.unread.contains_key("color"));
-        assert!(
-            renamed
-                .unread_note()
-                .is_some_and(|note| note.contains("disallowedTools") && !note.contains("color"))
-        );
+        assert!(renamed.without().contains("write"));
     }
 }

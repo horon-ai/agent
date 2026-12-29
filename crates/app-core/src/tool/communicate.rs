@@ -1454,6 +1454,7 @@ async fn spawn_assignment_session(ctx: &ToolContext, params: &CommunicateInput) 
         output_schema: None,
         // A plan assignment names no definition, so it keeps the profile.
         allowed_tools: None,
+        disallowed_tools: Vec::new(),
         // A plan assignment starts from an empty transcript.
         source_session: None,
         shared_context: None,

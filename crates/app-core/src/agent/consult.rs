@@ -4,9 +4,11 @@
 //! every agent built for it to [`crate::session_scope::CONSULT_TOOLS`] and
 //! keeps the registered policy closed to client overlays. Both rules live
 //! together here because they are one behavior: the child cannot widen after
-//! the fork.
+//! the fork. A child of a named role keeps its tools the same way.
 
 use super::Agent;
+use super::memory_runtime::MemoryToolPolicyBaseline;
+use crate::config::{IRC_TOOL, LoadMode, ToolLoadTiers};
 use crate::session::Session;
 use std::collections::HashSet;
 
@@ -17,6 +19,34 @@ impl Agent {
     /// it starts on the consult tool list instead of the configured profile.
     pub(crate) fn mark_consult(&mut self) {
         self.session.consult = true;
+    }
+
+    /// Put `session` in the place of this agent's session, with its limits.
+    ///
+    /// An agent keeps the tools it was built with when it changes sessions,
+    /// unless either of the two is a consult or a named role.
+    pub(super) fn replace_session(&mut self, session: Session) {
+        let limited = is_limited(&self.session) || is_limited(&session);
+        self.install_restored_session(session);
+        if !limited {
+            return;
+        }
+        let tools = &crate::config::config().tools;
+        let selection = tools.selection();
+        let surface = tool_surface(
+            &self.session,
+            selection.allowed_tools,
+            selection.disabled_tools,
+            Self::default_core_profile(tools),
+        );
+        self.memory_tool_policy = MemoryToolPolicyBaseline::new(
+            &surface.allowed_tools,
+            &surface.disabled_tools,
+            surface.default_core_profile,
+        );
+        self.allowed_tools = surface.allowed_tools;
+        self.disabled_tools = surface.disabled_tools;
+        self.load_tiers = surface.load_tiers;
     }
 }
 
@@ -41,6 +71,82 @@ pub(crate) fn narrow(
         allowed_tools
     };
     Agent::without_unreachable_dispatcher(tools, allowed_tools, core_listed)
+}
+
+/// The tools of a child of a named role, as its definition leaves them.
+fn apply_role(
+    session: &Session,
+    allowed_tools: Option<HashSet<String>>,
+    mut disabled_tools: HashSet<String>,
+    default_core_profile: bool,
+) -> (Option<HashSet<String>>, HashSet<String>, bool) {
+    let Some(role) = &session.role_tools else {
+        return (allowed_tools, disabled_tools, default_core_profile);
+    };
+    disabled_tools.extend(role.without.iter().cloned());
+    match &role.allowed {
+        Some(allowed) => (Some(allowed.iter().cloned().collect()), disabled_tools, false),
+        None => (allowed_tools, disabled_tools, default_core_profile),
+    }
+}
+
+/// What a session may call and how each tool is offered.
+pub(super) struct ToolSurface {
+    pub(super) allowed_tools: Option<HashSet<String>>,
+    pub(super) disabled_tools: HashSet<String>,
+    pub(super) load_tiers: ToolLoadTiers,
+    pub(super) default_core_profile: bool,
+}
+
+/// `default_core_profile` is already "the untouched default `core` profile and
+/// no explicit allow-list": `new_with_session` clears it for a caller-supplied
+/// list. Listing the core tools additionally needs the dispatcher that reaches
+/// them, so an operator who removed `toolbox` gets every core tool eager again
+/// instead of tools nothing can call.
+pub(super) fn tool_surface(
+    session: &Session,
+    allowed_tools: Option<HashSet<String>>,
+    disabled_tools: HashSet<String>,
+    default_core_profile: bool,
+) -> ToolSurface {
+    let tool_config = &crate::config::config().tools;
+    let (allowed_tools, disabled_tools, default_core_profile) =
+        apply_role(session, allowed_tools, disabled_tools, default_core_profile);
+    let core_listed = default_core_profile && tool_config.toolbox_reachable();
+    let allowed_tools = narrow(tool_config, session, allowed_tools, core_listed);
+    let mut load_tiers = tool_config.load_tiers(allowed_tools.as_ref(), core_listed);
+    // An isolated task has no toolbox to dispatch a discoverable IRC tool.
+    // Keep the granted direct call usable even with a discoverable override.
+    if session.parent_id.is_some()
+        && allowed_tools
+            .as_ref()
+            .is_some_and(|tools| tools.contains(IRC_TOOL) && !tools.contains(crate::config::TOOLBOX_TOOL))
+        && load_tiers.tier(IRC_TOOL) == LoadMode::Discoverable
+    {
+        load_tiers.force_essential(IRC_TOOL);
+    }
+    // `eval` earns an eager slot only where a cell can start: its schema is
+    // worth the cached-prefix bytes when a Python interpreter is on PATH and
+    // is dead weight when none is. An explicit `[tools.load_mode] eval`
+    // entry still wins, and a switch that turns the tool off removes it
+    // before the tier matters.
+    if core_listed
+        && tool_config.eval
+        && load_tiers.explicit_tier(crate::tool::eval::NAME).is_none()
+        && crate::tool::eval::interpreter_on_path()
+    {
+        load_tiers.force_essential(crate::tool::eval::NAME);
+    }
+    ToolSurface {
+        allowed_tools,
+        disabled_tools,
+        load_tiers,
+        default_core_profile,
+    }
+}
+
+fn is_limited(session: &Session) -> bool {
+    session.consult || session.role_tools.is_some()
 }
 
 /// Register the session's tool policy and keep a consult child's closed.

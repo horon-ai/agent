@@ -283,6 +283,9 @@ pub struct Session {
     /// A read-only consult child; see [`crate::session_scope::CONSULT_TOOLS`].
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub consult: bool,
+    /// The tools a named role gave this child; every agent built for it keeps to them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role_tools: Option<crate::session_scope::RoleTools>,
     /// Whether this is a debug/test session (created via debug socket)
     #[serde(default)]
     pub is_debug: bool,
@@ -704,6 +707,7 @@ impl Session {
             last_pid: Some(std::process::id()),
             last_active_at: Some(now),
             consult: false,
+            role_tools: None,
             is_debug,
             saved: false,
             save_label: None,
@@ -777,6 +781,7 @@ impl Session {
             last_pid: Some(std::process::id()),
             last_active_at: Some(now),
             consult: false,
+            role_tools: None,
             is_debug,
             saved: false,
             save_label: None,

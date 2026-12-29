@@ -20,6 +20,29 @@ const MAX_DEPTH: usize = 64;
 /// because a wire client can name a source session directly.
 pub const CONSULT_TOOLS: [&str; 4] = ["read", "agentgrep", "ls", "yield"];
 
+/// The tools a named agent definition leaves its child.
+///
+/// Stored with the child's session, so an agent built for it after a restart
+/// or a resume has no more tools than the first one had.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct RoleTools {
+    /// The only tools the child may use; `None` leaves the configured profile.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allowed: Option<std::collections::BTreeSet<String>>,
+    /// Tools taken away from what the child would have otherwise.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub without: std::collections::BTreeSet<String>,
+}
+
+impl RoleTools {
+    pub fn new(allowed: Option<Vec<String>>, without: Vec<String>) -> Self {
+        Self {
+            allowed: allowed.map(|tools| tools.into_iter().collect()),
+            without: without.into_iter().collect(),
+        }
+    }
+}
+
 /// Refuse a target that is not in `caller_id`'s spawn tree.
 ///
 /// The target is passed in already loaded because every caller needs it

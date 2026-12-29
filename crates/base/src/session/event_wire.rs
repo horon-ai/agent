@@ -370,17 +370,25 @@ pub(crate) mod mirror_writes {
     }
 }
 
-fn ext(base: &BTreeMap<String, Value>, consult: bool) -> Value {
-    let mut extensions = base.clone();
-    if consult {
-        extensions.insert("consult".into(), json!(true));
-    } else {
-        extensions.remove("consult");
-    }
-    json!(extensions)
-}
-
 impl Session {
+    fn with_limits(&self, extensions: &BTreeMap<String, Value>) -> Value {
+        let mut map = serde_json::Map::from_iter(extensions.clone());
+        self.put_limits(&mut map);
+        Value::Object(map)
+    }
+
+    /// Store the limits on what this session may do, each under its own key.
+    fn put_limits(&self, map: &mut serde_json::Map<String, Value>) {
+        let limits = [
+            ("consult", self.consult.then_some(Value::Bool(true))),
+            ("role_tools", self.role_tools.as_ref().map(|role| json!(role))),
+        ];
+        for (key, limit) in limits {
+            map.remove(key);
+            map.extend(limit.map(|limit| (key.to_string(), limit)));
+        }
+    }
+
     /// Record that the runtime journal now states `binding` for this session.
     ///
     /// Called once a run row carrying the binding is durable. The next publish of
@@ -462,7 +470,7 @@ impl Session {
         map.insert("created_at".into(), json!(self.created_at));
         map.insert("route_api_method".into(), json!(self.route_api_method));
         map.insert("migration_epoch".into(), json!(self.migration_epoch));
-        map.insert("legacy_extensions".into(), ext(&self.legacy_extensions, self.consult));
+        map.insert("legacy_extensions".into(), self.with_limits(&self.legacy_extensions));
         let mut metadata: SessionMetadata = serde_json::from_value(value)?;
         // Local execution bindings are not metadata edits. Preserve a remote
         // explicit NULL (and all other canonical provenance) until the caller
@@ -518,11 +526,7 @@ impl Serialize for Session {
             .as_object_mut()
             .ok_or_else(|| S::Error::custom("invalid session metadata"))?;
         map.extend(self.legacy_extensions.clone());
-        if self.consult {
-            map.insert("consult".into(), json!(true));
-        } else {
-            map.remove("consult");
-        }
+        self.put_limits(map);
         map.insert("id".into(), json!(self.id));
         map.insert("created_at".into(), json!(self.created_at));
         map.insert("route_api_method".into(), json!(self.route_api_method));
