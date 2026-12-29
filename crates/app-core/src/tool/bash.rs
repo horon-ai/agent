@@ -820,8 +820,9 @@ fn resolve_bash_start_dir(explicit: Option<&str>, ctx: &ToolContext, session_cwd
     }
     if let Some(dir) = ctx.working_dir.as_deref().filter(|dir| !dir.is_dir()) {
         anyhow::bail!(
-            "The session's working directory does not exist: {}. Create it, or pass `cwd` with a directory that exists.",
-            dir.display()
+            "The session's working directory does not exist: {}. Create it, or pass `cwd` with a directory that exists. If the user renamed it, they can run `horon session move {} <new folder> --apply`.",
+            dir.display(),
+            ctx.session_id
         );
     }
     Ok(ctx.working_dir.clone())

@@ -10,6 +10,15 @@ pub(super) fn resolve(args: &mut Args) -> Result<()> {
     // command hands the id to a server.
     let resumes_here = matches!(args.command, Some(Command::Run { .. }));
     find(args, resumes_here)?;
+    if let Some(id) = args.resume.as_deref().filter(|id| !id.is_empty())
+        && let Ok(Some(dir)) = crate::session::Session::lightweight_working_directory(id)
+        && !Path::new(&dir).is_dir()
+    {
+        output::stderr_info(format!(
+            "The folder of this session, {dir}, is gone. {}",
+            move_hint(id, "<new folder>")
+        ));
+    }
     if resumes_here && let Some(id) = args.resume.as_deref() {
         store::resume_once::name(&store::SessionId::parse(id)?);
     }
@@ -37,29 +46,48 @@ fn find(args: &mut Args, resumes_here: bool) -> Result<()> {
     resolve_resume_arg(args)
 }
 
+/// How a session follows a folder that was renamed or moved.
+fn move_hint(id: &str, to: &str) -> String {
+    format!("If you renamed or moved it, run `horon session move {id} {to} --apply`")
+}
+
 pub(super) fn latest_workspace_session(home: &Path, cwd: &Path, resumes_here: bool) -> Result<String> {
     let paths = store::SessionPaths::new(home.join("sessions"));
-    let no_session = || anyhow::anyhow!("No eligible saved session in workspace {}", cwd.display());
+    let no_session = |renamed: Option<String>| {
+        let renamed = renamed.map_or(String::new(), |hint| format!("\n{hint}"));
+        anyhow::anyhow!("No eligible saved session in workspace {}{renamed}", cwd.display())
+    };
     if !paths.root().try_exists()? {
-        return Err(no_session());
+        return Err(no_session(None));
     }
     let rows = crate::cli::sessions::saved_sessions(&paths, resumes_here)?;
-    rows.into_iter()
-        .filter(|row| !row.archived)
-        // A reviewer, a worker or the advisor can end after the conversation it
-        // serves. The person never typed into it.
-        .filter(|row| !row.has_parent || row.branch)
-        .filter(|row| {
-            row.working_dir.as_deref().map(Path::new).is_some_and(|path| {
-                path == cwd || (path.is_absolute() && path.canonicalize().is_ok_and(|path| path == cwd))
+    // A reviewer, a worker or the advisor can end after the conversation it
+    // serves. The person never typed into it.
+    let latest_in = |fits: &dyn Fn(&Path) -> bool| {
+        rows.iter()
+            .filter(|row| !row.archived && (!row.has_parent || row.branch))
+            .filter(|row| row.working_dir.as_deref().map(Path::new).is_some_and(fits))
+            .max_by(|a, b| {
+                a.last_active_at_ms
+                    .unwrap_or_else(|| a.updated_at.timestamp_millis())
+                    .cmp(&b.last_active_at_ms.unwrap_or_else(|| b.updated_at.timestamp_millis()))
+                    .then_with(|| b.session_id.cmp(&a.session_id))
             })
-        })
-        .max_by(|a, b| {
-            a.last_active_at_ms
-                .unwrap_or_else(|| a.updated_at.timestamp_millis())
-                .cmp(&b.last_active_at_ms.unwrap_or_else(|| b.updated_at.timestamp_millis()))
-                .then_with(|| b.session_id.cmp(&a.session_id))
-        })
-        .map(|row| row.session_id.as_str().to_owned())
-        .ok_or_else(no_session)
+    };
+    let here = |path: &Path| path == cwd || (path.is_absolute() && path.canonicalize().is_ok_and(|path| path == cwd));
+    if let Some(row) = latest_in(&here) {
+        return Ok(row.session_id.as_str().to_owned());
+    }
+    // This folder under its old name: a sibling that is gone, or one of the same
+    // name elsewhere.
+    let was_here = |path: &Path| {
+        (path.parent() == cwd.parent() || path.file_name() == cwd.file_name()) && !path.try_exists().unwrap_or(true)
+    };
+    Err(no_session(latest_in(&was_here).map(|row| {
+        format!(
+            "The last session of {} has no folder any more. {}",
+            row.working_dir.as_deref().unwrap_or("that folder"),
+            move_hint(row.session_id.as_str(), ".")
+        )
+    })))
 }

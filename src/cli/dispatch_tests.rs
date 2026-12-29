@@ -61,6 +61,16 @@ fn continue_selects_latest_unarchived_session_in_workspace() -> Result<()> {
         latest_workspace_session(&home, &empty, false).unwrap_err().to_string(),
         format!("No eligible saved session in workspace {}", empty.display())
     );
+    let renamed = cwd.with_extension("renamed");
+    std::fs::rename(&cwd, &renamed)?;
+    let error = latest_workspace_session(&home, &renamed, false)
+        .unwrap_err()
+        .to_string();
+    std::fs::rename(&renamed, &cwd)?;
+    assert!(
+        error.contains("session move session_continue_fork . --apply"),
+        "{error}"
+    );
     Ok(())
 }
 

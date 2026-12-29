@@ -14,6 +14,8 @@ Find the message or symptom, then follow the fix. Each row links to the page wit
 | A warning that the daemon belongs to another data home | Two homes share one explicit `HORON_AGENT_RUNTIME_DIR` or socket, or the daemon is from an older version | Give each home its own, or restart the older daemon ([configuration.md](configuration.md)) |
 | The status line says `disconnected` after a manual reload | The server restarted | The client retries for up to 90 seconds. If it stays disconnected, run `horon` again. To keep sessions connected during an upgrade, use `horon update` or `horon server reload --when-idle`. |
 | `the work in progress stopped with the server` | The server crashed or was stopped during a turn. A reload continues the turn by itself | Send a message such as `continue`. The conversation up to the last finished step is kept |
+| `No space left on device` | The disk with `<home>` is full, so the turn could not be stored | Free some space and send the message again. What was stored before stays as it was |
+| `The session's working directory does not exist` | The project folder was renamed or moved | `horon session move <id> <new folder> --apply` |
 | `horon --version` shows an unexpected number | Development builds number from git history | Compare `readlink <home>/builds/current/horon-agent` with the installed version folder |
 
 ## Model calls

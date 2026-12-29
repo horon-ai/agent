@@ -18,6 +18,7 @@ enum Kind {
     Timeout,
     Empty,
     Guardrail,
+    DiskFull,
 }
 
 /// What a line offers after the failure.
@@ -27,6 +28,7 @@ enum Next {
     Retry,
     /// The turn counts as finished, so there is nothing to run on from.
     SendAgain,
+    FreeSpace,
 }
 
 /// `message` as `lang` says it, with the next step on a line of its own.
@@ -63,6 +65,14 @@ pub fn turn_failure(lang: Language, message: &str) -> Cow<'_, str> {
 
 /// The kind of failure, the HTTP status and what the server said.
 fn read(message: &str) -> Option<(Kind, Option<&str>, &str)> {
+    // 28 is what Linux and macOS call a full disk, 112 is Windows.
+    if message.starts_with("store error [")
+        && ["(os error 28)", "(os error 112)"]
+            .iter()
+            .any(|code| message.contains(code))
+    {
+        return Some((Kind::DiskFull, None, ""));
+    }
     if message.starts_with("The model ended its turn without any visible output") {
         return Some((Kind::Empty, None, ""));
     }
@@ -112,6 +122,7 @@ fn next(kind: Kind, message: &str) -> Option<Next> {
         Kind::RateLimit | Kind::Server if is_limit_message(message) => None,
         Kind::RateLimit | Kind::Server | Kind::Transport | Kind::Cut | Kind::Timeout => Some(Next::Retry),
         Kind::Empty => Some(Next::SendAgain),
+        Kind::DiskFull => Some(Next::FreeSpace),
         Kind::Refused | Kind::Guardrail => None,
     }
 }
@@ -128,6 +139,7 @@ fn said(lang: Language, kind: Kind) -> &'static str {
             K::Transport => "모델 서버에 연결하지 못했습니다",
             K::Cut => "모델 서버의 답이 중간에 끊겼습니다",
             K::Timeout => "모델 서버 응답이 시간 초과되었습니다",
+            K::DiskFull => "Horon의 데이터를 두는 디스크가 꽉 차서 대화를 저장하지 못했습니다",
             K::Empty => "모델이 빈 답을 보냈습니다",
             K::Guardrail => "모델 제공자의 안전 장치가 답을 막았습니다. 요청을 다르게 쓰거나 맥락을 더 알려 주세요",
         },
@@ -139,6 +151,7 @@ fn said(lang: Language, kind: Kind) -> &'static str {
             K::Transport => "モデルサーバーに接続できませんでした",
             K::Cut => "モデルサーバーの応答が途中で切れました",
             K::Timeout => "モデルサーバーの応答がタイムアウトしました",
+            K::DiskFull => "Horon のデータを置くディスクがいっぱいで、会話を保存できませんでした",
             K::Empty => "モデルが空の応答を返しました",
             K::Guardrail => {
                 "モデル提供元の安全機構が応答を止めました。依頼を言い換えるか、背景をもう少し伝えてください"
@@ -152,6 +165,7 @@ fn said(lang: Language, kind: Kind) -> &'static str {
             K::Transport => "无法连接到模型服务器",
             K::Cut => "模型服务器的回答中途断开",
             K::Timeout => "等待模型服务器响应超时",
+            K::DiskFull => "存放 Horon 数据的磁盘已满，无法保存对话",
             K::Empty => "模型返回了空回答",
             K::Guardrail => "模型提供方的安全机制拦截了回答。请换一种说法或补充更多背景",
         },
@@ -163,6 +177,7 @@ fn said(lang: Language, kind: Kind) -> &'static str {
             K::Transport => "No se pudo conectar con el servidor del modelo",
             K::Cut => "La respuesta del servidor del modelo se cortó",
             K::Timeout => "Se agotó el tiempo de espera de la respuesta del servidor del modelo",
+            K::DiskFull => "El disco donde Horon guarda sus datos está lleno y no se pudo guardar la conversación",
             K::Empty => "El modelo devolvió una respuesta vacía",
             K::Guardrail => "La protección del proveedor detuvo la respuesta. Reformule la solicitud o dé más contexto",
         },
@@ -174,18 +189,29 @@ fn offer(lang: Language, next: Next) -> &'static str {
         (Language::En, Next::CheckKey) => "Check the API key of this provider.",
         (Language::En, Next::Retry) => "/retry runs this turn on from here.",
         (Language::En, Next::SendAgain) => "Sending the message again may help.",
+        (Language::En, Next::FreeSpace) => {
+            "The disk with Horon's data is full. Free some space and send the message again; the saved conversation is unchanged."
+        }
         (Language::Ko, Next::CheckKey) => "이 제공자의 API 키를 확인하세요.",
         (Language::Ko, Next::Retry) => "/retry로 이 턴을 이어서 실행할 수 있습니다.",
         (Language::Ko, Next::SendAgain) => "메시지를 다시 보내 보세요.",
+        (Language::Ko, Next::FreeSpace) => "공간을 비운 뒤 메시지를 다시 보내세요. 저장된 대화는 그대로 있습니다.",
         (Language::Jp, Next::CheckKey) => "このプロバイダーの API キーを確認してください。",
         (Language::Jp, Next::Retry) => "/retry でこのターンを続けて実行できます。",
         (Language::Jp, Next::SendAgain) => "メッセージをもう一度送ってみてください。",
+        (Language::Jp, Next::FreeSpace) => {
+            "空きを作ってから、メッセージをもう一度送ってください。保存済みの会話はそのままです。"
+        }
         (Language::Zh, Next::CheckKey) => "请检查该提供方的 API 密钥。",
         (Language::Zh, Next::Retry) => "用 /retry 可以接着执行这一轮次。",
         (Language::Zh, Next::SendAgain) => "请尝试再次发送消息。",
+        (Language::Zh, Next::FreeSpace) => "请腾出空间后再次发送消息。已保存的对话没有变化。",
         (Language::Es, Next::CheckKey) => "Compruebe la clave de API de este proveedor.",
         (Language::Es, Next::Retry) => "/retry continúa este turno desde aquí.",
         (Language::Es, Next::SendAgain) => "Pruebe a enviar el mensaje de nuevo.",
+        (Language::Es, Next::FreeSpace) => {
+            "Libere espacio y envíe el mensaje de nuevo. La conversación guardada sigue igual."
+        }
     }
 }
 
@@ -209,6 +235,13 @@ mod tests {
             turn_failure(Language::Ko, cut),
             "모델 서버의 답이 중간에 끊겼습니다: connection reset\n/retry로 이 턴을 이어서 실행할 수 있습니다."
         );
+        let full = "store error [internal:io] io error: No space left on device (os error 28)";
+        let shown = turn_failure(Language::Ko, full);
+        assert!(
+            shown.contains("디스크가 꽉 차서") && !shown.contains("os error"),
+            "{shown}"
+        );
+        assert!(turn_failure(Language::En, full).contains("Free some space"));
         let eof = "OpenAI Responses stream ended before the response finished (no response.completed event)";
         assert_eq!(
             turn_failure(Language::Ko, eof),

@@ -13,6 +13,7 @@ A session is the conversation, its todos, goal, artifacts and runtime journal. I
 | Start fresh in the same folder | `/new` |
 | Branch from an earlier point into a new session | `/fork` |
 | Rename | `/rename <title>` or `horon session rename` |
+| Keep going after the folder was renamed or moved | `horon session move <id> <new folder> --apply` |
 | Hide from the list without deleting | `horon session archive`; bring back with `horon session restore` or `/archived` |
 | Delete for good | `horon session delete <id> --yes`, or `/session delete` for the current one |
 | A readable transcript | `horon export <id>` (Markdown) or `--html` (offline HTML); secrets redacted, tool results over 4 KiB cut |
