@@ -286,8 +286,111 @@ pub fn render_goals_overview(goals: &[Goal]) -> String {
 }
 
 pub fn render_goal_detail(goal: &Goal) -> String {
+    render_goal_detail_in(goal, horon_agent_tool_types::Language::En)
+}
+
+pub fn render_goal_detail_in(goal: &Goal, lang: horon_agent_tool_types::Language) -> String {
+    use horon_agent_tool_types::Language;
+    let [
+        goal_h,
+        status_l,
+        scope_l,
+        updated_l,
+        progress_l,
+        budget_l,
+        desc_h,
+        why_h,
+        criteria_h,
+        current_ms_h,
+        milestones_h,
+        next_h,
+        blockers_h,
+        updates_h,
+    ] = match lang {
+        Language::En => [
+            "Goal",
+            "Status",
+            "Scope",
+            "Updated",
+            "Progress",
+            "Token budget",
+            "Description",
+            "Why",
+            "Success criteria",
+            "Current milestone",
+            "Milestones",
+            "Next steps",
+            "Blockers",
+            "Recent updates",
+        ],
+        Language::Ko => [
+            "목표",
+            "상태",
+            "범위",
+            "갱신",
+            "진행률",
+            "토큰 예산",
+            "설명",
+            "배경",
+            "완료 기준",
+            "현재 마일스톤",
+            "마일스톤",
+            "다음 단계",
+            "막힌 항목",
+            "최근 기록",
+        ],
+        Language::Jp => [
+            "目標",
+            "状態",
+            "範囲",
+            "更新",
+            "進捗",
+            "トークン予算",
+            "説明",
+            "理由",
+            "完了条件",
+            "現在のマイルストーン",
+            "マイルストーン",
+            "次の手順",
+            "ブロッカー",
+            "最近の更新",
+        ],
+        Language::Zh => [
+            "目标",
+            "状态",
+            "范围",
+            "更新时间",
+            "进度",
+            "令牌预算",
+            "说明",
+            "原因",
+            "成功标准",
+            "当前里程碑",
+            "里程碑",
+            "下一步",
+            "阻塞项",
+            "最近更新",
+        ],
+        Language::Es => [
+            "Objetivo",
+            "Estado",
+            "Alcance",
+            "Actualizado",
+            "Progreso",
+            "Presupuesto de tokens",
+            "Descripción",
+            "Motivo",
+            "Criterios de éxito",
+            "Hito actual",
+            "Hitos",
+            "Siguientes pasos",
+            "Bloqueos",
+            "Actualizaciones recientes",
+        ],
+    };
+
     let mut out = format!(
-        "# Goal: {}\n\n**Status:** {}  \n**Scope:** {}  \n**Updated:** {}  \n",
+        "# {goal_h}: {}\n\n**{status_l}:** {}  \n**{scope_l}:** {}  \n**{updated_l}:** {}  \n",
         goal.title,
         goal.status.as_str(),
         goal.scope.as_str(),
@@ -296,34 +399,34 @@ pub fn render_goal_detail(goal: &Goal) -> String {
             .format_wall_clock(goal.updated_at)
     );
     if let Some(progress) = goal.progress_percent {
-        out.push_str(&format!("**Progress:** {}%  \n", progress));
+        out.push_str(&format!("**{progress_l}:** {}%  \n", progress));
     }
     if let Some(budget) = goal.budget_tokens {
-        out.push_str(&format!("**Token budget:** {}  \n", budget));
+        out.push_str(&format!("**{budget_l}:** {}  \n", budget));
     }
     out.push('\n');
 
     if !goal.description.trim().is_empty() {
-        out.push_str("## Description\n");
+        out.push_str(&format!("## {desc_h}\n"));
         out.push_str(goal.description.trim());
         out.push_str("\n\n");
     }
     if !goal.why.trim().is_empty() {
-        out.push_str("## Why\n");
+        out.push_str(&format!("## {why_h}\n"));
         out.push_str(goal.why.trim());
         out.push_str("\n\n");
     }
     if !goal.success_criteria.is_empty() {
-        out.push_str("## Success criteria\n");
+        out.push_str(&format!("## {criteria_h}\n"));
         for item in &goal.success_criteria {
             out.push_str(&format!("- {}\n", item));
         }
         out.push('\n');
     }
     if let Some(milestone) = goal.current_milestone() {
-        out.push_str(&format!("## Current milestone\n### {}\n", milestone.title));
+        out.push_str(&format!("## {current_ms_h}\n### {}\n", milestone.title));
         if milestone.steps.is_empty() {
-            out.push_str(&format!("- Status: {}\n\n", milestone.status));
+            out.push_str(&format!("- {status_l}: {}\n\n", milestone.status));
         } else {
             for step in &milestone.steps {
                 let checked = if step.status == "completed" { "x" } else { " " };
@@ -333,7 +436,7 @@ pub fn render_goal_detail(goal: &Goal) -> String {
         }
     }
     if !goal.milestones.is_empty() {
-        out.push_str("## Milestones\n");
+        out.push_str(&format!("## {milestones_h}\n"));
         for milestone in &goal.milestones {
             let marker = if goal.current_milestone_id.as_deref() == Some(milestone.id.as_str()) {
                 "→"
@@ -345,21 +448,21 @@ pub fn render_goal_detail(goal: &Goal) -> String {
         out.push('\n');
     }
     if !goal.next_steps.is_empty() {
-        out.push_str("## Next steps\n");
+        out.push_str(&format!("## {next_h}\n"));
         for (idx, step) in goal.next_steps.iter().enumerate() {
             out.push_str(&format!("{}. {}\n", idx + 1, step));
         }
         out.push('\n');
     }
     if !goal.blockers.is_empty() {
-        out.push_str("## Blockers\n");
+        out.push_str(&format!("## {blockers_h}\n"));
         for blocker in &goal.blockers {
             out.push_str(&format!("- {}\n", blocker));
         }
         out.push('\n');
     }
     if !goal.updates.is_empty() {
-        out.push_str("## Recent updates\n");
+        out.push_str(&format!("## {updates_h}\n"));
         for update in goal.updates.iter().rev().take(8) {
             out.push_str(&format!("- {}: {}\n", crate::util::utc_date(update.at), update.summary));
         }

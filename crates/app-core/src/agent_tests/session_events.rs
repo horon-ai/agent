@@ -94,8 +94,88 @@ async fn the_trim_of_a_session_outlives_the_server_and_goes_with_a_fork() {
 
     agent.trim_command(&["off".to_string()]).unwrap();
     drop(agent);
-    drop(reopen());
+    let reopened = reopen();
     assert_eq!(limit(&id), None);
+    drop(reopened);
+}
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)]
+async fn trim_choice_persists_before_first_message_resyncs_on_rewind_fork_and_clears_on_drop() {
+    use crate::agent::tool_result_trim::{TrimPolicy, policy_for, set_policy};
+    let _lock = crate::storage::lock_test_env();
+    let home = tempfile::tempdir().unwrap();
+    let _restore = Restore(std::env::var_os("HORON_HOME"));
+    crate::env::set_var("HORON_HOME", home.path());
+    crate::config::Config::invalidate_cache();
+    let limit = |id: &str| policy_for(id).map(|policy| policy.max_chars);
+
+    // 1. `/trim apply` on a fresh 0-message session persists to disk and clears from memory on drop.
+    let mut agent = Agent::new(Arc::new(BoundSavedAccountProvider), Registry::empty());
+    let id = agent.session_id().to_string();
+    agent.trim_command(&["apply".to_string(), "900".to_string()]).unwrap();
+    assert_eq!(limit(&id), Some(900));
+    drop(agent);
+    assert_eq!(limit(&id), None, "dropping the owner releases the in-memory policy");
+
+    let stored = Session::load(&id).unwrap();
+    assert_eq!(stored.trim_chars, Some(900));
+    let agent = Agent::new_with_session(Arc::new(BoundSavedAccountProvider), Registry::empty(), stored, None);
+    assert_eq!(limit(&id), Some(900));
+
+    // A successor for the same session ID must not have its policy wiped when the older agent drops.
+    let successor_stored = Session::load(&id).unwrap();
+    let successor = Agent::new_with_session(
+        Arc::new(BoundSavedAccountProvider),
+        Registry::empty(),
+        successor_stored,
+        None,
+    );
+    drop(agent);
+    assert_eq!(limit(&id), Some(900));
+
+    // 2. Reopening with an out-of-range or absent trim clears any stale in-memory policy.
+    set_policy(&id, TrimPolicy::new(1_200).unwrap());
+    let mut tampered = Session::load(&id).unwrap();
+    tampered.trim_chars = Some(50);
+    let cleaned = Agent::new_with_session(Arc::new(BoundSavedAccountProvider), Registry::empty(), tampered, None);
+    assert_eq!(cleaned.session.trim_chars, None);
+    assert_eq!(limit(&id), None);
+    drop(cleaned);
+    drop(successor);
+
+    // 3. `/rewind` and `undo_rewind` resync the live trim policy to the selected event head.
+    let mut rw = Agent::new(Arc::new(BoundSavedAccountProvider), Registry::empty());
+    let rw_id = rw.session_id().to_string();
+    let text = |s: &str| {
+        vec![ContentBlock::Text {
+            text: s.to_string(),
+            cache_control: None,
+        }]
+    };
+    rw.add_message(Role::User, text("first"));
+    rw.add_message(Role::Assistant, text("answer one"));
+    rw.save_session().unwrap();
+    rw.trim_command(&["apply".to_string(), "850".to_string()]).unwrap();
+    rw.add_message(Role::User, text("second"));
+    rw.add_message(Role::Assistant, text("answer two"));
+    rw.save_session().unwrap();
+    assert_eq!(limit(&rw_id), Some(850));
+
+    rw.rewind_to_message(1).unwrap();
+    assert_eq!(rw.session.trim_chars, None);
+    assert_eq!(limit(&rw_id), None);
+
+    rw.undo_rewind().unwrap();
+    assert_eq!(rw.session.trim_chars, Some(850));
+    assert_eq!(limit(&rw_id), Some(850));
+
+    // 4. Consult fork (`install_forked_transcript`) inherits `trim_chars` and adopts it.
+    let mut consult_child = Agent::new(Arc::new(BoundSavedAccountProvider), Registry::empty());
+    let child_id = consult_child.session_id().to_string();
+    consult_child.install_forked_transcript(&rw.session).unwrap();
+    assert_eq!(consult_child.session.trim_chars, Some(850));
+    assert_eq!(limit(&child_id), Some(850));
 }
 
 /// The model has seen its own `cd`, so a session goes on where its shell was.

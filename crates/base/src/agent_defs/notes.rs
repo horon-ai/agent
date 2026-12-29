@@ -58,7 +58,9 @@ impl AgentDefinition {
         });
         let model = self.model.as_deref().filter(|model| claude_short_name(model).is_some());
         let model = model.map(|model| {
-            format!("{model:?} is the newest such model that the provider lists, or the parent's model without one")
+            format!(
+                "{model:?} is the newest such model that the provider lists, or falls through to the next layer (in the end, the parent's model) without one"
+            )
         });
         self.unread_note()
             .into_iter()

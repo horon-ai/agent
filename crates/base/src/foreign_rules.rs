@@ -11,6 +11,9 @@ use crate::config::ForeignRulesMode;
 use crate::rules::frontmatter;
 
 pub const FOREIGN_RULES_BUDGET_BYTES: usize = 24 * 1024;
+const MAX_WALKED_ENTRIES: usize = 2_048;
+const MAX_RULE_FILES: usize = 256;
+const SKIP_WALK_DIRS: [&str; 2] = [".git", "node_modules"];
 
 const NATIVE_RULE_FILES: [&str; 2] = ["AGENTS.md", "CLAUDE.md"];
 
@@ -216,54 +219,104 @@ fn rulebook_chunks(rules: &[ForeignRule]) -> Vec<Chunk> {
 }
 
 pub fn discover(root: &Path) -> Vec<ForeignRule> {
+    let canonical_root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
     let mut rules = Vec::new();
 
-    for path in sorted_files_below(&root.join(".cursor/rules"), ".mdc") {
-        push(&mut rules, root, &path, "Cursor rule");
-    }
-
-    push(&mut rules, root, &root.join(".cursorrules"), "Cursor rules");
-
-    let clinerules = root.join(".clinerules");
-    if clinerules.is_dir() {
-        for path in sorted_files(&clinerules, Some(".md")) {
-            push(&mut rules, root, &path, "Cline rule");
-        }
-    } else {
-        push(&mut rules, root, &clinerules, "Cline rules");
+    for path in sorted_files_below(
+        &canonical_root,
+        &root.join(".cursor/rules"),
+        Some(".mdc"),
+        RULE_FOLDER_DEPTH,
+    ) {
+        push(&mut rules, root, &canonical_root, &path, "Cursor rule");
     }
 
     push(
         &mut rules,
         root,
+        &canonical_root,
+        &root.join(".cursorrules"),
+        "Cursor rules",
+    );
+
+    let clinerules = root.join(".clinerules");
+    if safe_rule_dir(&canonical_root, &clinerules) {
+        for path in sorted_files_below(&canonical_root, &clinerules, Some(".md"), 0) {
+            push(&mut rules, root, &canonical_root, &path, "Cline rule");
+        }
+    } else if !std::fs::symlink_metadata(&clinerules).is_ok_and(|meta| meta.is_dir()) {
+        push(&mut rules, root, &canonical_root, &clinerules, "Cline rules");
+    }
+
+    push(
+        &mut rules,
+        root,
+        &canonical_root,
         &root.join(".github/copilot-instructions.md"),
         "GitHub Copilot instructions",
     );
 
-    for path in sorted_files_below(&root.join(".github/instructions"), ".instructions.md") {
-        push(&mut rules, root, &path, "GitHub Copilot instructions");
+    for path in sorted_files_below(
+        &canonical_root,
+        &root.join(".github/instructions"),
+        Some(".instructions.md"),
+        RULE_FOLDER_DEPTH,
+    ) {
+        push(&mut rules, root, &canonical_root, &path, "GitHub Copilot instructions");
     }
 
-    push(&mut rules, root, &root.join(".windsurfrules"), "Windsurf rules");
+    push(
+        &mut rules,
+        root,
+        &canonical_root,
+        &root.join(".windsurfrules"),
+        "Windsurf rules",
+    );
 
-    for path in sorted_files(&root.join(".windsurf/rules"), None) {
-        push(&mut rules, root, &path, "Windsurf rule");
+    for path in sorted_files_below(&canonical_root, &root.join(".windsurf/rules"), None, 0) {
+        push(&mut rules, root, &canonical_root, &path, "Windsurf rule");
     }
 
-    push(&mut rules, root, &root.join("GEMINI.md"), "Gemini instructions");
+    push(
+        &mut rules,
+        root,
+        &canonical_root,
+        &root.join("GEMINI.md"),
+        "Gemini instructions",
+    );
 
     rules
 }
 
-fn push(rules: &mut Vec<ForeignRule>, root: &Path, path: &Path, label: &'static str) {
-    if let Some(rule) = read_rule(root, path, label) {
+fn push(rules: &mut Vec<ForeignRule>, root: &Path, canonical_root: &Path, path: &Path, label: &'static str) {
+    if let Some(rule) = read_rule(root, canonical_root, path, label) {
         rules.push(rule);
     }
 }
 
-fn read_rule(root: &Path, path: &Path, label: &'static str) -> Option<ForeignRule> {
+fn is_within_root(canonical_root: &Path, path: &Path) -> bool {
+    std::fs::canonicalize(path).is_ok_and(|target| target.starts_with(canonical_root))
+}
+
+fn safe_rule_dir(canonical_root: &Path, dir: &Path) -> bool {
+    std::fs::symlink_metadata(dir).is_ok_and(|meta| meta.is_dir() && !horon_agent_platform::fs::is_path_link(&meta))
+        && is_within_root(canonical_root, dir)
+}
+
+fn read_rule(root: &Path, canonical_root: &Path, path: &Path, label: &'static str) -> Option<ForeignRule> {
     let name = path.file_name()?.to_str()?;
     if NATIVE_RULE_FILES.contains(&name) {
+        return None;
+    }
+    let meta = match std::fs::symlink_metadata(path) {
+        Ok(meta) => meta,
+        Err(_) => return None,
+    };
+    if horon_agent_platform::fs::is_path_link(&meta) && !is_within_root(canonical_root, path) {
+        crate::logging::warn(&format!(
+            "foreign_rules: skipping symlink escaping workspace {}",
+            path.display()
+        ));
         return None;
     }
     match crate::restricted_paths::check_context_file(path, Some(root)) {
@@ -335,40 +388,86 @@ fn globs_of(fields: &[(String, serde_yaml::Value)]) -> Vec<String> {
     globs
 }
 
-fn sorted_files(dir: &Path, suffix: Option<&str>) -> Vec<PathBuf> {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return Vec::new();
-    };
-    let mut files: Vec<PathBuf> = entries
-        .filter_map(Result::ok)
-        .map(|entry| entry.path())
-        .filter(|path| path.is_file())
-        .filter(|path| match suffix {
-            Some(suffix) => path
-                .file_name()
-                .and_then(|name| name.to_str())
-                .is_some_and(|name| name.ends_with(suffix)),
-            None => true,
-        })
-        .collect();
-    files.sort();
-    files
+fn matches_rule_suffix(path: &Path, suffix: Option<&str>) -> bool {
+    match suffix {
+        Some(suffix) => path.file_name().and_then(|name| name.to_str()).is_some_and(|name| {
+            name.len() >= suffix.len()
+                && name.is_char_boundary(name.len() - suffix.len())
+                && name[name.len() - suffix.len()..].eq_ignore_ascii_case(suffix)
+        }),
+        None => true,
+    }
 }
 
-/// Like [`sorted_files`], with the folders below `dir`: Cursor and Copilot let a
-/// project group its rules in folders. A linked folder is not entered.
-fn sorted_files_below(dir: &Path, suffix: &str) -> Vec<PathBuf> {
-    fn collect(dir: &Path, suffix: &str, depth: usize, files: &mut Vec<PathBuf>) {
-        files.extend(sorted_files(dir, Some(suffix)));
-        let entries = std::fs::read_dir(dir).into_iter().flatten().flatten();
-        for entry in entries.filter(|_| depth > 0) {
-            if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
-                collect(&entry.path(), suffix, depth - 1, files);
+/// Single-pass bounded walker for foreign rule folders.
+///
+/// Refuses symlink/reparse-point root folders and subdirectories, enforces
+/// workspace containment for symlinked files, skips VCS/vendor directories, and
+/// caps visited entries and collected files deterministically.
+fn sorted_files_below(canonical_root: &Path, dir: &Path, suffix: Option<&str>, max_depth: usize) -> Vec<PathBuf> {
+    if !safe_rule_dir(canonical_root, dir) {
+        return Vec::new();
+    }
+    fn collect(
+        canonical_root: &Path,
+        dir: &Path,
+        suffix: Option<&str>,
+        depth: usize,
+        visited: &mut usize,
+        files: &mut Vec<PathBuf>,
+    ) {
+        if *visited >= MAX_WALKED_ENTRIES || files.len() >= MAX_RULE_FILES {
+            return;
+        }
+        let read_dir = match std::fs::read_dir(dir) {
+            Ok(entries) => entries,
+            Err(error) => {
+                if error.kind() != std::io::ErrorKind::NotFound {
+                    crate::logging::debug(&format!("foreign_rules: could not list {}: {error}", dir.display()));
+                }
+                return;
+            }
+        };
+        let mut entries: Vec<(std::ffi::OsString, PathBuf)> = read_dir
+            .filter_map(Result::ok)
+            .map(|entry| (entry.file_name(), entry.path()))
+            .collect();
+        entries.sort_by(|a, b| a.0.cmp(&b.0));
+
+        let mut sub_dirs = Vec::new();
+        for (name, path) in entries {
+            if *visited >= MAX_WALKED_ENTRIES || files.len() >= MAX_RULE_FILES {
+                break;
+            }
+            *visited += 1;
+            let meta = match std::fs::symlink_metadata(&path) {
+                Ok(meta) => meta,
+                Err(_) => continue,
+            };
+            if horon_agent_platform::fs::is_path_link(&meta) {
+                if path.is_file() && matches_rule_suffix(&path, suffix) && is_within_root(canonical_root, &path) {
+                    files.push(path);
+                }
+                continue;
+            }
+            if meta.is_dir() {
+                if depth > 0 && !name.to_str().is_some_and(|segment| SKIP_WALK_DIRS.contains(&segment)) {
+                    sub_dirs.push(path);
+                }
+            } else if meta.is_file() && matches_rule_suffix(&path, suffix) {
+                files.push(path);
             }
         }
+        for sub_dir in sub_dirs {
+            if *visited >= MAX_WALKED_ENTRIES || files.len() >= MAX_RULE_FILES {
+                break;
+            }
+            collect(canonical_root, &sub_dir, suffix, depth - 1, visited, files);
+        }
     }
+    let mut visited = 0;
     let mut files = Vec::new();
-    collect(dir, suffix, RULE_FOLDER_DEPTH, &mut files);
+    collect(canonical_root, dir, suffix, max_depth, &mut visited, &mut files);
     files.sort();
     files
 }
@@ -489,5 +588,52 @@ mod tests {
             Some("First line Second line")
         );
         assert!(!scope_of(&fields).contains('\n'));
+    }
+
+    #[test]
+    fn symlink_escapes_deep_folders_vendor_dirs_and_file_caps_are_bounded() {
+        let root = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let secret = outside.path().join("secret.mdc");
+        std::fs::write(&secret, "TOP_SECRET_HOST_DATA").unwrap();
+
+        let cursor_rules = root.path().join(".cursor/rules");
+        std::fs::create_dir_all(cursor_rules.join("sub")).unwrap();
+        std::fs::write(cursor_rules.join("sub/ok.mdc"), "safe rule").unwrap();
+
+        // Depth 7 (> RULE_FOLDER_DEPTH = 6) and vendor dirs must be skipped.
+        let deep = cursor_rules.join("d1/d2/d3/d4/d5/d6/d7");
+        std::fs::create_dir_all(&deep).unwrap();
+        std::fs::write(deep.join("too-deep.mdc"), "too deep").unwrap();
+        std::fs::create_dir_all(cursor_rules.join("node_modules/pkg")).unwrap();
+        std::fs::write(cursor_rules.join("node_modules/pkg/skip.mdc"), "vendor").unwrap();
+
+        // Symlinked file and symlinked subdirectory pointing outside root must not leak.
+        let _ = horon_agent_platform::fs::symlink_file(&secret, &cursor_rules.join("sub/leak.mdc"));
+        let _ = horon_agent_platform::fs::symlink_file(outside.path(), &cursor_rules.join("linked-dir"));
+        let _ = horon_agent_platform::fs::symlink_file(&secret, &root.path().join(".cursorrules"));
+
+        let discovered = discover(root.path());
+        let paths: Vec<&str> = discovered.iter().map(|r| r.path.as_str()).collect();
+        assert_eq!(paths, [".cursor/rules/sub/ok.mdc"]);
+        assert!(discovered.iter().all(|r| !r.body.contains("TOP_SECRET_HOST_DATA")));
+
+        // Symlinked root `.cursor/rules` pointing outside workspace must not be entered.
+        let root2 = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(root2.path().join(".cursor")).unwrap();
+        if horon_agent_platform::fs::symlink_file(outside.path(), &root2.path().join(".cursor/rules")).is_ok() {
+            assert!(discover(root2.path()).is_empty());
+        }
+
+        // File count cap bounds discovery deterministically.
+        let root3 = tempfile::tempdir().unwrap();
+        let many = root3.path().join(".cursor/rules");
+        std::fs::create_dir_all(&many).unwrap();
+        for idx in 0..(super::MAX_RULE_FILES + 20) {
+            std::fs::write(many.join(format!("r-{idx:04}.mdc")), "rule").unwrap();
+        }
+        let capped = discover(root3.path());
+        assert_eq!(capped.len(), super::MAX_RULE_FILES);
+        assert_eq!(capped[0].path, ".cursor/rules/r-0000.mdc");
     }
 }

@@ -24,6 +24,7 @@ pub(in crate::tool) struct SessionToolPolicy {
     pub(super) memory_only: bool,
     /// Additional explicitly granted workspace directories (`--add-dir`).
     pub(super) additional_dirs: Vec<std::path::PathBuf>,
+    pub(super) provider: Option<std::sync::Weak<dyn crate::provider::Provider>>,
     pub(super) task_parent: Option<super::task::Parent>,
     /// The session's active model preset, for subagent models.
     pub(super) model_preset: Option<String>,
@@ -90,6 +91,7 @@ impl Drop for SessionToolPolicyRegistration {
             edit_diagnostics::forget_session(&self.session_id);
             eval::forget_session(&self.session_id);
             crate::extensions::package_snapshot::forget_session(&self.session_id);
+            crate::agent::tool_result_trim::clear_policy(&self.session_id);
         }
     }
 }

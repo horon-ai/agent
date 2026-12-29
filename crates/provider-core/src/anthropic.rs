@@ -315,25 +315,108 @@ pub fn claude_short_name(model: &str) -> Option<&'static str> {
 /// The newest Claude model of `family` in `offered`, however the provider
 /// spells it (`anthropic/claude-sonnet-4.6`, `us.anthropic.claude-…-v1:0`).
 pub fn newest_claude<'a>(family: &str, offered: &'a [String]) -> Option<&'a str> {
-    let version = |model: &str| {
-        let model = model.to_ascii_lowercase();
-        let words: Vec<&str> = model[model.find("claude")?..]
-            .split(|c: char| !c.is_ascii_alphanumeric())
-            .collect();
-        // A number of more than three digits is a release date.
-        let mut numbers = words.iter().flat_map(|word| word.parse::<u16>()).filter(|n| *n < 1000);
-        let version = (numbers.next(), numbers.next());
-        words.contains(&family).then_some(version)
-    };
+    newest_claude_matching(family, false, offered)
+}
+
+/// The newest Claude model in `offered` matching a Claude Code short name such
+/// as `sonnet` or `opus[1m]`.
+pub fn newest_claude_for<'a>(short_name: &str, offered: &'a [String]) -> Option<&'a str> {
+    let trimmed = short_name.trim();
+    let family = claude_short_name(trimmed)?;
+    let prefer_1m = anthropic_strip_1m_suffix(trimmed).len() != trimmed.len();
+    newest_claude_matching(family, prefer_1m, offered)
+}
+
+fn newest_claude_matching<'a>(family: &str, prefer_1m: bool, offered: &'a [String]) -> Option<&'a str> {
+    let family = family.to_ascii_lowercase();
     let mut newest = None;
     for model in offered {
-        if let Some(version) = version(model)
-            && newest.is_none_or(|(best, _)| version > best)
+        if let Some(rank) = claude_model_rank(model, &family, prefer_1m)
+            && newest.is_none_or(|(best, _)| rank > best)
         {
-            newest = Some((version, model.as_str()));
+            newest = Some((rank, model.as_str()));
         }
     }
     newest.map(|(_, model)| model)
+}
+
+fn claude_model_rank(model: &str, family: &str, prefer_1m: bool) -> Option<(u16, u16, bool, u32, bool)> {
+    let trimmed = model.trim();
+    let stripped = anthropic_strip_1m_suffix(trimmed);
+    let is_1m = stripped.len() != trimmed.len();
+    let lower = stripped.to_ascii_lowercase();
+    let bytes = lower.as_bytes();
+    let mut claude_end = None;
+    for (idx, _) in lower.match_indices("claude") {
+        let before_ok = idx == 0 || !bytes[idx - 1].is_ascii_alphanumeric();
+        let after = idx + "claude".len();
+        let after_ok = after == bytes.len() || !bytes[after].is_ascii_alphanumeric();
+        if before_ok && after_ok {
+            claude_end = Some(after);
+        }
+    }
+    let tail = &lower[claude_end?..];
+    let tail_bytes = tail.as_bytes();
+    let mut seen_family = false;
+    let mut major: Option<u16> = None;
+    let mut minor: Option<u16> = None;
+    let mut date: Option<u32> = None;
+    let mut version_closed = false;
+    let mut idx = 0;
+    while idx < tail_bytes.len() {
+        let sep_start = idx;
+        while idx < tail_bytes.len() && !tail_bytes[idx].is_ascii_alphanumeric() {
+            idx += 1;
+        }
+        if idx >= tail_bytes.len() {
+            break;
+        }
+        let has_tag_sep = tail_bytes[sep_start..idx].iter().any(|&b| b == b':' || b == b'@');
+        let start = idx;
+        while idx < tail_bytes.len() && tail_bytes[idx].is_ascii_alphanumeric() {
+            idx += 1;
+        }
+        let tok = &tail[start..idx];
+        if tok == family {
+            seen_family = true;
+            if major.is_some() {
+                version_closed = true;
+            }
+        } else if tok.len() == 8 && tok.bytes().all(|b| b.is_ascii_digit()) {
+            if date.is_none()
+                && let Ok(parsed) = tok.parse::<u32>()
+            {
+                date = Some(parsed);
+            }
+            version_closed = true;
+        } else if has_tag_sep || (tok.len() > 1 && tok.starts_with('v') && tok[1..].bytes().all(|b| b.is_ascii_digit()))
+        {
+            version_closed = true;
+        } else if !version_closed
+            && tok.len() <= 3
+            && tok.bytes().all(|b| b.is_ascii_digit())
+            && (tok.len() == 1 || !tok.starts_with('0'))
+        {
+            if let Ok(parsed) = tok.parse::<u16>() {
+                if major.is_none() {
+                    major = Some(parsed);
+                } else if minor.is_none() {
+                    minor = Some(parsed);
+                } else {
+                    version_closed = true;
+                }
+            }
+        } else if major.is_some() {
+            version_closed = true;
+        }
+    }
+    seen_family.then_some((
+        major.unwrap_or(0),
+        minor.unwrap_or(0),
+        date.is_none(),
+        date.unwrap_or(0),
+        is_1m == prefer_1m,
+    ))
 }
 
 /// Reasoning-effort capabilities for a Claude model.
@@ -440,13 +523,61 @@ mod tests {
             "anthropic/claude-opus-4-20250514",
             "anthropic/claude-opus-4.8",
         ]);
-        let named = |name: &str| super::newest_claude(super::claude_short_name(name)?, &models);
+        let named = |name: &str| super::newest_claude_for(name, &models);
         assert_eq!(named("sonnet"), Some("anthropic/claude-sonnet-5"));
         assert_eq!(named("Opus[1m]"), Some("anthropic/claude-opus-4.8"));
         assert_eq!(named("haiku"), Some("us.anthropic.claude-haiku-4-5-20251001-v1:0"));
         assert_eq!(named("fable"), None);
         assert_eq!(super::claude_short_name("claude-sonnet-5"), None);
         assert_eq!(super::newest_claude("sonnet", &offered(&["my-sonnet"])), None);
+        assert_eq!(
+            super::newest_claude("Sonnet", &offered(&["anthropic/claude-sonnet-4.6"])),
+            Some("anthropic/claude-sonnet-4.6")
+        );
+
+        // Bedrock/revision suffixes must not impersonate minor versions.
+        let bedrock = offered(&[
+            "us.anthropic.claude-sonnet-4-20250514-v1:8",
+            "anthropic/claude-sonnet-4-20250514-009",
+            "anthropic/claude-sonnet-4.6",
+        ]);
+        assert_eq!(
+            super::newest_claude_for("sonnet", &bedrock),
+            Some("anthropic/claude-sonnet-4.6")
+        );
+
+        // Alphabetically sorted dated snapshots pick the newest date; floating/latest wins ties.
+        let dated = offered(&["claude-3-5-sonnet-20240620", "claude-3-5-sonnet-20241022"]);
+        assert_eq!(
+            super::newest_claude_for("sonnet", &dated),
+            Some("claude-3-5-sonnet-20241022")
+        );
+        let latest = offered(&["claude-3-7-sonnet-20250219", "claude-3-7-sonnet-latest"]);
+        assert_eq!(
+            super::newest_claude_for("sonnet", &latest),
+            Some("claude-3-7-sonnet-latest")
+        );
+
+        // `[1m]` preference matches the request regardless of catalog order.
+        let with_1m = offered(&["anthropic/claude-sonnet-4.6[1m]", "anthropic/claude-sonnet-4.6"]);
+        assert_eq!(
+            super::newest_claude_for("sonnet", &with_1m),
+            Some("anthropic/claude-sonnet-4.6")
+        );
+        assert_eq!(
+            super::newest_claude_for("sonnet[1m]", &with_1m),
+            Some("anthropic/claude-sonnet-4.6[1m]")
+        );
+
+        // A provider namespace containing "claude" does not distort version parsing.
+        let prefixed = offered(&[
+            "claude-proxy-9/anthropic/claude-sonnet-4-5",
+            "anthropic/claude-sonnet-4-6",
+        ]);
+        assert_eq!(
+            super::newest_claude_for("sonnet", &prefixed),
+            Some("anthropic/claude-sonnet-4-6")
+        );
     }
 
     #[test]

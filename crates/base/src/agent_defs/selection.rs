@@ -9,7 +9,7 @@
 //! is how a subagent behaved before any of these settings existed.
 
 use crate::config::{SUBAGENT_INHERIT, SubagentSettings, is_subagent_effort};
-use horon_agent_provider_core::anthropic::{claude_short_name, newest_claude};
+use horon_agent_provider_core::anthropic::{claude_short_name, newest_claude_for};
 
 /// The layer a subagent's model or effort came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -105,11 +105,14 @@ pub fn select<'a>(layers: &Layers<'a>) -> Selection {
 /// elsewhere: it is the newest model of that family on offer. A provider without
 /// one leaves the choice to the next layer, as if the definition named none.
 pub fn definition_model<'a>(named: Option<&'a str>, offered: &'a [String]) -> Option<&'a str> {
-    let named = named?;
-    match claude_short_name(named) {
-        Some(family) if !offered.iter().any(|model| model == named) => newest_claude(family, offered),
-        _ => Some(named),
+    let named = named.map(str::trim).filter(|name| !name.is_empty())?;
+    if claude_short_name(named).is_some() {
+        if let Some(exact) = offered.iter().find(|model| model.eq_ignore_ascii_case(named)) {
+            return Some(exact.as_str());
+        }
+        return newest_claude_for(named, offered);
     }
+    Some(named)
 }
 
 fn first<const N: usize>(layers: [(Origin, Option<&str>); N], valid: fn(&str) -> bool) -> (Option<String>, Origin) {

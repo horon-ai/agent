@@ -257,7 +257,11 @@ fn describe(item: &ScheduledItem, session_id: &str) -> String {
         Some(repeat) => format!(
             "{} ({}): {first}{more}",
             item.id,
-            crate::tool::ambient::describe_repeat(repeat, session_id),
+            crate::tool::ambient::describe_repeat_in(
+                repeat,
+                session_id,
+                crate::i18n::effective_language_for_session(session_id),
+            ),
         ),
         None => format!("{}: {first}{more}", item.id),
     }
