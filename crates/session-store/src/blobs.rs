@@ -161,10 +161,19 @@ pub(crate) fn unsupported() -> StoreError {
 }
 
 pub(crate) fn unsafe_path(path: &Path) -> StoreError {
-    StoreError::invalid_request(
-        StoreErrorCode::UnsafePath,
-        format!("unsafe or non-private path: {}", path.display()),
-    )
+    let mut message = format!("unsafe or non-private path: {}", path.display());
+    // A folder of the right kind is refused for its mode alone, and only the
+    // mode tells the user what to change.
+    if let Ok(metadata) = fs::symlink_metadata(path)
+        && metadata.is_dir()
+        && let Some(mode) = horon_agent_platform::fs::mode_bits(&metadata)
+        && mode & 0o777 != 0o700
+    {
+        message.push_str(&format!(
+            " (its mode is {mode:o} and has to be 700; `chmod 700` sets it)"
+        ));
+    }
+    StoreError::invalid_request(StoreErrorCode::UnsafePath, message)
 }
 
 /// Open options for a file this store reads or creates.

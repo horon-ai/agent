@@ -8,6 +8,7 @@
 pub mod action_catalog;
 pub mod daemon_catalog;
 pub mod detail_catalog;
+pub mod failure;
 pub mod help_catalog;
 pub mod notice_catalog;
 pub mod report_catalog;
@@ -19,6 +20,7 @@ pub mod ui_catalog;
 
 pub use action_catalog::ActionKey;
 pub use detail_catalog::DetailKey;
+pub use failure::turn_failure;
 pub use horon_agent_tool_types::{Language, LanguageSetting};
 pub use notice_catalog::NoticeKey;
 pub use screen_catalog::ScreenKey;

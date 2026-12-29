@@ -41,14 +41,50 @@ pub(super) fn check_config_file(command: &Option<Command>) -> Result<()> {
     Ok(())
 }
 
-/// Fail when `config.toml` is there but its settings are not in force.
+/// Fail when `config.toml` is there but its settings are not in force, or the
+/// folders it stands in are closed to this user.
 pub(super) fn config_file_was_read() -> Result<()> {
+    if let Ok(home) = crate::storage::horon_agent_dir()
+        && let Some(closed) = closed_folder(&home)
+    {
+        anyhow::bail!(closed);
+    }
     match Config::file_error() {
         Some(error) => {
             anyhow::bail!("{error}\nNone of its settings apply until it is fixed; see `horon config check`.")
         }
         None => Ok(()),
     }
+}
+
+/// What to tell a user who cannot open the home or the sessions in it.
+///
+/// One run with `sudo` is enough: what it writes belongs to root and is closed
+/// to everybody else. Without this, a closed home reads as one without a
+/// provider, and closed sessions as "Permission denied" about nothing.
+fn closed_folder(home: &std::path::Path) -> Option<String> {
+    let sessions = home.join("sessions");
+    let (folder, metadata) = [home.to_path_buf(), sessions.join(".catalog.dirty"), sessions]
+        .into_iter()
+        .find_map(
+            |folder| match (std::fs::read_dir(&folder), std::fs::metadata(&folder)) {
+                (Err(error), Ok(metadata)) if error.kind() == std::io::ErrorKind::PermissionDenied => {
+                    Some((folder, metadata))
+                }
+                _ => None,
+            },
+        )?;
+    let shown = folder.display();
+    if horon_agent_platform::fs::verify_private_dir_metadata(&metadata).is_ok() {
+        return Some(format!(
+            "Horon cannot open {shown}: its permissions keep you out. `chmod 700 '{shown}'` opens it."
+        ));
+    }
+    Some(format!(
+        "Horon cannot open {shown}: it belongs to another user, as after a run with sudo. \
+         `sudo chown -R \"$(id -un)\" '{}'` gives it back to you.",
+        home.display()
+    ))
 }
 
 /// Warn once when the daemon on `socket` is not one this Horon home knows.
@@ -77,4 +113,18 @@ pub(super) async fn warn_about_another_home(socket: &std::path::Path) {
         "Warning: the running daemon on {} is not registered in {home}. It probably belongs to another HORON_HOME, and its providers, settings and sessions are the ones in use. Give each home its own HORON_AGENT_RUNTIME_DIR, or use --isolated-profile <name>.",
         socket.display()
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::closed_folder;
+
+    #[test]
+    fn a_home_that_opens_or_is_not_there_is_no_reason_to_stop() {
+        let home = tempfile::tempdir().unwrap();
+        assert_eq!(closed_folder(home.path()), None);
+        std::fs::create_dir(home.path().join("sessions")).unwrap();
+        assert_eq!(closed_folder(home.path()), None);
+        assert_eq!(closed_folder(&home.path().join("not-yet")), None);
+    }
 }
