@@ -378,8 +378,10 @@ Rust 이벤트는 `RuntimeCommandResult { session_id, command, data, message }`
   (`crates/app-core/src/server/runtime_commands.rs:200-210`).
   설정 파일과 환경변수의 `openai_transport`는 값을 받아 두기만 하고 어떤 프로바이더도 읽지 않는다
   (`crates/config-types/src/lib.rs:1249`, `crates/base/src/config/env_overrides.rs:491-495`).
-- `fast`: 인자 없는 명령은 우선순위/off를 토글하고, 명시적 on/off/flex/status를 지원한다.
-  적용할 수 없는 프로바이더는 실제 오류를 돌려준다.
+- `fast`: 인자 없는 명령은 `priority`와 `off`를 토글하고, 명시적 `on`/`off`/`priority`/`status`를
+  지원한다(`flex`/`auto`는 받아들이는 프로바이더로 전달되며, OpenAI Chat Completions와 Responses는
+  `priority`와 `off`를 받고 적용할 수 없는 프로바이더는 실제 오류를 돌려준다). 이 선택은 세션을
+  다시 열거나 갈라 내도 유지된다.
 - `refresh_model_list`: 실제 프로바이더 카탈로그 새로고침.
 - `continue`, `resume_all`: 중단된 라이브 세션의 네이티브 이어가기.
   바쁜/완료/새 세션은 건드리지 않는다.

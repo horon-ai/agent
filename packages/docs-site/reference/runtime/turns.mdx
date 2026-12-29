@@ -378,8 +378,10 @@ session's runtime host, including SSH and managed remote runtimes.
   `openai_transport` in the configuration file and the environment only stores a value,
   and no provider reads it (`crates/config-types/src/lib.rs:1249`,
   `crates/base/src/config/env_overrides.rs:491-495`).
-- `fast`: the no-argument command toggles priority and off, and explicit on/off/flex/status
-  are supported. Providers that cannot apply it return the real error.
+- `fast`: the no-argument command toggles `priority` and `off`, and explicit `on`/`off`/`priority`/`status`
+  are supported (`flex`/`auto` are forwarded to providers that accept them; OpenAI Chat Completions
+  and Responses accept `priority` and `off`, and providers that cannot apply a tier return the real
+  error). The choice stays with the session when it is resumed or forked.
 - `refresh_model_list`: a real provider catalog refresh.
 - `continue`, `resume_all`: native continuation of interrupted live sessions. Busy,
   completed, and new sessions are untouched.

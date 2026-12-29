@@ -407,6 +407,10 @@ pub trait Provider: Send + Sync {
         Err(anyhow::anyhow!("This provider does not support service tier switching"))
     }
 
+    /// Clear any session-scoped service tier override so the provider returns
+    /// to its default behavior.
+    fn clear_service_tier(&self) {}
+
     /// Get ordered list of available service tiers.
     fn available_service_tiers(&self) -> Vec<&'static str> {
         vec![]

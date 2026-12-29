@@ -755,3 +755,154 @@ async fn managed_memory_lock_and_forked_consult_child_respect_memory_choice() {
     assert!(!consult_child.memory_enabled());
     assert_eq!(consult_child.effective_memory_backend(), Off);
 }
+
+#[derive(Default)]
+struct TierTrackingProvider {
+    tier: std::sync::Mutex<Option<String>>,
+}
+
+#[async_trait]
+impl Provider for TierTrackingProvider {
+    async fn complete(&self, _: &[Message], _: &[ToolDefinition], _: &str, _: Option<&str>) -> Result<EventStream> {
+        panic!("session metadata test must not send a request")
+    }
+    fn name(&self) -> &str {
+        "OpenAI"
+    }
+    fn fork(&self) -> Arc<dyn Provider> {
+        Arc::new(Self {
+            tier: std::sync::Mutex::new(self.tier.lock().unwrap().clone()),
+        })
+    }
+    fn service_tier(&self) -> Option<String> {
+        self.tier
+            .lock()
+            .unwrap()
+            .as_deref()
+            .filter(|tier| *tier != "off")
+            .map(str::to_owned)
+    }
+    fn set_service_tier(&self, tier: &str) -> Result<()> {
+        *self.tier.lock().unwrap() = Some(tier.to_owned());
+        Ok(())
+    }
+    fn clear_service_tier(&self) {
+        *self.tier.lock().unwrap() = None;
+    }
+}
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)]
+async fn service_tier_and_advisor_choices_stay_isolated_rewind_fork_and_rollback() {
+    let _lock = crate::storage::lock_test_env();
+    let home = tempfile::tempdir().unwrap();
+    let _restore = Restore(std::env::var_os("HORON_HOME"));
+    crate::env::set_var("HORON_HOME", home.path());
+    crate::config::Config::invalidate_cache();
+
+    let text = |s: &str| {
+        vec![ContentBlock::Text {
+            text: s.to_string(),
+            cache_control: None,
+        }]
+    };
+
+    // 1. 0-message persistence for `/fast` and `/advisor`.
+    let mut session_a = Agent::new(Arc::new(TierTrackingProvider::default()), Registry::empty());
+    let id_a = session_a.session_id().to_string();
+    session_a.set_service_tier("priority").unwrap();
+    session_a.choose_advisor(true).unwrap();
+    assert_eq!(session_a.provider_handle().service_tier().as_deref(), Some("priority"));
+    assert_eq!(session_a.advisor_enabled(), Some(true));
+    drop(session_a);
+
+    let stored_a = Session::load(&id_a).unwrap();
+    assert_eq!(stored_a.service_tier.as_deref(), Some("priority"));
+    assert_eq!(stored_a.advisor, Some(true));
+    let reopened_a = Agent::new_with_session(
+        Arc::new(TierTrackingProvider::default()),
+        Registry::empty(),
+        stored_a,
+        None,
+    );
+    assert_eq!(reopened_a.provider_handle().service_tier().as_deref(), Some("priority"));
+    assert_eq!(reopened_a.advisor_enabled(), Some(true));
+    drop(reopened_a);
+
+    // 2. Cross-session isolation on one reused Agent (no service_tier or advisor leak).
+    let mut session_b = Agent::new(Arc::new(TierTrackingProvider::default()), Registry::empty());
+    let id_b = session_b.session_id().to_string();
+    session_b.add_message(Role::User, text("clean session"));
+    session_b.save_session().unwrap();
+    drop(session_b);
+
+    let mut reused = Agent::new(Arc::new(TierTrackingProvider::default()), Registry::empty());
+    reused.restore_session(&id_a).unwrap();
+    assert_eq!(reused.provider_handle().service_tier().as_deref(), Some("priority"));
+    assert_eq!(reused.advisor_enabled(), Some(true));
+    // Even an ephemeral `--advisor` override on the old session must not bleed into Session B.
+    reused.set_advisor_enabled(true);
+    reused.restore_session(&id_b).unwrap();
+    assert_eq!(
+        reused.provider_handle().service_tier(),
+        None,
+        "switching to a session without a tier must clear the previous session's tier"
+    );
+    assert_eq!(
+        reused.advisor_enabled(),
+        None,
+        "switching to a session without an advisor choice must not inherit the previous session's choice"
+    );
+    reused.restore_session(&id_a).unwrap();
+    assert_eq!(reused.provider_handle().service_tier().as_deref(), Some("priority"));
+    assert_eq!(reused.advisor_enabled(), Some(true));
+    drop(reused);
+
+    // 3. `/rewind` and `undo_rewind` resync both `service_tier` and `advisor`.
+    let mut rw = Agent::new(Arc::new(TierTrackingProvider::default()), Registry::empty());
+    let rw_id = rw.session_id().to_string();
+    rw.add_message(Role::User, text("first"));
+    rw.add_message(Role::Assistant, text("answer one"));
+    rw.save_session().unwrap();
+    rw.set_service_tier("priority").unwrap();
+    rw.choose_advisor(true).unwrap();
+    rw.add_message(Role::User, text("second"));
+    rw.add_message(Role::Assistant, text("answer two"));
+    rw.save_session().unwrap();
+    assert_eq!(rw.provider_handle().service_tier().as_deref(), Some("priority"));
+    assert_eq!(rw.advisor_enabled(), Some(true));
+
+    rw.rewind_to_message(1).unwrap();
+    assert_eq!(rw.session.service_tier, None);
+    assert_eq!(rw.provider_handle().service_tier(), None);
+    assert_eq!(rw.session.advisor, None);
+    assert_eq!(rw.advisor_enabled(), None);
+
+    rw.undo_rewind().unwrap();
+    assert_eq!(rw.session.service_tier.as_deref(), Some("priority"));
+    assert_eq!(rw.provider_handle().service_tier().as_deref(), Some("priority"));
+    assert_eq!(rw.session.advisor, Some(true));
+    assert_eq!(rw.advisor_enabled(), Some(true));
+
+    // 4. Consult fork (`install_forked_transcript`) inherits `service_tier` and `advisor`.
+    let mut consult_child = Agent::new(Arc::new(TierTrackingProvider::default()), Registry::empty());
+    consult_child.install_forked_transcript(&rw.session).unwrap();
+    assert_eq!(consult_child.session.service_tier.as_deref(), Some("priority"));
+    assert_eq!(
+        consult_child.provider_handle().service_tier().as_deref(),
+        Some("priority")
+    );
+    assert_eq!(consult_child.session.advisor, Some(true));
+    assert_eq!(consult_child.advisor_enabled(), Some(true));
+
+    // 5. Save failure rolls back both in-memory session fields and live provider state.
+    let mut conflicting = Session::load(&rw_id).unwrap();
+    conflicting.add_message(Role::User, text("concurrent writer"));
+    conflicting.save().unwrap();
+    assert!(rw.set_service_tier("off").is_err());
+    assert_eq!(rw.session.service_tier.as_deref(), Some("priority"));
+    assert_eq!(rw.provider_handle().service_tier().as_deref(), Some("priority"));
+    assert!(rw.choose_advisor(false).is_err());
+    assert_eq!(rw.session.advisor, Some(true));
+    assert_eq!(rw.advisor_enabled(), Some(true));
+}

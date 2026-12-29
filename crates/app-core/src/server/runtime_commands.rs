@@ -789,6 +789,9 @@ mod tests {
             *self.tier.lock().unwrap() = if tier == "off" { None } else { Some(tier.into()) };
             Ok(())
         }
+        fn clear_service_tier(&self) {
+            *self.tier.lock().unwrap() = None;
+        }
     }
 
     /// Restore `HORON_HOME` when the test ends; the store reads it once per

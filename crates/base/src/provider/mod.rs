@@ -1048,27 +1048,19 @@ impl Provider for MultiProvider {
     }
 
     fn service_tier(&self) -> Option<String> {
-        match self.active_provider() {
-            ActiveProvider::OpenAI => self.execution_provider().and_then(|o| o.service_tier()),
-        }
+        self.active_service_tier()
     }
 
     fn set_service_tier(&self, service_tier: &str) -> Result<()> {
-        match self.active_provider() {
-            ActiveProvider::OpenAI => self
-                .execution_provider()
-                .ok_or_else(|| anyhow::anyhow!("No OpenAI-compatible provider is configured"))?
-                .set_service_tier(service_tier),
-        }
+        self.apply_service_tier(service_tier)
+    }
+
+    fn clear_service_tier(&self) {
+        self.clear_all_service_tiers();
     }
 
     fn available_service_tiers(&self) -> Vec<&'static str> {
-        match self.active_provider() {
-            ActiveProvider::OpenAI => self
-                .execution_provider()
-                .map(|o| o.available_service_tiers())
-                .unwrap_or_default(),
-        }
+        self.active_available_service_tiers()
     }
 
     fn native_compaction_mode(&self) -> Option<String> {

@@ -497,13 +497,19 @@ impl Agent {
     pub(crate) fn set_service_tier(&mut self, tier: &str) -> Result<()> {
         crate::config::Managed::current().service_tier(tier)?;
         self.provider.set_service_tier(tier)?;
-        self.session.service_tier = Some(tier.to_string());
-        self.save_session()
+        let previous = self.session.service_tier.replace(tier.to_string());
+        if let Err(error) = self.save_session() {
+            self.session.service_tier = previous;
+            self.restore_service_tier_from_session();
+            return Err(error);
+        }
+        Ok(())
     }
 
     /// Take over the tier the session was stored with. An administrator or a
     /// model without tiers can rule it out since.
     pub(super) fn restore_service_tier_from_session(&self) {
+        self.provider.clear_service_tier();
         let Some(tier) = &self.session.service_tier else {
             return;
         };

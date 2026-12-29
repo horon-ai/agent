@@ -1051,6 +1051,13 @@ impl Provider for OpenAiCompatibleProvider {
         Ok(())
     }
 
+    fn clear_service_tier(&self) {
+        *self
+            .service_tier
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+    }
+
     fn available_service_tiers(&self) -> Vec<&'static str> {
         if matches!(self.wire, WireProtocol::ChatCompletions | WireProtocol::Responses) {
             horon_agent_provider_core::service_tier::speed_tier_ladder(Some("openai"), Some(&self.model()))

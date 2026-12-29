@@ -145,6 +145,13 @@ impl Agent {
         super::memory_runtime::keep_allowed_choice(&mut self.session);
         super::tool_result_trim::adopt(&mut self.session);
         crate::tool::bash::shell_dir::adopt(&mut self.session);
+        self.restore_service_tier_from_session();
+        if !self
+            .advisor_enabled()
+            .unwrap_or(crate::config::config().advisor.enabled)
+        {
+            self.advisor = None;
+        }
         self.memory_enabled = super::memory_runtime::resolved_memory_enabled(&self.session, crate::config::config());
         self.recompute_memory_tool_policy();
         self.sync_memory_context_registration();

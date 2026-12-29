@@ -481,3 +481,18 @@ fn a_profile_that_sets_its_own_tools_keeps_them() {
     let tools = [ToolDefinition::new("read", "Reads.", json!({"type": "object"}))];
     assert_eq!(sent_body(&provider, &tools)["tools"], json!([{"type": "web_search"}]));
 }
+
+#[test]
+fn clear_service_tier_restores_extra_body_and_drops_session_override() {
+    let provider = provider("http://127.0.0.1:1/v1").with_extra_body(json!({"service_tier": "flex"}));
+    assert_eq!(sent_body(&provider, &[])["service_tier"], json!("flex"));
+    provider.set_service_tier("priority").unwrap();
+    assert_eq!(provider.service_tier().as_deref(), Some("priority"));
+    assert_eq!(sent_body(&provider, &[])["service_tier"], json!("priority"));
+    provider.set_service_tier("off").unwrap();
+    assert_eq!(provider.service_tier(), None);
+    assert!(sent_body(&provider, &[]).get("service_tier").is_none());
+    provider.clear_service_tier();
+    assert_eq!(provider.service_tier(), None);
+    assert_eq!(sent_body(&provider, &[])["service_tier"], json!("flex"));
+}

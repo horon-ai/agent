@@ -59,4 +59,44 @@ impl MultiProvider {
         Provider::on_auth_changed(self);
         self.provider_slot_available(provider)
     }
+
+    pub(super) fn active_service_tier(&self) -> Option<String> {
+        match self.active_provider() {
+            ActiveProvider::OpenAI => self.execution_provider().and_then(|o| o.service_tier()),
+        }
+    }
+
+    pub(super) fn apply_service_tier(&self, service_tier: &str) -> Result<()> {
+        match self.active_provider() {
+            ActiveProvider::OpenAI => self
+                .execution_provider()
+                .ok_or_else(|| anyhow::anyhow!("No OpenAI-compatible provider is configured"))?
+                .set_service_tier(service_tier),
+        }
+    }
+
+    pub(super) fn clear_all_service_tiers(&self) {
+        if let Some(provider) = self.openai_provider() {
+            provider.clear_service_tier();
+        }
+        let profiles: Vec<Arc<dyn Provider>> = self
+            .openai_compatible_profiles
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .values()
+            .cloned()
+            .collect();
+        for provider in profiles {
+            provider.clear_service_tier();
+        }
+    }
+
+    pub(super) fn active_available_service_tiers(&self) -> Vec<&'static str> {
+        match self.active_provider() {
+            ActiveProvider::OpenAI => match self.execution_provider() {
+                Some(provider) => provider.available_service_tiers(),
+                None => Vec::new(),
+            },
+        }
+    }
 }

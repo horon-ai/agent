@@ -492,7 +492,7 @@ pub struct Agent {
     advisor_cursor: usize,
     /// User-turn index of the last blocker interrupt, so the immune window can route later notes to the reminder slot.
     advisor_blocker_turn: Option<usize>,
-    /// This session's `/advisor` or `--advisor` choice; `None` follows `[advisor] enabled`. Not persisted.
+    /// Non-persisted advisor override for this agent (`--advisor` or isolated workers); `None` defers to `session.advisor` and `[advisor] enabled`.
     advisor_enabled: Option<bool>,
     /// Client-negotiated A2UI session capabilities; `None` until enabled for the session.
     a2ui_capabilities: Option<horon_agent_tool_types::a2ui::A2uiSessionCapabilities>,

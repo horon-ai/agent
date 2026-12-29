@@ -32,6 +32,10 @@ impl Agent {
         self.memory_enabled = super::memory_runtime::resolved_memory_enabled(&session, crate::config::config());
         let limited = is_limited(&self.session) || is_limited(&session);
         self._secret_vault_registration = crate::secrets::register_session_vault(&session.id);
+        self.advisor = None;
+        self.advisor_cursor = 0;
+        self.advisor_blocker_turn = None;
+        self.advisor_enabled = None;
         self.install_restored_session(session);
         if !limited {
             return;

@@ -343,6 +343,7 @@ impl Child {
         session.cache_root_id.clone_from(&launch.cache_root);
         session.model = Some(provider.model());
         session.reasoning_effort = provider.reasoning_effort();
+        session.service_tier = provider.service_tier();
         let names: Vec<_> = self.plan.allowed.iter().map(String::as_str).collect();
         let registry = launch.registry.with_isolated_tool_subset(&names).await;
         let allowed = self.plan.allowed.iter().cloned().collect();

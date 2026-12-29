@@ -558,9 +558,16 @@ impl Agent {
     pub(crate) fn choose_advisor(&mut self, enabled: bool) -> anyhow::Result<()> {
         let configured = crate::config::config().advisor.enabled;
         crate::config::Managed::current().keep("advisor.enabled", enabled != configured)?;
-        self.set_advisor_enabled(enabled);
-        self.session.advisor = Some(enabled);
-        self.save_session()
+        let previous = self.session.advisor.replace(enabled);
+        if let Err(error) = self.save_session() {
+            self.session.advisor = previous;
+            return Err(error);
+        }
+        self.advisor_enabled = None;
+        if !enabled {
+            self.advisor = None;
+        }
+        Ok(())
     }
 
     /// The choice for as long as this agent lives, as `horon run --advisor` makes
