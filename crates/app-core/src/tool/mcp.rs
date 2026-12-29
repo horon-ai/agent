@@ -890,6 +890,7 @@ impl McpManagementTool {
                             &connected,
                         )
                         .await;
+                    registry.record_mcp_connection(&server_name, super::McpConnection::Connected);
                 }
                 let names = crate::mcp::dispatch_names(&tools);
                 let server_tools: Vec<_> = tools
@@ -956,6 +957,10 @@ impl McpManagementTool {
                     .with_metadata(json!({ "tool_references": references })))
             }
             Err(e) => {
+                drop(manager);
+                if let Some(registry) = self.registry.as_ref().and_then(|r| r.upgrade()) {
+                    registry.record_mcp_connection(&server_name, super::McpConnection::Failed(format!("{e:#}")));
+                }
                 let auth_hint = if config.is_remote()
                     && !config
                         .headers
@@ -1022,6 +1027,7 @@ impl McpManagementTool {
                     &connected,
                 )
                 .await;
+            registry.clear_mcp_connection(&server_name);
             crate::logging::event_info(
                 "MCP_LIFECYCLE",
                 vec![
@@ -1047,6 +1053,7 @@ impl McpManagementTool {
             // Unregister all existing MCP tools before reporting empty
             if let Some(registry) = self.registry.as_ref().and_then(|registry| registry.upgrade()) {
                 registry.unregister_prefix("mcp__").await;
+                registry.replace_mcp_connections(&[], &[]);
             }
             let file = crate::storage::home_file("mcp.json");
             return Ok(ToolOutput::new(format!(
@@ -1073,6 +1080,7 @@ impl McpManagementTool {
         if let Some(registry) = self.registry.as_ref().and_then(|registry| registry.upgrade()) {
             let mcp_tools = crate::mcp::create_mcp_tools(Arc::clone(&self.manager)).await;
             registry.reconcile_mcp_tools(mcp_tools).await;
+            registry.replace_mcp_connections(&servers, &failures);
         }
 
         let enabled_count = config.servers.values().filter(|cfg| cfg.is_enabled()).count();
@@ -1128,5 +1136,30 @@ impl McpManagementTool {
         }
 
         Ok(ToolOutput::new(output).with_title("MCP: Reloaded"))
+    }
+}
+
+impl super::Registry {
+    /// Drop one server's recorded connection state (for example on disconnect).
+    pub(crate) fn clear_mcp_connection(&self, server: &str) {
+        let mut index = self.mcp_policy.write().unwrap_or_else(|e| e.into_inner());
+        if index.connections.remove(server).is_some() {
+            index.surface_version.send_modify(|v| *v = v.wrapping_add(1));
+        }
+    }
+
+    /// Replace all recorded connection states with a fresh connected/failed snapshot.
+    pub(crate) fn replace_mcp_connections(&self, connected: &[String], failures: &[(String, String)]) {
+        let mut index = self.mcp_policy.write().unwrap_or_else(|e| e.into_inner());
+        index.connections.clear();
+        index
+            .connections
+            .extend(connected.iter().map(|s| (s.clone(), super::McpConnection::Connected)));
+        index.connections.extend(
+            failures
+                .iter()
+                .map(|(s, e)| (s.clone(), super::McpConnection::Failed(e.clone()))),
+        );
+        index.surface_version.send_modify(|v| *v = v.wrapping_add(1));
     }
 }

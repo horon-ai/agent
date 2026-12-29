@@ -1877,6 +1877,9 @@ pub(super) async fn handle_client(
                         if was_warm && client_session_id == pre_resume_session_id {
                             prewarm_task = Some(spawn_deferred_prewarm(&agent));
                         }
+                        if let Ok(guard) = agent.try_lock() {
+                            registry = guard.registry();
+                        }
                         *client_session_id_for_events
                             .write()
                             .unwrap_or_else(|e| e.into_inner()) = client_session_id.clone();
@@ -2193,6 +2196,9 @@ pub(super) async fn handle_client(
                 .await?;
                 if client_session_id != pre_resume_session_id {
                     provisional_session = false;
+                }
+                if let Ok(guard) = agent.try_lock() {
+                    registry = guard.registry();
                 }
                 *client_session_id_for_events
                     .write()

@@ -249,3 +249,53 @@ fn a_call_that_starts_a_command_is_judged_like_bash() {
         [Some("make test".to_string()), Some("node server.js".to_string()), None]
     );
 }
+
+#[tokio::test]
+async fn mcp_connection_state_survives_cached_proxies_lifecycle_and_shared_restore_isolation() {
+    let source = Registry::empty();
+    source.register("ls".to_string(), Arc::new(ls::LsTool::new())).await;
+    let manager = Arc::new(tokio::sync::RwLock::new(crate::mcp::McpManager::new()));
+    let tool_def = crate::mcp::McpToolDef {
+        name: "lookup".to_string(),
+        description: None,
+        input_schema: json!({"type": "object"}),
+    };
+    let cached = crate::mcp::create_mcp_tools_from_cached_many(
+        &[("gh".to_string(), tool_def.clone())],
+        Arc::clone(&manager),
+    );
+    source.reconcile_mcp_tools(cached).await;
+    assert_eq!(source.mcp_connection("gh"), None);
+
+    source.record_mcp_connection("gh", McpConnection::Failed("missing binary".to_string()));
+    let docs = crate::mcp::create_mcp_tools_from_cached_many(&[("docs".to_string(), tool_def)], manager);
+    source.refresh_mcp_tools(docs, &[String::from("docs")]).await;
+    source.record_mcp_connection("docs", McpConnection::Connected);
+    let _ = source.unregister("ls").await;
+    assert!(matches!(source.mcp_connection("gh"), Some(McpConnection::Failed(_))));
+    assert_eq!(source.mcp_connection("docs"), Some(McpConnection::Connected));
+
+    let isolated = source.with_isolated_mcp().await;
+    assert_eq!(isolated.mcp_connection("gh"), None);
+    assert_eq!(isolated.mcp_connection("docs"), None);
+    assert!(!isolated.has_mcp_tools_for_server("docs"));
+    isolated.record_mcp_connection("other", McpConnection::Connected);
+    isolated.replace_mcp_connections(&[], &[]);
+    assert!(matches!(source.mcp_connection("gh"), Some(McpConnection::Failed(_))));
+    assert_eq!(source.mcp_connection("docs"), Some(McpConnection::Connected));
+
+    source.clear_mcp_connection("docs");
+    assert_eq!(source.mcp_connection("docs"), None);
+    assert!(matches!(source.mcp_connection("gh"), Some(McpConnection::Failed(_))));
+
+    source.replace_mcp_connections(
+        &[String::from("zero_tool")],
+        &[(String::from("broken"), String::from("refused"))],
+    );
+    assert_eq!(source.mcp_connection("gh"), None);
+    assert_eq!(source.mcp_connection("zero_tool"), Some(McpConnection::Connected));
+    assert_eq!(
+        source.mcp_connection("broken"),
+        Some(McpConnection::Failed("refused".to_string()))
+    );
+}

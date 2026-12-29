@@ -152,11 +152,12 @@ mod tests {
     #[test]
     fn the_list_says_where_each_server_stands_and_not_why_one_failed() {
         let config: McpConfig = serde_json::from_value(json!({"mcpServers": {
-            "down": {"command": "x"}, "off": {"command": "x", "disabled": true},
+            "booting": {"command": "x"}, "down": {"command": "x"}, "off": {"command": "x", "disabled": true},
             "up": {"command": "x"}, "waiting": {"command": "x"},
         }}))
         .unwrap();
         let connection = |server: &str| match server {
+            "booting" => Some(McpConnection::Connecting),
             "down" => Some(McpConnection::Failed("https://private.example refused".to_string())),
             "waiting" => None,
             _ => Some(McpConnection::Connected),
@@ -170,13 +171,56 @@ mod tests {
             .collect();
         assert_eq!(
             states,
-            [&json!("failed"), &Value::Null, &json!("connected"), &Value::Null]
+            [
+                &json!("connecting"),
+                &json!("failed"),
+                &Value::Null,
+                &json!("connected"),
+                &Value::Null
+            ]
         );
         assert!(
-            message.contains("down · stdio · not connected; /mcp probe down says why"),
+            message.contains("booting · stdio · connecting\ndown · stdio · not connected; /mcp probe down says why"),
             "{message}"
         );
         assert!(message.contains("off · stdio · disabled\nup · stdio · connected\nwaiting · stdio · enabled"));
         assert!(!format!("{data}{message}").contains("private.example"));
+    }
+
+    #[tokio::test]
+    async fn list_keeps_failed_state_from_registry_when_cached_proxies_and_peer_refresh_exist() {
+        let registry = Registry::empty();
+        let manager = std::sync::Arc::new(tokio::sync::RwLock::new(crate::mcp::McpManager::new()));
+        let tool_def = crate::mcp::McpToolDef {
+            name: "search".to_string(),
+            description: None,
+            input_schema: json!({"type": "object"}),
+        };
+        let cached = crate::mcp::create_mcp_tools_from_cached_many(
+            &[("down".to_string(), tool_def.clone())],
+            std::sync::Arc::clone(&manager),
+        );
+        registry.reconcile_mcp_tools(cached).await;
+        registry.record_mcp_connection("down", McpConnection::Failed("spawn failed".to_string()));
+        let peer = crate::mcp::create_mcp_tools_from_cached_many(&[("up".to_string(), tool_def)], manager);
+        registry.refresh_mcp_tools(peer, &[String::from("up")]).await;
+        registry.record_mcp_connection("up", McpConnection::Connected);
+
+        let config: McpConfig = serde_json::from_value(json!({"mcpServers": {
+            "down": {"command": "x"}, "up": {"command": "x"},
+        }}))
+        .unwrap();
+        let (data, message) = list(config, |server| registry.mcp_connection(server), Vec::new());
+        let states: Vec<_> = data["servers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| &row["connection"])
+            .collect();
+        assert_eq!(states, [&json!("failed"), &json!("connected")]);
+        assert!(
+            message.contains("down · stdio · not connected; /mcp probe down says why\nup · stdio · connected"),
+            "{message}"
+        );
     }
 }

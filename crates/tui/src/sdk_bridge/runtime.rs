@@ -444,3 +444,41 @@ pub(super) fn refreshed_models(data: &serde_json::Value) -> Vec<String> {
         .map(str::to_string)
         .collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn mcp_report_reads_connection_states_and_keeps_older_daemon_payloads_working() {
+        let payload = json!({
+            "servers": [
+                {"name": "legacy", "transport": "stdio", "enabled": true},
+                {"name": "waiting", "transport": "stdio", "enabled": true, "connection": null},
+                {"name": "up", "transport": "http", "enabled": true, "connection": "connected"},
+                {"name": "booting", "transport": "stdio", "enabled": true, "connection": "connecting"},
+                {"name": "down", "transport": "stdio", "enabled": true, "connection": "failed"},
+            ]
+        });
+        let McpReport::List { servers, unusable } = mcp_report(RuntimeCommand::Mcp, &payload).expect("list report")
+        else {
+            panic!("expected McpReport::List");
+        };
+        assert!(unusable.is_empty());
+        let states: Vec<(&str, Option<&str>)> = servers
+            .iter()
+            .map(|row| (row.name.as_str(), row.connection.as_deref()))
+            .collect();
+        assert_eq!(
+            states,
+            vec![
+                ("legacy", None),
+                ("waiting", None),
+                ("up", Some("connected")),
+                ("booting", Some("connecting")),
+                ("down", Some("failed")),
+            ]
+        );
+    }
+}

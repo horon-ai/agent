@@ -467,12 +467,26 @@ fn mcp_report_and_note_prefix_localize_without_changing_english() {
     );
 
     let connections = McpReport::List {
-        servers: vec![row(Some("connected")), row(Some("connecting")), row(Some("failed"))],
+        servers: vec![
+            row(Some("connected")),
+            row(Some("connecting")),
+            row(Some("failed")),
+            McpServerRow {
+                name: "off".to_string(),
+                transport: "stdio".to_string(),
+                enabled: false,
+                connection: Some("connected".to_string()),
+            },
+        ],
         unusable: Vec::new(),
     };
     assert_eq!(
+        format_mcp_report(Language::En, &connections),
+        "Trusted MCP servers\ndocs · stdio · connected\ndocs · stdio · connecting\ndocs · stdio · not connected; /mcp probe docs says why\noff · stdio · disabled"
+    );
+    assert_eq!(
         format_mcp_report(Language::Ko, &connections),
-        "신뢰된 MCP 서버\ndocs · stdio · 연결됨\ndocs · stdio · 활성\ndocs · stdio · 연결 안 됨, 이유는 /mcp probe docs"
+        "신뢰된 MCP 서버\ndocs · stdio · 연결됨\ndocs · stdio · 연결 중\ndocs · stdio · 연결 안 됨, 이유는 /mcp probe docs\noff · stdio · 비활성"
     );
 
     let probe = McpReport::Probe(Box::new(McpProbeReport {

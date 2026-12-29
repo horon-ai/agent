@@ -24,6 +24,7 @@ pub fn format_mcp_report(lang: Language, report: &McpReport) -> String {
                 let status = match server.connection.as_deref() {
                     _ if !server.enabled => s(SessionKey::McpStatusDisabled),
                     Some("connected") => s(SessionKey::McpStatusConnected),
+                    Some("connecting") => s(SessionKey::McpStatusConnecting),
                     Some("failed") => s(SessionKey::McpStatusFailed),
                     _ => s(SessionKey::McpStatusEnabled),
                 };

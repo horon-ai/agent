@@ -101,6 +101,7 @@ pub enum SessionKey {
     McpStatusEnabled,
     McpStatusDisabled,
     McpStatusConnected,
+    McpStatusConnecting,
     McpStatusFailed,
     McpProbeConnected,
     McpProbeTransport,
@@ -740,6 +741,12 @@ pub fn lookup(lang: Language, key: SessionKey) -> Option<&'static str> {
         (L::Jp, K::McpStatusConnected) => "接続済み",
         (L::Zh, K::McpStatusConnected) => "已连接",
         (L::Es, K::McpStatusConnected) => "conectado",
+
+        (L::En, K::McpStatusConnecting) => "connecting",
+        (L::Ko, K::McpStatusConnecting) => "연결 중",
+        (L::Jp, K::McpStatusConnecting) => "接続中",
+        (L::Zh, K::McpStatusConnecting) => "连接中",
+        (L::Es, K::McpStatusConnecting) => "conectando",
 
         (L::En, K::McpStatusFailed) => "not connected; /mcp probe {name} says why",
         (L::Ko, K::McpStatusFailed) => "연결 안 됨, 이유는 /mcp probe {name}",

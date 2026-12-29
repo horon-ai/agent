@@ -1484,25 +1484,25 @@ pub(super) async fn handle_resume_session(
         // working dir, not the server process cwd (issue #420).
         // Do not block on the agent lock here: the target agent may be busy
         // mid-turn (lock held), and awaiting it would deadlock the resume.
-        let mcp_working_dir = working_dir_override.map(PathBuf::from).or_else(|| {
-            live_target_agent
-                .try_lock()
-                .ok()
-                .and_then(|agent_guard| agent_guard.working_dir().map(PathBuf::from))
-                .or_else(|| {
-                    crate::session::Session::load_startup_stub(&session_id)
-                        .ok()
-                        .and_then(|session| session.working_dir.map(PathBuf::from))
-                })
-        });
-        registry
-            .register_mcp_tools_for_dir(
-                Some(client_event_tx.clone()),
-                Some(Arc::clone(mcp_pool)),
-                Some(session_id.clone()),
-                mcp_working_dir,
-            )
-            .await;
+        let live_mcp = match live_target_agent.try_lock() {
+            Ok(guard) => Some((
+                working_dir_override
+                    .map(PathBuf::from)
+                    .or_else(|| guard.working_dir().map(PathBuf::from)),
+                guard.registry(),
+            )),
+            Err(_) => None,
+        };
+        if let Some((mcp_working_dir, target_registry)) = live_mcp {
+            target_registry
+                .register_mcp_tools_for_dir(
+                    Some(client_event_tx.clone()),
+                    Some(Arc::clone(mcp_pool)),
+                    Some(session_id.clone()),
+                    mcp_working_dir,
+                )
+                .await;
+        }
         spawn_model_prefetch_update(Arc::clone(provider), Arc::clone(live_target_agent));
         crate::logging::event_info(
             "SESSION_LIFECYCLE",
@@ -1638,7 +1638,7 @@ pub(super) async fn handle_resume_session(
     )
     .await;
     let restore_agent = if shared_source {
-        shared_restore::fresh_restore_agent(provider, registry, working_dir_override)
+        shared_restore::fresh_restore_agent(provider, registry, working_dir_override).await
     } else {
         Arc::clone(agent)
     };
@@ -1871,11 +1871,11 @@ pub(super) async fn handle_resume_session(
             });
             // Resolve project-local MCP config against the restored session's
             // working dir, not the server process cwd (issue #420).
-            let mcp_working_dir = {
+            let (mcp_working_dir, agent_registry) = {
                 let agent_guard = agent.lock().await;
-                agent_guard.working_dir().map(PathBuf::from)
+                (agent_guard.working_dir().map(PathBuf::from), agent_guard.registry())
             };
-            registry
+            agent_registry
                 .register_mcp_tools_for_dir(
                     Some(client_event_tx.clone()),
                     Some(Arc::clone(mcp_pool)),

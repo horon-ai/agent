@@ -668,6 +668,18 @@ impl Registry {
         registry
     }
 
+    /// A registry with private tool map and MCP state for a detached cold restore.
+    pub(crate) async fn with_isolated_mcp(&self) -> Self {
+        let mut tools = self.tools.read().await.clone();
+        tools.retain(|_, tool| tool.mcp_identity().is_none());
+        let mut registry = self.clone();
+        registry.tools = Arc::new(RwLock::new(tools));
+        registry.mcp_policy = Arc::default();
+        registry.configured_mcp_servers = Arc::default();
+        registry.session_mcp = Arc::default();
+        registry
+    }
+
     /// Desktop opts in through its inline response renderer capability.
     /// Keep this out of the base map so terminal/headless registries never
     /// advertise or execute it, including through batch and codemode.
@@ -2414,7 +2426,6 @@ impl Registry {
                 let names = index.history.entry(identity).or_default();
                 names.insert(alias.clone());
                 names.insert(crate::mcp::dispatch_name(server, raw));
-                index.connections.insert(server.to_string(), McpConnection::Connected);
             }
         }
         index
@@ -2423,7 +2434,7 @@ impl Registry {
     }
 
     /// Record where one connection attempt stands, for whoever waits for its tools.
-    fn record_mcp_connection(&self, server: &str, connection: McpConnection) {
+    pub(crate) fn record_mcp_connection(&self, server: &str, connection: McpConnection) {
         let mut index = self.mcp_policy.write().unwrap_or_else(|e| e.into_inner());
         index.connections.insert(server.to_string(), connection);
         index
@@ -2710,6 +2721,7 @@ impl Registry {
         // stays eager from this count, so it is recorded here, while the
         // configuration is known, and not read back from disk later.
         self.configured_mcp_servers.store(enabled_count, Ordering::Relaxed);
+        self.replace_mcp_connections(&[], &[]);
 
         if disabled_count > 0 {
             crate::logging::info(&format!(
@@ -2909,6 +2921,8 @@ impl Registry {
                     }
                 }
             });
+        } else {
+            self.reconcile_mcp_tools(Vec::new()).await;
         }
     }
 
