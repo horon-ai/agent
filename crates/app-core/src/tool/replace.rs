@@ -252,10 +252,11 @@ impl Tool for ReplaceTool {
             if !skipped.is_empty() {
                 let listing: Vec<String> = skipped.iter().map(|display| format!("  - {display}")).collect();
                 anyhow::bail!(
-                    "No editable matches: {} matched file{} are auto-generated and were skipped. Nothing written.\n{}",
+                    "No editable matches: {} matched file{} are auto-generated and were skipped. Nothing written.\n{}{}",
                     skipped.len(),
                     plural_s(skipped.len()),
-                    listing.join("\n")
+                    listing.join("\n"),
+                    withheld.note()
                 );
             }
             anyhow::bail!(
@@ -269,11 +270,12 @@ impl Tool for ReplaceTool {
             && expected != total
         {
             anyhow::bail!(
-                "Expected {expected} match{} but found {total} across {} file{}. Nothing written.\n{}",
+                "Expected {expected} match{} but found {total} across {} file{}. Nothing written.\n{}{}",
                 plural_es(expected),
                 changes.len(),
                 plural_s(changes.len()),
-                summary_lines(&changes)
+                summary_lines(&changes),
+                withheld.note()
             );
         }
 

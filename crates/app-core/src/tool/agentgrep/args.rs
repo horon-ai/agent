@@ -223,7 +223,7 @@ pub(super) fn searched_note(args: &GrepArgs, searched: usize, skipped_binary: us
             .collect();
         if searched == 0 && skipped_binary > 0 {
             note.push_str(&format!("; skipped {skipped_binary} binary files"));
-        } else if searched == 0 && !filters.is_empty() {
+        } else if searched == 0 && !filters.is_empty() && !withheld.any() {
             note.push_str(&format!("; none fits {}", filters.join(" and ")));
         }
         let left_out: Vec<&str> = [

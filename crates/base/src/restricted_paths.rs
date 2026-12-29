@@ -231,22 +231,51 @@ pub fn restricted_path_match(path: &Path, working_dir: Option<&Path>) -> Option<
 ///
 /// An answer that only says "nothing" reads as nothing being there, so it says
 /// this too. The names stay out of it.
-#[derive(Default)]
-pub struct Withheld(std::sync::atomic::AtomicBool);
+pub struct Withheld {
+    active: bool,
+    hit: AtomicBool,
+}
+
+impl Default for Withheld {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 impl Withheld {
+    /// Snapshot whether `[tools] restricted_paths` has any configured patterns.
+    pub fn new() -> Self {
+        Self {
+            active: !config().tools.restricted_paths.is_empty(),
+            hit: AtomicBool::new(false),
+        }
+    }
+
+    /// Whether `[tools] restricted_paths` is non-empty for this walk.
+    pub fn active(&self) -> bool {
+        self.active
+    }
+
+    /// Whether at least one path was withheld during this walk.
+    pub fn any(&self) -> bool {
+        self.hit.load(Ordering::Relaxed)
+    }
+
     /// Whether `path` is one to leave out.
     pub fn covers(&self, path: &Path, working_dir: Option<&Path>) -> bool {
+        if !self.active {
+            return false;
+        }
         let covered = restricted_path_match(path, working_dir).is_some();
         if covered {
-            self.0.store(true, std::sync::atomic::Ordering::Relaxed);
+            self.hit.store(true, Ordering::Relaxed);
         }
         covered
     }
 
     /// The line that ends the answer, or nothing.
     pub fn note(&self) -> &'static str {
-        if self.0.load(std::sync::atomic::Ordering::Relaxed) {
+        if self.any() {
             "\nFiles that match `restricted_paths` were left out; name one by its path to ask for it."
         } else {
             ""

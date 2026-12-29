@@ -144,7 +144,8 @@ impl Tool for LsTool {
 
         let listed = tokio::task::spawn_blocking(move || {
             let visible = |dir: &Path, name: &OsStr| {
-                !ignore.covers(&name.to_string_lossy()) && !restricted.covers(&dir.join(name), working_dir.as_deref())
+                !ignore.covers(&name.to_string_lossy())
+                    && !(restricted.active() && restricted.covers(&dir.join(name), working_dir.as_deref()))
             };
             collect_entries(&base, visible)
         })

@@ -972,11 +972,22 @@ mod tests {
     fn edits_and_flags_sent_as_text_are_understood() {
         let read = |input: Value| serde_json::from_value::<EditInput>(input).map_err(|error| error.to_string());
         let one = json!({"old_string": "a", "new_string": "b", "replace_all": "true"});
-        for edits in [json!([one]), one.clone(), json!(json!([one]).to_string())] {
+        for edits in [
+            json!([one]),
+            one.clone(),
+            json!(json!([one]).to_string()),
+            json!(one.to_string()),
+        ] {
             let edits = read(json!({"file_path": "x", "edits": edits})).unwrap().edits.unwrap();
             assert!(edits.len() == 1 && edits[0].new_string == "b" && edits[0].replace_all);
         }
         assert!(read(json!({"file_path": "x", "edits": null})).unwrap().edits.is_none());
+        assert!(read(json!({"file_path": "x", "edits": "   "})).unwrap().edits.is_none());
+        assert!(
+            read(json!({"file_path": "x", "old_string": "a", "new_string": "b", "replace_all": "true"}))
+                .unwrap()
+                .replace_all
+        );
         let error = read(json!({"file_path": "x", "edits": "old to new"})).err().unwrap();
         assert!(error.contains("expected a sequence"), "{error}");
     }

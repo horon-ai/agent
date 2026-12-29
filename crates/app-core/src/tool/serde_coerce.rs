@@ -301,11 +301,15 @@ where
     T: de::DeserializeOwned,
 {
     let mut sent = Value::deserialize(deserializer)?;
-    if let Value::String(text) = &sent
-        && let Ok(parsed) = serde_json::from_str::<Value>(text)
-        && (parsed.is_array() || parsed.is_object())
-    {
-        sent = parsed;
+    if let Value::String(text) = &sent {
+        if text.trim().is_empty() {
+            return Ok(None);
+        }
+        if let Ok(parsed) = serde_json::from_str::<Value>(text)
+            && (parsed.is_array() || parsed.is_object())
+        {
+            sent = parsed;
+        }
     }
     if sent.is_object() {
         sent = Value::Array(vec![sent]);

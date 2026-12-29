@@ -420,7 +420,7 @@ pub(super) fn run_locate_filtered(
     max_files: Option<usize>,
     allow_path: &dyn Fn(&Path) -> bool,
     show_path: &dyn Fn(&mut String),
-) -> Result<String> {
+) -> Result<(String, bool)> {
     let mut concepts = concepts(query);
     if concepts.is_empty() {
         bail!("locate needs a description with at least one searchable word");
@@ -443,7 +443,7 @@ pub(super) fn run_locate_filtered(
             "confidence: none. No line in {scanned} scanned files contains any of: {}.\n",
             labels.join(", ")
         ));
-        return Ok(out);
+        return Ok((out, false));
     };
     let best_matched = matched_labels(best.matched_mask, &concepts);
     let found = best_matched.len();
@@ -476,7 +476,7 @@ pub(super) fn run_locate_filtered(
             out.push_str(&format!("     {line}\n"));
         }
     }
-    Ok(out)
+    Ok((out, true))
 }
 
 #[cfg(all(test, unix))]
@@ -516,7 +516,9 @@ mod tests {
         )
         .unwrap();
         std::os::unix::fs::symlink(outside.path(), dir.path().join("linked")).unwrap();
-        let out = run_locate_filtered(dir.path(), "purge expired sessions", None, None, &|_| true, &|_| {}).unwrap();
+        let (out, has_hits) =
+            run_locate_filtered(dir.path(), "purge expired sessions", None, None, &|_| true, &|_| {}).unwrap();
+        assert!(has_hits, "{out}");
         assert!(!out.contains("canary"), "the linked file must not be read: {out}");
         assert!(out.contains("scanned: 3 files"), "{out}");
         assert!(!out.contains("leak.rs"), "{out}");

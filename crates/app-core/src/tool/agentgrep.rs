@@ -571,7 +571,7 @@ fn execute_linked_agentgrep(
             Ok(ToolOutput::new(render_outline_output(&result)).with_title("agentgrep outline"))
         }
         "trace" | "smart" => {
-            let (args, query) = build_smart_args_and_query(params, ctx, context_json_path)?;
+            let (mut args, query) = build_smart_args_and_query(params, ctx, context_json_path)?;
             let root = resolve_search_root(ctx, args.path.as_deref())?;
             let restricted = args.file.is_none().then_some(&withheld);
             let mut result =
@@ -580,7 +580,14 @@ fn execute_linked_agentgrep(
             for path in (result.files.iter_mut().map(|file| &mut file.path)).chain(&mut result.summary.best_file) {
                 shown.apply(path);
             }
-            Ok(ToolOutput::new(render_smart_output(&result, &args)).with_title(format!("agentgrep {}", params.mode)))
+            if result.files.is_empty() {
+                args.paths_only = false;
+            }
+            let mut rendered = render_smart_output(&result, &args);
+            if result.files.is_empty() {
+                rendered.push_str(withheld.note());
+            }
+            Ok(ToolOutput::new(rendered).with_title(format!("agentgrep {}", params.mode)))
         }
         "locate" => {
             let query = params
@@ -591,7 +598,7 @@ fn execute_linked_agentgrep(
             let root = resolve_search_root(ctx, params.path.as_deref())?;
             let restricted = (!root.is_file()).then_some(&withheld);
             let shown = ShownPaths::new(&root, ctx);
-            let rendered = locate::run_locate_filtered(
+            let (mut rendered, has_hits) = locate::run_locate_filtered(
                 &root,
                 query,
                 params.max_regions,
@@ -599,6 +606,10 @@ fn execute_linked_agentgrep(
                 &|path| walk_path_allowed(path, ctx, restricted),
                 &|path| shown.apply(path),
             )?;
+            if !has_hits && withheld.any() {
+                rendered.push_str(withheld.note().trim_start_matches('\n'));
+                rendered.push('\n');
+            }
             Ok(ToolOutput::new(rendered).with_title("agentgrep locate"))
         }
         _ => Err(anyhow::anyhow!(

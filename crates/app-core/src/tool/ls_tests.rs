@@ -130,14 +130,48 @@ fn ls_omits_entries_matching_restricted_paths() {
 
         let secret_listing = list(root.path(), json!({"path": "secret"})).await.expect("list secret");
         assert!(!secret_listing.contains("db_pass.txt"), "{secret_listing}");
+        assert!(
+            secret_listing.contains("`restricted_paths` were left out"),
+            "{secret_listing}"
+        );
 
         // "Nothing found" and "replaced" are told apart from "not looked at".
         let search = crate::tool::agentgrep::AgentGrepTool::new();
         let found = search
-            .execute(json!({"query": "x", "path": "secret"}), context(root.path()))
-            .await;
-        let found = found.expect("search").output;
+            .execute(
+                json!({"query": "x", "path": "secret", "glob": "*.txt"}),
+                context(root.path()),
+            )
+            .await
+            .expect("search")
+            .output;
         assert!(found.contains("`restricted_paths` were left out"), "{found}");
+        assert!(
+            !found.contains("none fits glob"),
+            "withheld files matched the glob: {found}"
+        );
+
+        let located = search
+            .execute(
+                json!({"mode": "locate", "query": "db password", "path": "secret"}),
+                context(root.path()),
+            )
+            .await
+            .expect("locate")
+            .output;
+        assert!(located.contains("`restricted_paths` were left out"), "{located}");
+
+        let traced = search
+            .execute(
+                json!({"mode": "trace", "terms": ["subject:db_pass", "relation:read"], "path": "secret"}),
+                context(root.path()),
+            )
+            .await
+            .expect("trace")
+            .output;
+        assert!(traced.contains("`restricted_paths` were left out"), "{traced}");
+
+        std::fs::write(root.path().join("public.txt"), "hello world\n").expect("seed public");
         let replace = crate::tool::replace::ReplaceTool::new();
         let sent = json!({"pattern": "nowhere", "replacement": "y"});
         let error = replace
@@ -146,5 +180,25 @@ fn ls_omits_entries_matching_restricted_paths() {
             .unwrap_err()
             .to_string();
         assert!(error.contains("`restricted_paths` were left out"), "{error}");
+
+        let count_err = replace
+            .execute(
+                json!({"pattern": "hello", "replacement": "hi", "expected_count": 2}),
+                context(root.path()),
+            )
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(count_err.contains("`restricted_paths` were left out"), "{count_err}");
+
+        let dry = replace
+            .execute(
+                json!({"pattern": "hello", "replacement": "hi", "dry_run": true}),
+                context(root.path()),
+            )
+            .await
+            .expect("dry run")
+            .output;
+        assert!(dry.contains("`restricted_paths` were left out"), "{dry}");
     });
 }
