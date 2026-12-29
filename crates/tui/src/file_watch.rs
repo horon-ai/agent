@@ -289,7 +289,7 @@ mod imp {
         if removed_any {
             // Discard kernel-synthesized `IN_IGNORED` notifications from the
             // watches removed above so they never cause an extra wakeup.
-            drop(drain_inotify(inotify_fd));
+            drain_inotify(inotify_fd);
         }
 
         let mut all_ok = true;

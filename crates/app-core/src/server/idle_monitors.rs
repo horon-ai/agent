@@ -77,6 +77,7 @@ pub(super) fn spawn_power_inhibitor(swarm_members: Arc<RwLock<HashMap<String, Sw
 
     let mut inhibitor = crate::power_inhibit::PowerInhibitor::new();
     if !inhibitor.is_available() {
+        // Disabled via the legacy env escape hatch, or unsupported platform.
         crate::logging::info(
             "power_inhibit: unavailable (unsupported platform or HORON_AGENT_DISABLE_POWER_INHIBIT set); not monitoring",
         );
