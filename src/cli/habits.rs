@@ -25,30 +25,40 @@ fn instead_of(error: &clap::Error) -> Option<String> {
         Some(ContextValue::String(text)) => text.as_str(),
         _ => "",
     };
-    let in_mcp = || match error.get(ContextKind::Usage) {
-        Some(ContextValue::StyledStr(usage)) => usage.to_string().contains(" mcp "),
-        _ => false,
+    let usage_subcommand = || match error.get(ContextKind::Usage) {
+        Some(ContextValue::StyledStr(usage)) => usage
+            .to_string()
+            .split_whitespace()
+            .nth(2)
+            .filter(|token| token.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-'))
+            .map(str::to_string),
+        _ => None,
     };
+    let at_root = || usage_subcommand().is_none();
+    let in_mcp = || usage_subcommand().as_deref() == Some("mcp");
     let is_message = |text: &str| text.contains(char::is_whitespace) || !text.is_ascii();
     let known = match error.kind() {
         ErrorKind::InvalidSubcommand => match text(ContextKind::InvalidSubcommand) {
-            "exec" | "chat" | "ask" => Some(SEND),
-            "resume" => Some("horon --resume [id]"),
-            "continue" => Some("horon --continue"),
+            "exec" | "chat" | "ask" if at_root() => Some(SEND),
+            "resume" if at_root() => Some("horon --resume [id]"),
+            "continue" if at_root() => Some("horon --continue"),
             "add" if in_mcp() => {
                 let file = crate::storage::home_file("mcp.json");
                 return Some(format!("an entry under \"mcpServers\" in {file}"));
             }
-            other => is_message(other).then_some(SEND),
+            other if at_root() => is_message(other).then_some(SEND),
+            _ => None,
         },
-        ErrorKind::UnknownArgument => match text(ContextKind::InvalidArg) {
+        ErrorKind::UnknownArgument if at_root() => match text(ContextKind::InvalidArg) {
             "--print" | "--prompt" => Some(SEND),
             "-c" => Some("horon --continue"),
             "-r" => Some("horon --resume [id]"),
             _ => None,
         },
         // `-p` is the provider here and "print" elsewhere.
-        ErrorKind::ValueValidation => is_message(text(ContextKind::InvalidValue)).then_some(SEND),
+        ErrorKind::ValueValidation if at_root() && text(ContextKind::InvalidArg).starts_with("--provider") => {
+            is_message(text(ContextKind::InvalidValue)).then_some(SEND)
+        }
         _ => None,
     };
     known.map(str::to_string)
@@ -75,10 +85,23 @@ mod tests {
             assert_eq!(said(line), send, "{line:?}");
         }
         assert!(said(&["mcp", "add", "x"]).is_some_and(|instead| instead.contains("mcp.json")));
-        assert_eq!(said(&["session", "add"]), None);
         assert_eq!(said(&["-c"]).as_deref(), Some("horon --continue"));
         assert_eq!(said(&["resume"]).as_deref(), Some("horon --resume [id]"));
-        assert_eq!(said(&["sesion"]), None);
-        assert_eq!(said(&["-p", "nope"]), None);
+        for no_hint in [
+            &["session", "add"][..],
+            &["sesion"],
+            &["-p", "nope"],
+            &["--timezone", "Asia Seoul"],
+            &["--language", "한국어"],
+            &["run", "--max-cost", "5 USD", "hi"],
+            &["run", "-p", "fix it"],
+            &["run", "--print", "hi"],
+            &["session", "rename", "fox", "-c"],
+            &["session", "my session"],
+            &["mcp", "resume"],
+            &["config", "exec"],
+        ] {
+            assert_eq!(said(no_hint), None, "{no_hint:?}");
+        }
     }
 }

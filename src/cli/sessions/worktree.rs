@@ -301,10 +301,14 @@ pub(super) fn move_session(
             },
             None,
         )?;
-        return Err(error.context(format!(
+        let detail = format!(
             "the worktree {} was created but the session was not moved",
             created.path
-        )));
+        );
+        if super::is_open_elsewhere(&error) {
+            return Err(anyhow::anyhow!("{}: {detail}", super::OPEN_ELSEWHERE));
+        }
+        return Err(error.context(detail));
     }
     report["worktree"] = json!(created.path);
     lines.push(format!("moved. resume with: horon --resume {id}"));

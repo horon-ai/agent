@@ -496,11 +496,13 @@ fn changing_an_open_session_says_that_it_is_open() {
     lock.lock().expect("hold the session");
     let folder = home.to_str().expect("utf-8 path");
     for change in [
-        ["session", "rename", "open", "new name", "--json"],
-        ["session", "move", "open", folder, "--apply"],
-        ["session", "archive", "open", "--json", "--no-update"],
+        &["session", "rename", "open", "new name", "--json"][..],
+        &["session", "move", "open", folder, "--apply"],
+        &["session", "archive", "open", "--json"],
+        &["session", "restore", "open", "--json"],
+        &["session", "delete", "open", "--yes", "--json"],
     ] {
-        let output = sandbox.run(&home, &change);
+        let output = sandbox.run(&home, change);
         assert_refused(&output, "the session is open in horon-tui");
         assert!(!stderr(&output).contains("writer"), "{output:?}");
     }

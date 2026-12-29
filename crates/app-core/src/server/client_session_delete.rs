@@ -284,6 +284,19 @@ pub(super) async fn handle_delete_session(
             reply(client_event_tx, ServerEvent::Done { id });
         }
         Err(error) => {
+            let owned_elsewhere = error.chain().any(|cause| {
+                cause
+                    .downcast_ref::<horon_agent_session_store::StoreError>()
+                    .is_some_and(|cause| {
+                        cause.code == horon_agent_session_store::StoreErrorCode::Busy
+                            && cause.message.starts_with("session writer")
+                    })
+            });
+            let message = if owned_elsewhere {
+                "the session is open in horon-tui or another Horon process; leave it there and try again".to_string()
+            } else {
+                crate::util::format_error_chain(&error)
+            };
             crate::logging::event_warn(
                 "SESSION_LIFECYCLE",
                 vec![
@@ -298,7 +311,7 @@ pub(super) async fn handle_delete_session(
                 client_event_tx,
                 ServerEvent::Error {
                     id,
-                    message: crate::util::format_error_chain(&error),
+                    message,
                     retry_after_secs: None,
                 },
             );

@@ -37,7 +37,7 @@ pub(crate) async fn run_session_delete_command(session_ref: &str, yes: bool, jso
         "daemon"
     } else {
         // The base purge takes the writer lock even without a daemon.
-        session::purge_session_state(&session_id)?;
+        session::purge_session_state(&session_id).map_err(crate::cli::sessions::rewrite_open_elsewhere)?;
         "offline"
     };
 
