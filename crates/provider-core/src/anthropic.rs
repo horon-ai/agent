@@ -321,10 +321,7 @@ pub fn newest_claude<'a>(family: &str, offered: &'a [String]) -> Option<&'a str>
             .split(|c: char| !c.is_ascii_alphanumeric())
             .collect();
         // A number of more than three digits is a release date.
-        let mut numbers = words
-            .iter()
-            .filter_map(|word| word.parse::<u16>().ok())
-            .filter(|n| *n < 1000);
+        let mut numbers = words.iter().flat_map(|word| word.parse::<u16>()).filter(|n| *n < 1000);
         let version = (numbers.next(), numbers.next());
         words.contains(&family).then_some(version)
     };
