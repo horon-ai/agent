@@ -250,6 +250,8 @@ test(
     mkdirSync(root);
     const manifest = join(root, 'package.json');
     const spec = { name: 'group', version: '1.2.3', pi: { extensions: ['listen.ts', './listen.ts', 'emit.js'] } };
+    writeFileSync(manifest, '{broken');
+    await assert.rejects(pkg('install', root), /parse .*package\.json/);
     writeFileSync(manifest, JSON.stringify(spec));
     writeFileSync(
       join(root, 'listen.ts'),

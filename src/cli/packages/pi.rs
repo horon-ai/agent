@@ -8,21 +8,26 @@ use std::process::{Command, Stdio};
 use anyhow::{Context, Result, ensure};
 use tempfile::TempDir;
 
-fn declares_pi(root: &Path) -> bool {
-    if root.join("extension.toml").exists() || root.join("plugin.toml").exists() {
-        return false;
+fn declares_pi(root: &Path) -> Result<bool> {
+    if !root.is_dir() || root.join("extension.toml").try_exists()? || root.join("plugin.toml").try_exists()? {
+        return Ok(false);
     }
     let path = root.join("package.json");
-    if !path
-        .symlink_metadata()
-        .is_ok_and(|meta| meta.is_file() && meta.len() <= 1_048_576)
-    {
-        return false;
+    if !path.try_exists()? {
+        return Ok(false);
     }
-    std::fs::read_to_string(path)
-        .ok()
-        .and_then(|s| serde_json::from_str::<serde_json::Value>(s.trim_start_matches('\u{feff}')).ok())
-        .is_some_and(|pkg| pkg.pointer("/pi/extensions").is_some())
+    let meta = path
+        .symlink_metadata()
+        .with_context(|| format!("inspect {}", path.display()))?;
+    ensure!(
+        meta.is_file() && meta.len() <= 1_048_576,
+        "expected a regular package.json up to 1 MiB: {}",
+        path.display()
+    );
+    let text = std::fs::read_to_string(&path).with_context(|| format!("read {}", path.display()))?;
+    let pkg: serde_json::Value = serde_json::from_str(text.trim_start_matches('\u{feff}'))
+        .with_context(|| format!("parse {}", path.display()))?;
+    Ok(pkg.pointer("/pi/extensions").is_some())
 }
 
 pub(super) fn prepare(source: &Path, discover: bool) -> Result<Option<TempDir>> {
@@ -31,7 +36,7 @@ pub(super) fn prepare(source: &Path, discover: bool) -> Result<Option<TempDir>> 
         source.extension().and_then(|e| e.to_str()),
         Some("ts" | "js" | "mjs" | "mts" | "cjs" | "cts")
     );
-    if !discover && !npm && (!script || source.is_dir()) && !declares_pi(source) {
+    if !discover && !npm && (!script || source.is_dir()) && !declares_pi(source)? {
         return Ok(None);
     }
     ensure!(
