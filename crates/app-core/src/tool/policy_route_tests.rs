@@ -260,10 +260,8 @@ async fn mcp_connection_state_survives_cached_proxies_lifecycle_and_shared_resto
         description: None,
         input_schema: json!({"type": "object"}),
     };
-    let cached = crate::mcp::create_mcp_tools_from_cached_many(
-        &[("gh".to_string(), tool_def.clone())],
-        Arc::clone(&manager),
-    );
+    let cached =
+        crate::mcp::create_mcp_tools_from_cached_many(&[("gh".to_string(), tool_def.clone())], Arc::clone(&manager));
     source.reconcile_mcp_tools(cached).await;
     assert_eq!(source.mcp_connection("gh"), None);
 

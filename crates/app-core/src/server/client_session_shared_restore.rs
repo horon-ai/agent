@@ -65,8 +65,7 @@ pub(super) async fn fresh_restore_agent(
     working_dir_override: Option<&str>,
 ) -> Arc<Mutex<Agent>> {
     let isolated = registry.with_isolated_mcp().await;
-    let mut restored =
-        Agent::new_provisional_with_initial_working_dir(provider.fork(), isolated, working_dir_override);
+    let mut restored = Agent::new_provisional_with_initial_working_dir(provider.fork(), isolated, working_dir_override);
     restored.set_memory_enabled(crate::config::config().features.memory);
     restored.set_persistent_runtime(true);
     Arc::new(Mutex::new(restored))
