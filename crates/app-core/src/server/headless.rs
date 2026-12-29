@@ -202,7 +202,9 @@ pub(super) async fn create_headless_session(
         // with: a later agent built for this session must narrow itself too.
         new_agent.mark_consult();
     }
-    new_agent.set_memory_enabled(memory_enabled);
+    if consult_source.as_ref().is_none_or(|source| !source.memory_off) {
+        new_agent.set_memory_enabled(memory_enabled);
+    }
     // Inline swarm mode renders a live gallery of worker viewports in the
     // coordinator TUI; enable the per-agent output tap so this worker streams a
     // throttled output tail onto the bus.

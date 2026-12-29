@@ -18,7 +18,6 @@
       "agent::run_journal::run_binding_tests",
       "agent::soft_interrupt_commit_tests",
       "agent::tests",
-      "agent::tests::session_events",
       "agent::tests::tool_streaming",
       "agent::tool_result_aging::tests",
       "agent::tool_round_tests",

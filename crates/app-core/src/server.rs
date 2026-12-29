@@ -934,6 +934,7 @@ impl Server {
 
             let mut agent = Agent::new_with_session(provider, registry, session, None);
             agent.mark_memory_restart_boundary();
+            agent.sync_memory_backend_tools().await;
             let agent = Arc::new(Mutex::new(agent));
             if let Ok(mut guard) = agent.try_lock() {
                 guard.set_persistent_runtime(true);

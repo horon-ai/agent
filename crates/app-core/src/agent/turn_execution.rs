@@ -405,10 +405,10 @@ impl Agent {
     }
 
     /// The user's own `/memory off`, which holds until they turn memory on again.
-    pub(crate) fn turn_memory_off(&mut self) {
+    pub(crate) fn turn_memory_off(&mut self) -> anyhow::Result<()> {
         self.set_memory_enabled(false);
         self.session.memory_off = true;
-        self.persist_session_best_effort("memory choice");
+        self.save_session()
     }
 
     /// Mark this session as an inline swarm worker. When enabled, the streaming

@@ -59,6 +59,7 @@ impl AmbientRunnerHandle {
         let mut agent = Agent::new(cycle_provider, registry);
         agent.set_debug(session.is_debug);
         agent.restore_session(session_id)?;
+        agent.sync_memory_backend_tools().await;
 
         let _ = agent
             .run_once_capture_with_display_role(message, Some(crate::session::StoredDisplayRole::System))

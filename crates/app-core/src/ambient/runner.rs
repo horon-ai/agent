@@ -439,6 +439,7 @@ impl AmbientRunnerHandle {
                     ),
                 );
                 child.inherit_history(&parent)?;
+                child.inherit_choices(&parent);
                 child.inherit_cache_root(&parent);
                 child.compaction = parent.compaction.clone();
                 child.provider_key = parent.provider_key.clone();
