@@ -663,11 +663,17 @@ impl Agent {
     }
 
     /// Bring what the agent keeps about its folder in line with the session's.
-    pub(super) fn working_dir_changed(&mut self) {
+    /// Returns `true` when the initial session-context message was rewritten in
+    /// place and needs to be persisted on disk.
+    pub(super) fn working_dir_changed(&mut self) -> bool {
         self.session.shell_dir = None;
         crate::tool::bash::shell_dir::forget(&self.session.id);
+        crate::memory::clear_pending_memory(&self.session.id);
         self.refresh_agents_md_snapshot();
-        self.session.refresh_initial_session_context_message();
+        let context_refreshed = self.session.refresh_initial_session_context_message();
+        self.recompute_memory_tool_policy();
+        self.sync_memory_context_registration();
+        context_refreshed
     }
 
     /// Get the working directory for this session

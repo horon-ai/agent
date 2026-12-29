@@ -106,7 +106,7 @@ impl Agent {
     /// not land. The barrier stays closed on failure, because work on a
     /// non-durable restore is what this forbids.
     pub(crate) fn finish_resume_persistence(&mut self) -> Result<()> {
-        self.commit_resume(Session::save)
+        self.save_in_its_folder(|agent| agent.commit_resume(Session::save))
     }
 
     /// [`Self::finish_resume_persistence`] through `save`.
@@ -165,14 +165,37 @@ impl Agent {
         })
     }
 
+    /// Adopt linear metadata-only edits written by another process (`horon
+    /// session move` or `rename`) before an attach, turn start, or save runs, so
+    /// pre-turn hooks, MCP tools, and memory contexts see the new folder right away.
+    pub(crate) fn sync_outside_metadata(&mut self) {
+        let folder = self.session.working_dir.clone();
+        match self.session.sync_outside_metadata() {
+            Ok(true) if self.session.working_dir != folder => {
+                self.working_dir_changed();
+            }
+            Ok(_) => {}
+            Err(error) => {
+                logging::warn(&format!(
+                    "Could not check outside metadata edits for {}: {error:#}",
+                    self.session.id
+                ));
+            }
+        }
+    }
+
     /// Run `save`, then go on in the folder the session has: `horon session
     /// move` may have given it another one since it was read.
     fn save_in_its_folder(&mut self, save: impl FnOnce(&mut Self) -> Result<()>) -> Result<()> {
+        self.sync_outside_metadata();
         shell_dir::store(&mut self.session);
         let folder = self.session.working_dir.clone();
         let saved = save(self);
-        if self.session.working_dir != folder {
-            self.working_dir_changed();
+        if self.session.working_dir != folder && self.working_dir_changed() && saved.is_ok() {
+            // A concurrent move landed between `sync_outside_metadata` and
+            // `save` on a 0-message session and rewrote `messages[0]`: flush it
+            // now so the session is not left dirty for `release_idle_writer`.
+            return self.session.save();
         }
         saved
     }

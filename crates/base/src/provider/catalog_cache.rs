@@ -109,10 +109,8 @@ fn sanitize_cache_namespace(raw: &str) -> String {
 
 fn cache_path_for_namespace(namespace: &str) -> PathBuf {
     let namespace = sanitize_cache_namespace(namespace);
-    if let Ok(path) = std::env::var("HORON_HOME") {
-        return PathBuf::from(path)
-            .join("cache")
-            .join(format!("{}_models.json", namespace));
+    if let Some(path) = crate::storage::configured_home() {
+        return path.join("cache").join(format!("{}_models.json", namespace));
     }
 
     horon_agent_platform::paths::home_dir()

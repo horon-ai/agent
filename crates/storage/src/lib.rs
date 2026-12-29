@@ -33,13 +33,17 @@ pub(crate) fn test_horon_agent_home_lock() -> std::sync::MutexGuard<'static, ()>
 /// - Fallback: `std::env::temp_dir()`
 ///
 /// Can be overridden with `$HORON_AGENT_RUNTIME_DIR`.
+fn non_blank_env_path(key: &str) -> Option<PathBuf> {
+    std::env::var_os(key)
+        .filter(|value| !value.to_string_lossy().trim().is_empty())
+        .map(PathBuf::from)
+}
+
 pub fn runtime_dir() -> PathBuf {
-    // Set but empty is unset: it would name the working directory.
+    // Set but blank is unset: it would name the working directory or a folder called ` `.
     for key in ["HORON_AGENT_RUNTIME_DIR", "XDG_RUNTIME_DIR"] {
-        if let Ok(dir) = std::env::var(key)
-            && !dir.is_empty()
-        {
-            return PathBuf::from(dir);
+        if let Some(dir) = non_blank_env_path(key) {
+            return dir;
         }
     }
     if let Some(dir) = horon_agent_platform::paths::user_runtime_dir() {
@@ -66,9 +70,7 @@ fn ensure_private_runtime_dir(path: &Path) {
 /// The folder `HORON_HOME` names. A blank value names none: as a path it would
 /// be the current directory, or one called ` ` in it.
 pub fn configured_home() -> Option<PathBuf> {
-    std::env::var_os("HORON_HOME")
-        .filter(|home| !home.to_string_lossy().trim().is_empty())
-        .map(PathBuf::from)
+    non_blank_env_path("HORON_HOME")
 }
 
 pub fn horon_agent_dir() -> Result<PathBuf> {
@@ -123,8 +125,8 @@ pub fn logs_dir() -> Result<PathBuf> {
 /// When `HORON_AGENT_RUNTIME_DIR` is set (tests and sandboxed temp servers), it
 /// takes precedence so isolated runs never touch the real horon-agent home.
 pub fn durable_state_dir() -> PathBuf {
-    if let Ok(dir) = std::env::var("HORON_AGENT_RUNTIME_DIR") {
-        return PathBuf::from(dir).join("durable-state");
+    if let Some(dir) = non_blank_env_path("HORON_AGENT_RUNTIME_DIR") {
+        return dir.join("durable-state");
     }
     match horon_agent_dir() {
         Ok(dir) => dir.join("state"),

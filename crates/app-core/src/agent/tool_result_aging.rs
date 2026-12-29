@@ -168,7 +168,7 @@ impl Agent {
         if aged == 0 {
             return 0;
         }
-        if let Err(error) = self.session.save() {
+        if let Err(error) = self.save_session() {
             crate::logging::warn(&format!(
                 "[tool-result-aging] saving the condensed session failed; the next save records it: {error}"
             ));

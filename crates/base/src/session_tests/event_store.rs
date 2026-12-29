@@ -281,10 +281,29 @@ fn a_save_keeps_the_folder_and_name_another_process_gave() -> Result<()> {
     let mut other = Session::load(&live.id)?;
     assert_eq!(other.display_title(), Some("ours"));
     other.working_dir = Some("/newer".into());
+    other.mark_saved(Some("pinned".into()));
     other.save()?;
     drop(other);
+    assert!(live.sync_outside_metadata()?);
+    assert_eq!(live.working_dir.as_deref(), Some("/newer"));
+    assert!(live.saved);
+    assert_eq!(live.save_label.as_deref(), Some("pinned"));
     live.save()?;
-    assert_eq!(Session::load(&live.id)?.working_dir.as_deref(), Some("/newer"));
+    let reloaded = Session::load(&live.id)?;
+    assert_eq!(reloaded.working_dir.as_deref(), Some("/newer"));
+    assert!(reloaded.saved);
+    assert_eq!(reloaded.save_label.as_deref(), Some("pinned"));
+
+    // Outside edits to unmerged fields (such as trim_chars) are not silently
+    // reverted by a no-op save: they stay a SourceConflict.
+    let mut other = Session::load(&live.id)?;
+    other.trim_chars = Some(900);
+    other.save()?;
+    drop(other);
+    assert!(!live.sync_outside_metadata()?);
+    let conflict = live.save().unwrap_err().to_string();
+    assert!(conflict.contains("SourceConflict"), "{conflict}");
+    assert_eq!(Session::load(&live.id)?.trim_chars, Some(900));
     Ok(())
 }
 

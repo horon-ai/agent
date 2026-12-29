@@ -1480,17 +1480,14 @@ pub(super) async fn handle_resume_session(
             to_history_ms,
         ));
         let _ = client_event_tx.send(ServerEvent::Done { id });
-        // Resolve project-local MCP config against the resumed session's
-        // working dir, not the server process cwd (issue #420).
-        // Do not block on the agent lock here: the target agent may be busy
-        // mid-turn (lock held), and awaiting it would deadlock the resume.
+        // Resolve project-local MCP config against the resumed session's working dir (issue #420)
+        // without blocking on a busy mid-turn agent lock.
         let live_mcp = match live_target_agent.try_lock() {
-            Ok(guard) => Some((
-                working_dir_override
-                    .map(PathBuf::from)
-                    .or_else(|| guard.working_dir().map(PathBuf::from)),
-                guard.registry(),
-            )),
+            Ok(mut guard) => {
+                guard.sync_outside_metadata();
+                let dir = working_dir_override.or_else(|| guard.working_dir()).map(PathBuf::from);
+                Some((dir, guard.registry()))
+            }
             Err(_) => None,
         };
         if let Some((mcp_working_dir, target_registry)) = live_mcp {

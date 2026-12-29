@@ -103,8 +103,10 @@ pub fn operator_default_home() -> PathBuf {
 /// Read the boundary inputs from the environment and the resolved config.
 pub fn boundary_paths(gateway_enabled: bool) -> HostingPaths {
     HostingPaths {
-        home: std::env::var_os("HORON_HOME").map(PathBuf::from),
-        runtime_dir: std::env::var_os("HORON_AGENT_RUNTIME_DIR").map(PathBuf::from),
+        home: crate::storage::configured_home(),
+        runtime_dir: std::env::var_os("HORON_AGENT_RUNTIME_DIR")
+            .filter(|v| !v.to_string_lossy().trim().is_empty())
+            .map(PathBuf::from),
         operator_home: operator_default_home(),
         gateway_enabled,
     }

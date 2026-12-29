@@ -797,9 +797,7 @@ impl BridgeState {
                 Self::backfill_prompt_titles(&ids, &indexed_metadata, &mut metadata);
                 let metadata_loaded = list_started.elapsed();
                 for id in &ids {
-                    if !self.session_dirs.contains_key(id)
-                        && let Some(dir) = metadata.get(id).and_then(|metadata| metadata.working_dir.clone())
-                    {
+                    if let Some(dir) = metadata.get(id).and_then(|metadata| metadata.working_dir.clone()) {
                         self.session_dirs.insert(id.clone(), dir);
                     }
                 }
@@ -1740,9 +1738,7 @@ impl BridgeState {
                     if let Some(dir) = &working_dir
                         && !session_id.is_empty()
                     {
-                        self.session_dirs
-                            .entry(session_id.clone())
-                            .or_insert_with(|| dir.clone());
+                        self.session_dirs.insert(session_id.clone(), dir.clone());
                     }
                     let mut frames = vec![ServerFrame::reply(
                         api_id,
@@ -2901,7 +2897,7 @@ impl BridgeState {
         {
             return None;
         }
-        let home = match std::env::var_os("HORON_HOME") {
+        let home = match std::env::var_os("HORON_HOME").filter(|v| !v.to_string_lossy().trim().is_empty()) {
             Some(home) => std::path::PathBuf::from(home),
             None => std::path::Path::new(&std::env::var_os("HOME")?).join(".horon"),
         };
@@ -3020,6 +3016,7 @@ impl BridgeState {
     /// HoronAgent home for a todo-state request, rejecting ids unsafe for a path.
     pub(crate) fn horon_agent_home() -> Option<std::path::PathBuf> {
         std::env::var_os("HORON_HOME")
+            .filter(|v| !v.to_string_lossy().trim().is_empty())
             .map(std::path::PathBuf::from)
             .or_else(|| std::env::var_os("HOME").map(|home| std::path::Path::new(&home).join(".horon")))
     }
@@ -3321,7 +3318,7 @@ impl BridgeState {
     }
 
     fn app_config_dir() -> Option<std::path::PathBuf> {
-        if let Some(home) = std::env::var_os("HORON_HOME") {
+        if let Some(home) = std::env::var_os("HORON_HOME").filter(|v| !v.to_string_lossy().trim().is_empty()) {
             return Some(std::path::Path::new(&home).join("config/horon-agent"));
         }
         horon_agent_platform::paths::user_config_dir("horon-agent")

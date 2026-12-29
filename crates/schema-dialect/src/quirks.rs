@@ -50,7 +50,9 @@ fn store_path() -> Option<PathBuf> {
         if let Ok(explicit) = std::env::var("HORON_AGENT_SCHEMA_QUIRKS_PATH") {
             return Some(PathBuf::from(explicit));
         }
-        let home = if let Ok(horon_agent_home) = std::env::var("HORON_HOME") {
+        let home = if let Some(horon_agent_home) =
+            std::env::var_os("HORON_HOME").filter(|v| !v.to_string_lossy().trim().is_empty())
+        {
             PathBuf::from(horon_agent_home)
         } else {
             std::env::home_dir()

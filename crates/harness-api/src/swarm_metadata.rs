@@ -35,10 +35,13 @@ struct Member {
 /// Only swarm ownership is used, never a transcript's ordinary fork parent.
 /// Statuses describe the last persisted snapshot, not a live liveness probe.
 pub fn enrich_sessions_from_local_swarm_state(sessions: &mut [SessionInfo]) {
-    let dir = if let Ok(runtime) = std::env::var("HORON_AGENT_RUNTIME_DIR") {
+    let dir = if let Some(runtime) =
+        std::env::var_os("HORON_AGENT_RUNTIME_DIR").filter(|v| !v.to_string_lossy().trim().is_empty())
+    {
         std::path::PathBuf::from(runtime).join("durable-state")
     } else {
         let home = std::env::var_os("HORON_HOME")
+            .filter(|v| !v.to_string_lossy().trim().is_empty())
             .map(std::path::PathBuf::from)
             .or_else(|| {
                 std::env::var_os("HOME")

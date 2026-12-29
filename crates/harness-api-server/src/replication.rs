@@ -271,6 +271,7 @@ fn render_export(
 
 fn home_paths() -> Result<store::SessionPaths, store::StoreError> {
     let home = std::env::var_os("HORON_HOME")
+        .filter(|v| !v.to_string_lossy().trim().is_empty())
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|home| Path::new(&home).join(".horon")))
         .ok_or_else(|| {

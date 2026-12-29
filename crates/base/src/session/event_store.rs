@@ -309,11 +309,14 @@ pub(super) fn adopt_metadata_tail(
         return Ok(None);
     };
     let tail = &report.events[index + 1..];
-    let metadata_only = tail
-        .iter()
-        .all(|event| event.kind.as_str() == store::KnownEventKind::MetadataChanged.as_str());
-    if !metadata_only {
-        return Ok(None);
+    let mut expected_parent = head.clone();
+    for event in tail {
+        if event.kind.as_str() != store::KnownEventKind::MetadataChanged.as_str()
+            || event.parent_event_id.as_ref() != Some(&expected_parent)
+        {
+            return Ok(None);
+        }
+        expected_parent = event.event_id.clone();
     }
     Ok(tail.last().map(|event| event.event_id.clone()))
 }

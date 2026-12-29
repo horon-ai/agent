@@ -31,6 +31,7 @@ use crate::canonical::{text, write_canonical, write_json};
 use crate::error::{StoreError, StoreErrorCode};
 use crate::projection_payload::check_metadata;
 
+mod metadata_ext;
 mod provenance;
 pub use provenance::ResetProvenance;
 
@@ -783,13 +784,6 @@ pub struct SessionMetadata {
     /// and PID history. Never resurrected as runtime state.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub legacy_extensions: BTreeMap<String, Value>,
-}
-
-impl SessionMetadata {
-    /// An entry this build stores where older builds carry it through untouched.
-    pub fn extension(&self, key: &str) -> Option<&Value> {
-        self.legacy_extensions.get(key)
-    }
 }
 
 /// SessionCreated payload: the session's complete durable metadata.

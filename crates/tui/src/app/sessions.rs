@@ -163,12 +163,12 @@ impl App {
         let Some(id) = self.session_id.as_deref().filter(|_| self.workspace_is_local) else {
             return;
         };
-        if std::path::Path::new(directory).exists() {
+        if std::path::Path::new(directory).is_dir() {
             return;
         }
         let text = i18n::screen(self.language, i18n::ScreenKey::NoticeSessionFolderGone)
-            .replace("{dir}", directory)
-            .replace("{id}", id);
+            .replace("{id}", id)
+            .replace("{dir}", directory);
         self.warn(text);
     }
 

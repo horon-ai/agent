@@ -370,12 +370,16 @@ fn the_shell_of_a_session_goes_on_where_it_was_until_the_session_moves() {
     moved.save_session().unwrap();
     assert_eq!(Session::load(&id).unwrap().shell_dir, None);
 
-    // The same while the agent has the session open.
+    // The same while the agent has the session open: reattach/pre-turn sync sees
+    // the moved folder and clears stale shell_dir even before the next message.
     shell_dir::remember(&id, "/moved/sub".into());
     let mut stored = Session::load(&id).unwrap();
     stored.working_dir = Some("/work".into());
     stored.save().unwrap();
     drop(stored);
+    moved.sync_outside_metadata();
+    assert_eq!(moved.working_dir(), Some("/work"));
+    assert_eq!(shell_dir::of(&id), None);
     moved.add_message(Role::User, text("go on"));
     moved.save_session().unwrap();
     assert_eq!(moved.working_dir(), Some("/work"));

@@ -138,7 +138,10 @@ pub(super) async fn resolve_target_subscribe_working_dir(
     let resolved = if let Some(live) = live {
         // Contention is expected during a turn, not a failed session lookup.
         let idle_cwd = match live.try_lock() {
-            Ok(agent) => agent.working_dir().map(str::to_string),
+            Ok(mut agent) => {
+                agent.sync_outside_metadata();
+                agent.working_dir().map(str::to_string)
+            }
             Err(_) => None,
         };
         if idle_cwd.is_some() {

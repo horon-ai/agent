@@ -39,6 +39,7 @@ impl Agent {
 
     /// Run a single turn with the given user message
     pub async fn run_once(&mut self, user_message: &str) -> Result<()> {
+        self.sync_outside_metadata();
         // One turn, one package generation: the snapshot is captured here, as
         // the tool list and its index are frozen on the first request of a turn.
         self.enter_package_generation().await;
@@ -86,6 +87,7 @@ impl Agent {
         user_message: &str,
         display_role: Option<crate::session::StoredDisplayRole>,
     ) -> Result<String> {
+        self.sync_outside_metadata();
         self.enter_package_generation().await;
         self.report_hosted_refusals();
         self.resolve_armed_effort(false, display_role);
@@ -130,6 +132,7 @@ impl Agent {
         display_role: Option<crate::session::StoredDisplayRole>,
         mut report: Option<crate::server::foreground_state::TurnReport>,
     ) -> Result<()> {
+        self.sync_outside_metadata();
         self.enter_package_generation().await;
         // Inject any pending notifications before the user message
         let alerts = self.take_alerts();

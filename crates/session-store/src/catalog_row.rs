@@ -37,14 +37,16 @@ impl Summary {
     /// The name this session goes by: the one a person gave, then the one its
     /// work or a model gave.
     pub fn given_title(&self) -> Option<&str> {
+        let save_label = self.saved.then_some(self.save_label.as_deref()).flatten();
         [
-            &self.custom_title,
-            &self.save_label,
-            &self.todo_title,
-            &self.generated_title,
+            self.custom_title.as_deref(),
+            save_label,
+            self.todo_title.as_deref(),
+            self.generated_title.as_deref(),
         ]
         .into_iter()
-        .filter_map(|title| title.as_deref().map(str::trim))
+        .flatten()
+        .map(str::trim)
         .find(|title| !title.is_empty())
     }
 }
@@ -191,5 +193,35 @@ impl CatalogEntry {
             archived: archive.is_some_and(|a| a.archived),
             source: Some(self.source.clone()),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn given_title_ignores_save_label_when_session_is_not_saved() {
+        let mut summary = Summary {
+            session_id: SessionId::parse("unsaved_label").unwrap(),
+            has_parent: false,
+            branch: false,
+            head: EventId::new_v4(),
+            metadata_updated_at: Timestamp::now(),
+            last_active_at_ms: None,
+            generated_title: Some("generated".into()),
+            todo_title: None,
+            title: Some("first prompt".into()),
+            custom_title: None,
+            working_dir: None,
+            saved: false,
+            save_label: Some("stale bookmark".into()),
+            updated_at: Timestamp::now(),
+            archived: false,
+            source: None,
+        };
+        assert_eq!(summary.given_title(), Some("generated"));
+        summary.saved = true;
+        assert_eq!(summary.given_title(), Some("stale bookmark"));
     }
 }

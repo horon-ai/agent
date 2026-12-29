@@ -66,11 +66,14 @@ fn canonical_stats(paths: &store::SessionPaths, id: &store::SessionId) -> Option
 }
 
 fn sessions_dir() -> Option<PathBuf> {
-    let home = std::env::var_os("HORON_HOME").map(PathBuf::from).or_else(|| {
-        std::env::var_os("HOME")
-            .or_else(|| std::env::var_os("USERPROFILE"))
-            .map(|home| PathBuf::from(home).join(".horon"))
-    })?;
+    let home = std::env::var_os("HORON_HOME")
+        .filter(|v| !v.to_string_lossy().trim().is_empty())
+        .map(PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("HOME")
+                .or_else(|| std::env::var_os("USERPROFILE"))
+                .map(|home| PathBuf::from(home).join(".horon"))
+        })?;
     Some(home.join("sessions"))
 }
 

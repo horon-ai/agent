@@ -266,10 +266,9 @@ impl PlatformAdapter for Adapter {
     fn user_runtime_dir() -> Option<PathBuf> {
         // Every macOS process gets a private per-user temporary directory here,
         // which is both cheaper and more private than the shared one.
-        match std::env::var("TMPDIR") {
-            Ok(directory) => Some(PathBuf::from(directory)),
-            Err(_) => None,
-        }
+        std::env::var_os("TMPDIR")
+            .filter(|directory| !directory.to_string_lossy().trim().is_empty())
+            .map(PathBuf::from)
     }
 
     fn host_resources(disk_path: Option<&Path>) -> PlatformResources {

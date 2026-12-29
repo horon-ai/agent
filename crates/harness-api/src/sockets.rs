@@ -14,11 +14,9 @@ use std::path::PathBuf;
 
 /// Runtime directory holding the daemon and API sockets.
 pub fn runtime_dir() -> PathBuf {
-    // Set but empty is unset: it would name the working directory.
+    // Set but blank is unset: it would name the working directory or a folder called ` `.
     for key in ["HORON_AGENT_RUNTIME_DIR", "XDG_RUNTIME_DIR"] {
-        if let Ok(dir) = std::env::var(key)
-            && !dir.is_empty()
-        {
+        if let Some(dir) = std::env::var_os(key).filter(|v| !v.to_string_lossy().trim().is_empty()) {
             return PathBuf::from(dir);
         }
     }
