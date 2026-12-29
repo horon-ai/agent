@@ -58,6 +58,12 @@ impl Agent {
     /// in-flight turn.
     pub(crate) fn install_forked_transcript(&mut self, source: &crate::session::Session) -> anyhow::Result<()> {
         self.session.inherit_history(source)?;
+        self.session.memory_off = source.memory_off;
+        self.session.memory_backend = source.memory_backend;
+        super::memory_runtime::keep_allowed_choice(&mut self.session);
+        self.memory_enabled = super::memory_runtime::resolved_memory_enabled(&self.session, crate::config::config());
+        self.recompute_memory_tool_policy();
+        self.sync_memory_context_registration();
         self.session.append_fork_notice(&source.id, source.display_name());
         self.session.save()
     }

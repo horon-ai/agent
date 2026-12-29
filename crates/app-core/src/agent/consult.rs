@@ -27,6 +27,8 @@ impl Agent {
     /// unless either of the two is a consult or a named role.
     pub(super) fn replace_session(&mut self, mut session: Session) {
         super::memory_runtime::keep_allowed_choice(&mut session);
+        super::tool_result_trim::adopt(&session);
+        self.memory_enabled = super::memory_runtime::resolved_memory_enabled(&session, crate::config::config());
         let limited = is_limited(&self.session) || is_limited(&session);
         self.install_restored_session(session);
         if !limited {

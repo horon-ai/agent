@@ -303,6 +303,39 @@ fn parse_claude_family_version(base: &str) -> (Option<&str>, Option<(u32, u32)>)
     (family, version)
 }
 
+/// The family a Claude Code short name stands for: `sonnet`, `opus`, `haiku` or
+/// `fable`, with or without `[1m]`.
+pub fn claude_short_name(model: &str) -> Option<&'static str> {
+    let name = anthropic_strip_1m_suffix(model.trim());
+    ["sonnet", "opus", "haiku", "fable"]
+        .into_iter()
+        .find(|family| name.eq_ignore_ascii_case(family))
+}
+
+/// The newest Claude model of `family` in `offered`, however the provider
+/// spells it (`anthropic/claude-sonnet-4.6`, `us.anthropic.claude-…-v1:0`).
+pub fn newest_claude<'a>(family: &str, offered: &'a [String]) -> Option<&'a str> {
+    let version = |model: &str| {
+        let model = model.to_ascii_lowercase();
+        let words: Vec<&str> = model[model.find("claude")?..]
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .collect();
+        // A number of more than three digits is a release date.
+        let mut numbers = words.iter().flat_map(|word| word.parse::<u16>()).filter(|n| *n < 1000);
+        let version = (numbers.next(), numbers.next());
+        words.contains(&family).then_some(version)
+    };
+    let mut newest = None;
+    for model in offered {
+        if let Some(version) = version(model)
+            && newest.is_none_or(|(best, _)| version > best)
+        {
+            newest = Some((version, model.as_str()));
+        }
+    }
+    newest.map(|(_, model)| model)
+}
+
 /// Reasoning-effort capabilities for a Claude model.
 ///
 /// Known generations are pinned to what the live API accepts (verified live
@@ -394,6 +427,27 @@ pub fn anthropic_map_tool_name_from_oauth(name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_claude_code_short_name_is_the_newest_model_of_its_family() {
+        let offered = |models: &[&str]| models.iter().map(|model| model.to_string()).collect::<Vec<_>>();
+        let models = offered(&[
+            "gpt-5.5",
+            "anthropic/claude-sonnet-4.6",
+            "anthropic/claude-sonnet-5",
+            "anthropic/claude-3.7-sonnet",
+            "us.anthropic.claude-haiku-4-5-20251001-v1:0",
+            "anthropic/claude-opus-4-20250514",
+            "anthropic/claude-opus-4.8",
+        ]);
+        let named = |name: &str| super::newest_claude(super::claude_short_name(name)?, &models);
+        assert_eq!(named("sonnet"), Some("anthropic/claude-sonnet-5"));
+        assert_eq!(named("Opus[1m]"), Some("anthropic/claude-opus-4.8"));
+        assert_eq!(named("haiku"), Some("us.anthropic.claude-haiku-4-5-20251001-v1:0"));
+        assert_eq!(named("fable"), None);
+        assert_eq!(super::claude_short_name("claude-sonnet-5"), None);
+        assert_eq!(super::newest_claude("sonnet", &offered(&["my-sonnet"])), None);
+    }
 
     #[test]
     fn oauth_tool_name_mapping_is_reversible_for_known_tools() {

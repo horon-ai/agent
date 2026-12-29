@@ -2,7 +2,7 @@ use super::{
     Registry, Tool, ToolContext, ToolEffects, ToolOutput, WeakRegistry, session_policy, session_tool_policy_shared,
     yield_result,
 };
-use crate::agent_defs::selection::{Layers, Selection, select};
+use crate::agent_defs::selection::{Layers, Selection, definition_model, select};
 use crate::agent_defs::{self, AgentDefinition, AgentDefinitionError, CHILD_TOOLS, MEMORY_CHILD_TOOLS};
 use crate::background;
 use crate::provider::Provider;
@@ -24,6 +24,13 @@ pub(super) struct Parent {
     model: Option<String>,
     cache_root: Option<String>,
     soft_interrupts: horon_agent_agent_runtime::SoftInterruptQueue,
+}
+
+/// The models that the provider of the root session `session_id` lists.
+pub(super) fn offered_models(session_id: &str) -> Vec<String> {
+    session_tool_policy_shared(session_id)
+        .and_then(|policy| policy.task_parent.as_ref()?.provider.upgrade())
+        .map_or_else(Vec::new, |provider| provider.available_models_for_switching())
 }
 
 pub(crate) fn bind_task_parent(
@@ -103,6 +110,7 @@ impl Assignment {
         permitted: &[&str],
         session_model: Option<&str>,
         preset: Option<&str>,
+        offered: &[String],
     ) -> Result<Prepared> {
         ensure!(!self.task.trim().is_empty(), "Task {} is empty", index + 1);
         let agent = self.agent.as_deref().map(str::trim).unwrap_or(agent_defs::TASK_ALIAS);
@@ -136,7 +144,7 @@ impl Assignment {
                 .and_then(|name| config.model_presets.get(name))
                 .map_or([None, None], |preset| preset.subagent_layers(&role.name)),
             setting: config.subagents.get(&role.name),
-            definition_model: role.model.as_deref(),
+            definition_model: definition_model(role.model.as_deref(), offered),
             definition_effort: role.effort.as_deref(),
             session_model,
             task_model: config.agents.task_model.as_deref(),
@@ -270,13 +278,15 @@ impl Tool for TaskTool {
                     && !super::sdk::custom(&ctx.session_id, name)
             })
             .collect();
+        let provider = parent.provider.upgrade().context("The parent provider has closed")?;
+        let offered = provider.available_models_for_switching();
         let prepared = input
             .tasks
             .into_iter()
             .enumerate()
             .map(|(index, task)| {
                 let preset = policy.model_preset.as_deref();
-                task.prepare(index, &ctx, &permitted, parent.model.as_deref(), preset)
+                task.prepare(index, &ctx, &permitted, parent.model.as_deref(), preset, &offered)
             })
             .collect::<Result<Vec<_>>>()?;
         let approval = super::run_approval::stricter(
@@ -287,7 +297,6 @@ impl Tool for TaskTool {
             && !input.blocking.unwrap_or(false)
             && parent.persistent
             && super::session_can_reach(&registry, &ctx.session_id, "wait");
-        let provider = parent.provider.upgrade().context("The parent provider has closed")?;
         let launch = Arc::new(worker::Launch {
             parent: ctx.session_id.clone(),
             parent_soft_interrupts: parent.soft_interrupts.clone(),

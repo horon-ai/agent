@@ -78,7 +78,7 @@ effort: high
 You review the change you are given and report concrete defects.
 ```
 
-`tools` names whole tools; without the line, or with `*`, the role gets every child tool. A role whose list names no tool that exists fails the call. `disallowedTools`, from a definition written for Claude Code, takes tools away: `Bash` takes every tool that runs a command, `Edit` and `Write` every tool that changes files that way, and `mcp__<server>` every tool of that server.
+`tools` names whole tools; without the line, or with `*`, the role gets every child tool. A role whose list names no tool that exists fails the call. `disallowedTools`, from a definition written for Claude Code, takes tools away: `Bash` takes every tool that runs a command, `Edit` and `Write` every tool that changes files that way, and `mcp__<server>` every tool of that server. A `model` of `sonnet`, `opus`, `haiku` or `fable` is the newest Claude model of that family that the provider lists; without one, the choice is left to the next layer, in the end the parent's model.
 
 Explicit spawn arguments override the definition. Both `swarm` `action: "list_agent_defs"` and `horon agents` label each entry's scope (`project`, `user`, or `bundled`).
 

@@ -1,6 +1,7 @@
 //! What a definition asks for that a subagent will not get.
 
 use super::{AgentDefinition, ToolList};
+use horon_agent_provider_core::anthropic::claude_short_name;
 use std::collections::BTreeSet;
 
 /// The tools a `task` subagent can be given.
@@ -55,7 +56,16 @@ impl AgentDefinition {
                 Some(format!("{name:?} gives a `task` subagent nothing: it has no such tool"))
             }
         });
-        self.unread_note().into_iter().chain(taken).chain(tools).collect()
+        let model = self.model.as_deref().filter(|model| claude_short_name(model).is_some());
+        let model = model.map(|model| {
+            format!("{model:?} is the newest such model that the provider lists, or the parent's model without one")
+        });
+        self.unread_note()
+            .into_iter()
+            .chain(model)
+            .chain(taken)
+            .chain(tools)
+            .collect()
     }
 
     /// What the definition lists under `disallowedTools`, as it is written there.
@@ -141,6 +151,8 @@ mod tests {
         let without = Vec::from_iter(definition.without());
         assert_eq!(without, ["apply_patch", "ast_edit", "edit", "mcp__db", "replace"]);
         assert_eq!(definition.notes(), Vec::<String>::new());
+        assert!(notes("model: Sonnet")[0].contains("newest"));
+        assert_eq!(notes("model: gpt-5"), Vec::<String>::new());
         // A misspelled `tools` would leave the subagent with every tool.
         assert!(notes("tool: read")[0].contains("header: tool."));
         for definition in bundled::definitions() {

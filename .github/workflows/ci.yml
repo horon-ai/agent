@@ -2812,6 +2812,10 @@ jobs:
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
             --timeout 600 --min-passed 6 \
             -- plan_mode::tests:: --nocapture
+          python3 scripts/ci/run_lib_tests.py \
+            --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
+            --timeout 600 --min-passed 6 \
+            -- agent::tests::session_events:: --nocapture
 
       - name: Run integration contracts
         shell: bash

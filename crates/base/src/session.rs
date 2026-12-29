@@ -292,6 +292,9 @@ pub struct Session {
     /// The memory backend the user chose for this session.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub memory_backend: Option<crate::config::MemoryBackendKind>,
+    /// The size over which `/trim apply` shortens old tool results in requests.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trim_chars: Option<usize>,
     /// Whether this is a debug/test session (created via debug socket)
     #[serde(default)]
     pub is_debug: bool,
@@ -716,6 +719,7 @@ impl Session {
             role_tools: None,
             memory_off: false,
             memory_backend: None,
+            trim_chars: None,
             is_debug,
             saved: false,
             save_label: None,
@@ -792,6 +796,7 @@ impl Session {
             role_tools: None,
             memory_off: false,
             memory_backend: None,
+            trim_chars: None,
             is_debug,
             saved: false,
             save_label: None,

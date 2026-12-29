@@ -21,6 +21,8 @@ impl Session {
             && self.title.is_none()
             && self.parent_id.is_none()
             && self.system_prompt.is_none()
+            && !self.memory_off
+            && self.memory_backend.is_none()
             && !self.is_debug
         {
             return Ok(());

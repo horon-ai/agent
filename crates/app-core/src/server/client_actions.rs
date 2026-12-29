@@ -142,16 +142,15 @@ pub(super) async fn handle_set_feature(
     match feature {
         FeatureToggle::Memory => {
             let mut agent_guard = agent.lock().await;
-            if enabled {
-                // An explicit enable restores the last backend or selects the
-                // policy fallback, so the toggle cannot leave the session at
-                // `enabled = true` with an `off` backend.
-                agent_guard.enable_memory().await;
+            let persist = if enabled {
+                agent_guard.enable_memory().await.map(|_| ())
             } else {
-                agent_guard.turn_memory_off();
-                // Disabling memory resolves the session to `off`, so the tool
-                // surface follows the toggle instead of keeping the wiki tool.
+                let res = agent_guard.turn_memory_off();
                 agent_guard.sync_memory_backend_tools().await;
+                res
+            };
+            if let Err(err) = persist {
+                crate::logging::warn(&format!("Failed to persist memory toggle: {err}"));
             }
             drop(agent_guard);
             if !enabled {

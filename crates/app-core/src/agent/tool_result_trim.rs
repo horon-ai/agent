@@ -160,6 +160,13 @@ pub fn set_policy(session_id: &str, policy: TrimPolicy) {
     policies().insert(session_id.to_owned(), policy);
 }
 
+/// Apply the trim that `session` was stored with, now that an agent opens it.
+pub(crate) fn adopt(session: &crate::session::Session) {
+    if let Some(Ok(policy)) = session.trim_chars.map(TrimPolicy::new) {
+        set_policy(&session.id, policy);
+    }
+}
+
 /// Turn the trim off. Returns whether one was on.
 pub fn clear_policy(session_id: &str) -> bool {
     policies().remove(session_id).is_some()
@@ -227,6 +234,8 @@ impl crate::agent::Agent {
             Some("apply") => {
                 let policy = choose(limit)?;
                 set_policy(&session_id, policy);
+                self.session.trim_chars = Some(policy.max_chars);
+                self.persist_session_best_effort("trim choice");
                 let stats = preview(&self.provider_messages(), policy);
                 Ok((
                     serde_json::json!({"active": policy.max_chars, "preview": {"max_chars": policy.max_chars, "results": stats.results, "chars_removed": stats.chars_removed}}),
@@ -235,6 +244,8 @@ impl crate::agent::Agent {
             }
             Some("off") => {
                 let was_on = clear_policy(&session_id);
+                self.session.trim_chars = None;
+                self.persist_session_best_effort("trim choice");
                 Ok((serde_json::json!({"active": null}), off_text(lang, was_on)))
             }
             Some(other) => bail!(in_language!(
@@ -250,43 +261,24 @@ impl crate::agent::Agent {
 }
 
 fn status_text(lang: Language, current: Option<TrimPolicy>, policy: TrimPolicy, stats: &TrimStats) -> String {
-    let state = match current.map(|active| active.max_chars) {
-        Some(limit) => in_language!(
+    let (removed, results, limit) = (stats.chars_removed, stats.results, policy.max_chars);
+    match current.map(|active| active.max_chars) {
+        Some(active) => in_language!(
             lang,
-            "The trim is on at {limit} characters.",
-            "트리밍이 {limit}자 기준으로 켜져 있습니다.",
-            "トリムは {limit} 文字でオンです。",
-            "裁剪已开启，上限为 {limit} 个字符。",
-            "El recorte está activo a partir de {limit} caracteres.",
+            "The trim is on at {active} characters. At {limit} characters the next requests carry {removed} fewer characters across {results} old tool result(s). Recent messages and error results are kept whole. Use `/trim off` to turn it off.",
+            "트리밍이 {active}자 기준으로 켜져 있습니다. {limit}자 기준이면 오래된 도구 결과 {results}개에서 {removed}자가 다음 요청부터 빠집니다. 최근 메시지와 오류 결과는 그대로 둡니다. 끄려면 `/trim off`를 쓰세요.",
+            "トリムは {active} 文字でオンです。{limit} 文字では、古いツール結果 {results} 件から {removed} 文字が次のリクエストから省かれます。最近のメッセージとエラー結果はそのままです。オフにするには `/trim off` を使います。",
+            "裁剪已开启，上限为 {active} 个字符。以 {limit} 个字符计，后续请求会从 {results} 个旧工具结果中省去 {removed} 个字符。最近的消息和错误结果保持完整。使用 `/trim off` 关闭。",
+            "El recorte está activo a partir de {active} caracteres. Con {limit} caracteres, las próximas solicitudes llevan {removed} caracteres menos en {results} resultado(s) antiguos. Los mensajes recientes y los errores se conservan enteros. Usa `/trim off` para desactivarlo.",
         ),
         None => in_language!(
             lang,
-            "The trim is off.",
-            "트리밍이 꺼져 있습니다.",
-            "トリムはオフです。",
-            "裁剪已关闭。",
-            "El recorte está desactivado.",
+            "The trim is off. The next requests would carry {removed} fewer characters across {results} old tool result(s) over {limit} characters. Recent messages and error results are kept whole. Use `/trim apply` to turn it on.",
+            "트리밍이 꺼져 있습니다. 켜면 {limit}자를 넘는 오래된 도구 결과 {results}개에서 {removed}자가 다음 요청부터 빠집니다. 최근 메시지와 오류 결과는 그대로 둡니다. 켜려면 `/trim apply`를 쓰세요.",
+            "トリムはオフです。オンにすると、{limit} 文字を超える古いツール結果 {results} 件から {removed} 文字が次のリクエストから省かれます。最近のメッセージとエラー結果はそのままです。オンにするには `/trim apply` を使います。",
+            "裁剪已关闭。开启后，后续请求会从 {results} 个超过 {limit} 个字符的旧工具结果中省去 {removed} 个字符。最近的消息和错误结果保持完整。使用 `/trim apply` 开启。",
+            "El recorte está desactivado. Las próximas solicitudes llevarían {removed} caracteres menos en {results} resultado(s) antiguos de más de {limit} caracteres. Los mensajes recientes y los errores se conservan enteros. Usa `/trim apply` para activarlo.",
         ),
-    };
-    let (removed, results, limit) = (stats.chars_removed, stats.results, policy.max_chars);
-    if current.is_some() {
-        in_language!(
-            lang,
-            "{state} The next requests will carry {removed} fewer characters across {results} old tool result(s) over {limit} characters. Recent messages and error results are kept whole.",
-            "{state} 다음 요청에서 {limit}자를 넘는 오래된 도구 결과 {results}개의 {removed}자가 줄어듭니다. 최근 메시지와 오류 결과는 그대로 둡니다.",
-            "{state} 次のリクエストでは {limit} 文字を超える古いツール結果 {results} 件から {removed} 文字が省かれます。最近のメッセージとエラー結果はそのままです。",
-            "{state} 后续请求将从 {results} 个超过 {limit} 个字符的旧工具结果中省去 {removed} 个字符。最近的消息和错误结果保持完整。",
-            "{state} Las próximas solicitudes llevarán {removed} caracteres menos en {results} resultado(s) antiguos de más de {limit} caracteres. Los mensajes recientes y los errores se conservan enteros.",
-        )
-    } else {
-        in_language!(
-            lang,
-            "{state} The next requests would carry {removed} fewer characters across {results} old tool result(s) over {limit} characters. Recent messages and error results are kept whole. Use `/trim apply` to turn it on.",
-            "{state} 켜면 {limit}자를 넘는 오래된 도구 결과 {results}개에서 {removed}자가 다음 요청부터 빠집니다. 최근 메시지와 오류 결과는 그대로 둡니다. 켜려면 `/trim apply`를 쓰세요.",
-            "{state} オンにすると、{limit} 文字を超える古いツール結果 {results} 件から {removed} 文字が次のリクエストから省かれます。最近のメッセージとエラー結果はそのままです。オンにするには `/trim apply` を使います。",
-            "{state} 开启后，后续请求会从 {results} 个超过 {limit} 个字符的旧工具结果中省去 {removed} 个字符。最近的消息和错误结果保持完整。使用 `/trim apply` 开启。",
-            "{state} Las próximas solicitudes llevarían {removed} caracteres menos en {results} resultado(s) antiguos de más de {limit} caracteres. Los mensajes recientes y los errores se conservan enteros. Usa `/trim apply` para activarlo.",
-        )
     }
 }
 
