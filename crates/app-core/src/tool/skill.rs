@@ -292,13 +292,16 @@ impl SkillTool {
             Ok(true) => {
                 // Re-read to get updated info
                 if let Some(skill) = registry.get(&name) {
-                    Ok(ToolOutput::new(format!(
+                    let mut output = format!(
                         "Reloaded skill '{}'\n\nDescription: {}\nPath: {}",
                         name,
                         skill.description,
                         skill.path.display()
-                    ))
-                    .with_title(format!("Skills: Reloaded {}", name)))
+                    );
+                    if skill.user_only {
+                        output.push_str("\nOnly the user starts it: use it when they name it");
+                    }
+                    Ok(ToolOutput::new(output).with_title(format!("Skills: Reloaded {}", name)))
                 } else {
                     Ok(ToolOutput::new(format!("Reloaded skill '{}'", name))
                         .with_title(format!("Skills: Reloaded {}", name)))
@@ -346,7 +349,14 @@ impl SkillTool {
                 );
 
                 for skill in skills {
-                    output.push_str(&format!("- /{}: {}\n", skill.name, skill.description));
+                    if skill.user_only {
+                        output.push_str(&format!(
+                            "- /{}: {} (only the user starts it)\n",
+                            skill.name, skill.description
+                        ));
+                    } else {
+                        output.push_str(&format!("- /{}: {}\n", skill.name, skill.description));
+                    }
                 }
 
                 Ok(ToolOutput::new(output).with_title(format!("Skills: Reloaded {}", global_count)))

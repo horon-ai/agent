@@ -82,10 +82,14 @@ async fn effective_registry(ctx: &ToolContext) -> SkillRegistry {
 /// next call can use one instead of asking for the list first.
 fn unknown_skill(registry: &SkillRegistry, reference: &str) -> anyhow::Error {
     const LISTED: usize = 40;
-    let mut names: Vec<&str> = registry.list().into_iter().map(|skill| skill.name.as_str()).collect();
+    let mut names: Vec<&str> = registry
+        .offered()
+        .into_iter()
+        .map(|skill| skill.name.as_str())
+        .collect();
     names.sort_unstable();
     if names.is_empty() {
-        return anyhow!("skill:// names no installed skill: {reference}. No skills are installed.");
+        return anyhow!("skill:// names no installed skill: {reference}. No skills are available.");
     }
     let more = names.len().saturating_sub(LISTED);
     names.truncate(LISTED);

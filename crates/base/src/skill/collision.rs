@@ -48,7 +48,7 @@ pub(super) struct Resolution {
 /// different from the renamed second one. Callers match on the name the
 /// frontmatter declared first.
 fn same_frontmatter(a: &Skill, b: &Skill) -> bool {
-    a.description == b.description && a.allowed_tools == b.allowed_tools
+    a.description == b.description && a.allowed_tools == b.allowed_tools && a.user_only == b.user_only
 }
 
 /// Size and digest of a whole file, read only to prove two candidates equal.

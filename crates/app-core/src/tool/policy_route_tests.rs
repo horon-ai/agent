@@ -351,3 +351,70 @@ async fn flat_ask_and_skill_content_alias_dispatch_through_registry() {
         .to_string();
     assert!(alias_err.contains("Invalid skill name"), "{alias_err}");
 }
+
+#[tokio::test]
+async fn user_only_skill_hidden_from_read_suggestions_and_marked_in_manage_skill() {
+    let project = tempfile::tempdir().expect("project tempdir");
+    let root = project.path();
+    // Prefix with `00-` so both skills sort ahead of any host-installed global
+    // skills inside the 40-item `Available:` suggestion list.
+    let visible = root.join(".claude/skills/00-visible-skill-1472");
+    let hidden = root.join(".claude/skills/00-user-only-skill-1472");
+    std::fs::create_dir_all(&visible).expect("visible dir");
+    std::fs::create_dir_all(&hidden).expect("hidden dir");
+    std::fs::write(
+        visible.join("SKILL.md"),
+        "---\nname: 00-visible-skill-1472\ndescription: Visible skill\n---\nVisible body.\n",
+    )
+    .expect("write visible");
+    std::fs::write(
+        hidden.join("SKILL.md"),
+        "---\nname: 00-user-only-skill-1472\ndescription: Release only\ndisable-model-invocation: true\n---\nUser-only body.\n",
+    )
+    .expect("write hidden");
+
+    let mut ctx = context("policy-route-user-only-skill");
+    ctx.working_dir = Some(root.to_path_buf());
+
+    // `read skill://<missing>` must not advertise `user_only` skills to the model.
+    let read_tool = read::ReadTool::new();
+    let missing_err = read_tool
+        .execute(json!({"file_path": "skill://no-such-skill-1472"}), ctx.clone())
+        .await
+        .expect_err("unknown skill must error")
+        .to_string();
+    assert!(missing_err.contains("00-visible-skill-1472"), "{missing_err}");
+    assert!(!missing_err.contains("00-user-only-skill-1472"), "{missing_err}");
+
+    // Explicit `read skill://<user_only>` still succeeds when the user invokes it.
+    let read_ok = read_tool
+        .execute(json!({"file_path": "skill://00-user-only-skill-1472"}), ctx.clone())
+        .await
+        .expect("explicit read of user_only skill must succeed");
+    assert!(read_ok.output.contains("User-only body."), "{}", read_ok.output);
+
+    // `manage_skill list` and `reload_all` both mark user-only skills explicitly.
+    let skill_tool = skill::SkillTool::new(Arc::new(tokio::sync::RwLock::new(
+        crate::skill::SkillRegistry::default(),
+    )));
+    let list_out = skill_tool
+        .execute(json!({"action": "list"}), ctx.clone())
+        .await
+        .expect("manage_skill list");
+    assert!(
+        list_out.output.contains("00-user-only-skill-1472") && list_out.output.contains("Only the user starts it"),
+        "{}",
+        list_out.output
+    );
+    let reload_all_out = skill_tool
+        .execute(json!({"action": "reload_all"}), ctx)
+        .await
+        .expect("manage_skill reload_all");
+    assert!(
+        reload_all_out
+            .output
+            .contains("- /00-user-only-skill-1472: Release only (only the user starts it)"),
+        "{}",
+        reload_all_out.output
+    );
+}

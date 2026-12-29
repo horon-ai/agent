@@ -29,7 +29,12 @@ pub(crate) struct SkillFrontmatter {
     pub(crate) description: String,
     #[serde(rename = "allowed-tools")]
     pub(crate) allowed_tools: Option<AllowedTools>,
-    #[serde(rename = "disable-model-invocation", default)]
+    #[serde(
+        rename = "disable-model-invocation",
+        alias = "disable_model_invocation",
+        alias = "disableModelInvocation",
+        default
+    )]
     disable_model_invocation: serde_yaml::Value,
 }
 
@@ -38,7 +43,12 @@ impl SkillFrontmatter {
     pub(crate) fn user_only(&self) -> bool {
         match &self.disable_model_invocation {
             serde_yaml::Value::Bool(set) => *set,
-            serde_yaml::Value::String(text) => ["true", "yes", "on"].iter().any(|yes| text.eq_ignore_ascii_case(yes)),
+            serde_yaml::Value::String(text) => {
+                let trimmed = text.trim();
+                ["true", "yes", "on"]
+                    .iter()
+                    .any(|yes| trimmed.eq_ignore_ascii_case(yes))
+            }
             _ => false,
         }
     }
@@ -279,12 +289,62 @@ mod tests {
     #[test]
     fn a_skill_kept_for_the_user_says_so_in_any_spelling() {
         let user_only = |line: &str| {
-            let text = format!("---\nname: a\ndescription: b\n{line}\n---\nbody");
+            let text = format!("---\nname: a\ndescription: Deploy: staging & prod\n{line}\n---\nbody");
             super::parse_text(&text).unwrap().frontmatter.user_only()
         };
         assert!(user_only("disable-model-invocation: true"));
+        assert!(user_only("disable-model-invocation: \" true \""));
         assert!(user_only("disable-model-invocation: \"yes\""));
+        assert!(user_only("disable-model-invocation: on"));
+        assert!(user_only("disable_model_invocation: true"));
+        assert!(user_only("disableModelInvocation: true"));
         assert!(!user_only("disable-model-invocation: false"));
+        assert!(!user_only("disable-model-invocation: [1, 2]"));
+        assert!(!user_only("disable-model-invocation: 42"));
         assert!(!user_only("license: MIT"));
+    }
+
+    #[test]
+    fn project_overlay_offered_hides_user_only_while_list_and_get_keep_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let public_dir = root.join(".claude/skills/public-skill");
+        let hidden_dir = root.join(".claude/skills/deploy-prod");
+        std::fs::create_dir_all(&public_dir).unwrap();
+        std::fs::create_dir_all(&hidden_dir).unwrap();
+        std::fs::write(
+            public_dir.join("SKILL.md"),
+            "---\nname: public-skill\ndescription: General helper\n---\nHelp.\n",
+        )
+        .unwrap();
+        std::fs::write(
+            hidden_dir.join("SKILL.md"),
+            "---\nname: deploy-prod\ndescription: Deploy: production release\ndisable-model-invocation: true\n---\nShip it.\n",
+        )
+        .unwrap();
+
+        let registry = crate::skill::SkillRegistry::load_project_overlay(Some(root)).unwrap();
+        assert!(registry.get("public-skill").is_some_and(|skill| !skill.user_only));
+        assert!(registry.get("deploy-prod").is_some_and(|skill| skill.user_only));
+        assert_eq!(registry.list().len(), 2);
+
+        let offered: Vec<&str> = registry
+            .offered()
+            .into_iter()
+            .map(|skill| skill.name.as_str())
+            .collect();
+        assert_eq!(offered, vec!["public-skill"]);
+
+        let infos: Vec<crate::prompt::SkillInfo> = registry
+            .offered()
+            .into_iter()
+            .map(|skill| crate::prompt::SkillInfo {
+                name: skill.name.clone(),
+                description: skill.description.clone(),
+            })
+            .collect();
+        let section = crate::prompt::build_available_skills_section(&infos).unwrap();
+        assert!(section.contains("public-skill"), "{section}");
+        assert!(!section.contains("deploy-prod"), "{section}");
     }
 }
