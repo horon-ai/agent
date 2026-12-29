@@ -547,10 +547,24 @@ impl Agent {
 
     /// This session's own advisor choice; `None` follows `[advisor] enabled`.
     pub fn advisor_enabled(&self) -> Option<bool> {
-        self.advisor_enabled
+        self.advisor_enabled.or_else(|| {
+            // A choice saved before the administrator fixed the setting gives way.
+            let fixed = crate::config::Config::managed_file_for("advisor.enabled").is_some();
+            self.session.advisor.filter(|_| !fixed)
+        })
     }
 
-    /// Turning the advisor off drops its worker, so no new advisor work starts
+    /// Turn the advisor on or off for this session, also when it is opened again.
+    pub(crate) fn choose_advisor(&mut self, enabled: bool) -> anyhow::Result<()> {
+        let configured = crate::config::config().advisor.enabled;
+        crate::config::Managed::current().keep("advisor.enabled", enabled != configured)?;
+        self.set_advisor_enabled(enabled);
+        self.session.advisor = Some(enabled);
+        self.save_session()
+    }
+
+    /// The choice for as long as this agent lives, as `horon run --advisor` makes
+    /// it. Turning the advisor off drops its worker, so no new advisor work starts
     /// for this session. Other sessions keep following their own setting.
     pub fn set_advisor_enabled(&mut self, enabled: bool) {
         self.advisor_enabled = Some(enabled);
@@ -569,7 +583,7 @@ impl Agent {
         if is_advisor_session(&self.session.id) {
             return;
         }
-        if !self.advisor_enabled.unwrap_or(config.enabled) {
+        if !self.advisor_enabled().unwrap_or(config.enabled) {
             self.advisor = None;
             return;
         }

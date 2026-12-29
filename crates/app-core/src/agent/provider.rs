@@ -493,6 +493,28 @@ impl Agent {
         crate::session_effort::record_session_effort(&self.session.id, self.session.reasoning_effort.as_deref());
     }
 
+    /// Send this session's requests with `tier`, also after a restart.
+    pub(crate) fn set_service_tier(&mut self, tier: &str) -> Result<()> {
+        crate::config::Managed::current().service_tier(tier)?;
+        self.provider.set_service_tier(tier)?;
+        self.session.service_tier = Some(tier.to_string());
+        self.save_session()
+    }
+
+    /// Take over the tier the session was stored with. An administrator or a
+    /// model without tiers can rule it out since.
+    pub(super) fn restore_service_tier_from_session(&self) {
+        let Some(tier) = &self.session.service_tier else {
+            return;
+        };
+        let allowed = crate::config::Managed::current().service_tier(tier);
+        if let Err(error) = allowed.and_then(|()| self.provider.set_service_tier(tier)) {
+            crate::logging::warn(&format!(
+                "The service tier {tier:?} of this session is not used: {error:#}"
+            ));
+        }
+    }
+
     pub fn set_reasoning_effort(&mut self, effort: &str) -> Result<Option<String>> {
         anyhow::ensure!(!effort.trim().is_empty(), "the reasoning effort cannot be empty");
         self.provider.set_reasoning_effort(effort)?;

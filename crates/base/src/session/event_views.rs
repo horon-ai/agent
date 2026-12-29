@@ -58,12 +58,14 @@ impl Session {
     }
 
     /// Take over what holds for as long as a conversation goes on: the tools of
-    /// its role, the memory and trim its user chose, and where its shell is.
+    /// its role, the memory, trim, tier and advisor its user chose, and where its shell is.
     pub fn inherit_choices(&mut self, parent: &Session) {
         self.role_tools = parent.role_tools.clone();
         self.memory_off = parent.memory_off;
         self.memory_backend = parent.memory_backend;
         self.trim_chars = parent.trim_chars;
+        self.service_tier = parent.service_tier.clone();
+        self.advisor = parent.advisor;
         self.shell_dir = parent.shell_dir.clone();
     }
 

@@ -352,9 +352,9 @@ session's runtime host, including SSH and managed remote runtimes.
   at a time per session: what changes meanwhile is part of the next one.
 - `advisor`: show whether this session's advisor runs (`enabled`, with the configured
   `default_enabled`), or turn it on or off for this session with `on`/`off`. Off stops new
-  advisor work for this session at once. The choice lives with the running session and does
-  not change `[advisor] enabled` or any other session. `horon run --advisor on|off` sets the
-  same choice for a single run.
+  advisor work for this session at once. The choice stays with the session when it is resumed or
+  forked, and does not change `[advisor] enabled` or any other session. `horon run --advisor on|off` sets the
+  same choice for a single run and is not stored.
 - `dirs`: list the session's extra workspace directories beside its working directory, or
   `add <path>` and `remove <path>` one. An added path is resolved (symlinks and `..`
   included) and must be an existing directory, so a missing path or a file is refused with

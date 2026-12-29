@@ -24,6 +24,8 @@ impl Session {
             && !self.memory_off
             && self.memory_backend.is_none()
             && self.trim_chars.is_none()
+            && self.service_tier.is_none()
+            && self.advisor.is_none()
             && !self.is_debug
         {
             return Ok(());

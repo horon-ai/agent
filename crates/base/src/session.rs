@@ -304,6 +304,13 @@ pub struct Session {
     /// The size over which `/trim apply` shortens old tool results in requests.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trim_chars: Option<usize>,
+    /// The service tier `/fast` chose. `off` is a choice too: the configuration
+    /// may name a tier.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service_tier: Option<String>,
+    /// Whether `/advisor` turned the advisor on or off for this session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub advisor: Option<bool>,
     /// Where the last command of the session's shell ended.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shell_dir: Option<ShellDir>,
@@ -732,6 +739,8 @@ impl Session {
             memory_off: false,
             memory_backend: None,
             trim_chars: None,
+            service_tier: None,
+            advisor: None,
             shell_dir: None,
             is_debug,
             saved: false,
@@ -810,6 +819,8 @@ impl Session {
             memory_off: false,
             memory_backend: None,
             trim_chars: None,
+            service_tier: None,
+            advisor: None,
             shell_dir: None,
             is_debug,
             saved: false,

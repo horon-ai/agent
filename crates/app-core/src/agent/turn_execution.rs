@@ -1502,6 +1502,7 @@ impl Agent {
         let model_start = Instant::now();
         self.restore_session_model_from_session();
         self.restore_reasoning_effort_from_session();
+        self.restore_service_tier_from_session();
         let model_ms = model_start.elapsed().as_millis();
 
         let mark_active_start = Instant::now();

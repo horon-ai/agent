@@ -320,8 +320,7 @@ pub(super) async fn execute(
         RuntimeCommand::Advisor => {
             let configured = config.advisor.enabled;
             if let Some(enabled) = boolean_action(args, agent.advisor_enabled().unwrap_or(configured), false)? {
-                crate::config::Managed::current().keep("advisor.enabled", enabled != configured)?;
-                agent.set_advisor_enabled(enabled);
+                agent.choose_advisor(enabled)?;
             }
             json!({"enabled": agent.advisor_enabled().unwrap_or(configured), "default_enabled": configured})
         }
@@ -478,8 +477,7 @@ pub(super) async fn execute(
                 _ => bail!("Usage: /fast [on|off|priority|flex|auto|status]"),
             };
             if let Some(tier) = action {
-                crate::config::Managed::current().service_tier(tier)?;
-                provider.set_service_tier(tier)?;
+                agent.set_service_tier(tier)?;
             }
             json!({"service_tier": provider.service_tier(), "provider": provider.display_name()})
         }
@@ -967,6 +965,17 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(agent.provider_handle().service_tier(), None);
+        for (choice, tier) in [("on", Some("priority")), ("off", None)] {
+            execute(&mut agent, RuntimeCommand::Fast, &[choice.into()], true, Value::Null)
+                .await
+                .unwrap();
+            let mut next = test_agent(&home).await;
+            next.provider_handle().set_service_tier("flex").unwrap();
+            next.restore_session(agent.session_id()).unwrap();
+            assert_eq!(next.provider_handle().service_tier().as_deref(), tier, "{choice}");
+            assert_eq!(next.advisor_enabled(), Some(false));
+            agent = next;
+        }
         assert!(
             execute(&mut agent, RuntimeCommand::Subagent, &[], true, Value::Null)
                 .await

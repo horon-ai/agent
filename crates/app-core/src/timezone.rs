@@ -5,6 +5,7 @@
 use std::collections::HashMap;
 use std::sync::{LazyLock, RwLock};
 
+use crate::i18n::in_language;
 use anyhow::{Result, bail};
 use horon_agent_time::{OffsetDateTime, Timezone, TimezoneSetting, TimezoneSource};
 use serde_json::{Value, json};
@@ -160,12 +161,34 @@ fn status_payload(session_id: &str) -> (Value, String) {
         "session_override": session_override.map(|s| s.as_str()),
     });
 
+    let lang = crate::i18n::effective_language_for_session(session_id);
     let scope = if session_override.is_some() {
-        "session override"
+        in_language!(
+            lang,
+            "this session",
+            "이 세션",
+            "このセッション",
+            "本会话",
+            "esta sesión"
+        )
     } else {
-        "global"
+        in_language!(
+            lang,
+            "all sessions",
+            "모든 세션",
+            "すべてのセッション",
+            "所有会话",
+            "todas las sesiones"
+        )
     };
-    let message = format!("Timezone: {} ({}) [{} · {}]", display, offset, source.label(), scope);
+    let message = in_language!(
+        lang,
+        "Timezone: {display} ({offset}), for {scope}.",
+        "시간대: {display} ({offset}), {scope}에 적용됩니다.",
+        "タイムゾーン: {display} ({offset})、対象: {scope}。",
+        "时区：{display} ({offset})，适用于{scope}。",
+        "Zona horaria: {display} ({offset}), para {scope}."
+    );
     (data, message)
 }
 
@@ -180,28 +203,24 @@ pub fn execute_command(session_id: &str, args: &[String]) -> Result<(Value, Stri
         [arg] if arg.trim().eq_ignore_ascii_case("reset") => {
             crate::config::Config::set_timezone_setting(TimezoneSetting::Auto)?;
             set_session_timezone_override(session_id, None);
-            let (data, status) = status_payload(session_id);
-            Ok((data, format!("Reset timezone to auto. {status}")))
+            Ok(status_payload(session_id))
         }
         [verb, value] if verb.trim().eq_ignore_ascii_case("session") => {
             if value.trim().eq_ignore_ascii_case("clear") || value.trim().eq_ignore_ascii_case("default") {
                 set_session_timezone_override(session_id, None);
-                let (data, status) = status_payload(session_id);
-                return Ok((data, format!("Cleared session timezone override. {status}")));
+                return Ok(status_payload(session_id));
             }
             let parsed = TimezoneSetting::parse_strict(value).map_err(anyhow::Error::new)?;
             let configured = crate::config::config().timezone_setting();
             crate::config::Managed::current().keep("display.timezone", parsed != configured)?;
             set_session_timezone_override(session_id, Some(parsed));
-            let (data, status) = status_payload(session_id);
-            Ok((data, format!("Updated session timezone. {status}")))
+            Ok(status_payload(session_id))
         }
         [value] => {
             let parsed = TimezoneSetting::parse_strict(value).map_err(anyhow::Error::new)?;
             crate::config::Config::set_timezone_setting(parsed)?;
             set_session_timezone_override(session_id, None);
-            let (data, status) = status_payload(session_id);
-            Ok((data, format!("Updated timezone. {status}")))
+            Ok(status_payload(session_id))
         }
         _ => bail!("Usage: /timezone [status|auto|<IANA-timezone>|session <auto|clear|IANA-timezone>|reset]"),
     }
