@@ -4,11 +4,11 @@
 //! credential into `[REDACTED_SECRET]` and never keeps the original. This module
 //! keeps a reversible placeholder (`«SECRET:<label>:<base>»`) for the wire, so
 //! the provider reads the placeholder while the tool that needs the value gets
-//! the real bytes back. The mapping lives only in process memory, but the
+//! the real bytes back. The mapping lives only in process memory, while the
 //! placeholder's `<base>` is derived from a key file that outlives the process:
-//! a resumed transcript still resolves its placeholders after a restart, and a
-//! session vault is pre-seeded with the credentials this process inherited from
-//! its environment.
+//! a session vault is pre-seeded with credentials from the environment, and
+//! values read in an earlier process regain the same placeholder once read
+//! again.
 //!
 //! Detection is not a second rule set: [`rules`] holds the one pattern table, and
 //! `redact_secrets` reads it too, so a pattern added for the disk path is also a
@@ -652,26 +652,9 @@ pub fn restore_tool_input(mut input: Value, session_id: &str) -> Value {
     input
 }
 
-/// A placeholder in `input` that stands for a value this session no longer
-/// holds. Values live in memory only, so a session opened again knows those of
-/// the environment and of what it reads from then on.
-pub fn lost_placeholder(input: &Value, session_id: &str) -> Option<String> {
-    let minted = |body: &str| {
-        let base = body.rsplit_once(':').map(|(_, base)| base.as_bytes());
-        base.is_some_and(|base| base.len() == 12 && base.iter().all(|byte| PLACEHOLDER_BASE_ALPHABET.contains(byte)))
-    };
-    match input {
-        Value::String(text) if is_placeholder(text) => session_vault_with(session_id, |vault| {
-            let bodies = text.split("«SECRET:").skip(1).filter_map(|rest| rest.split_once('»'));
-            let mut used = bodies.filter(|(body, _)| minted(body));
-            used.find_map(|(body, _)| Some(format!("«SECRET:{body}»")).filter(|used| !vault.reverse.contains_key(used)))
-        })
-        .flatten(),
-        Value::Array(entries) => entries.iter().find_map(|entry| lost_placeholder(entry, session_id)),
-        Value::Object(fields) => fields.values().find_map(|entry| lost_placeholder(entry, session_id)),
-        _ => None,
-    }
-}
+#[path = "secrets_lost.rs"]
+mod lost;
+pub use lost::{lost_placeholder, lost_placeholder_skipping, value_has_placeholder};
 
 /// Restore the input, then let `gate` decide on the restored payload.
 ///
@@ -972,8 +955,21 @@ mod tests {
         let other = "«SECRET:aws:AAAABBBBCCCC»";
         let lost = |text: &str| lost_placeholder(&serde_json::json!({"edits": [{"text": text}]}), id);
         assert_eq!(lost(&known), None);
-        assert_eq!(lost("the shape is «SECRET:<label>:<base>»"), None);
+        for ignored in [
+            "the shape is «SECRET:<label>:<base>»",
+            "«SECRET::AAAABBBBCCCC»",
+            "«SECRET:a b:AAAABBBBCCCC»",
+            "«SECRET:unclosed\nfoo:AAAABBBBCCCC»",
+        ] {
+            assert_eq!(lost(ignored), None, "{ignored}");
+        }
         assert_eq!(lost(&format!("{known} {other}")).as_deref(), Some(other));
+        assert_eq!(
+            lost_placeholder(&serde_json::json!({"t": other}), "no-vault").as_deref(),
+            Some(other)
+        );
+        let intent_only = serde_json::json!({"intent": other, "command": "cat .env"});
+        assert_eq!(lost_placeholder_skipping(&intent_only, id, Some("intent")), None);
     }
 
     #[test]

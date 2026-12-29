@@ -49,6 +49,7 @@ pub(crate) async fn authorize(session_id: &str, name: &str, input: Value, ctx: &
     if command_disabled(session_id, name) {
         bail!("The package command '{name}' is disabled for this session.");
     }
+    super::super::lost_secret::refuse_command(name, &input, ctx)?;
     if let Some(refusal) = approval_refusal(session_id, name, &input, ctx).await {
         return Err(refusal);
     }

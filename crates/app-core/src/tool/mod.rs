@@ -1942,7 +1942,7 @@ impl Registry {
             lifecycle::blocked((name, resolved_name), &input, &ctx, "plan_mode", None);
             return Err(ToolRejected(crate::plan_mode::block_message(resolved_name)).into());
         }
-        lost_secret::refuse(&input, approval_effects, &ctx.session_id)?;
+        lost_secret::refuse(&*tool, &input, approval_effects, policy_on_self, &ctx)?;
         // Approval mode checked before `pre_tool` so calls that must ask are
         // never dispatched to external hooks first.
         let refusal = if policy_on_self {
