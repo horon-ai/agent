@@ -454,7 +454,7 @@ mod tests {
     fn mcp_report_reads_connection_states_and_keeps_older_daemon_payloads_working() {
         let payload = json!({
             "servers": [
-                {"name": "legacy", "transport": "stdio", "enabled": true},
+                {"name": "older", "transport": "stdio", "enabled": true},
                 {"name": "waiting", "transport": "stdio", "enabled": true, "connection": null},
                 {"name": "up", "transport": "http", "enabled": true, "connection": "connected"},
                 {"name": "booting", "transport": "stdio", "enabled": true, "connection": "connecting"},
@@ -473,7 +473,7 @@ mod tests {
         assert_eq!(
             states,
             vec![
-                ("legacy", None),
+                ("older", None),
                 ("waiting", None),
                 ("up", Some("connected")),
                 ("booting", Some("connecting")),
