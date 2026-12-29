@@ -162,5 +162,63 @@ async fn subagent_settings_apply_to_named_swarm_spawn() {
         spawn("worker", json!({"model": "call-model", "effort": "low"})),
         (Some("call-model".to_string()), Some("low".to_string()))
     );
+
+    // A forked/child session (`parent_id.is_some()`) still resolves Claude short names
+    // in subagent definitions against its provider's catalog.
+    struct CatalogProvider;
+    #[async_trait::async_trait]
+    impl crate::provider::Provider for CatalogProvider {
+        async fn complete(
+            &self,
+            _: &[crate::message::Message],
+            _: &[crate::message::ToolDefinition],
+            _: &str,
+            _: Option<&str>,
+        ) -> anyhow::Result<crate::provider::EventStream> {
+            panic!("catalog test must not send a request")
+        }
+        fn name(&self) -> &str {
+            "Catalog"
+        }
+        fn fork(&self) -> std::sync::Arc<dyn crate::provider::Provider> {
+            std::sync::Arc::new(Self)
+        }
+        fn available_models_for_switching(&self) -> Vec<String> {
+            vec![
+                "anthropic/claude-sonnet-4-20250514-v1:8".to_string(),
+                "anthropic/claude-sonnet-4.6".to_string(),
+            ]
+        }
+    }
+    let definitions = project.path().join(".horon/agents");
+    std::fs::create_dir_all(&definitions).expect("definition dir");
+    std::fs::write(
+        definitions.join("claude-role.md"),
+        "---\nname: claude-role\ndescription: Short model test\nmodel: sonnet\n---\n\nCheck.\n",
+    )
+    .expect("write claude-role");
+    let child_session = crate::session::Session::create(Some("root-parent".to_string()), None);
+    let child_agent = crate::agent::Agent::new_with_session(
+        std::sync::Arc::new(CatalogProvider),
+        crate::tool::Registry::empty(),
+        child_session,
+        None,
+    );
+    let child_ctx = test_ctx(child_agent.session_id(), project.path());
+    let params: CommunicateInput = serde_json::from_value(json!({
+        "action": "spawn",
+        "label": "claude-role",
+        "agent": "claude-role",
+        "prompt": "go"
+    }))
+    .expect("spawn input");
+    let Request::CommSpawn { model, .. } =
+        super::agent_spawn::spawn_request(&child_ctx, &params, "claude-role".to_string()).expect("child spawn")
+    else {
+        panic!("expected a spawn request");
+    };
+    assert_eq!(model, Some("anthropic/claude-sonnet-4.6".to_string()));
+    drop(child_agent);
+
     crate::config::Config::invalidate_cache();
 }

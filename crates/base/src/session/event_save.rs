@@ -23,6 +23,7 @@ impl Session {
             && self.system_prompt.is_none()
             && !self.memory_off
             && self.memory_backend.is_none()
+            && self.trim_chars.is_none()
             && !self.is_debug
         {
             return Ok(());

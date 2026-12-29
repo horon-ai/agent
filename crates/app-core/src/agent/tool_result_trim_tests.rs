@@ -74,3 +74,17 @@ fn a_trim_keeps_every_call_result_pair_and_never_changes_the_original() {
     };
     assert_eq!(ids(&trimmed), ids(&original));
 }
+
+#[test]
+fn status_text_names_trim_off_when_active_and_trim_apply_when_off() {
+    let policy = TrimPolicy::new(1_000).unwrap();
+    let stats = preview(&transcript(), policy);
+    let active = status_text(Language::En, Some(policy), policy, &stats);
+    assert!(active.contains("The trim is on at 1000 characters"), "{active}");
+    assert!(active.contains("`/trim off`"), "{active}");
+    assert!(!active.contains("`/trim apply`"), "{active}");
+
+    let inactive = status_text(Language::En, None, policy, &stats);
+    assert!(inactive.contains("The trim is off."), "{inactive}");
+    assert!(inactive.contains("`/trim apply`"), "{inactive}");
+}

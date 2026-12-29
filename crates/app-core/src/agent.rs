@@ -554,7 +554,7 @@ impl Agent {
             .ok()
             .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "acp" | "rpc"));
         memory_runtime::keep_allowed_choice(&mut session);
-        tool_result_trim::adopt(&session);
+        tool_result_trim::adopt(&mut session);
         let initial_memory_enabled = memory_runtime::resolved_memory_enabled(&session, memory_cfg);
         // Resolve through the session context, not the config alone: a trusted
         // `.horon/memory.toml` pins the backend for this checkout, and the tool

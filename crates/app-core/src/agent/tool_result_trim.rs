@@ -160,10 +160,15 @@ pub fn set_policy(session_id: &str, policy: TrimPolicy) {
     policies().insert(session_id.to_owned(), policy);
 }
 
-/// Apply the trim that `session` was stored with, now that an agent opens it.
-pub(crate) fn adopt(session: &crate::session::Session) {
-    if let Some(Ok(policy)) = session.trim_chars.map(TrimPolicy::new) {
-        set_policy(&session.id, policy);
+/// Synchronize the live trim policy with `session.trim_chars`, clearing any
+/// stale or out-of-range setting.
+pub(crate) fn adopt(session: &mut crate::session::Session) {
+    match session.trim_chars.map(TrimPolicy::new) {
+        Some(Ok(policy)) => set_policy(&session.id, policy),
+        _ => {
+            session.trim_chars = None;
+            clear_policy(&session.id);
+        }
     }
 }
 
@@ -212,9 +217,13 @@ impl crate::agent::Agent {
             }
             Some("apply") => {
                 let policy = choose(limit)?;
-                set_policy(&session_id, policy);
+                let previous = self.session.trim_chars;
                 self.session.trim_chars = Some(policy.max_chars);
-                self.persist_session_best_effort("trim choice");
+                if let Err(err) = self.save_session() {
+                    self.session.trim_chars = previous;
+                    return Err(err);
+                }
+                set_policy(&session_id, policy);
                 let stats = preview(&self.provider_messages(), policy);
                 Ok((
                     serde_json::json!({"active": policy.max_chars, "preview": {"max_chars": policy.max_chars, "results": stats.results, "chars_removed": stats.chars_removed}}),
@@ -222,9 +231,15 @@ impl crate::agent::Agent {
                 ))
             }
             Some("off") => {
+                let previous = self.session.trim_chars;
+                if previous.is_some() {
+                    self.session.trim_chars = None;
+                    if let Err(err) = self.save_session() {
+                        self.session.trim_chars = previous;
+                        return Err(err);
+                    }
+                }
                 let was_on = clear_policy(&session_id);
-                self.session.trim_chars = None;
-                self.persist_session_best_effort("trim choice");
                 Ok((serde_json::json!({"active": null}), off_text(lang, was_on)))
             }
             Some(other) => bail!("Unknown /trim action '{other}'. Expected status, preview, apply, or off."),

@@ -26,10 +26,10 @@ pub(super) struct Parent {
     soft_interrupts: horon_agent_agent_runtime::SoftInterruptQueue,
 }
 
-/// The models that the provider of the root session `session_id` lists.
+/// The models that the provider of `session_id` lists.
 pub(super) fn offered_models(session_id: &str) -> Vec<String> {
     session_tool_policy_shared(session_id)
-        .and_then(|policy| policy.task_parent.as_ref()?.provider.upgrade())
+        .and_then(|policy| policy.provider.as_ref()?.upgrade())
         .map_or_else(Vec::new, |provider| provider.available_models_for_switching())
 }
 
@@ -45,6 +45,7 @@ pub(crate) fn bind_task_parent(
     if let Some(policy) = policies.get_mut(&session.id) {
         let policy = Arc::make_mut(policy);
         policy.model_preset.clone_from(&session.model_preset);
+        policy.provider = Some(Arc::downgrade(provider));
         policy.task_parent = session.parent_id.is_none().then(|| Parent {
             provider: Arc::downgrade(provider),
             persistent,

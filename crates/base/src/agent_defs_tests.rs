@@ -319,9 +319,23 @@ fn a_short_model_name_of_claude_code_picks_what_the_provider_offers() {
     // No such family on offer: the next layer decides, in the end the parent.
     assert_eq!(named("haiku"), None);
     assert_eq!(named("gpt-x"), Some("gpt-x"));
-    // A gateway may offer the short name itself.
+    // A gateway may offer the short name itself, even with different casing or surrounding spaces.
     assert_eq!(
         definition_model(Some("sonnet"), &["sonnet".to_string()]),
         Some("sonnet")
+    );
+    assert_eq!(
+        definition_model(Some(" Sonnet "), &["sonnet".to_string()]),
+        Some("sonnet")
+    );
+    // `[1m]` short names prefer the `[1m]` variant when offered alongside the standard model.
+    let offered_1m = ["anthropic/claude-sonnet-4.6", "anthropic/claude-sonnet-4.6[1m]"].map(str::to_string);
+    assert_eq!(
+        definition_model(Some("sonnet"), &offered_1m),
+        Some("anthropic/claude-sonnet-4.6")
+    );
+    assert_eq!(
+        definition_model(Some("sonnet[1m]"), &offered_1m),
+        Some("anthropic/claude-sonnet-4.6[1m]")
     );
 }

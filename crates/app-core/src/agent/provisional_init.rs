@@ -60,7 +60,9 @@ impl Agent {
         self.session.inherit_history(source)?;
         self.session.memory_off = source.memory_off;
         self.session.memory_backend = source.memory_backend;
+        self.session.trim_chars = source.trim_chars;
         super::memory_runtime::keep_allowed_choice(&mut self.session);
+        super::tool_result_trim::adopt(&mut self.session);
         self.memory_enabled = super::memory_runtime::resolved_memory_enabled(&self.session, crate::config::config());
         self.recompute_memory_tool_policy();
         self.sync_memory_context_registration();
