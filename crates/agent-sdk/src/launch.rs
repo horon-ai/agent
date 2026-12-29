@@ -548,21 +548,18 @@ pub fn ensure_runtime(options: &LaunchOptions, progress: &Progress<'_>) -> Resul
         // `--socket` is the global daemon-socket selector, so it has to precede
         // the subcommand. Naming it keeps the daemon on the path this function
         // waits on even when the child resolves its own default differently.
-        spawn_detached(
+        let args = [
+            OsString::from("--socket"),
+            daemon.as_os_str().to_owned(),
+            OsString::from("serve"),
+        ];
+        start(
             &horon_agent,
-            &[
-                OsString::from("--socket"),
-                daemon.as_os_str().to_owned(),
-                OsString::from("serve"),
-            ],
-        )
-        .map_err(|error| {
-            Error::new(
-                ErrorKind::LaunchFailed,
-                format!("could not start the horon-agent runtime: {error}"),
-            )
-        })?;
-        wait_for_socket(&daemon, "horon-agent runtime", options.start_timeout)?;
+            &args,
+            &daemon,
+            "horon-agent runtime",
+            options.start_timeout,
+        )?;
     }
     if api_ready {
         return Ok(());
@@ -571,13 +568,71 @@ pub fn ensure_runtime(options: &LaunchOptions, progress: &Progress<'_>) -> Resul
     let standalone_bridge = sibling_exe("horon-agent-harness-api-bridge");
     let standalone = standalone_bridge.is_file().then_some(standalone_bridge.as_path());
     let (bridge, bridge_args) = bridge_launch(&api, &horon_agent, standalone);
-    spawn_detached(&bridge, &bridge_args).map_err(|error| {
-        Error::new(
-            ErrorKind::LaunchFailed,
-            format!("could not start the harness API bridge: {error}"),
-        )
-    })?;
-    wait_for_socket(&api, "harness API bridge", options.start_timeout)
+    start(&bridge, &bridge_args, &api, "harness API bridge", options.start_timeout)
+}
+
+/// Start `program` detached and wait until it answers at `path`.
+///
+/// One that fails at once ends the wait early. Its output went nowhere, since
+/// a client must not hold the pipe of a process that outlives it, so it is run
+/// once more for the reason, such as a `config.toml` that does not parse.
+fn start(program: &Path, args: &[OsString], path: &Path, what: &str, timeout: Duration) -> Result<()> {
+    /// How long another client may take that started the same process first.
+    const RIVAL: Duration = Duration::from_millis(500);
+    let failed = |text: String| Error::new(ErrorKind::LaunchFailed, text);
+    let mut child =
+        spawn_detached(program, args).map_err(|error| failed(format!("could not start the {what}: {error}")))?;
+    let mut exit = None;
+    let arrived = wait_until(timeout, || {
+        if socket_accepts(path) {
+            return Some(true);
+        }
+        if exit.is_none()
+            && let Ok(Some(status)) = child.try_wait()
+            && !status.success()
+        {
+            exit = Some((status, Instant::now()));
+        }
+        exit.is_some_and(|(_, at)| at.elapsed() > RIVAL).then_some(false)
+    });
+    match (arrived, exit) {
+        (Some(true), _) => Ok(()),
+        (Some(false), Some((status, _))) => {
+            let reason = failure_output(program, args);
+            Err(failed(format!(
+                "the {what} exited at once ({status}){}",
+                stderr_suffix(&reason)
+            )))
+        }
+        _ => Err(timed_out(path, what)),
+    }
+}
+
+/// What `program` writes to stderr when it fails within a few seconds.
+fn failure_output(program: &Path, args: &[OsString]) -> String {
+    let mut command = Command::new(program);
+    command
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+    let Ok(mut child) = horon_agent_platform::spawn_detached_without_console_window(&mut command) else {
+        return String::new();
+    };
+    let ended = wait_until(Duration::from_secs(3), || {
+        matches!(child.try_wait(), Ok(Some(_))).then_some(())
+    });
+    if ended.is_none() {
+        horon_agent_platform::process::terminate_child(&mut child);
+        return String::new();
+    }
+    let mut text = Vec::new();
+    if let Some(pipe) = child.stderr.take()
+        && let Err(error) = pipe.take(4000).read_to_end(&mut text)
+    {
+        return error.to_string();
+    }
+    String::from_utf8_lossy(&text).into_owned()
 }
 
 /// Arguments that start the harness API bridge on exactly `api`.
@@ -606,7 +661,7 @@ fn bridge_launch(api: &Path, horon_agent: &Path, standalone: Option<&Path>) -> (
     }
 }
 
-fn spawn_detached(program: &Path, args: &[OsString]) -> std::io::Result<()> {
+fn spawn_detached(program: &Path, args: &[OsString]) -> std::io::Result<Child> {
     let mut command = Command::new(program);
     command
         .args(args)
@@ -620,15 +675,24 @@ fn spawn_detached(program: &Path, args: &[OsString]) -> std::io::Result<()> {
     // client is connected and its parent is gone. On Windows a new process
     // group keeps the host's Ctrl+C or exit from reaching it, and
     // `CREATE_NO_WINDOW` gives a GUI host's child (HoronAgent Desktop) a hidden
-    // console instead of a window. The caller does not wait for it.
-    drop(horon_agent_platform::spawn_detached_without_console_window(
-        &mut command,
-    )?);
-    Ok(())
+    // console instead of a window. The caller does not wait for its end.
+    horon_agent_platform::spawn_detached_without_console_window(&mut command)
 }
 
 /// Block until `path` accepts connections, or the timeout expires.
 pub fn wait_for_socket(path: &Path, what: &str, timeout: Duration) -> Result<()> {
+    wait_until(timeout, || socket_accepts(path).then_some(())).ok_or_else(|| timed_out(path, what))
+}
+
+fn timed_out(path: &Path, what: &str) -> Error {
+    Error::new(
+        ErrorKind::LaunchFailed,
+        format!("timed out waiting for the {what} at {}", path.display()),
+    )
+}
+
+/// Look for an answer until there is one, or the timeout expires.
+fn wait_until<T>(timeout: Duration, mut look: impl FnMut() -> Option<T>) -> Option<T> {
     let deadline = Instant::now() + timeout;
     // Runtime startup normally takes only a few milliseconds after the first
     // failed dial. A fixed 100ms sleep therefore imposed almost exactly 100ms
@@ -638,16 +702,13 @@ pub fn wait_for_socket(path: &Path, what: &str, timeout: Duration) -> Result<()>
     const STARTS_WITHIN: Duration = Duration::from_millis(200);
     let begun = Instant::now();
     while Instant::now() < deadline {
-        if socket_accepts(path) {
-            return Ok(());
+        if let Some(found) = look() {
+            return Some(found);
         }
         let delay = if begun.elapsed() < STARTS_WITHIN { 1 } else { 25 };
         std::thread::sleep(Duration::from_millis(delay).min(deadline.saturating_duration_since(Instant::now())));
     }
-    Err(Error::new(
-        ErrorKind::LaunchFailed,
-        format!("timed out waiting for the {what} at {}", path.display()),
-    ))
+    None
 }
 
 fn read_daemon_pid(home: &Path, runtime_dir: &Path) -> Option<i32> {
@@ -777,6 +838,33 @@ fn launch_io(error: std::io::Error) -> Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `false` stands in for a program that refuses to start. The same file is
+    /// read again for the reason, so the script says it on stderr.
+    #[test]
+    fn a_program_that_fails_at_once_ends_the_wait_with_its_reason() {
+        if !Path::new("/bin/sh").is_file() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let args = ["-c", "echo 'config.toml: line 3' >&2; exit 1"].map(OsString::from);
+        let begun = Instant::now();
+        let timeout = Duration::from_secs(30);
+        let error = start(
+            Path::new("/bin/sh"),
+            &args,
+            &dir.path().join("a.sock"),
+            "bridge",
+            timeout,
+        )
+        .unwrap_err();
+        assert!(begun.elapsed() < timeout / 2);
+        let text = error.to_string();
+        assert!(
+            text.contains("the bridge exited at once") && text.contains("config.toml: line 3"),
+            "{text}"
+        );
+    }
 
     #[test]
     fn an_instance_leaves_a_temporary_folder_its_sockets_do_not_fit_in() {

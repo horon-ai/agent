@@ -79,6 +79,7 @@ pub(super) fn reconnect(
 ) -> Result<Restored, String> {
     let started = Instant::now();
     let mut delay = None;
+    let mut refused = None;
     while let Some((wait, _)) = next_attempt(started.elapsed(), delay, false) {
         std::thread::sleep(wait);
         let elapsed = started.elapsed();
@@ -86,8 +87,12 @@ pub(super) fn reconnect(
         let launch = may_launch(elapsed, delay, runtime_dead);
         delay = Some(wait);
         let options = if launch { dial.options() } else { dial.dial_only() };
-        let Ok(client) = HoronAgentClient::connect(options) else {
-            continue;
+        let client = match HoronAgentClient::connect(options) {
+            Ok(client) => client,
+            Err(error) => {
+                refused = (error.kind == ErrorKind::LaunchFailed).then(|| error.to_string());
+                continue;
+            }
         };
         // Subscribed before the attach for the reason the first connection
         // gives: the identity event is published while the request is in
@@ -122,9 +127,10 @@ pub(super) fn reconnect(
             Err(_) => {}
         }
     }
+    let seconds = GIVE_UP.as_secs();
+    let reason = refused.map_or(String::new(), |reason| format!(" ({})", reason.trim_end()));
     Err(format!(
-        "the server did not come back within {} seconds; run horon again to reconnect",
-        GIVE_UP.as_secs()
+        "the server did not come back within {seconds} seconds; run horon again to reconnect{reason}"
     ))
 }
 
