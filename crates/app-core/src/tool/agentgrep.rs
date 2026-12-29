@@ -1,5 +1,6 @@
 use super::{Tool, ToolContext, ToolEffects, ToolOutput};
 use crate::message::{ContentBlock, ToolCall};
+use crate::restricted_paths::Withheld;
 use crate::session::Session;
 use crate::storage;
 use crate::{logging, util};
@@ -456,14 +457,11 @@ fn cap_line_lengths(mut output: ToolOutput) -> ToolOutput {
     output
 }
 
-fn walk_path_allowed(path: &Path, ctx: &ToolContext, skip_restricted: bool) -> bool {
-    if super::path_policy::enforce_path("read", path, ctx).is_err() {
-        return false;
-    }
-    if skip_restricted && crate::approval_grants::restricted_path_match(path, ctx.working_dir.as_deref()).is_some() {
-        return false;
-    }
-    true
+/// `restricted` is set for a walk and not for a file the call names, which the
+/// approval has already judged.
+fn walk_path_allowed(path: &Path, ctx: &ToolContext, restricted: Option<&Withheld>) -> bool {
+    super::path_policy::enforce_path("read", path, ctx).is_ok()
+        && !restricted.is_some_and(|restricted| restricted.covers(path, ctx.working_dir.as_deref()))
 }
 
 fn execute_linked_agentgrep(
@@ -489,12 +487,13 @@ fn execute_linked_agentgrep(
             anyhow::bail!("Path not found: {named}{hint}");
         }
     }
+    let withheld = Withheld::default();
     match params.mode.as_str() {
         "grep" => {
             let (mut args, mut regex_note) = build_grep_args_with_note(params, ctx)?;
             let root = resolve_search_root(ctx, args.path.as_deref())?;
-            let skip_restricted = args.file.is_none();
-            let allowed = |path: &Path| walk_path_allowed(path, ctx, skip_restricted);
+            let restricted = args.file.is_none().then_some(&withheld);
+            let allowed = |path: &Path| walk_path_allowed(path, ctx, restricted);
             let mut result = run_grep_filtered(&root, &args, &allowed)?;
             // "0 matches" for `foo|bar` reads as neither being there; honor an
             // explicit `regex: false` when the caller asked for literal text.
@@ -525,7 +524,7 @@ fn execute_linked_agentgrep(
                 let nothing = render_grep_output(&result, &args, None);
                 format!(
                     "{nothing}\n\n{}",
-                    args::searched_note(&args, result.searched_files, result.skipped_binary)
+                    args::searched_note(&args, result.searched_files, result.skipped_binary, &withheld)
                 )
             } else if with_context {
                 render_grep_context(&ctx.resolve_path(Path::new(".")), &result, max_regions, before, after)?
@@ -542,8 +541,8 @@ fn execute_linked_agentgrep(
         "find" => {
             let args = build_find_args(params, ctx)?;
             let root = resolve_search_root(ctx, args.path.as_deref())?;
-            let skip_restricted = args.file.is_none();
-            let mut result = run_find_filtered(&root, &args, &|path| walk_path_allowed(path, ctx, skip_restricted))?;
+            let restricted = args.file.is_none().then_some(&withheld);
+            let mut result = run_find_filtered(&root, &args, &|path| walk_path_allowed(path, ctx, restricted))?;
             let shown = ShownPaths::new(&root, ctx);
             for file in &mut result.files {
                 shown.apply(&mut file.path);
@@ -557,7 +556,7 @@ fn execute_linked_agentgrep(
                 let nothing = render_find_output(&result, &args);
                 format!(
                     "{nothing}\n\n{}",
-                    args::searched_note(&args::scope_of(args), searched, 0)
+                    args::searched_note(&args::scope_of(args), searched, 0, &withheld)
                 )
             } else {
                 render_find_output(&result, &args)
@@ -574,10 +573,9 @@ fn execute_linked_agentgrep(
         "trace" | "smart" => {
             let (args, query) = build_smart_args_and_query(params, ctx, context_json_path)?;
             let root = resolve_search_root(ctx, args.path.as_deref())?;
-            let skip_restricted = args.file.is_none();
-            let mut result = run_smart_filtered(&root, &query, &args, &|path| {
-                walk_path_allowed(path, ctx, skip_restricted)
-            })?;
+            let restricted = args.file.is_none().then_some(&withheld);
+            let mut result =
+                run_smart_filtered(&root, &query, &args, &|path| walk_path_allowed(path, ctx, restricted))?;
             let shown = ShownPaths::new(&root, ctx);
             for path in (result.files.iter_mut().map(|file| &mut file.path)).chain(&mut result.summary.best_file) {
                 shown.apply(path);
@@ -591,14 +589,14 @@ fn execute_linked_agentgrep(
                 .filter(|query| !query.trim().is_empty())
                 .ok_or_else(|| anyhow::anyhow!("locate requires a query describing the behavior to find"))?;
             let root = resolve_search_root(ctx, params.path.as_deref())?;
-            let skip_restricted = !root.is_file();
+            let restricted = (!root.is_file()).then_some(&withheld);
             let shown = ShownPaths::new(&root, ctx);
             let rendered = locate::run_locate_filtered(
                 &root,
                 query,
                 params.max_regions,
                 params.max_files,
-                &|path| walk_path_allowed(path, ctx, skip_restricted),
+                &|path| walk_path_allowed(path, ctx, restricted),
                 &|path| shown.apply(path),
             )?;
             Ok(ToolOutput::new(rendered).with_title("agentgrep locate"))

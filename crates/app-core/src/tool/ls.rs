@@ -139,14 +139,12 @@ impl Tool for LsTool {
         let base = ctx.resolve_path(Path::new(&base_path));
         let ignore = Ignore::new(params.ignore);
         let working_dir = ctx.working_dir.clone();
-        let check_restricted = !crate::config::config().tools.restricted_paths.is_empty();
+        let withheld = std::sync::Arc::new(crate::restricted_paths::Withheld::default());
+        let restricted = withheld.clone();
 
         let listed = tokio::task::spawn_blocking(move || {
             let visible = |dir: &Path, name: &OsStr| {
-                !ignore.covers(&name.to_string_lossy())
-                    && !(check_restricted
-                        && crate::approval_grants::restricted_path_match(&dir.join(name), working_dir.as_deref())
-                            .is_some())
+                !ignore.covers(&name.to_string_lossy()) && !restricted.covers(&dir.join(name), working_dir.as_deref())
             };
             collect_entries(&base, visible)
         })
@@ -157,7 +155,9 @@ impl Tool for LsTool {
             _ => anyhow::anyhow!("Cannot list {base_path}: {error}"),
         })?;
 
-        Ok(ToolOutput::new(render(&base_path, &listing)))
+        let mut shown = render(&base_path, &listing);
+        shown.push_str(withheld.note());
+        Ok(ToolOutput::new(shown))
     }
 }
 

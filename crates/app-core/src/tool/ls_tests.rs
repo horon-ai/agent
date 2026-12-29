@@ -1,8 +1,8 @@
 use super::*;
 use crate::tool::ToolExecutionMode;
 
-async fn list(dir: &Path, input: Value) -> Result<String> {
-    let ctx = ToolContext {
+fn context(dir: &Path) -> ToolContext {
+    ToolContext {
         session_id: "ls-tests".to_string(),
         message_id: "message".to_string(),
         tool_call_id: "call".to_string(),
@@ -10,8 +10,14 @@ async fn list(dir: &Path, input: Value) -> Result<String> {
         stdin_request_tx: None,
         graceful_shutdown_signal: None,
         execution_mode: ToolExecutionMode::Direct,
-    };
-    LsTool::new().execute(input, ctx).await.map(|output| output.output)
+    }
+}
+
+async fn list(dir: &Path, input: Value) -> Result<String> {
+    LsTool::new()
+        .execute(input, context(dir))
+        .await
+        .map(|output| output.output)
 }
 
 fn tree(files: &[&str]) -> tempfile::TempDir {
@@ -120,8 +126,25 @@ fn ls_omits_entries_matching_restricted_paths() {
         assert!(listing.contains("public.txt"), "{listing}");
         assert!(!listing.contains("vault.txt"), "{listing}");
         assert!(!listing.contains("db_pass.txt"), "{listing}");
+        assert!(listing.contains("`restricted_paths` were left out"), "{listing}");
 
         let secret_listing = list(root.path(), json!({"path": "secret"})).await.expect("list secret");
         assert!(!secret_listing.contains("db_pass.txt"), "{secret_listing}");
+
+        // "Nothing found" and "replaced" are told apart from "not looked at".
+        let search = crate::tool::agentgrep::AgentGrepTool::new();
+        let found = search
+            .execute(json!({"query": "x", "path": "secret"}), context(root.path()))
+            .await;
+        let found = found.expect("search").output;
+        assert!(found.contains("`restricted_paths` were left out"), "{found}");
+        let replace = crate::tool::replace::ReplaceTool::new();
+        let sent = json!({"pattern": "nowhere", "replacement": "y"});
+        let error = replace
+            .execute(sent, context(root.path()))
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("`restricted_paths` were left out"), "{error}");
     });
 }

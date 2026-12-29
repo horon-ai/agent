@@ -211,11 +211,12 @@ impl Tool for ReplaceTool {
         let mut changes = Vec::new();
         let mut skipped = Vec::new();
         let walk_mode = !root.is_file();
+        let withheld = crate::restricted_paths::Withheld::default();
         let _locks = super::file_lock::lock_all(files.iter().cloned()).await;
         for file in files {
             if walk_mode
                 && (super::path_policy::enforce_path("write", &file, &ctx).is_err()
-                    || crate::approval_grants::restricted_path_match(&file, ctx.working_dir.as_deref()).is_some())
+                    || withheld.covers(&file, ctx.working_dir.as_deref()))
             {
                 continue;
             }
@@ -258,9 +259,10 @@ impl Tool for ReplaceTool {
                 );
             }
             anyhow::bail!(
-                "No matches for {:?} under {}. Nothing written.",
+                "No matches for {:?} under {}. Nothing written.{}",
                 params.pattern,
-                root.display()
+                root.display(),
+                withheld.note()
             );
         }
         if let Some(expected) = params.expected_count
@@ -303,6 +305,8 @@ impl Tool for ReplaceTool {
                 body.push_str(&format!("  - {display}\n"));
             }
         }
+
+        body.push_str(withheld.note());
 
         if !params.dry_run {
             let config_watch = super::config_edit_notice::ConfigEditWatch::begin();

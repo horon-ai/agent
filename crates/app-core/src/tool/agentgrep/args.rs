@@ -1,4 +1,5 @@
 use super::*;
+use crate::restricted_paths::Withheld;
 
 pub(super) const MAX_GREP_CONTEXT_LINES: usize = 20;
 
@@ -205,7 +206,7 @@ pub(super) fn reads_as_regex(query: &str) -> bool {
 
 /// What a search that found nothing went through, since "0 matches" alone reads
 /// as the text being nowhere.
-pub(super) fn searched_note(args: &GrepArgs, searched: usize, skipped_binary: usize) -> String {
+pub(super) fn searched_note(args: &GrepArgs, searched: usize, skipped_binary: usize, withheld: &Withheld) -> String {
     let mut note = format!("searched: {searched} files");
     if args.file.is_some() {
         if skipped_binary > 0 {
@@ -239,6 +240,7 @@ pub(super) fn searched_note(args: &GrepArgs, searched: usize, skipped_binary: us
     if args.query.contains('\n') {
         note.push_str("; a match lies within one line, and the text searched for spans several");
     }
+    note.push_str(withheld.note());
     note
 }
 
