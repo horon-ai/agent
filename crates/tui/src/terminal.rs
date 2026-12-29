@@ -132,11 +132,12 @@ pub(crate) fn guard_signals(_pop_title: bool) -> std::io::Result<()> {
 pub(crate) fn show_failure(message: &str, language: horon_agent_tool_types::Language) {
     use std::io::IsTerminal as _;
 
-    eprintln!("horon-tui: {message}");
+    let clean = crate::look::strip_ansi_escapes(message);
+    eprintln!("horon-tui: {clean}");
     if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
         return;
     }
-    let mut app = App::failure(message);
+    let mut app = App::failure(&clean);
     app.language = language;
     app.commands.set_language(language);
     match ratatui::try_init() {

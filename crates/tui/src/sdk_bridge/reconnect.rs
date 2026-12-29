@@ -28,6 +28,11 @@ const GIVE_UP: Duration = Duration::from_secs(90);
 const FIRST_DELAY: Duration = Duration::from_millis(250);
 const MAX_DELAY: Duration = Duration::from_secs(2);
 
+/// Minimum spacing between spawn retries once a launch has already failed, so a
+/// broken config does not spawn dozens of failing processes over [`GIVE_UP`]
+/// while dial-only attempts still reconnect promptly if the runtime returns.
+const LAUNCH_FAILURE_COOLDOWN: Duration = Duration::from_secs(10);
+
 /// What the next attempt should be, `elapsed` after the connection closed.
 ///
 /// `None` once the worker should stop. Otherwise the wait before the attempt,
@@ -51,6 +56,42 @@ pub(super) fn next_attempt(
 
 fn may_launch(elapsed: Duration, previous_delay: Option<Duration>, runtime_dead: bool) -> bool {
     elapsed >= DIAL_ONLY || (previous_delay.is_some() && runtime_dead)
+}
+
+fn may_launch_after_failure(
+    elapsed: Duration,
+    previous_delay: Option<Duration>,
+    runtime_dead: bool,
+    since_launch_failure: Option<Duration>,
+) -> bool {
+    may_launch(elapsed, previous_delay, runtime_dead)
+        && since_launch_failure.is_none_or(|since| since >= LAUNCH_FAILURE_COOLDOWN)
+}
+
+fn format_give_up(seconds: u64, refused: Option<&str>) -> String {
+    let base = format!("the server did not come back within {seconds} seconds; run horon again to reconnect");
+    let Some(raw) = refused else {
+        return base;
+    };
+    let clean = crate::look::strip_ansi_escapes(raw);
+    let trimmed = clean.trim();
+    if trimmed.is_empty() {
+        return base;
+    }
+    let mut lines = trimmed.lines().map(str::trim).filter(|line| !line.is_empty());
+    let Some(first_raw) = lines.next() else {
+        return base;
+    };
+    let first = first_raw.trim_end_matches(':').trim();
+    let Some(detail) = lines.next() else {
+        return format!("{base} ({first})");
+    };
+    let rest: Vec<&str> = lines.collect();
+    if rest.is_empty() {
+        format!("{base} ({first}: {detail})")
+    } else {
+        format!("{base} ({first}: {detail})\n{}", rest.join("\n"))
+    }
 }
 
 /// A connection attached to the session again.
@@ -80,17 +121,21 @@ pub(super) fn reconnect(
     let started = Instant::now();
     let mut delay = None;
     let mut refused = None;
+    let mut last_launch_failure: Option<Instant> = None;
     while let Some((wait, _)) = next_attempt(started.elapsed(), delay, false) {
         std::thread::sleep(wait);
         let elapsed = started.elapsed();
         let runtime_dead = delay.is_some() && elapsed < DIAL_ONLY && dial.runtime_is_dead();
-        let launch = may_launch(elapsed, delay, runtime_dead);
+        let launch = may_launch_after_failure(elapsed, delay, runtime_dead, last_launch_failure.map(|at| at.elapsed()));
         delay = Some(wait);
         let options = if launch { dial.options() } else { dial.dial_only() };
         let client = match HoronAgentClient::connect(options) {
             Ok(client) => client,
             Err(error) => {
-                refused = (error.kind == ErrorKind::LaunchFailed).then(|| error.to_string());
+                if error.kind == ErrorKind::LaunchFailed {
+                    refused = Some(error.to_string());
+                    last_launch_failure = Some(Instant::now());
+                }
                 continue;
             }
         };
@@ -127,11 +172,7 @@ pub(super) fn reconnect(
             Err(_) => {}
         }
     }
-    let seconds = GIVE_UP.as_secs();
-    let reason = refused.map_or(String::new(), |reason| format!(" ({})", reason.trim_end()));
-    Err(format!(
-        "the server did not come back within {seconds} seconds; run horon again to reconnect{reason}"
-    ))
+    Err(format_give_up(GIVE_UP.as_secs(), refused.as_deref()))
 }
 
 /// What the worker follows, which a reconnect moves onto the new connection.
@@ -234,5 +275,36 @@ mod tests {
             ..horon_agent_sdk::ConnectOptions::default()
         });
         assert!(!forwarded.runtime_is_dead());
+    }
+
+    #[test]
+    fn launch_failure_cooldown_throttles_spawns_and_give_up_formats_clean_single_banner_line() {
+        assert!(!may_launch_after_failure(
+            Duration::from_secs(5),
+            Some(MAX_DELAY),
+            true,
+            Some(Duration::from_secs(2)),
+        ));
+        assert!(may_launch_after_failure(
+            Duration::from_secs(15),
+            Some(MAX_DELAY),
+            true,
+            Some(LAUNCH_FAILURE_COOLDOWN),
+        ));
+
+        let multi = format_give_up(
+            90,
+            Some(
+                "launch_failed: the harness API bridge exited at once (exit status: 1):\n\x1b[31mconfig.toml: line 3\x1b[0m\nsecond detail",
+            ),
+        );
+        let mut lines = multi.lines();
+        let first = lines.next().expect("banner line");
+        assert!(
+            first.contains("config.toml: line 3") && first.ends_with(')'),
+            "banner line must include detail with closed parens: {first}"
+        );
+        assert!(!first.contains('\x1b') && !first.contains("[31m"), "{first}");
+        assert_eq!(lines.next(), Some("second detail"));
     }
 }
