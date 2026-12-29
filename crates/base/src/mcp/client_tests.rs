@@ -42,13 +42,14 @@ fn manager(server: McpServerConfig) -> McpManager {
 async fn a_call_the_server_received_is_not_sent_again() {
     let dir = tempfile::tempdir().expect("temp dir");
     let calls = dir.path().join("calls");
-    let manager = manager(server(&calls, json!([]), "exit 1"));
+    let manager = manager(server(&calls, json!([]), "echo 'no such account' >&2; exit 1"));
 
     let error = manager
         .call_tool("t", "pay", json!({}))
         .await
         .expect_err("the server died");
-    assert!(format!("{error:#}").contains("exited before it answered"), "{error:#}");
+    let said = "exited before it answered; it last wrote: no such account";
+    assert!(format!("{error:#}").contains(said), "{error:#}");
     assert_eq!(std::fs::read_to_string(&calls).expect("the call log"), "call\n");
 }
 

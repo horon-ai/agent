@@ -1,5 +1,6 @@
 //! MCP Client - handles communication with a single MCP server
 
+use super::last_words::LastWords;
 use super::protocol::*;
 use anyhow::{Context, Result};
 use serde_json::Value;
@@ -22,6 +23,8 @@ pub struct McpHandle {
     /// Set by the reader on stdout EOF: no reply can arrive, so requests fail fast.
     closed: Arc<AtomicBool>,
     writer_tx: mpsc::Sender<String>,
+    /// Why a stdio server went away, in its own words.
+    last_words: Option<LastWords>,
     server_info: Arc<std::sync::RwLock<Option<ServerInfo>>>,
     capabilities: Arc<std::sync::RwLock<ServerCapabilities>>,
     tools: Arc<std::sync::RwLock<Vec<McpToolDef>>>,
@@ -80,10 +83,6 @@ const MAX_LIST_PAGES: usize = 1_000;
 
 /// Longest `data` of a JSON-RPC error repeated in the message.
 const MAX_ERROR_DATA_CHARS: usize = 500;
-/// How much of a server's last stderr line is repeated in an error.
-const MAX_LAST_WORDS: usize = 500;
-/// How long to wait for the stderr of a server that already exited.
-const STDERR_DRAIN: std::time::Duration = std::time::Duration::from_millis(500);
 
 /// Clear one list cache so the next read refetches it.
 pub(super) fn invalidate_list<T>(cache: &std::sync::RwLock<Option<Vec<T>>>) {
@@ -251,8 +250,14 @@ impl McpHandle {
             // Worded apart from the refusal above: the server has the request
             // and may have run it, so this failure must not read as one that is
             // safe to send again.
-            rx.await
-                .map_err(|_| anyhow::anyhow!("MCP server '{}' exited before it answered", self.name))
+            let Ok(response) = rx.await else {
+                let gone = format!("MCP server '{}' exited before it answered", self.name);
+                anyhow::bail!(match &self.last_words {
+                    Some(last_words) => last_words.append_to(gone, true).await,
+                    None => gone,
+                });
+            };
+            Ok(response)
         })
         .await
         .with_context(|| format!(
@@ -670,30 +675,7 @@ impl McpClient {
         child: StdioChild,
         roots: Option<Vec<McpRoot>>,
     ) -> Result<Self> {
-        // Spawn stderr reader
-        let server_name = name.clone();
-        let last_words = Arc::new(std::sync::Mutex::new(String::new()));
-        let heard = Arc::clone(&last_words);
-        let mut stderr_reader = tokio::spawn(async move {
-            let mut reader = BufReader::new(stderr);
-            let mut buf = Vec::new();
-            loop {
-                buf.clear();
-                match reader.read_until(b'\n', &mut buf).await {
-                    Ok(0) => break,
-                    Ok(_) => {
-                        let lossy = String::from_utf8_lossy(&buf);
-                        let clean = crate::message::strip_ansi_escape_sequences(lossy.trim());
-                        if !clean.is_empty() {
-                            crate::logging::warn(&format!("MCP [{}] stderr: {}", server_name, clean));
-                            let line = horon_agent_core::util::truncate_str(&clean, MAX_LAST_WORDS);
-                            *heard.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = line.to_string();
-                        }
-                    }
-                    Err(_) => break,
-                }
-            }
-        });
+        let last_words = LastWords::listen(name.clone(), stderr);
 
         // Setup channels
         let pending: Arc<Mutex<HashMap<u64, oneshot::Sender<JsonRpcResponse>>>> = Arc::new(Mutex::new(HashMap::new()));
@@ -842,23 +824,11 @@ impl McpClient {
         };
 
         if let Err(error) = client.initialize(roots.as_deref()).await {
-            // A server that can't start says why on stderr, and its exit closes
-            // that pipe, so the reader is about to be done.
-            if client.handle.is_closed() {
-                let drained = tokio::time::timeout(STDERR_DRAIN, &mut stderr_reader).await;
-                crate::logging::debug(&format!("MCP [{name}]: stderr read to its end: {}", drained.is_ok()));
-            }
-            let said = last_words
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .clone();
             let failed = format!("MCP server '{name}' failed to initialize");
-            return Err(error.context(if said.is_empty() {
-                failed
-            } else {
-                format!("{failed}; it last wrote: {said}")
-            }));
+            let exited = client.handle.is_closed();
+            return Err(error.context(last_words.append_to(failed, exited).await));
         }
+        client.handle.last_words = Some(last_words);
 
         client
             .handle
@@ -893,6 +863,7 @@ impl McpClient {
             pending,
             closed,
             writer_tx,
+            last_words: None,
             server_info: Arc::new(std::sync::RwLock::new(None)),
             capabilities: Arc::new(std::sync::RwLock::new(ServerCapabilities::default())),
             tools: Arc::new(std::sync::RwLock::new(Vec::new())),

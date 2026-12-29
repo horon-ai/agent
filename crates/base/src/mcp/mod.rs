@@ -8,6 +8,7 @@
 pub mod budget;
 mod client;
 pub mod hosted;
+mod last_words;
 mod manager;
 pub mod oauth;
 mod package_source;

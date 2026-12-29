@@ -367,7 +367,9 @@ impl Tool for UndoTool {
         let (unit_id, recorded) = {
             let journal = lock(&journal);
             let Some(unit) = journal.store.history().last() else {
-                anyhow::bail!("Nothing to undo: this session recorded no file mutation.");
+                anyhow::bail!(
+                    "Nothing to undo: no file change of this session is recorded since its server started. A change made before that, or by a command, has to be reverted by hand."
+                );
             };
             (unit.tool_call_id.clone(), materialize(&journal.store, unit))
         };
