@@ -6,6 +6,7 @@ use std::path::Path;
 mod discovery;
 mod git_context;
 mod hardware;
+pub mod instruction_text;
 mod package_source;
 mod rules_section;
 mod static_sources;

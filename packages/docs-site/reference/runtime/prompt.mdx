@@ -42,6 +42,8 @@ Append instructions without touching the base prompt.
 
 Both are included when both exist. If in layers 3, 5, and 6 the project path and the global path resolve to the same canonical path (for example when working in `$HOME` or through a symlink alias), the file is included once under the project heading. Different files are both included even when their contents match. The global `.horon` directory follows `HORON_HOME` when it is set. Layer 3 includes only the working directory and the global file; an `AGENTS.md` in a directory below is attached to `read` results rather than to the prompt (`[tools] nested_agents_md`, on by default, overridden by `HORON_AGENT_NESTED_AGENTS_MD`).
 
+These files, native rules, imported files and the `AGENTS.md` of a subdirectory are read as UTF-8, or as UTF-16 with its byte order mark. A file in another encoding, such as CP949, leaves a line in the prompt that names it and asks the agent to tell you.
+
 ### Importing context files (`@path`)
 
 The project's `./AGENTS.md` and the global `~/AGENTS.md` can pull in other files. When a whole line

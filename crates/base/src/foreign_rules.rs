@@ -275,7 +275,7 @@ fn read_rule(root: &Path, path: &Path, label: &'static str) -> Option<ForeignRul
             return None;
         }
     }
-    let text = match std::fs::read_to_string(path) {
+    let text = match crate::prompt::instruction_text::read_or_say(path) {
         Ok(text) => text,
         Err(error) => {
             crate::logging::debug(&format!("foreign_rules: could not read {}: {error}", path.display()));

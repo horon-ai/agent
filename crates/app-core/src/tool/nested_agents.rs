@@ -111,7 +111,7 @@ pub(crate) fn inject_for_read(file_path: &Path, base_output_bytes: usize, ctx: &
             skipped_ancestors = not_yet_injected(&candidates[index..], &guard, &ctx.session_id);
             break;
         }
-        let content = match std::fs::read_to_string(path) {
+        let content = match crate::prompt::instruction_text::read_or_say(path) {
             Ok(content) => content,
             Err(err) => {
                 crate::logging::warn(&format!("nested_agents: failed to read {}: {err}", path.display()));

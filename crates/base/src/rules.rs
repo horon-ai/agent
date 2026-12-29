@@ -64,7 +64,7 @@ impl Rule {
             }
         }
 
-        let content = std::fs::read_to_string(&self.path)?;
+        let content = crate::prompt::instruction_text::read_or_say(&self.path)?;
         let parsed_body: Arc<str> = Arc::from(frontmatter::body_of(&content));
         let mut guard = self.body.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         if let Some((cached_stamp, cached_body)) = guard.as_ref()

@@ -12,14 +12,20 @@ use std::path::Path;
 
 use crate::restricted_paths::ContextFileCheck;
 
-use super::{ContextInfo, DEFAULT_SYSTEM_PROMPT};
+use super::{ContextInfo, DEFAULT_SYSTEM_PROMPT, instruction_text};
 
+/// Instructions that add to the prompt.
 fn read_context_file(path: &Path, working_dir: Option<&Path>) -> Option<String> {
+    checked_read(path, working_dir, instruction_text::read_or_say)
+}
+
+/// `read` for a regular file that no `restricted_paths` pattern covers.
+fn checked_read(path: &Path, working_dir: Option<&Path>, read: fn(&Path) -> std::io::Result<String>) -> Option<String> {
     match crate::restricted_paths::check_context_file(path, working_dir) {
-        ContextFileCheck::Allowed => match std::fs::read_to_string(path) {
+        ContextFileCheck::Allowed => match read(path) {
             Ok(content) => Some(content),
             Err(error) => {
-                crate::logging::debug(&format!("prompt: could not read {}: {error}", path.display()));
+                crate::logging::warn(&format!("prompt: could not read {}: {error}", path.display()));
                 None
             }
         },
@@ -54,7 +60,8 @@ pub fn load_base_system_prompt(working_dir: Option<&Path>) -> Cow<'static, str> 
     ];
     for path in candidates.into_iter().flatten() {
         horon_agent_perf_counters::record_prompt_source_read();
-        if let Some(content) = read_context_file(&path, Some(project_dir)) {
+        // A line about an unreadable file must not become the whole prompt.
+        if let Some(content) = checked_read(&path, Some(project_dir), instruction_text::read) {
             let trimmed = content.trim();
             if !trimmed.is_empty() {
                 return Cow::Owned(trimmed.to_string());

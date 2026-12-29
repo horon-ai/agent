@@ -23,6 +23,7 @@ Find the message or symptom, then follow the fix. Each row links to the page wit
 | `Unknown provider profile` | Match `default_provider` / `--provider-profile` to a table name |
 | `the request goes through the proxy in HTTPS_PROXY` | That proxy cannot be reached or refuses the host; correct the variable or list the host in `NO_PROXY` ([providers.md](providers.md#behind-a-company-network)) |
 | `invalid peer certificate: UnknownIssuer` | Trust the company certificate ([providers.md](providers.md#behind-a-company-network)) |
+| The agent says your `AGENTS.md` or a rule could not be read | Save the file it names as UTF-8 |
 | 401 / 403 / 404 / model not found | See the table in [providers.md](providers.md) |
 | `an image in the conversation could not be processed` | A broken image is stored in the session; start a new session. New reads refuse corrupt PNG/JPEG before sending ([read-addresses.md](read-addresses.md)) |
 | `Unsupported ... model` when spawning a child | Pass `model` as `<profile>:<id>` ([swarm.md](swarm.md)) |

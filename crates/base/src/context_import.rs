@@ -144,7 +144,7 @@ fn expand_text(
             continue;
         }
 
-        let text = match std::fs::read_to_string(&candidate) {
+        let text = match crate::prompt::instruction_text::read_or_say(&candidate) {
             Ok(text) => text,
             Err(error) => {
                 crate::logging::warn(&format!(
