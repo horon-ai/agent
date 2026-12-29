@@ -60,8 +60,16 @@ mod tests {
         let first = ask(client.clone(), url.clone());
         let first = std::thread::spawn(move || super::handle().unwrap().block_on(first));
         assert_eq!(first.join().unwrap(), "abcd");
-        // The server takes one connection, so this answer comes over the same one.
-        let second = tokio::time::timeout(Duration::from_secs(10), ask(client, url)).await;
-        assert_eq!(second.expect("the answer ends"), "abcd");
+        // The server takes one connection, so an answer comes over the same one.
+        // The client may still be putting it back when the next request starts;
+        // that request waits on a new connection for ever, and another one works.
+        for _ in 0..20 {
+            let next = ask(client.clone(), url.clone());
+            if let Ok(answer) = tokio::time::timeout(Duration::from_secs(1), next).await {
+                assert_eq!(answer, "abcd");
+                return;
+            }
+        }
+        panic!("no answer came over the kept connection");
     }
 }

@@ -166,6 +166,8 @@ mod tests {
     fn edit_and_rename_keep_unread_header_keys() {
         use super::super::store::{self, Changes, Roots, Scope};
 
+        // A rename also reads and writes the settings of the current home.
+        let _lock = crate::storage::lock_test_env();
         let dir = tempfile::tempdir().unwrap();
         let roots = Roots {
             project: None,
