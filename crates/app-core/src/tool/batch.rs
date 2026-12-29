@@ -134,13 +134,20 @@ impl ToolCallInput {
 /// - Parameters placed at the same level as "tool" instead of nested under "parameters"
 /// - "name" used instead of "tool" for the tool name key
 /// - "arguments", "args", or "input" used instead of "parameters"
+/// - `{tool_uses: [{recipient_name, parameters}]}`, GPT's `multi_tool_use.parallel`
 fn normalize_batch_input(mut input: Value) -> Value {
+    if let Some(object) = input.as_object_mut()
+        && !object.contains_key("tool_calls")
+        && let Some(uses) = object.remove("tool_uses")
+    {
+        object.insert("tool_calls".to_string(), uses);
+    }
     if let Some(calls) = input.get_mut("tool_calls").and_then(|v| v.as_array_mut()) {
         for call in calls.iter_mut() {
             if let Some(obj) = call.as_object_mut() {
                 // Normalize "name" -> "tool" if the model used the wrong key
                 if !obj.contains_key("tool")
-                    && let Some(name_val) = obj.remove("name")
+                    && let Some(name_val) = obj.remove("name").or_else(|| obj.remove("recipient_name"))
                 {
                     obj.insert("tool".to_string(), name_val);
                 }

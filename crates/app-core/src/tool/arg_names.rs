@@ -9,7 +9,7 @@
 use serde_json::{Map, Value};
 
 /// Names that mean one thing in the tools a model has seen.
-const SAME: [&[&str]; 12] = [
+const SAME: [&[&str]; 13] = [
     &["path", "filepath", "file", "filename", "absolutepath", "dirpath"],
     &["oldstring", "oldstr", "oldtext"],
     &["newstring", "newstr", "newtext"],
@@ -22,6 +22,7 @@ const SAME: [&[&str]; 12] = [
     &["agent", "subagenttype", "agenttype"],
     &["multi", "multiselect"],
     &["patchtext", "patch", "diff"],
+    &["query", "q", "searchquery", "searchterm"],
 ];
 
 /// Arguments that mean what they say even where a tool can do without them.
@@ -43,7 +44,7 @@ pub(super) fn settle(schema: &Value, input: &Value) -> Option<(Value, Vec<String
     let mut settled = listed.clone();
     let mut changes = Vec::new();
     if settled.is_some() {
-        changes.push("put the one task in `tasks`".to_string());
+        changes.push("put the one item in its list".to_string());
     }
     let input = listed.as_ref().unwrap_or(input);
     walk(schema, input, &mut Vec::new(), &mut |at, from, to| {
@@ -61,23 +62,30 @@ pub(super) fn settle(schema: &Value, input: &Value) -> Option<(Value, Vec<String
     settled.map(|settled| (settled, changes))
 }
 
-/// `{prompt, subagent_type}` as the only item of the `tasks` the tool takes:
-/// other agents hand out one task to a call.
+/// `{prompt, subagent_type}` as the only item of the `tasks` the tool takes, and
+/// `{question, options}` of its `questions`: other agents hand out one to a call.
 fn one_of_many(schema: &Value, input: &Value) -> Option<Value> {
-    if schema.pointer("/properties/tasks/type").and_then(Value::as_str) != Some("array") {
+    [("tasks", "task"), ("questions", "question")]
+        .iter()
+        .find_map(|(list, text)| one_of(schema, input, list, text))
+}
+
+fn one_of(schema: &Value, input: &Value, list: &str, text: &str) -> Option<Value> {
+    let listed = schema.get("properties")?.get(list)?;
+    if listed.get("type").and_then(Value::as_str) != Some("array") {
         return None;
     }
-    let required_tasks = schema
+    let required = schema
         .get("required")
         .and_then(Value::as_array)
-        .is_some_and(|required| required.iter().any(|name| name.as_str() == Some("tasks")));
-    if !required_tasks {
+        .is_some_and(|required| required.iter().any(|name| name.as_str() == Some(list)));
+    if !required {
         return None;
     }
     let props = schema.get("properties")?.as_object()?;
-    let item = schema.pointer("/properties/tasks/items/properties")?.as_object()?;
+    let item = listed.pointer("/items/properties")?.as_object()?;
     let sent = input.as_object()?;
-    if sent.contains_key("tasks") || !item.contains_key("task") {
+    if sent.contains_key(list) || !item.contains_key(text) {
         return None;
     }
     let part = |key: &str| {
@@ -92,13 +100,12 @@ fn one_of_many(schema: &Value, input: &Value) -> Option<Value> {
     };
     if !sent
         .iter()
-        .any(|(key, value)| value.is_string() && part(key).is_some_and(|name| name == "task"))
+        .any(|(key, value)| value.is_string() && part(key).is_some_and(|name| name == text))
     {
         return None;
     }
-    let (task, mut settled): (Map<_, _>, Map<_, _>) =
-        sent.clone().into_iter().partition(|(key, _)| part(key).is_some());
-    settled.insert("tasks".to_string(), Value::Array(vec![Value::Object(task)]));
+    let (one, mut settled): (Map<_, _>, Map<_, _>) = sent.clone().into_iter().partition(|(key, _)| part(key).is_some());
+    settled.insert(list.to_string(), Value::Array(vec![Value::Object(one)]));
     Some(Value::Object(settled))
 }
 
@@ -338,6 +345,23 @@ mod tests {
             )
             .map(|(input, _)| input),
             Some(json!({"command": "ls", "intent": "look", "run_in_background": false}))
+        );
+    }
+
+    #[test]
+    fn one_question_is_understood_where_a_list_is_taken() {
+        let schema = json!({
+            "properties": {"intent": {}, "questions": {"type": "array", "items": {
+                "properties": {"question": {}, "header": {}, "options": {}, "multi": {}},
+            }}},
+            "required": ["questions"],
+        });
+        let sent = json!({"question": "Which?", "options": ["a", "b"], "multiSelect": true, "intent": "pick"});
+        assert_eq!(
+            settle(&schema, &sent).map(|(input, _)| input),
+            Some(
+                json!({"intent": "pick", "questions": [{"question": "Which?", "options": ["a", "b"], "multi": true}]})
+            )
         );
     }
 

@@ -92,11 +92,34 @@ struct QuestionInput {
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(try_from = "Value")]
 struct OptionInput {
+    label: String,
+    description: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OptionFields {
     label: String,
     #[serde(default)]
     description: Option<String>,
+}
+
+/// An option as an object, or as its label alone.
+impl TryFrom<Value> for OptionInput {
+    type Error = serde_json::Error;
+
+    fn try_from(sent: Value) -> Result<Self, Self::Error> {
+        let OptionFields { label, description } = match sent {
+            Value::String(label) => OptionFields {
+                label,
+                description: None,
+            },
+            sent => serde_json::from_value(sent)?,
+        };
+        Ok(Self { label, description })
+    }
 }
 
 impl Input {

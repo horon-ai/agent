@@ -179,6 +179,15 @@ pub fn renamed_tool_name(name: &str) -> Option<&'static str> {
     RENAMED_TOOLS.iter().find(|(old, _)| *old == name).map(|(_, new)| *new)
 }
 
+/// `name` without the namespace an API or a model puts in front of it:
+/// `functions.bash` (OpenAI), `default_api.bash` or `default_api:bash` (Gemini).
+pub fn without_namespace(name: &str) -> &str {
+    ["functions.", "default_api.", "default_api:"]
+        .iter()
+        .find_map(|namespace| name.strip_prefix(namespace))
+        .unwrap_or(name)
+}
+
 /// Resolve tool name aliases to their canonical internal names.
 ///
 /// Providers can present tools with Claude Code aliases (e.g. `file_grep`,
@@ -194,13 +203,15 @@ pub fn resolve_tool_name(name: &str) -> &str {
     // Some function-calling APIs expose a recipient such as `functions.bash`.
     // Models occasionally preserve that transport namespace when constructing
     // a nested tool call, especially inside `batch`.
-    let name = name.strip_prefix("functions.").unwrap_or(name);
+    let name = without_namespace(name);
     if let Some(current) = renamed_tool_name(name) {
         return current;
     }
 
     match name {
         "communicate" => "swarm",
+        // What GPT models call to run several tools at once.
+        "multi_tool_use.parallel" => "batch",
         "subagent" | "task_runner" => "task",
         "shell" | "shell_exec" | "run_shell_command" | "execute_command" | "exec_command" | "run_command"
         | "run_terminal_cmd" | "run_in_terminal" => "bash",
@@ -271,6 +282,9 @@ mod tests {
         assert_eq!(resolve_tool_name("ScheduleWakeup"), "schedule");
         assert_eq!(resolve_tool_name("Skill"), "manage_skill");
         assert_eq!(resolve_tool_name("functions.Read"), "read");
+        assert_eq!(resolve_tool_name("default_api:read_file"), "read");
+        assert_eq!(resolve_tool_name("default_api.ls"), "ls");
+        assert_eq!(resolve_tool_name("multi_tool_use.parallel"), "batch");
         assert_eq!(resolve_tool_name("LS"), "ls");
         assert_eq!(resolve_tool_name("WebFetch"), "webfetch");
         assert_eq!(resolve_tool_name("run_terminal_cmd"), "bash");

@@ -1294,7 +1294,7 @@ impl Agent {
     }
 
     pub(super) fn validate_tool_allowed(&self, name: &str) -> Result<()> {
-        let unqualified_name = name.strip_prefix("functions.").unwrap_or(name);
+        let unqualified_name = horon_agent_tool_types::without_namespace(name);
         let is_custom = crate::tool::sdk::custom(&self.session.id, unqualified_name);
         let name = if is_custom {
             unqualified_name

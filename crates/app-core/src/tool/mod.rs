@@ -1768,7 +1768,7 @@ impl Registry {
     /// `functions.` namespace and maps aliases, but leaves SDK custom tool
     /// names untouched so they are never rewritten to a built-in.
     pub(crate) fn resolve_tool_name_for_session<'a>(session_id: &str, name: &'a str) -> &'a str {
-        let unqualified_name = name.strip_prefix("functions.").unwrap_or(name);
+        let unqualified_name = horon_agent_tool_types::without_namespace(name);
         if sdk::custom(session_id, unqualified_name) {
             unqualified_name
         } else {
@@ -1783,7 +1783,7 @@ impl Registry {
         // interrupted one and inject a duplicate synthetic result. See
         // `tool::inflight`.
         let _in_flight = inflight::mark_tool_in_flight(&ctx.tool_call_id);
-        let unqualified_name = name.strip_prefix("functions.").unwrap_or(name);
+        let unqualified_name = horon_agent_tool_types::without_namespace(name);
         let (resolved_name, is_custom) = if sdk::custom(&ctx.session_id, unqualified_name) {
             (unqualified_name, true)
         } else {

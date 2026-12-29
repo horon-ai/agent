@@ -248,6 +248,21 @@ async fn ast_edit_handles_korean_paths_and_rejects_duplicate_paths_and_fifos() {
     );
 }
 
+#[tokio::test]
+async fn one_rewrite_may_stand_beside_the_paths() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("a.rs"), "fn a() { beta(1); }\n").unwrap();
+    let ctx = test_ctx(dir.path());
+    let tool = super::super::ast_tools::AstEditTool::new();
+    let run = |input: Value| tool.execute(input, ctx.clone());
+    let one = run(json!({"pattern": "beta($A)", "rewrite": "gamma($A)", "path": "a.rs"})).await;
+    assert!(one.unwrap().output.contains("+fn a() { gamma(1); }"));
+    let half = run(json!({"pattern": "beta($A)", "path": "a.rs"})).await;
+    assert!(half.unwrap_err().to_string().contains("{pattern, rewrite}"));
+    let glob = run(json!({"pattern": "beta($A)", "rewrite": "gamma($A)", "path": "*.rs"})).await;
+    assert!(glob.unwrap_err().to_string().contains("takes no glob"));
+}
+
 #[test]
 fn the_grep_options_of_another_agent_are_understood() {
     let settled = super::args::settle_grep_options;

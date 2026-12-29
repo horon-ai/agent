@@ -271,3 +271,14 @@ async fn turn_owner_disconnecting_mid_ask_fails_over_to_surviving_sibling_client
     ask_bridge::clear(session, token_b);
     ask_bridge::clear_all();
 }
+
+#[test]
+fn an_option_may_be_its_label_alone() {
+    let request = |options: Value| {
+        serde_json::from_value::<super::Input>(json!({"questions": [{"question": "Which?", "options": options}]}))
+            .map(|input| input.into_request().unwrap().questions[0].options[1].label.clone())
+            .map_err(|error| error.to_string())
+    };
+    assert_eq!(request(json!([{"label": "a"}, "b"])), Ok("b".to_string()));
+    assert!(request(json!(["a", {"name": "b"}])).unwrap_err().contains("`name`"));
+}
