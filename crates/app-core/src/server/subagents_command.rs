@@ -270,6 +270,9 @@ fn entry_line(definition: &AgentDefinition, selection: &Selection) -> String {
     if let Some(tools) = &definition.tools {
         line.push_str(&format!("\n  tools: {}", tools.join(", ")));
     }
+    for note in definition.notes() {
+        line.push_str(&format!("\n  note: {note}"));
+    }
     line
 }
 
@@ -289,6 +292,7 @@ fn entry_json(definition: &AgentDefinition, selection: &Selection, with_prompt: 
         "builtin": store::is_builtin(&definition.name),
         "description": definition.description,
         "tools": definition.tools,
+        "notes": definition.notes(),
         "model": selection.model,
         "model_from": selection.model_from.as_str(),
         "effort": selection.effort,

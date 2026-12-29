@@ -29,8 +29,11 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 mod bundled;
+mod notes;
 pub mod selection;
 pub mod store;
+
+pub use notes::{CHILD_TOOLS, MEMORY_CHILD_TOOLS};
 
 /// Project-level definition directory, relative to the workspace root.
 const PROJECT_DIR: &str = ".horon/agents";
@@ -89,6 +92,8 @@ pub struct AgentDefinition {
     pub effort: Option<String>,
     /// JSON Schema the child's structured result must satisfy.
     pub output_schema: Option<serde_json::Value>,
+    /// Header lines that mean nothing here; [`AgentDefinition::notes`] tells them.
+    pub unread: BTreeMap<String, serde_yaml::Value>,
     /// The Markdown body, used as the child's role prompt.
     pub prompt: String,
     /// Precedence tier this definition came from.
@@ -115,6 +120,7 @@ impl AgentDefinition {
             model: clean(frontmatter.model),
             effort: clean(frontmatter.effort),
             output_schema: frontmatter.output_schema,
+            unread: frontmatter.unread,
             prompt,
             source,
             path,
@@ -135,6 +141,8 @@ pub(super) struct DefinitionFrontmatter {
     pub(super) effort: Option<String>,
     #[serde(default)]
     pub(super) output_schema: Option<serde_json::Value>,
+    #[serde(flatten)]
+    unread: BTreeMap<String, serde_yaml::Value>,
 }
 
 /// A `tools:` entry, written as a YAML sequence or a comma-delimited string.

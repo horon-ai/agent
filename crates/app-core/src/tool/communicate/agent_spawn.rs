@@ -410,6 +410,9 @@ pub(super) fn format_definitions(definitions: &[AgentDefinition]) -> String {
         if let Some(effort) = definition.effort.as_deref() {
             out.push_str(&format!(" [effort: {effort}]"));
         }
+        if let Some(note) = definition.unread_note() {
+            out.push_str(&format!(" [{note}]"));
+        }
         out.push('\n');
     }
     out

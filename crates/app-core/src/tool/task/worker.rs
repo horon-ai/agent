@@ -60,6 +60,8 @@ pub(super) struct Profile {
     /// The configured model the provider refused, when the child fell back.
     fallback_from: Option<String>,
     model_note: Option<String>,
+    /// What the definition's header says that is not read here.
+    definition_note: Option<String>,
 }
 
 impl Profile {
@@ -85,6 +87,9 @@ impl Profile {
         fields.insert("agent".into(), self.agent.into());
         if let Some(requested) = self.requested {
             fields.insert("requested_agent".into(), requested.into());
+        }
+        if let Some(note) = self.definition_note {
+            fields.insert("definition_note".into(), note.into());
         }
         fields.insert("model".into(), self.model.into());
         fields.insert("effort".into(), self.effort.map_or(Value::Null, Value::from));
@@ -313,6 +318,7 @@ impl Child {
             effort: provider.reasoning_effort(),
             fallback_from,
             model_note,
+            definition_note: self.plan.role.unread_note(),
         })
     }
 

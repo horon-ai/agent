@@ -3,7 +3,7 @@ use super::{
     yield_result,
 };
 use crate::agent_defs::selection::{Layers, Selection, select};
-use crate::agent_defs::{self, AgentDefinition, AgentDefinitionError};
+use crate::agent_defs::{self, AgentDefinition, AgentDefinitionError, CHILD_TOOLS, MEMORY_CHILD_TOOLS};
 use crate::background;
 use crate::provider::Provider;
 use crate::session::Session;
@@ -86,34 +86,6 @@ struct Prepared {
     selection: Selection,
     allowed: Vec<String>,
 }
-
-const CHILD_TOOLS: &[&str] = &[
-    "read",
-    "ls",
-    "agentgrep",
-    "ast_grep",
-    "lsp",
-    "web_search",
-    "webfetch",
-    "horon",
-    "write",
-    "edit",
-    "replace",
-    "apply_patch",
-    "ast_edit",
-    "bash",
-    "debug",
-    "browser",
-    "undo",
-    "redo",
-    "context_notes",
-    "manage_skill",
-    "irc",
-];
-
-/// Memory tools a child receives only when its role lists them, and only when
-/// the parent's registry offers them (the active memory backend decides which).
-const MEMORY_CHILD_TOOLS: &[&str] = &["memory", "recall", "retain", "reflect", "memory_edit", "learn"];
 
 fn grants(tools: Option<&[String]>, name: &str) -> bool {
     tools.is_none_or(|tools| {

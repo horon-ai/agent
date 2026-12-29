@@ -15,6 +15,7 @@ pub mod pool;
 mod protocol;
 mod remote;
 pub mod schema_cache;
+mod server_entry;
 mod sources;
 mod tool;
 mod tool_result;

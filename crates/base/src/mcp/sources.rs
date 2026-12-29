@@ -22,6 +22,7 @@
 //! read that the workspace-trust decision covered.
 
 use super::protocol::{McpConfig, McpServerConfig};
+use super::server_entry::Entries;
 use crate::skill::FileStamp;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -270,8 +271,8 @@ fn cached(path: &Path, format: Format) -> Option<Arc<Parsed>> {
 
 fn parse_raw(path: &Path, format: Format) -> anyhow::Result<Parsed> {
     match format {
-        Format::Mcp => McpConfig::load_from_file(path).map(|config| Parsed {
-            servers: config.servers,
+        Format::Mcp => read_mcp(path).map(|entries| Parsed {
+            servers: entries.servers,
             projects: HashMap::new(),
         }),
         Format::CodexToml => McpConfig::load_from_codex_toml(path).map(|config| Parsed {
@@ -286,24 +287,30 @@ fn parse(path: &Path, format: Format) -> Parsed {
     #[cfg(test)]
     PARSES.with(|parses| parses.set(parses.get() + 1));
     if format == Format::Mcp {
-        let config = keep_mcp(path, McpConfig::load_from_file(path));
         return Parsed {
-            servers: config.servers,
+            servers: keep_mcp(path, read_mcp(path)),
             projects: HashMap::new(),
         };
     }
     keep(path, parse_raw(path, format))
 }
 
-/// Keep a parsed `mcp.json` file (user-level or project-local), recording both
-/// whole-file parse errors and incomplete entries in `unusable_files`.
-pub(super) fn keep_mcp(path: &Path, read: anyhow::Result<McpConfig>) -> McpConfig {
-    let incomplete = read.as_ref().map_or(None, incomplete_server);
-    let config = keep(path, read);
-    if let Some(why) = incomplete {
+fn read_mcp(path: &Path) -> anyhow::Result<Entries> {
+    let content = std::fs::read(path)?;
+    horon_agent_perf_counters::record_mcp_config_read(content.len() as u64);
+    Entries::read(&content)
+}
+
+/// Keep the servers of an `mcp.json` (user-level or project-local), recording
+/// both whole-file parse errors and unusable entries in `unusable_files`.
+pub(super) fn keep_mcp(path: &Path, read: anyhow::Result<Entries>) -> Servers {
+    let mut entries = keep(path, read);
+    entries.problems.extend(incomplete_server(&entries.servers));
+    if !entries.problems.is_empty() {
+        let why = anyhow::anyhow!(entries.problems.join("; "));
         crate::unusable_files::note::<()>(crate::unusable_files::Kind::Mcp, path, &Err(why));
     }
-    config
+    entries.servers
 }
 
 fn has_known_or_empty_transport(server: &McpServerConfig) -> bool {
@@ -316,13 +323,13 @@ fn has_known_or_empty_transport(server: &McpServerConfig) -> bool {
 /// Entries with an empty or known transport that Horon cannot run (missing
 /// `command` for stdio, missing `url` for HTTP/SSE, or neither). Entries with
 /// an unknown transport type owned by another agent are skipped.
-fn incomplete_server(config: &McpConfig) -> Option<anyhow::Error> {
-    let mut names: Vec<&str> = (config.servers.iter())
+fn incomplete_server(servers: &Servers) -> Option<String> {
+    let mut names: Vec<&str> = (servers.iter())
         .filter(|(_, server)| has_known_or_empty_transport(server) && !server.is_runnable())
         .map(|(name, _)| name.as_str())
         .collect();
     names.sort_unstable();
-    (!names.is_empty()).then(|| anyhow::anyhow!("no `command` or `url` for {}", names.join(", ")))
+    (!names.is_empty()).then(|| format!("no `command` or `url` for {}", names.join(", ")))
 }
 
 /// The parsed file, or an empty one in place of a file that failed.
@@ -342,16 +349,11 @@ fn parse_claude_json(path: &Path) -> anyhow::Result<Parsed> {
     horon_agent_perf_counters::record_mcp_config_read(content.len() as u64);
     let value: serde_json::Value = super::protocol::json(&content)?;
     let servers_of = |entry: &serde_json::Value| -> Option<Servers> {
-        match serde_json::from_value::<Servers>(entry.get("mcpServers")?.clone()) {
-            Ok(servers) => Some(servers),
-            Err(error) => {
-                crate::logging::warn(&format!(
-                    "MCP: skipping malformed mcpServers in {}: {error}",
-                    path.display()
-                ));
-                None
-            }
+        let entries = Entries::of(entry.get("mcpServers")?);
+        for problem in &entries.problems {
+            crate::logging::warn(&format!("MCP: skipping a part of {}: {problem}", path.display()));
         }
+        Some(entries.servers)
     };
     // A file without a global `mcpServers` or a `projects` map simply
     // contributes nothing from that part.
@@ -408,8 +410,8 @@ mod unusable_tests {
         // Project-local mcp.json files also record incomplete entries via keep_mcp.
         let local_path = dir.path().join(".mcp.json");
         let local_raw = r#"{"mcpServers":{"broken":{"comand":"npx"}}}"#;
-        let parsed = keep_mcp(&local_path, super::super::protocol::json(local_raw.as_bytes()));
-        assert!(parsed.servers.contains_key("broken"));
+        let parsed = keep_mcp(&local_path, Entries::read(local_raw.as_bytes()));
+        assert!(parsed.contains_key("broken"));
         let local_note = list(Kind::Mcp)
             .into_iter()
             .find(|(file, _)| *file == local_path)

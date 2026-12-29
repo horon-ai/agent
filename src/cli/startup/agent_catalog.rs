@@ -250,9 +250,9 @@ fn write_entry(out: &mut impl Write, definition: &AgentDefinition, selection: &S
     write_choice(out, "effort", selection.effort.as_deref(), selection.effort_from)?;
     if let Some(tools) = &definition.tools {
         writeln!(out, "  configured tools: {tools:?}")?;
-        for tool in tools.iter().filter(|tool| tool.contains('(')) {
-            writeln!(out, "    {tool:?} grants nothing: a role names whole tools")?;
-        }
+    }
+    for note in definition.notes() {
+        writeln!(out, "    {note}")?;
     }
     Ok(())
 }
@@ -281,6 +281,7 @@ fn entry_json(definition: &AgentDefinition, selection: &Selection, with_prompt: 
         "builtin": store::is_builtin(&definition.name),
         "description": definition.description,
         "tools": definition.tools,
+        "notes": definition.notes(),
         "model": selection.model,
         "model_from": selection.model_from.as_str(),
         "effort": selection.effort,

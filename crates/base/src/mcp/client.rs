@@ -605,7 +605,7 @@ impl McpClient {
         }
         let mut child = command
             .spawn()
-            .with_context(|| format!("Failed to spawn MCP server: {}", config.command))?;
+            .with_context(|| super::server_entry::spawn_failure(&config.command))?;
 
         let stdin = child.stdin.take().context("No stdin")?;
         let stdout = child.stdout.take().context("No stdout")?;

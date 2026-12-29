@@ -26,6 +26,8 @@ Each file takes the map under `mcpServers` or `servers`:
 
 An entry with `url` and no `command` is remote (`type: "http"`, Streamable HTTP with SSE fallback); `headers` sends static headers. `${VAR}` expands from the environment. When a name has both a local and a remote definition, the local one wins.
 
+Entries copied from another program work with `httpUrl` or `serverUrl` for `url`, a `command` that is a list with its arguments, and numbers or `true` in `args` and `env`. An entry that cannot be read is left out and named, and the others still load.
+
 ## Workspace trust
 
 A project-local file is skipped until its digest is trusted, so cloning a repository never starts its servers on its own.
@@ -53,7 +55,7 @@ A connect, reload or list result names at most 20 tools per server and counts th
 
 ## Remote OAuth
 
-`horon mcp list` shows servers and local auth state without connecting, and names a config file that could not be parsed. `/mcp` in the terminal UI names it too, and says which servers are not connected in this session; `/mcp probe <server>` says why. `horon mcp test <server>`, `login <server>`, `logout <server>` manage one remote server.
+`horon mcp list` shows servers and local auth state without connecting, and names a config file or an entry that could not be read. `/mcp` in the terminal UI names it too, and says which servers are not connected in this session; `/mcp probe <server>` says why. `horon mcp test <server>`, `login <server>`, `logout <server>` manage one remote server.
 
 ## Problems
 

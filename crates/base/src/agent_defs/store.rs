@@ -21,6 +21,7 @@ use super::{AgentDefinition, AgentDefinitionSource, HOME_DIR, PROJECT_DIR, bundl
 use crate::config::{Config, SUBAGENT_INHERIT, SubagentSettings, is_subagent_effort};
 use anyhow::{Context, Result, bail, ensure};
 use serde::Serialize;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 /// Names a definition may not take: `task` aliases `default`, `all` addresses
@@ -230,6 +231,7 @@ pub fn create(roots: &Roots, scope: Scope, draft: Draft) -> Result<PathBuf> {
             model: draft.model.as_deref().map(str::trim),
             effort: draft.effort.as_deref().map(str::trim),
             output_schema: None,
+            unread: None,
         },
         draft.prompt.trim(),
     )?;
@@ -292,6 +294,7 @@ pub fn edit(roots: &Roots, name: &str, builtin_scope: Scope, changes: Changes) -
             model,
             effort,
             output_schema: definition.output_schema.as_ref(),
+            unread: Some(&definition.unread),
         },
         prompt,
     )?;
@@ -330,6 +333,7 @@ pub fn rename(roots: &Roots, old: &str, new: &str) -> Result<PathBuf> {
             model: definition.model.as_deref(),
             effort: definition.effort.as_deref(),
             output_schema: definition.output_schema.as_ref(),
+            unread: Some(&definition.unread),
         },
         &definition.prompt,
     )?;
@@ -435,6 +439,9 @@ struct Fields<'a> {
     effort: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     output_schema: Option<&'a serde_json::Value>,
+    /// What another program put in the header stays there.
+    #[serde(flatten)]
+    unread: Option<&'a BTreeMap<String, serde_yaml::Value>>,
 }
 
 fn write_definition(path: &Path, fields: &Fields<'_>, prompt: &str) -> Result<()> {

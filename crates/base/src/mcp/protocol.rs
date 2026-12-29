@@ -689,13 +689,6 @@ pub(super) fn json<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> anyhow::Resu
 }
 
 impl McpConfig {
-    /// Load config from file
-    pub fn load_from_file(path: &std::path::Path) -> anyhow::Result<Self> {
-        let content = std::fs::read(path)?;
-        horon_agent_perf_counters::record_mcp_config_read(content.len() as u64);
-        json(&content)
-    }
-
     /// Save config to a JSON file
     pub fn save_to_file(&self, path: &std::path::Path) -> anyhow::Result<()> {
         if let Some(parent) = path.parent() {
@@ -815,9 +808,9 @@ impl McpConfig {
         let mut merged = Self::default();
         for file in files {
             horon_agent_perf_counters::record_mcp_config_read(file.bytes.len() as u64);
-            let read = json::<Self>(&file.bytes);
-            let config = super::sources::keep_mcp(&root.join(file.relative), read);
-            super::sources::merge_lower(&mut merged.servers, config.servers);
+            let read = super::server_entry::Entries::read(&file.bytes);
+            let servers = super::sources::keep_mcp(&root.join(file.relative), read);
+            super::sources::merge_lower(&mut merged.servers, servers);
         }
         merged
     }
