@@ -662,17 +662,36 @@ impl Agent {
             Some("extract") => {
                 let backend = self.effective_memory_backend();
                 if backend != MemoryBackendKind::Wiki {
-                    bail!(
-                        "`/memory extract` is only available for the wiki backend (active: '{}'); no wiki sidecar receives this conversation.",
-                        backend.as_str()
-                    );
+                    let active = backend.as_str();
+                    bail!(in_language!(
+                        lang,
+                        "`/memory extract` is only available for the wiki backend (active: '{active}'); no wiki sidecar receives this conversation.",
+                        "`/memory extract`는 wiki 백엔드에서만 사용할 수 있습니다 (현재: '{active}'). 이 대화를 받는 wiki 사이드카가 없습니다.",
+                        "`/memory extract` は wiki バックエンドでのみ使用できます（現在: '{active}'）。この会話を受け取る wiki サイドカーはありません。",
+                        "`/memory extract` 仅适用于 wiki 后端（当前：'{active}'）；没有接收此对话的 wiki 边车。",
+                        "`/memory extract` solo está disponible para el backend wiki (activo: '{active}'); ningún sidecar wiki recibe esta conversación.",
+                    ));
                 }
                 if !self.memory_enabled() {
-                    bail!("Memory is disabled for this session");
+                    bail!(in_language!(
+                        lang,
+                        "Memory is disabled for this session",
+                        "이 세션에서는 메모리가 꺼져 있습니다.",
+                        "このセッションではメモリが無効です。",
+                        "此会话已关闭记忆。",
+                        "La memoria está desactivada en esta sesión.",
+                    ));
                 }
                 let transcript = self.build_transcript_for_extraction();
                 if transcript.len() < 200 {
-                    bail!("Not enough transcript for memory extraction");
+                    bail!(in_language!(
+                        lang,
+                        "Not enough transcript for memory extraction",
+                        "메모리를 추출하기에는 대화 내용이 아직 부족합니다.",
+                        "メモリを抽出するには会話内容がまだ不足しています。",
+                        "对话内容不足，无法提取记忆。",
+                        "No hay suficiente conversación para extraer memoria.",
+                    ));
                 }
                 crate::memory_agent::trigger_final_extraction_with_dir(
                     transcript,
@@ -693,17 +712,40 @@ impl Agent {
             }
             Some("config") => {
                 let [_, action, key, value] = args else {
-                    bail!("Usage: /memory config set <key> <value>");
+                    bail!(in_language!(
+                        lang,
+                        "Usage: /memory config set <key> <value>",
+                        "사용법: /memory config set <키> <값>",
+                        "使い方: /memory config set <キー> <値>",
+                        "用法：/memory config set <键> <值>",
+                        "Uso: /memory config set <clave> <valor>",
+                    ));
                 };
                 if action != "set" {
-                    bail!("Usage: /memory config set <key> <value>");
+                    bail!(in_language!(
+                        lang,
+                        "Usage: /memory config set <key> <value>",
+                        "사용법: /memory config set <키> <값>",
+                        "使い方: /memory config set <キー> <値>",
+                        "用法：/memory config set <键> <值>",
+                        "Uso: /memory config set <clave> <valor>",
+                    ));
                 }
                 let was_autolearn = crate::config::config().autolearn.enabled;
                 crate::memory_settings::save(key, value)?;
                 let row = crate::effective_settings::effective_settings()
                     .into_iter()
                     .find(|row| row.key == *key)
-                    .ok_or_else(|| anyhow::anyhow!("Saved {key}, but could not read the effective value"))?;
+                    .ok_or_else(|| {
+                        anyhow::anyhow!(in_language!(
+                            lang,
+                            "Saved {key}, but could not read the effective value",
+                            "{key}을(를) 저장했지만 적용된 값을 읽지 못했습니다.",
+                            "{key} を保存しましたが、有効な値を読み取れませんでした。",
+                            "已保存 {key}，但无法读取生效值。",
+                            "Se guardó {key}, pero no se pudo leer el valor efectivo.",
+                        ))
+                    })?;
                 if key == "autolearn.enabled" && was_autolearn != crate::config::config().autolearn.enabled {
                     self.sync_memory_backend_tools().await;
                 }
@@ -713,11 +755,16 @@ impl Agent {
                     crate::effective_settings::EffectiveSource::Env => "env",
                     crate::effective_settings::EffectiveSource::Cli => "cli",
                 };
+                let effective = &row.value;
                 return Ok((
                     json!({"key": key, "saved": value, "effective": row.value, "source": source, "origin": row.origin}),
-                    format!(
-                        "Saved {key} = {value} to config.toml. Effective value: {} ({source}). In-flight work is not restarted.",
-                        row.value
+                    in_language!(
+                        lang,
+                        "Saved {key} = {value} to config.toml. Effective value: {effective} ({source}). In-flight work is not restarted.",
+                        "{key} = {value} 설정을 config.toml에 저장했습니다. 적용 값: {effective} ({source}). 진행 중인 작업은 재시작하지 않습니다.",
+                        "{key} = {value} を config.toml に保存しました。有効な値: {effective} ({source})。実行中の処理は再起動しません。",
+                        "已将 {key} = {value} 保存到 config.toml。生效值：{effective}（{source}）。进行中的任务不会重启。",
+                        "Se guardó {key} = {value} en config.toml. Valor efectivo: {effective} ({source}). El trabajo en curso no se reinicia.",
                     ),
                 ));
             }
@@ -746,16 +793,28 @@ impl Agent {
                 let (persist, target_raw) =
                     if rest[0].eq_ignore_ascii_case("global") || rest[0].eq_ignore_ascii_case("--save") {
                         let Some(val) = rest.get(1) else {
-                            bail!("Usage: /memory backend [global] <off|sharpshooter|mnemopi|local|hindsight|wiki>");
+                            bail!(in_language!(
+                                lang,
+                                "Usage: /memory backend [global] <off|sharpshooter|mnemopi|local|hindsight|wiki>",
+                                "사용법: /memory backend [global] <off|sharpshooter|mnemopi|local|hindsight|wiki>",
+                                "使い方: /memory backend [global] <off|sharpshooter|mnemopi|local|hindsight|wiki>",
+                                "用法：/memory backend [global] <off|sharpshooter|mnemopi|local|hindsight|wiki>",
+                                "Uso: /memory backend [global] <off|sharpshooter|mnemopi|local|hindsight|wiki>",
+                            ));
                         };
                         (true, val.as_str())
                     } else {
                         (false, rest[0].as_str())
                     };
                 let kind = MemoryBackendKind::parse(target_raw).ok_or_else(|| {
-                    anyhow::anyhow!(
-                        "Unknown memory backend '{target_raw}'. Expected: off, sharpshooter, mnemopi, local, hindsight, wiki"
-                    )
+                    anyhow::anyhow!(in_language!(
+                        lang,
+                        "Unknown memory backend '{target_raw}'. Expected: off, sharpshooter, mnemopi, local, hindsight, wiki",
+                        "알 수 없는 메모리 백엔드 '{target_raw}'입니다. 사용 가능: off, sharpshooter, mnemopi, local, hindsight, wiki",
+                        "不明なメモリバックエンド '{target_raw}' です。指定可能: off, sharpshooter, mnemopi, local, hindsight, wiki",
+                        "未知的记忆后端“{target_raw}”。可选值：off、sharpshooter、mnemopi、local、hindsight、wiki",
+                        "Backend de memoria desconocido '{target_raw}'. Valores esperados: off, sharpshooter, mnemopi, local, hindsight, wiki",
+                    ))
                 })?;
                 {
                     // Not held across the await below: the check is not `Send`.
@@ -821,7 +880,28 @@ impl Agent {
         if reply.refresh_prompt {
             self.locked_tools = None;
         }
-        Ok((reply.data, reply.message))
+        let message = if matches!(first.as_deref(), None | Some("view")) && reply.data["payload"].is_null() {
+            in_language!(
+                lang,
+                "Memory payload is empty (memory backend off, disabled, or no memory available).",
+                "아직 저장된 메모리가 없습니다.",
+                "保存されたメモリはまだありません。",
+                "还没有保存的记忆。",
+                "Todavía no hay memoria guardada.",
+            )
+        } else if matches!(first.as_deref(), Some("stats" | "diagnose")) && backend == MemoryBackendKind::Off {
+            in_language!(
+                lang,
+                "Memory backend is off — there is nothing to show.",
+                "메모리 백엔드가 꺼져 있어 표시할 내용이 없습니다.",
+                "メモリバックエンドがオフのため、表示する内容はありません。",
+                "记忆后端已关闭，没有可显示的内容。",
+                "El backend de memoria está desactivado; no hay nada que mostrar.",
+            )
+        } else {
+            reply.message
+        };
+        Ok((reply.data, message))
     }
 }
 

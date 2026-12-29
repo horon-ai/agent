@@ -368,22 +368,54 @@ pub(super) async fn execute(
                     None => bail!("{} {}", no_goal(lang), usage()),
                 },
                 [budget, title @ ..] => match token_budget(budget) {
+                    Some(0) => bail!(in_language!(
+                        lang,
+                        "Goal token budget must be greater than zero.",
+                        "목표의 토큰 예산은 0보다 커야 합니다.",
+                        "目標のトークン予算は 0 より大きくしてください。",
+                        "目标的令牌预算必须大于 0。",
+                        "El presupuesto de tokens del objetivo debe ser mayor que cero.",
+                    )),
                     Some(budget) if !title.is_empty() => {
+                        if let Some(existing) = crate::goal::load_attached_goal(agent.session_id(), working_dir)?
+                            .filter(|goal| goal.status.is_resumable())
+                        {
+                            let title = &existing.title;
+                            bail!(in_language!(
+                                lang,
+                                "This session already has the goal \"{title}\". Ask the agent to complete or abandon it first.",
+                                "이 세션에는 이미 목표 \"{title}\"이(가) 설정되어 있습니다. 먼저 완료하거나 중단해 달라고 요청하세요.",
+                                "このセッションには既に目標 \"{title}\" があります。先に完了または中止を依頼してください。",
+                                "此会话已有目标“{title}”。请先让代理完成或放弃它。",
+                                "Esta sesión ya tiene el objetivo \"{title}\". Pide primero al agente que lo complete o lo abandone.",
+                            ));
+                        }
                         crate::goal::start_session_goal(agent.session_id(), working_dir, title.join(" "), budget)?
                     }
                     _ => bail!(usage()),
                 },
             };
-            return Ok((serde_json::to_value(&goal)?, crate::goal::render_goal_detail(&goal)));
+            return Ok((
+                serde_json::to_value(&goal)?,
+                crate::goal::render_goal_detail_in(&goal, lang),
+            ));
         }
         RuntimeCommand::Dirs => {
+            let lang = crate::i18n::effective_language_for_session(agent.session_id());
             let (action, targets) = match args {
                 [] => ("list", &[][..]),
                 [arg] if matches!(arg.as_str(), "list" | "status" | "show") => ("list", &[][..]),
                 [verb, targets @ ..] if matches!(verb.as_str(), "add" | "remove" | "rm") && !targets.is_empty() => {
                     (verb.as_str(), targets)
                 }
-                _ => bail!("Usage: /dirs [list | add <path> | remove <path>]"),
+                _ => bail!(in_language!(
+                    lang,
+                    "Usage: /dirs [list | add <path> | remove <path>]",
+                    "사용법: /dirs [list | add <경로> | remove <경로>]",
+                    "使い方: /dirs [list | add <パス> | remove <パス>]",
+                    "用法：/dirs [list | add <路径> | remove <路径>]",
+                    "Uso: /dirs [list | add <ruta> | remove <ruta>]",
+                )),
             };
             // The words of a path with spaces arrive apart, quoted or not.
             let whole = targets.join(" ");
@@ -396,10 +428,15 @@ pub(super) async fn execute(
             };
             for target in &targets {
                 if action == "add" {
-                    agent.add_additional_dir(target)?;
+                    if let Err(err) = agent.add_additional_dir(target) {
+                        if let Some(dir_err) = err.downcast_ref::<crate::workspace_dirs::DirError>() {
+                            bail!(localized_dir_error(lang, dir_err));
+                        }
+                        return Err(err);
+                    }
                 } else if !agent.remove_additional_dir(target)? {
                     bail!(in_language!(
-                        crate::i18n::effective_language_for_session(agent.session_id()),
+                        lang,
                         "{target} is not one of this session's additional directories. `/dirs` lists them.",
                         "{target}은(는) 이 세션의 추가 디렉터리가 아닙니다. `/dirs`로 목록을 볼 수 있습니다.",
                         "{target} はこのセッションの追加ディレクトリではありません。`/dirs` で一覧できます。",
@@ -409,7 +446,6 @@ pub(super) async fn execute(
                 }
             }
             let data = json!({"working_dir": agent.working_dir(), "additional_dirs": agent.additional_dirs()});
-            let lang = crate::i18n::effective_language_for_session(agent.session_id());
             return Ok((data, dirs_report(lang, agent.working_dir(), &agent.additional_dirs())));
         }
         RuntimeCommand::Transport => {
@@ -628,6 +664,35 @@ fn skills_report(data: &Value) -> String {
     report
 }
 
+fn localized_dir_error(lang: Language, err: &crate::workspace_dirs::DirError) -> String {
+    match err {
+        crate::workspace_dirs::DirError::Empty => in_language!(
+            lang,
+            "a directory path is required",
+            "디렉터리 경로가 필요합니다.",
+            "ディレクトリパスが必要です。",
+            "需要目录路径。",
+            "se requiere una ruta de directorio.",
+        ),
+        crate::workspace_dirs::DirError::NotFound(path) => in_language!(
+            lang,
+            "{path}: no such directory",
+            "{path}: 해당 디렉터리가 없습니다.",
+            "{path}: そのディレクトリは存在しません。",
+            "{path}：目录不存在。",
+            "{path}: no existe ese directorio.",
+        ),
+        crate::workspace_dirs::DirError::NotADirectory(path) => in_language!(
+            lang,
+            "{path}: not a directory",
+            "{path}: 디렉터리가 아닙니다.",
+            "{path}: ディレクトリではありません。",
+            "{path}：不是目录。",
+            "{path}: no es un directorio.",
+        ),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -753,6 +818,22 @@ mod tests {
         Agent::new_with_initial_working_dir(provider, registry, home.path().to_str())
     }
 
+    struct SessionLangGuard(String);
+    impl SessionLangGuard {
+        fn set(session_id: &str, lang: Language) -> Self {
+            crate::i18n::set_session_language_override(
+                session_id,
+                Some(horon_agent_tool_types::LanguageSetting::Explicit(lang)),
+            );
+            Self(session_id.to_string())
+        }
+    }
+    impl Drop for SessionLangGuard {
+        fn drop(&mut self) {
+            crate::i18n::set_session_language_override(&self.0, None);
+        }
+    }
+
     #[tokio::test]
     #[allow(clippy::await_holding_lock)]
     async fn runtime_commands_read_actual_state_without_inference() {
@@ -760,6 +841,7 @@ mod tests {
         let home = tempfile::TempDir::new().unwrap();
         let _restore = isolated_home(&home);
         let mut agent = test_agent(&home).await;
+        let _lang = SessionLangGuard::set(agent.session_id(), Language::En);
         let goal_args = ["1200".into(), "Ship a fix".into()];
         // Words with no budget were answered with a number parser's own error.
         for wrong in [&[][..], &["fix".into(), "it".into()], &["200k".into()]] {
@@ -910,6 +992,7 @@ mod tests {
         let home = tempfile::TempDir::new().unwrap();
         let _restore = isolated_home(&home);
         let mut agent = test_agent(&home).await;
+        let _lang = SessionLangGuard::set(agent.session_id(), Language::En);
 
         let workspace = tempfile::TempDir::new().unwrap();
         let library = workspace.path().join("library");
@@ -993,5 +1076,105 @@ mod tests {
         .unwrap();
         assert_eq!(data["additional_dirs"], json!([]));
         assert!(library.is_dir(), "removal must leave the directory alone");
+    }
+
+    #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
+    async fn localized_commands_answer_in_session_reply_language_while_schedule_tool_stays_english() {
+        let _lock = crate::storage::lock_test_env();
+        let home = tempfile::TempDir::new().unwrap();
+        let _restore = isolated_home(&home);
+        crate::config::Config::invalidate_cache();
+        let mut agent = test_agent(&home).await;
+        let _lang = SessionLangGuard::set(agent.session_id(), Language::Ko);
+
+        // `/goal`: usage, created detail, and duplicate-goal error in Korean.
+        let usage = execute(&mut agent, RuntimeCommand::Goal, &[], false, Value::Null)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(usage.contains("사용법: /goal"), "{usage}");
+        let (_, created) = execute(
+            &mut agent,
+            RuntimeCommand::Goal,
+            &["500k".into(), "테스트 통과".into()],
+            false,
+            Value::Null,
+        )
+        .await
+        .unwrap();
+        assert!(
+            created.contains("# 목표: 테스트 통과") && created.contains("**토큰 예산:** 500000"),
+            "{created}"
+        );
+        let dup = execute(
+            &mut agent,
+            RuntimeCommand::Goal,
+            &["100k".into(), "중복".into()],
+            false,
+            Value::Null,
+        )
+        .await
+        .unwrap_err()
+        .to_string();
+        assert!(dup.contains("이미 목표"), "{dup}");
+
+        // `/dirs`: list, usage, and missing-directory error in Korean.
+        let (_, dirs_msg) = execute(&mut agent, RuntimeCommand::Dirs, &[], false, Value::Null)
+            .await
+            .unwrap();
+        assert!(dirs_msg.contains("## 워크스페이스 디렉터리"), "{dirs_msg}");
+        let bad_dir = execute(
+            &mut agent,
+            RuntimeCommand::Dirs,
+            &["add".into(), home.path().join("nope").to_string_lossy().into_owned()],
+            false,
+            Value::Null,
+        )
+        .await
+        .unwrap_err()
+        .to_string();
+        assert!(bad_dir.contains("디렉터리가 없습니다"), "{bad_dir}");
+
+        // `/trim`: status, apply, and error branches in Korean.
+        let (_, trim_on) = execute(&mut agent, RuntimeCommand::Trim, &["apply".into()], false, Value::Null)
+            .await
+            .unwrap();
+        assert!(trim_on.contains("트리밍을 켰습니다"), "{trim_on}");
+        let trim_err = execute(
+            &mut agent,
+            RuntimeCommand::Trim,
+            &["apply".into(), "10".into()],
+            false,
+            Value::Null,
+        )
+        .await
+        .unwrap_err()
+        .to_string();
+        assert!(trim_err.contains("트리밍 한도는"), "{trim_err}");
+
+        // `/memory`: bare command on default `off` backend and error branches in Korean.
+        let (_, bare_mem) = agent.handle_memory_command(&[]).await.unwrap();
+        assert!(bare_mem.contains("저장된 메모리가 없습니다"), "{bare_mem}");
+        let bad_mem = agent
+            .handle_memory_command(&["backend".into(), "bogus".into()])
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(bad_mem.contains("알 수 없는 메모리 백엔드"), "{bad_mem}");
+
+        // `ScheduleTool`'s `describe_repeat` stays English while `/loop`'s `describe_repeat_in` localizes.
+        let repeat = crate::ambient::Repeat::new(
+            horon_agent_time::Duration::minutes(10),
+            horon_agent_time::Timestamp::now(),
+            None,
+        );
+        let en_repeat = crate::tool::ambient::describe_repeat(&repeat, agent.session_id());
+        let ko_repeat = crate::tool::ambient::describe_repeat_in(&repeat, agent.session_id(), Language::Ko);
+        assert!(en_repeat.contains("every 10m, until "), "{en_repeat}");
+        assert!(
+            ko_repeat.contains("10m마다") && ko_repeat.contains("까지"),
+            "{ko_repeat}"
+        );
     }
 }

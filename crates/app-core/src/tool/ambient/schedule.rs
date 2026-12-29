@@ -293,9 +293,13 @@ fn repeat_every(minutes: u32, target: &ScheduleTarget) -> Result<Repeat> {
     Ok(Repeat::new(every, Timestamp::now(), None))
 }
 
-/// How a task repeats, with the end in the session's timezone.
+/// How a task repeats in English (for LLM tool output), with the end in the session's timezone.
 pub(crate) fn describe_repeat(repeat: &Repeat, session_id: &str) -> String {
-    let lang = crate::i18n::effective_language_for_session(session_id);
+    describe_repeat_in(repeat, session_id, horon_agent_tool_types::Language::En)
+}
+
+/// How a task repeats in `lang`, with the end in the session's timezone.
+pub(crate) fn describe_repeat_in(repeat: &Repeat, session_id: &str, lang: horon_agent_tool_types::Language) -> String {
     let every = repeat.describe_in(lang);
     let until = timezone::format_scheduled_time(repeat.until, Some(session_id));
     crate::i18n::in_language!(

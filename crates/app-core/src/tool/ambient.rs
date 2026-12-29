@@ -1216,7 +1216,9 @@ mod schedule;
 #[path = "ambient/timezone.rs"]
 mod timezone;
 pub use schedule::ScheduleTool;
+#[cfg(test)]
 pub(crate) use schedule::describe_repeat;
+pub(crate) use schedule::describe_repeat_in;
 
 // ===========================================================================
 // Tests
