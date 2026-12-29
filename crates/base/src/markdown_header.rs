@@ -21,11 +21,21 @@ pub(crate) fn read<T: DeserializeOwned>(yaml: &str) -> Result<T> {
     Err(error.into())
 }
 
-/// `yaml` with every top-level value that cannot stand alone put in quotes.
+/// `yaml` with every top-level value or sequence item that cannot parse as YAML
+/// put in quotes.
 fn with_text_quoted(yaml: &str) -> String {
     let mut out = String::with_capacity(yaml.len() + 16);
     let mut lines = yaml.lines().peekable();
     while let Some(line) = lines.next() {
+        if let Some((prefix, item)) = sequence_item(line)
+            && !item.is_empty()
+            && serde_yaml::from_str::<Value>(item).is_err()
+        {
+            out.push_str(prefix);
+            out.push_str(&quoted(item));
+            out.push('\n');
+            continue;
+        }
         // A block text or a list goes on in the lines below.
         let goes_on = lines.peek().is_some_and(|next| next.starts_with([' ', '\t']));
         let pair = line
@@ -43,6 +53,15 @@ fn with_text_quoted(yaml: &str) -> String {
         out.push('\n');
     }
     out
+}
+
+/// Split an indented YAML sequence line (`  - **/*.{ts,tsx}`) into its prefix
+/// (`"  - "`) and trimmed item value (`"**/*.{ts,tsx}"`).
+fn sequence_item(line: &str) -> Option<(&str, &str)> {
+    let trimmed = line.trim_start_matches([' ', '\t']);
+    let rest = trimmed.strip_prefix("- ")?;
+    let prefix_len = line.len() - rest.len();
+    Some((&line[..prefix_len], rest.trim()))
 }
 
 /// Whether `value` is YAML by itself and not a mapping that a colon made of it.

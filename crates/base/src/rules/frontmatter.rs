@@ -229,7 +229,7 @@ pub(crate) fn fields(yaml: &str) -> Vec<(String, serde_yaml::Value)> {
 }
 
 /// `alwaysApply`, `always_apply` and `always-apply` name the same key.
-fn normalize(key: &str) -> String {
+pub(crate) fn normalize(key: &str) -> String {
     key.chars()
         .filter(|ch| !matches!(ch, '-' | '_'))
         .map(|ch| ch.to_ascii_lowercase())
@@ -245,13 +245,50 @@ pub(crate) fn scalar(value: &serde_yaml::Value) -> Option<String> {
     }
 }
 
+/// Recover an unquoted brace glob such as `{src/**,lib/**}` that YAML 1.2
+/// parsed as a flow mapping with `Null` values (`{"src/**": null, "lib/**": null}`).
+fn flow_brace_glob(value: &serde_yaml::Value) -> Option<String> {
+    let serde_yaml::Value::Mapping(map) = value else {
+        return None;
+    };
+    if map.is_empty() || !map.values().all(serde_yaml::Value::is_null) {
+        return None;
+    }
+    let keys: Option<Vec<String>> = map.keys().map(scalar).collect();
+    let keys = keys?;
+    Some(format!("{{{}}}", keys.join(",")))
+}
+
+/// Strip an enclosing `[...]` list wrapper (from fallback non-YAML strings such
+/// as `[*.ts, *.tsx]`) without stripping glob character classes (`[a-z]*.ts`,
+/// `[locale]/**`, `file.[0-9]`, `[a-z]`).
+fn strip_list_brackets(text: &str) -> &str {
+    let Some(inner) = text.strip_prefix('[').and_then(|rest| rest.strip_suffix(']')) else {
+        return text;
+    };
+    // If another `]` appears before the end, `[` was a leading glob class like
+    // `[a-z].[0-9]` rather than an outer list wrapper.
+    if inner.contains(']') {
+        return text;
+    }
+    if inner.contains(',') || inner.contains('*') || inner.contains('/') || inner.trim_start().starts_with(['"', '\''])
+    {
+        inner
+    } else {
+        text
+    }
+}
+
 /// A sequence, or one string holding a comma-separated list.
 pub(crate) fn list(value: &serde_yaml::Value) -> Vec<String> {
     let items: Vec<String> = match value {
-        serde_yaml::Value::Sequence(items) => items.iter().filter_map(scalar).collect(),
-        other => match scalar(other) {
+        serde_yaml::Value::Sequence(items) => items
+            .iter()
+            .filter_map(|item| scalar(item).or_else(|| flow_brace_glob(item)))
+            .collect(),
+        other => match scalar(other).or_else(|| flow_brace_glob(other)) {
             Some(text) => {
-                let text = text.trim_start_matches('[').trim_end_matches(']');
+                let text = strip_list_brackets(text.trim());
                 crate::globs::split_list(text).into_iter().map(str::to_string).collect()
             }
             None => return Vec::new(),

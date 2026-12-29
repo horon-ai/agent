@@ -14,29 +14,42 @@ pub struct Globs(Vec<Pattern>);
 
 impl Globs {
     pub fn new(pattern: &str) -> Result<Self, PatternError> {
-        let mut spelled = vec![pattern.to_string()];
+        Self::new_with(pattern, str::to_owned)
+    }
+
+    /// Compile `pattern` after expanding brace alternatives, applying
+    /// `transform` to each expanded spelling before handing it to
+    /// [`Pattern::new`].
+    ///
+    /// Callers that prepend a directory (such as `~/` expansion in
+    /// `restricted_paths`) use this so `{~/.ssh/**,~/.aws/**}` expands each
+    /// home-relative arm and a `$HOME` containing `{a,b}` is never re-expanded.
+    pub fn new_with(pattern: &str, mut transform: impl FnMut(&str) -> String) -> Result<Self, PatternError> {
+        if !pattern.contains('{') {
+            return Ok(Self(vec![Pattern::new(&transform(pattern))?]));
+        }
+        let mut expanded = vec![pattern.to_string()];
         let mut next = 0;
-        while let Some(text) = spelled.get(next) {
-            let alternatives = expand_first(text);
-            // A pattern with braces stays too: a file may have them in its name.
-            if next == 0 || alternatives.is_empty() {
-                next += 1;
-            } else {
-                spelled.remove(next);
-            }
-            spelled.extend(alternatives);
-            if spelled.len() > MAX_PATTERNS {
-                return Err(PatternError {
-                    pos: 0,
-                    msg: "too many alternatives in braces",
-                });
+        while next < expanded.len() {
+            let max_choices = MAX_PATTERNS - expanded.len() + 1;
+            match expand_first(&expanded[next], max_choices)? {
+                Some(alternatives) => {
+                    expanded.remove(next);
+                    expanded.extend(alternatives);
+                }
+                None => next += 1,
             }
         }
-        spelled
-            .iter()
-            .map(|text| Pattern::new(text))
-            .collect::<Result<_, _>>()
-            .map(Self)
+        let had_expansion = expanded.len() > 1;
+        let mut compiled = Vec::with_capacity(expanded.len() + usize::from(had_expansion));
+        if had_expansion {
+            // A pattern with braces stays too: a file may have them in its name.
+            compiled.push(Pattern::new(&transform(pattern))?);
+        }
+        for text in &expanded {
+            compiled.push(Pattern::new(&transform(text))?);
+        }
+        Ok(Self(compiled))
     }
 
     pub fn matches(&self, text: &str) -> bool {
@@ -49,53 +62,126 @@ impl Globs {
     }
 }
 
-/// The spellings of `pattern` with its first `{a,b}` replaced by each choice.
-/// Empty when there is none: `{id}` is a name.
-fn expand_first(pattern: &str) -> Vec<String> {
-    for (open, _) in pattern.match_indices('{') {
-        let inner = &pattern[open + 1..];
-        let Some(close) = closing(inner) else { continue };
-        let choices = split_list(&inner[..close]);
-        if choices.len() < 2 {
-            continue;
-        }
-        let (before, after) = (&pattern[..open], &inner[close + 1..]);
-        return choices
-            .iter()
-            .map(|choice| format!("{before}{choice}{after}"))
-            .collect();
+fn too_many(pos: usize) -> PatternError {
+    PatternError {
+        pos,
+        msg: "too many alternatives in braces",
     }
-    Vec::new()
 }
 
-/// Where the brace that was opened before `text` closes.
-fn closing(text: &str) -> Option<usize> {
-    let mut depth = 0usize;
-    for (at, ch) in text.char_indices() {
-        match ch {
-            '{' => depth += 1,
-            '}' if depth == 0 => return Some(at),
-            '}' => depth -= 1,
-            _ => {}
-        }
+/// Skip a `[...]` character class starting at `open`, following `glob` syntax
+/// where a leading `!`/`^` and a leading `]` are literal class members.
+/// Returns `open + 1` when no closing `]` exists.
+fn advance_bracket(bytes: &[u8], open: usize) -> usize {
+    let mut i = open + 1;
+    if matches!(bytes.get(i), Some(b'!' | b'^')) {
+        i += 1;
     }
-    None
+    if bytes.get(i) == Some(&b']') {
+        i += 1;
+    }
+    while i < bytes.len() {
+        if bytes[i] == b']' {
+            return i + 1;
+        }
+        i += 1;
+    }
+    open + 1
 }
 
-/// The items of a comma-separated list; a comma inside braces belongs to its item.
-pub fn split_list(text: &str) -> Vec<&str> {
-    let mut items = Vec::new();
-    let (mut start, mut depth) = (0usize, 0usize);
-    for (at, ch) in text.char_indices() {
-        match ch {
-            '{' => depth += 1,
-            '}' => depth = depth.saturating_sub(1),
-            ',' if depth == 0 => {
-                items.push(&text[start..at]);
-                start = at + 1;
+/// The spellings of `pattern` with its outermost first `{a,b}` replaced by each
+/// choice, bounded by `max_choices` before allocating any expanded string.
+/// Returns `Ok(None)` when there is no brace group with alternatives (`{id}` is a name).
+fn expand_first(pattern: &str, max_choices: usize) -> Result<Option<Vec<String>>, PatternError> {
+    let bytes = pattern.as_bytes();
+    let mut stack: Vec<(usize, bool)> = Vec::new();
+    let mut best: Option<(usize, usize)> = None;
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'[' => {
+                i = advance_bracket(bytes, i);
+                continue;
+            }
+            b'{' => stack.push((i, false)),
+            b',' => {
+                if let Some(top) = stack.last_mut() {
+                    top.1 = true;
+                }
+            }
+            b'}' => {
+                if let Some((open, has_comma)) = stack.pop()
+                    && has_comma
+                    && best.is_none_or(|(best_open, _)| open < best_open)
+                {
+                    best = Some((open, i));
+                }
             }
             _ => {}
         }
+        i += 1;
+    }
+    let Some((open, close)) = best else {
+        return Ok(None);
+    };
+    let choices = split_list_bounded(&pattern[open + 1..close], max_choices, open)?;
+    let (before, after) = (&pattern[..open], &pattern[close + 1..]);
+    Ok(Some(
+        choices
+            .into_iter()
+            .map(|choice| format!("{before}{choice}{after}"))
+            .collect(),
+    ))
+}
+
+fn split_list_bounded(text: &str, max_items: usize, error_pos: usize) -> Result<Vec<&str>, PatternError> {
+    let bytes = text.as_bytes();
+    let mut items = Vec::new();
+    let (mut start, mut depth, mut i) = (0usize, 0usize, 0usize);
+    while i < bytes.len() {
+        match bytes[i] {
+            b'[' => {
+                i = advance_bracket(bytes, i);
+                continue;
+            }
+            b'{' => depth += 1,
+            b'}' => depth = depth.saturating_sub(1),
+            b',' if depth == 0 => {
+                if items.len() + 1 >= max_items {
+                    return Err(too_many(error_pos));
+                }
+                items.push(&text[start..i]);
+                start = i + 1;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    items.push(&text[start..]);
+    Ok(items)
+}
+
+/// The items of a comma-separated list; commas inside `{...}` or `[...]` belong
+/// to their item.
+pub fn split_list(text: &str) -> Vec<&str> {
+    let bytes = text.as_bytes();
+    let mut items = Vec::new();
+    let (mut start, mut depth, mut i) = (0usize, 0usize, 0usize);
+    while i < bytes.len() {
+        match bytes[i] {
+            b'[' => {
+                i = advance_bracket(bytes, i);
+                continue;
+            }
+            b'{' => depth += 1,
+            b'}' => depth = depth.saturating_sub(1),
+            b',' if depth == 0 => {
+                items.push(&text[start..i]);
+                start = i + 1;
+            }
+            _ => {}
+        }
+        i += 1;
     }
     items.push(&text[start..]);
     items
@@ -115,7 +201,33 @@ mod tests {
         assert!(Globs::new("pages/{id}.ts").unwrap().matches("pages/{id}.ts"));
         assert!(Globs::new("{a,b}").unwrap().matches("{a,b}"));
         assert!(Globs::new("{a,b}{c").unwrap().matches("b{c"));
+        // 256 expanded alternatives succeed; 512 fail without OOM amplification.
+        assert!(Globs::new(&"{a,b}".repeat(8)).is_ok());
         assert!(Globs::new(&"{a,b}".repeat(9)).is_err());
+        let huge_commas = format!("{}{{{}}}", "a".repeat(16_384), ",".repeat(2_000));
+        assert!(Globs::new(&huge_commas).is_err());
+        assert!(Globs::new(&"{".repeat(10_000)).is_ok());
         assert_eq!(split_list("*.{ts,tsx}, *.go"), ["*.{ts,tsx}", " *.go"]);
+    }
+
+    #[test]
+    fn character_classes_shield_braces_and_commas() {
+        let class_braces = Globs::new("file[{,}]bar").unwrap();
+        for path in ["file{bar", "file,bar", "file}bar"] {
+            assert!(class_braces.matches(path), "{path}");
+        }
+        assert!(!class_braces.matches("fileabar"));
+
+        let escaped_literal = Globs::new("[{]a,b[}]").unwrap();
+        assert!(escaped_literal.matches("{a,b}"));
+        assert!(!escaped_literal.matches("a"));
+
+        let nested_class = Globs::new("{a[b,c]d,e}").unwrap();
+        for path in ["abd", "acd", "a,d", "e"] {
+            assert!(nested_class.matches(path), "{path}");
+        }
+        assert!(!nested_class.matches("ad"));
+
+        assert_eq!(split_list("a[,b], c"), ["a[,b]", " c"]);
     }
 }

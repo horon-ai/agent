@@ -300,23 +300,30 @@ fn read_rule(root: &Path, path: &Path, label: &'static str) -> Option<ForeignRul
     })
 }
 
-/// The first non-empty value of one of `names`, case-insensitively.
-fn field_of(fields: &[(String, String)], names: &[&str]) -> Option<String> {
-    fields
-        .iter()
-        .find(|(key, value)| names.iter().any(|name| key.eq_ignore_ascii_case(name)) && !value.trim().is_empty())
-        .map(|(_, value)| value.trim().to_string())
+/// The first non-empty scalar value of one of `names`, collapsed to one line.
+fn field_of(fields: &[(String, serde_yaml::Value)], names: &[&str]) -> Option<String> {
+    fields.iter().find_map(|(key, value)| {
+        let normalized = frontmatter::normalize(key);
+        names
+            .iter()
+            .any(|name| normalized == *name)
+            .then(|| frontmatter::scalar(value))
+            .flatten()
+            .map(|text| text.split_whitespace().collect::<Vec<_>>().join(" "))
+            .filter(|text| !text.is_empty())
+    })
 }
 
 /// The globs a rule names: `globs` in Cursor and Windsurf, `applyTo` in Copilot
 /// and `paths` in Cline.
-fn globs_of(fields: &[(String, String)]) -> Vec<String> {
+fn globs_of(fields: &[(String, serde_yaml::Value)]) -> Vec<String> {
     let mut globs = Vec::new();
     for (key, value) in fields {
-        if !GLOB_KEYS.iter().any(|name| key.eq_ignore_ascii_case(name)) {
+        let normalized = frontmatter::normalize(key);
+        if !GLOB_KEYS.iter().any(|name| normalized == frontmatter::normalize(name)) {
             continue;
         }
-        for glob in frontmatter::list(&value.as_str().into()) {
+        for glob in frontmatter::list(value) {
             if !globs.contains(&glob) {
                 globs.push(glob);
             }
@@ -354,30 +361,20 @@ fn relative_path(root: &Path, path: &Path) -> String {
         .join("/")
 }
 
-/// The header as text, with a list as its items, and the body.
-fn split_frontmatter(text: &str) -> (Vec<(String, String)>, &str) {
+/// The parsed frontmatter fields and the body, keeping sequences structured so
+/// bracketed or comma-containing globs survive without a lossy string round-trip.
+fn split_frontmatter(text: &str) -> (Vec<(String, serde_yaml::Value)>, &str) {
     let (yaml, body) = frontmatter::split(text);
-    let fields = yaml.map(frontmatter::fields).unwrap_or_default();
-    let fields = fields.into_iter().filter_map(|(key, value)| {
-        let text = match &value {
-            serde_yaml::Value::Sequence(_) => Some(frontmatter::list(&value).join(", ")),
-            value => frontmatter::scalar(value),
-        };
-        Some((key, text?))
-    });
-    (fields.collect(), body)
+    let Some(yaml) = yaml else {
+        return (Vec::new(), body);
+    };
+    (frontmatter::fields(yaml), body)
 }
 
-fn scope_of(fields: &[(String, String)]) -> String {
-    let get = |name: &str| {
-        fields
-            .iter()
-            .find(|(key, _)| key.eq_ignore_ascii_case(name))
-            .map(|(_, value)| value.trim().to_string())
-            .filter(|value| !value.is_empty())
-    };
+fn scope_of(fields: &[(String, serde_yaml::Value)]) -> String {
+    let get = |name: &str| field_of(fields, &[name]);
 
-    let always = get("alwaysApply").is_some_and(|value| value.eq_ignore_ascii_case("true"))
+    let always = get("alwaysapply").is_some_and(|value| value.eq_ignore_ascii_case("true"))
         || get("trigger").is_some_and(|value| value.eq_ignore_ascii_case("always_on"));
     if always {
         return "always".to_string();
@@ -385,12 +382,22 @@ fn scope_of(fields: &[(String, String)]) -> String {
 
     let mut parts = Vec::new();
     for (key, value) in fields {
-        let known = ["alwaysApply", "trigger", "description"]
-            .iter()
-            .chain(GLOB_KEYS)
-            .any(|name| key.eq_ignore_ascii_case(name));
-        if known && !value.trim().is_empty() {
-            parts.push(format!("{key}:{value}"));
+        let normalized = frontmatter::normalize(key);
+        let is_glob = GLOB_KEYS.iter().any(|name| normalized == frontmatter::normalize(name));
+        if is_glob {
+            let globs = frontmatter::list(value);
+            if !globs.is_empty() {
+                parts.push(format!("{key}:{}", globs.join(", ")));
+            }
+            continue;
+        }
+        let known = matches!(normalized.as_str(), "alwaysapply" | "trigger" | "description");
+        if known
+            && let Some(text) = frontmatter::scalar(value)
+                .map(|text| text.split_whitespace().collect::<Vec<_>>().join(" "))
+                .filter(|text| !text.is_empty())
+        {
+            parts.push(format!("{key}:{text}"));
         }
     }
     if parts.is_empty() {
@@ -402,7 +409,7 @@ fn scope_of(fields: &[(String, String)]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{globs_of, scope_of, split_frontmatter};
+    use super::{field_of, globs_of, scope_of, split_frontmatter};
 
     #[test]
     fn the_globs_of_other_agents_are_read_in_each_of_their_forms() {
@@ -417,5 +424,25 @@ mod tests {
         assert_eq!(globs("globs: \"**/*.{ts,tsx}\""), ["**/*.{ts,tsx}"]);
         assert_eq!(globs("applyTo: '**/*.ts,**/*.go'"), ["**/*.ts", "**/*.go"]);
         assert_eq!(globs("paths:\n  - \"src/**\"\n  - lib/**"), ["src/**", "lib/**"]);
+        // Unquoted wildcard YAML sequence items, folded descriptions, and unquoted flow-brace globs.
+        assert_eq!(
+            globs("description: >\n  TypeScript rules\npaths:\n  - src/**/*.ts\n  - **/*.{ts,tsx}"),
+            ["src/**/*.ts", "**/*.{ts,tsx}"]
+        );
+        assert_eq!(globs("globs: {src/**,lib/**}"), ["{src/**,lib/**}"]);
+        // Bracketed route/char-class globs and comma-containing items survive without corruption.
+        assert_eq!(
+            globs("paths:\n  - \"[locale]/**\"\n  - \"src/file.[0-9]\"\n  - \"foo,bar.ts\""),
+            ["[locale]/**", "src/file.[0-9]", "foo,bar.ts"]
+        );
+        assert_eq!(globs("globs: \"[a-z]*.ts\""), ["[a-z]*.ts"]);
+
+        let (fields, _) =
+            split_frontmatter("---\ndescription: |\n  First line\n  Second line\npaths:\n  - *.rs\n---\nbody\n");
+        assert_eq!(
+            field_of(&fields, &["description"]).as_deref(),
+            Some("First line Second line")
+        );
+        assert!(!scope_of(&fields).contains('\n'));
     }
 }

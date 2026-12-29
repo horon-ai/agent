@@ -368,7 +368,7 @@ fn compile_restricted(configured: &[String]) -> CompiledRestricted {
     let mut compiled = Ok(Arc::<[crate::globs::Globs]>::from([]));
     let mut failed = false;
     for (index, pattern) in configured.iter().enumerate() {
-        match crate::globs::Globs::new(&composed(&with_home(pattern))) {
+        match crate::globs::Globs::new_with(pattern, |alt| composed(&with_home(alt)).into_owned()) {
             Ok(pattern) => patterns.push(pattern),
             Err(error) => {
                 if !WARNED_RESTRICTED_PATTERN.swap(true, Ordering::Relaxed) {
@@ -418,6 +418,32 @@ mod tests {
         assert_eq!(
             restricted_candidates_match(&configured, &["/srv/keys.md".to_string()]),
             None
+        );
+
+        // `~/` inside brace alternatives must expand to `$HOME` on every arm.
+        let home_braces = ["{~/.ssh/**,~/.aws/**}".to_string()];
+        let ssh_key = home.join(".ssh").join("id_ed25519").to_string_lossy().into_owned();
+        let aws_creds = home.join(".aws").join("credentials").to_string_lossy().into_owned();
+        assert_eq!(
+            restricted_candidates_match(&home_braces, &[ssh_key]).as_deref(),
+            Some("{~/.ssh/**,~/.aws/**}")
+        );
+        assert_eq!(
+            restricted_candidates_match(&home_braces, &[aws_creds]).as_deref(),
+            Some("{~/.ssh/**,~/.aws/**}")
+        );
+
+        // Character classes with `{,}` stay valid (never fail closed), while >256 alternatives fail closed.
+        let class_pat = ["file[{,}]bar".to_string()];
+        assert!(restricted_candidates_match(&class_pat, &["/tmp/file,bar".to_string()]).is_some());
+        assert_eq!(
+            restricted_candidates_match(&class_pat, &["/tmp/unrelated.txt".to_string()]),
+            None
+        );
+        let too_many = ["{a,b}".repeat(9)];
+        assert_eq!(
+            restricted_candidates_match(&too_many, &["/tmp/anything.txt".to_string()]).as_deref(),
+            Some(too_many[0].as_str())
         );
 
         // The same name with its letters whole and in pieces.
