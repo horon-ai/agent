@@ -173,6 +173,7 @@ fn create_coordinator_session(parent: &Session, mission: &Option<String>) -> Res
     });
     let mut child = Session::create(Some(parent.id.clone()), title);
     child.inherit_history(parent)?;
+    child.inherit_choices(parent);
     child.inherit_cache_root(parent);
     child.compaction = parent.compaction.clone();
     child.provider_key = parent.provider_key.clone();

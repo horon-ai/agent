@@ -226,3 +226,214 @@ async fn a_live_turn_keeps_its_answer_across_a_resume_marker_and_status_reads() 
     }
     crate::config::Config::invalidate_cache();
 }
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)]
+async fn memory_choice_persists_on_empty_session_and_under_disabled_global_feature() {
+    use crate::config::MemoryBackendKind::{Local, Off, Wiki};
+
+    let _lock = crate::storage::lock_test_env();
+    let home = tempfile::tempdir().unwrap();
+    let _restore = Restore(std::env::var_os("HORON_HOME"));
+    crate::env::set_var("HORON_HOME", home.path());
+
+    // 1. `/memory off` before the first message persists and survives restart.
+    std::fs::write(home.path().join("config.toml"), "[memory]\nbackend = \"wiki\"\n").unwrap();
+    crate::config::Config::invalidate_cache();
+    let mut empty = Agent::new(Arc::new(BoundSavedAccountProvider), Registry::empty());
+    let empty_id = empty.session_id().to_string();
+    empty.handle_memory_command(&["off".to_string()]).await.unwrap();
+    assert_eq!(empty.effective_memory_backend(), Off);
+    drop(empty);
+    let reloaded = Session::load(&empty_id).expect("empty session with /memory off must persist");
+    let restarted = Agent::new_with_session(Arc::new(BoundSavedAccountProvider), Registry::empty(), reloaded, None);
+    assert_eq!(restarted.effective_memory_backend(), Off);
+    assert!(!restarted.memory_enabled());
+    drop(restarted);
+
+    // 2. Under `[features] memory = false`, `/memory on` and `/memory backend local`
+    // both survive restart and cold `restore_session`.
+    for cfg in [
+        "[features]\nmemory = false\n[memory]\nbackend = \"wiki\"\n",
+        "[features]\nmemory = false\n",
+    ] {
+        std::fs::write(home.path().join("config.toml"), cfg).unwrap();
+        crate::config::Config::invalidate_cache();
+        let mut agent = Agent::new(Arc::new(BoundSavedAccountProvider), Registry::empty());
+        let id = agent.session_id().to_string();
+        agent.handle_memory_command(&["on".to_string()]).await.unwrap();
+        assert_eq!(agent.effective_memory_backend(), Wiki, "live /memory on ({cfg})");
+        drop(agent);
+
+        let stored = Session::load(&id).unwrap();
+        let restarted = Agent::new_with_session(Arc::new(BoundSavedAccountProvider), Registry::empty(), stored, None);
+        assert_eq!(restarted.effective_memory_backend(), Wiki, "restart /memory on ({cfg})");
+        drop(restarted);
+
+        let mut client = Agent::new(Arc::new(BoundSavedAccountProvider), Registry::empty());
+        client.restore_session(&id).unwrap();
+        assert_eq!(client.effective_memory_backend(), Wiki, "restore /memory on ({cfg})");
+
+        client
+            .handle_memory_command(&["backend".to_string(), "local".to_string()])
+            .await
+            .unwrap();
+        assert_eq!(client.effective_memory_backend(), Local);
+        drop(client);
+
+        let stored = Session::load(&id).unwrap();
+        let restarted = Agent::new_with_session(Arc::new(BoundSavedAccountProvider), Registry::empty(), stored, None);
+        assert_eq!(
+            restarted.effective_memory_backend(),
+            Local,
+            "restart /memory backend local"
+        );
+    }
+}
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)]
+async fn restore_session_resyncs_memory_enabled_without_cross_session_leak_and_registers_pluggable_tools() {
+    use crate::config::MemoryBackendKind::{Mnemopi, Off, Wiki};
+
+    let _lock = crate::storage::lock_test_env();
+    let home = tempfile::tempdir().unwrap();
+    let _restore = Restore(std::env::var_os("HORON_HOME"));
+    crate::env::set_var("HORON_HOME", home.path());
+    std::fs::write(home.path().join("config.toml"), "[memory]\nbackend = \"wiki\"\n").unwrap();
+    crate::config::Config::invalidate_cache();
+
+    // Prepare normal Session B (Wiki) and pluggable Session C (Mnemopi).
+    let mut session_b = Agent::new(Arc::new(BoundSavedAccountProvider), Registry::empty());
+    session_b.add_message(
+        Role::User,
+        vec![ContentBlock::Text {
+            text: "session B".to_string(),
+            cache_control: None,
+        }],
+    );
+    let id_b = session_b.session_id().to_string();
+    session_b.save_session().unwrap();
+    drop(session_b);
+
+    let mut session_c = Agent::new(Arc::new(BoundSavedAccountProvider), Registry::empty());
+    let id_c = session_c.session_id().to_string();
+    session_c
+        .handle_memory_command(&["backend".to_string(), "mnemopi".to_string()])
+        .await
+        .unwrap();
+    drop(session_c);
+
+    // On a single reused Agent, turn memory off in Session A, then restore Session B:
+    // Session B must NOT inherit Session A's disabled `memory_enabled` or gain an off range.
+    let mut reused = Agent::new(Arc::new(BoundSavedAccountProvider), Registry::empty());
+    reused.handle_memory_command(&["off".to_string()]).await.unwrap();
+    assert!(!reused.memory_enabled());
+    reused.restore_session(&id_b).unwrap();
+    assert!(reused.memory_enabled(), "restoring Session B must reset memory_enabled");
+    assert_eq!(reused.effective_memory_backend(), Wiki);
+    assert!(
+        reused.session.memory_off_ranges.is_empty(),
+        "restoring Session B must not poison it with an open memory_off_ranges span"
+    );
+
+    // Restoring Session C and calling `sync_memory_backend_tools()` registers Mnemopi tools
+    // onto a registry that started on the global `wiki` backend.
+    reused.restore_session(&id_c).unwrap();
+    reused.sync_memory_backend_tools().await;
+    assert_eq!(reused.effective_memory_backend(), Mnemopi);
+    let tools = reused.registry.tool_names().await;
+    assert!(
+        tools.iter().any(|name| name == "recall") && tools.iter().any(|name| name == "retain"),
+        "cold restore of a pluggable backend session must register its tools in Registry: {tools:?}"
+    );
+
+    // Reverse leak check: under `[features] memory = false`, Session A turns memory ON,
+    // then restoring default Session D (no memory choice) must reset back to Off.
+    std::fs::write(home.path().join("config.toml"), "[features]\nmemory = false\n").unwrap();
+    crate::config::Config::invalidate_cache();
+    let mut session_d = Agent::new(Arc::new(BoundSavedAccountProvider), Registry::empty());
+    session_d.add_message(
+        Role::User,
+        vec![ContentBlock::Text {
+            text: "session D".to_string(),
+            cache_control: None,
+        }],
+    );
+    let id_d = session_d.session_id().to_string();
+    session_d.save_session().unwrap();
+    drop(session_d);
+
+    let mut reused2 = Agent::new(Arc::new(BoundSavedAccountProvider), Registry::empty());
+    reused2.handle_memory_command(&["on".to_string()]).await.unwrap();
+    assert!(reused2.memory_enabled());
+    reused2.restore_session(&id_d).unwrap();
+    assert!(!reused2.memory_enabled(), "restoring Session D must not inherit ON");
+    assert_eq!(reused2.effective_memory_backend(), Off);
+}
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)]
+async fn managed_memory_lock_and_forked_consult_child_respect_memory_choice() {
+    use crate::config::{
+        Config, Managed,
+        MemoryBackendKind::{Local, Off},
+    };
+    use std::path::PathBuf;
+
+    let _lock = crate::storage::lock_test_env();
+    let home = tempfile::tempdir().unwrap();
+    let _restore = Restore(std::env::var_os("HORON_HOME"));
+    crate::env::set_var("HORON_HOME", home.path());
+    std::fs::write(home.path().join("config.toml"), "[memory]\nbackend = \"wiki\"\n").unwrap();
+    crate::config::Config::invalidate_cache();
+
+    // Managed lock: `features.memory = false` rejects non-off backend choices and strips stored ones.
+    let mut cfg_off = Config::default();
+    cfg_off.features.memory = false;
+    let fix_features = |key: &str| (key == "features.memory").then(|| PathBuf::from("/etc/horon/managed.toml"));
+    let managed_off = Managed {
+        config: &cfg_off,
+        file: &fix_features,
+    };
+    assert!(
+        super::memory_runtime::keep_managed_backend_with(&managed_off, Local).is_err(),
+        "locked features.memory = false must reject /memory backend local"
+    );
+    let mut stored = Session::create(None, None);
+    stored.memory_backend = Some(Local);
+    super::memory_runtime::keep_allowed_choice_with(&mut stored, &managed_off);
+    assert_eq!(stored.memory_backend, None);
+
+    // Managed lock: `features.memory = true` rejects `Off` backend and strips stored `Some(Off)` + `memory_off`.
+    let mut cfg_on = Config::default();
+    cfg_on.features.memory = true;
+    let managed_on = Managed {
+        config: &cfg_on,
+        file: &fix_features,
+    };
+    assert!(
+        super::memory_runtime::keep_managed_backend_with(&managed_on, Off).is_err(),
+        "locked features.memory = true must reject /memory backend off"
+    );
+    stored.memory_off = true;
+    stored.memory_backend = Some(Off);
+    super::memory_runtime::keep_allowed_choice_with(&mut stored, &managed_on);
+    assert!(!stored.memory_off);
+    assert_eq!(stored.memory_backend, None);
+
+    // Consult child receiving a forked transcript from a `/memory off` parent keeps memory off.
+    let mut parent = Agent::new(Arc::new(BoundSavedAccountProvider), Registry::empty());
+    parent.add_message(
+        Role::User,
+        vec![ContentBlock::Text {
+            text: "private conversation".to_string(),
+            cache_control: None,
+        }],
+    );
+    parent.handle_memory_command(&["off".to_string()]).await.unwrap();
+    let mut consult_child = Agent::new(Arc::new(BoundSavedAccountProvider), Registry::empty());
+    consult_child.install_forked_transcript(&parent.session).unwrap();
+    assert!(!consult_child.memory_enabled());
+    assert_eq!(consult_child.effective_memory_backend(), Off);
+}

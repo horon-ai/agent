@@ -1661,7 +1661,8 @@ pub(super) async fn handle_resume_session(
 
     let was_interrupted = match &result {
         Ok(status) => {
-            let agent_guard = restore_agent.lock().await;
+            let mut agent_guard = restore_agent.lock().await;
+            agent_guard.sync_memory_backend_tools().await;
             restored_session_was_interrupted(&session_id, status, &agent_guard)
         }
         Err(_) => false,

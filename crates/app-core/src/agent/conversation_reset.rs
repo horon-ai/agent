@@ -93,6 +93,7 @@ impl Agent {
             visible_message_count: message_count,
         });
         self.session.updated_at = Timestamp::now();
+        self.resync_memory_after_head_change();
         self.provider_session_id = None;
         self.session.provider_session_id = None;
         self.last_status_detail = None;
@@ -126,6 +127,7 @@ impl Agent {
         self.session.provider_session_id = snapshot.session_provider_session_id;
         self.last_status_detail = None;
         self.session.updated_at = Timestamp::now();
+        self.resync_memory_after_head_change();
         self.cache_tracker.reset();
         self.kv_cache_monitor.reset();
         self.locked_tools = None;
@@ -135,5 +137,12 @@ impl Agent {
         self.seed_compaction_from_session();
         self.advisor_history_rewritten();
         Ok(restored)
+    }
+
+    fn resync_memory_after_head_change(&mut self) {
+        super::memory_runtime::keep_allowed_choice(&mut self.session);
+        self.memory_enabled = super::memory_runtime::resolved_memory_enabled(&self.session, crate::config::config());
+        self.recompute_memory_tool_policy();
+        self.sync_memory_context_registration();
     }
 }

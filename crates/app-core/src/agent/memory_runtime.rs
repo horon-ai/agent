@@ -100,9 +100,8 @@ impl MemoryToolPolicyBaseline {
     }
 }
 
-/// Fail when turning this session's memory on or off would undo the administrator's setting.
-fn keep_managed_memory(on: bool) -> Result<()> {
-    let managed = crate::config::Managed::current();
+/// Fail when turning this session's memory on or off would undo `managed`.
+fn keep_managed_memory_with(managed: &crate::config::Managed<'_>, on: bool) -> Result<()> {
     managed.keep("features.memory", on != managed.config.features.memory)?;
     managed.keep(
         "memory.backend",
@@ -110,16 +109,45 @@ fn keep_managed_memory(on: bool) -> Result<()> {
     )
 }
 
+/// Fail when choosing `kind` for this session would undo `managed`.
+pub(super) fn keep_managed_backend_with(managed: &crate::config::Managed<'_>, kind: MemoryBackendKind) -> Result<()> {
+    keep_managed_memory_with(managed, kind != MemoryBackendKind::Off)?;
+    managed.keep("memory.backend", managed.config.memory.backend != Some(kind))
+}
+
+/// Fail when turning this session's memory on or off would undo the administrator's setting.
+fn keep_managed_memory(on: bool) -> Result<()> {
+    let managed = crate::config::Managed::current();
+    keep_managed_memory_with(&managed, on)
+}
+
+/// Drop a stored choice that `managed` refuses by now.
+pub(super) fn keep_allowed_choice_with(session: &mut crate::session::Session, managed: &crate::config::Managed<'_>) {
+    session.memory_off = session.memory_off && keep_managed_memory_with(managed, false).is_ok();
+    if let Some(kind) = session.memory_backend {
+        session.memory_backend = keep_managed_backend_with(managed, kind).is_ok().then_some(kind);
+    }
+}
+
 /// Drop a stored choice that the administrator's setting refuses by now.
 pub(super) fn keep_allowed_choice(session: &mut crate::session::Session) {
-    session.memory_off = session.memory_off && keep_managed_memory(false).is_ok();
-    if let Some(kind) = session.memory_backend {
-        let managed = crate::config::Managed::current();
-        let kept = managed
-            .keep("features.memory", !managed.config.features.memory)
-            .and_then(|()| managed.keep("memory.backend", managed.config.memory.backend != Some(kind)));
-        session.memory_backend = kept.is_ok().then_some(kind);
+    if !session.memory_off && session.memory_backend.is_none() {
+        return;
     }
+    let managed = crate::config::Managed::current();
+    keep_allowed_choice_with(session, &managed);
+}
+
+/// Effective `memory_enabled` flag for `session` after [`keep_allowed_choice`].
+///
+/// A persisted non-`off` backend choice enables memory for that session even
+/// when `[features] memory = false`, while `memory_off` always disables it.
+pub(super) fn resolved_memory_enabled(session: &crate::session::Session, config: &crate::config::Config) -> bool {
+    !session.memory_off
+        && (config.features.memory
+            || session
+                .memory_backend
+                .is_some_and(|kind| kind != MemoryBackendKind::Off))
 }
 
 fn tool_is_callable(name: &str, allowed: &Option<HashSet<String>>, disabled: &HashSet<String>) -> bool {
@@ -227,22 +255,32 @@ impl Agent {
     ///
     /// Selecting `off` stops memory without forgetting the last backend: an
     /// explicit enable restores it instead of staying off.
-    async fn apply_memory_backend_selection(&mut self, kind: MemoryBackendKind) {
+    async fn apply_memory_backend_selection(
+        &mut self,
+        kind: MemoryBackendKind,
+        clear_session_override: bool,
+    ) -> Result<()> {
         let previous = self.effective_memory_backend();
         let position = self.session.active_history_offset() + self.session.active_context().len();
         self.memory_enabled = kind != MemoryBackendKind::Off;
-        self.session.memory_off = kind == MemoryBackendKind::Off;
+        if clear_session_override {
+            self.session.memory_off = false;
+            self.session.memory_backend = None;
+        } else {
+            self.session.memory_off = kind == MemoryBackendKind::Off;
+            if kind != MemoryBackendKind::Off {
+                self.session.memory_backend = Some(kind);
+            }
+        }
         if kind == MemoryBackendKind::Off {
             crate::memory::clear_pending_memory(&self.session.id);
-        } else {
-            self.session.memory_backend = Some(kind);
         }
         let memory_on = self.effective_memory_backend() != MemoryBackendKind::Off;
         self.session.record_memory_epoch(position, memory_on, None);
         self.reset_memory_if_backend_changed(previous, position);
         self.sync_memory_context_registration();
         self.sync_memory_backend_tools().await;
-        self.persist_session_best_effort("memory choice");
+        self.save_session()
     }
 
     /// Turn this session's memory on, restoring a backend that is actually on.
@@ -255,10 +293,10 @@ impl Agent {
     /// with no selection or setting the session uses `wiki`. The fallback is
     /// pinned as this session's override so the next resolution cannot slip back
     /// to `off`.
-    pub async fn enable_memory(&mut self) -> MemoryBackendKind {
+    pub async fn enable_memory(&mut self) -> Result<MemoryBackendKind> {
         let backend = self.select_enabled_memory().await;
-        self.persist_session_best_effort("memory choice");
-        backend
+        self.save_session()?;
+        Ok(backend)
     }
 
     async fn select_enabled_memory(&mut self) -> MemoryBackendKind {
@@ -277,6 +315,9 @@ impl Agent {
             memory_backends::reset_session_memory(&self.session_memory_context(), config, position);
         }
         if resolved != MemoryBackendKind::Off {
+            if !config.features.memory || self.is_protocol_mode {
+                self.session.memory_backend = Some(resolved);
+            }
             self.sync_memory_context_registration();
             self.sync_memory_backend_tools().await;
             return resolved;
@@ -614,7 +655,7 @@ impl Agent {
             }
             Some("on") | Some("enable") => {
                 keep_managed_memory(true)?;
-                let backend = self.enable_memory().await;
+                let backend = self.enable_memory().await?;
                 return Ok((
                     json!({
                         "enabled": true,
@@ -627,7 +668,7 @@ impl Agent {
             }
             Some("off") | Some("disable") => {
                 keep_managed_memory(false)?;
-                self.turn_memory_off();
+                self.turn_memory_off()?;
                 self.sync_memory_backend_tools().await;
                 return Ok((
                     json!({
@@ -643,9 +684,9 @@ impl Agent {
                 let next = !self.memory_enabled();
                 keep_managed_memory(next)?;
                 let backend = if next {
-                    self.enable_memory().await
+                    self.enable_memory().await?
                 } else {
-                    self.turn_memory_off();
+                    self.turn_memory_off()?;
                     self.sync_memory_backend_tools().await;
                     MemoryBackendKind::Off
                 };
@@ -760,12 +801,12 @@ impl Agent {
                 {
                     // Not held across the await below: the check is not `Send`.
                     let managed = crate::config::Managed::current();
-                    managed.keep("memory.backend", managed.config.memory.backend != Some(kind))?;
+                    keep_managed_backend_with(&managed, kind)?;
                 }
                 if persist {
                     crate::config::Config::set_memory_backend(Some(kind))?;
                 }
-                self.apply_memory_backend_selection(kind).await;
+                self.apply_memory_backend_selection(kind, persist).await?;
                 return Ok((
                     json!({
                         "backend": kind.as_str(),
