@@ -11,10 +11,10 @@ In a default `core` root session, these twelve tools have direct schemas:
 and adds `eval` when it finds Python on `PATH` (cells require Python 3.10+).
 MCP discovery depends on the provider and configured servers.
 
-Other available built-ins appear in the tool index. A disabled switch, a
+Other available built-ins and deferred user-installed package tools appear in the tool index. A disabled switch, a
 profile restriction or a missing prerequisite can remove a tool. For example,
 `generate_image` needs an image role. See [tool loading](/reference/runtime/tools)
-for the exact lists and exceptions.
+for the exact lists, other-agent tool/argument compatibility, and exceptions.
 
 Profiles: `core` (default), `full`, `acp`, `minimal`/`lite`, `none`. Choose one
 with `--tool-profile`, `HORON_AGENT_TOOL_PROFILE`, or `[tools] profile`.
@@ -82,8 +82,8 @@ Use `task` for independent work, including parallel assignments. Give each
 child a unique `name`, a `task` and an `agent` role: `plan`, `worker`, `tiny`, `reviewer`,
 `memory`, `scout`, `security-reviewer` or a custom one. Omitting it (or naming one that does not
 exist) runs `default`. Each role's model and effort come from the session's model preset,
-`[subagents.<name>]`, its definition, the session's subagent model, `[agents] task_model`/`task_effort`,
-then the parent.
+`[subagents.<name>]`, its definition (including short Claude names such as `sonnet`, `opus`, `haiku`, `fable`, and `[1m]` forms like `sonnet[1m]`), the session's subagent model, `[agents] task_model`/`task_effort`,
+then the parent. Role `tools` (resolving other-agent names such as `Read` and `Grep`) and `disallowedTools` (aliases `disallowed_tools`, `disallowed-tools`) intersect without widening a restricted base profile or SDK overlay; unread frontmatter keys appear in `definition_note`, and `horon agents` / `/subagents` show `without` and `notes` rows.
 Children share the working directory, so assign separate files to each writer.
 
 | Situation | How to collect results |
@@ -104,12 +104,20 @@ It supports daemon-hosted workers, `worktree` or `clone` isolation and
 
 `horon mcp` lists configured MCP servers and manages remote-server OAuth
 credentials (under `HORON_AGENT_HOSTING_MODE=shared-worker`, `horon mcp list`
-is refused with `HOSTED_POLICY` and exit `1`). Everything external comes in over MCP. Project-local MCP config is
-skipped until its digest is trusted (`--trust-workspace` records the decision).
+is refused with `HOSTED_POLICY` and exit `1`). External tools come in over MCP and
+user-installed packages (native executables, Node.js scripts, and QuickJS-isolated
+pi extensions exposed through `toolbox` in `core` sessions). Project-local MCP config
+(`.horon/mcp.json` > `.mcp.json` > `.claude/mcp.json`) is skipped until its digest is
+trusted (`--trust-workspace` records the decision); per-entry isolation skips unreadable
+entries, stdio failures append sanitized `LastWords` stderr diagnostics, dead transports
+reconnect once only before sending (never retrying a sent tool call), and `[tools] disabled` /
+`disallowedTools` gate canonical `(server, raw)` tools and `mcp` management actions.
 
 Skills are read through `skill://` and managed with `manage_skill`; the workspace
 convention is `.horon/skills/<name>/SKILL.md`. A skill read returns the whole
-`SKILL.md` without line numbers in one call.
+`SKILL.md` without line numbers in one call. Skills marked `disable-model-invocation: true`
+(`user_only`) stay out of the system prompt and unknown-skill `Available:` lists while remaining
+directly readable via `read skill://<name>` when named by the user.
 
 Native Markdown rules load from `~/.horon/rules`, `~/.agents/rules`,
 `.horon/rules`, `.agents/rules`, `.omp/rules`, and sticky `RULES.md` files (plus

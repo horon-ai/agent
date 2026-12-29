@@ -512,20 +512,20 @@ tool's: `name`, `description`, `tools` (allow list), `model`, `effort`,
 `output_schema` (JSON Schema). The Markdown body is the role prompt. `tools`
 accepts a YAML sequence or a comma-delimited string.
 
-`disallowedTools`, from a definition written for Claude Code, takes tools away from the child. `Bash`
+`disallowedTools` (aliases `disallowed_tools`, `disallowed-tools`), from a definition written for Claude Code, takes tools away from the child. `Bash`
 takes every tool that runs a command (`bash`, `monitor`, `eval`, `debug`), and `Edit` and `Write` every
 tool that changes a file that way (`edit`, `replace`, `apply_patch`, `ast_edit`; `write`,
-`apply_patch`). `mcp__<server>` takes every tool of that server. An entry for a part of a tool, such as
-`Bash(git push:*)`, takes nothing away, and `horon agents` and `/subagents` say so. The limits of a role
+`apply_patch`). `mcp__<server>` and `mcp__<server>__*` (stripping the `__*` suffix) take every tool of that server by canonical `(server, raw)` MCP identity without hyphen/underscore collisions, gate every `McpManagementTool` action (`list`, `connect`, `disconnect`, `status`, `logout`, `resources`, `read_resource`, `prompts`, `get_prompt`), and refuse ad-hoc stdio `mcp connect` with `command` when `bash` is disallowed. An entry for a part of a tool, such as
+`Bash(git push:*)`, takes nothing away, and `horon agents` and `/subagents` say so. Role `tools` entries resolve other-agent tool names (`Read`, `Grep`, etc.) and intersect with any restricted base profile without widening it (`apply_role`), and limited role or consult sessions lock out SDK `ConfigureTools` overlay widening (`crates/app-core/src/agent/consult.rs:94-114,173-189`). The limits of a role
 are stored with a `swarm` child, so they still hold when it is resumed or forked. They are not passed
 on to the children that it starts.
 
-A `model` of `sonnet`, `opus`, `haiku` or `fable`, the short names of Claude Code, is the newest Claude
-model of that family that the provider lists. When it lists none, the definition counts as naming no
+A `model` of `sonnet`, `opus`, `haiku` or `fable`, the short names of Claude Code (including optional `[1m]` suffixes such as `sonnet[1m]`, case-insensitive), checks for an exact match first and otherwise selects the newest Claude
+model of that family that the session's provider lists, ranking version, date, and revision including Bedrock IDs (`crates/provider-core/src/anthropic.rs:339-441`); non-root sessions query their own provider's model catalog (`crates/app-core/src/tool/task.rs:29-48`). When it lists none, the definition counts as naming no
 model, so the next layer decides, in the end the parent's model.
 
-Any other key is not read, and neither is a limit it sets. `horon agents`, `/subagents`,
-`list_agent_defs` and the `definition_note` of a `task` result row name such keys. `horon agents` and
+Any other key is not read (except the silently ignored metadata keys `PLAIN_KEYS`: `color`, `version`, `license`, `author`, `metadata`), and neither is a limit it sets. `horon agents`, `/subagents` (which show `without` and `notes` rows),
+`list_agent_defs`, and the `definition_note` of both `task` result rows and detached `task` start lines (`Child::role_fields`) name such unread keys. `horon agents` and
 `/subagents` also name each entry of `tools` that gives a `task` child nothing.
 
 A `task` child whose role has an `output_schema` ends its turn when it submits a complete result through
@@ -780,7 +780,7 @@ as well as to `run_plan`. There is deliberately **no depth cap and no per-node
 breadth/fan-out cap**. The spawn tree may nest and fan out freely until one of the two
 counts is reached, at which point an additional spawn is refused with a clear error.
 This is implemented in `ensure_spawn_coordinator_swarm`
-(`crates/app-core/src/server/comm_session.rs:993`, checks at `:1107` and `:1123`) by
+(`crates/app-core/src/server/comm_session.rs:1001`, checks at `:1115` and `:1131`) by
 counting the swarm's live members and live spawned agents. The old
 `MAX_SWARM_SPAWN_DEPTH` depth limit has been removed.
 

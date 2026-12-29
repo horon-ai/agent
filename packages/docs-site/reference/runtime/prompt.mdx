@@ -32,6 +32,7 @@ The agent's user-facing response language defaults to `auto`, which detects the 
 - **Cache-invariant delivery**: `crates/base/src/prompt/system_prompt.md` stays static and defaults to English. When the effective language is non-English (or when a session switches back to `en` after a prior `# Response Language` directive), `# Response Language` is appended in `SplitSystemPrompt::dynamic_part` (`# Turn context`). A default English session with no language switch pays zero extra prompt bytes.
 - **Full user-facing scope**: The directive covers all user-visible prose from both the main agent and child sessions (`task` subagents, `swarm` workers, `/side` consults, `/fork`, and `irc` wakes): explanations, summaries, questions, error/recovery guidance, and progress updates. The agent answers in the configured language even when the user writes in another language, unless the user explicitly asks to reply in another language.
 - **Technical terms stay intact**: `git`, `branch`, `commit`, `PR`, shell commands, flags, code snippets, file paths, identifiers, logs, and tool arguments are never force-translated.
+- **Daemon runtime command replies**: Daemon runtime commands `/plan`, `/memory`, `/trim`, `/loop`, `/goal`, and `/dirs` answer in the five canonical reply languages (`en`, `ko`, `jp`, `zh`, `es`), while the model-facing `ScheduleTool` stays English so tool results remain uniform for models.
 
 ### Adding guidance (the most common task)
 
@@ -42,7 +43,7 @@ Append instructions without touching the base prompt.
 
 Both are included when both exist. If in layers 3, 5, and 6 the project path and the global path resolve to the same canonical path (for example when working in `$HOME` or through a symlink alias), the file is included once under the project heading. Different files are both included even when their contents match. The global `.horon` directory follows `HORON_HOME` when it is set. Layer 3 includes only the working directory and the global file; an `AGENTS.md` in a directory below is attached to `read` results rather than to the prompt (`[tools] nested_agents_md`, on by default, overridden by `HORON_AGENT_NESTED_AGENTS_MD`).
 
-These files, native rules, imported files and the `AGENTS.md` of a subdirectory are read as UTF-8, or as UTF-16 with its byte order mark. A file in another encoding, such as CP949, leaves a line in the prompt that names it and asks the agent to tell you.
+These files, native rules, imported files, foreign rules, and the `AGENTS.md` of a subdirectory are decoded through `instruction_text::read_or_say` as UTF-8 (stripping any UTF-8 BOM) or BOM-marked UTF-16LE/BE. UTF-32, odd-length UTF-16 payloads, unpaired surrogates, and other encodings such as CP949 are rejected and replaced by a sanitized single-line prompt notice naming the file and asking the agent to tell the user to save it as UTF-8. Native non-UTF-8 rule files surface that notice under `# Rules` with `always_apply: true`, and `@import` recursion is skipped on synthetic notices.
 
 ### Importing context files (`@path`)
 
@@ -124,19 +125,29 @@ The guard reads only prose and never calls a model. Text is judged one complete 
 
 ### Other agents' rule files (rulebook mode)
 
-`[features] foreign_rules = true` reads `.cursor/rules/**/*.mdc`, `.cursorrules`, `.clinerules`,
-Copilot instructions, Windsurf rules, and `GEMINI.md`. The default `foreign_rules_mode = "inline"`
-puts every body into the system prompt.
+`[features] foreign_rules = true` discovers `.cursor/rules/**/*.mdc`, `.cursorrules`, `.clinerules`
+(file or directory of `.md`), `.github/copilot-instructions.md`,
+`.github/instructions/**/*.instructions.md`, `.windsurfrules`, `.windsurf/rules/*`, and `GEMINI.md`.
+`.cursor/rules/**/*.mdc` and `.github/instructions/**/*.instructions.md` recurse up to depth 6, while
+`.clinerules/` and `.windsurf/rules/` stay at depth 0. The walker bounds discovery at depth 6,
+2,048 walked entries (`MAX_WALKED_ENTRIES`), and 256 collected rule files (`MAX_RULE_FILES`), skips
+`.git` and `node_modules`, and refuses symlink/reparse-point root folders, symlink subdirectories, and
+symlinked files that escape the workspace. Files are decoded with `instruction_text::read_or_say`
+(UTF-8 and BOM-marked UTF-16LE/BE, emitting a UTF-8 notice on unreadable encodings). The default
+`foreign_rules_mode = "inline"` puts every body into the system prompt.
 These files are read on every request, not captured with the session snapshot, and the structural
 gate's prompt source reads do not count them; the "no source read per request" bound holds only
 while `foreign_rules` is off, its default.
 
 `foreign_rules_mode = "rulebook"` inlines the body only for `alwaysApply` rules and shows the rest
-as a `# Rulebook` list with just paths, descriptions, and applicable globs. The bodies of the other
+as a `# Rulebook` list with just paths, descriptions (with multiline descriptions collapsed onto one
+line), and applicable globs. The bodies of the other
 rules are attached once as a `<project-rule path="…">` block when `read`, `edit`, `write`,
 or `apply_patch` first touches a file matching their glob. Rule files need not be
 read in advance, and unrelated rules take no context. Globs come from `globs`, `applyTo` or `paths`,
-written as text with commas or as a YAML list.
+written as text with commas, unquoted YAML sequence items, or flow brace globs (`{src/**,lib/**}`),
+and support `{a,b}` brace expansion up to 256 alternatives (with literal fallback and `[...]`
+character-class protection so commas or braces inside `[...]` are preserved).
 
 ### Notes
 
@@ -293,7 +304,7 @@ Prefer `anyhow::Context` at I/O boundaries.
 | `enabled` | `enabled` | Keep (`true`, default) or suppress (`false`) this rule name |
 | `agents` | `agents` | Sequence or comma-separated role patterns (`main`, `sub`, `*`); empty matches all sessions |
 
-Key matching ignores `-`, `_`, and ASCII case, and a frontmatter block that is not valid YAML falls back to line-by-line `key: value` parsing so unquoted globs still load. Discovery reads frontmatter in 4 KiB chunks up to 16 KiB (falling back to a full read only when unclosed within 16 KiB), keeps bodies unloaded on disk behind a `FileStamp` cache (`Rule::body`), and stores up to 64 per-workspace `stat` slots (`overlay_cache.rs`) so unchanged directories and files cost zero `read_dir` and zero `File::open` calls.
+Key matching ignores `-`, `_`, and ASCII case, and a frontmatter block that is not valid YAML falls back to line-by-line `key: value` parsing so unquoted YAML sequence items and flow brace globs still load. Rule globs expand `{a,b}` alternatives up to 256 patterns with literal fallback and `[...]` character-class protection, and non-UTF-8 native rule files surface their `instruction_text::read_or_say` notice under `# Rules` with `always_apply: true`. Discovery reads frontmatter in 4 KiB chunks up to 16 KiB (falling back to a full read only when unclosed within 16 KiB), keeps bodies unloaded on disk behind a `FileStamp` cache (`Rule::body`), and stores up to 64 per-workspace `stat` slots (`overlay_cache.rs`) so unchanged directories and files cost zero `read_dir` and zero `File::open` calls.
 
 `StaticPromptSources` captures the rendered section once per session boundary and records its byte count in `ContextInfo::rules_chars` (`rules` in the context breakdown). With no matching rules, zero bytes are added to the static prompt, and in-session requests perform zero prompt source reads. `# Rules` renders non-empty always-apply bodies in discovery precedence order up to 64 KiB (`ALWAYS_RULES_BUDGET_BYTES`), cutting on a UTF-8 character boundary with an omission note when exceeded. `# Available Rules` sorts conditional rules (non-always rules with a `description` or `globs`) by `name` up to 32 KiB (`AVAILABLE_RULES_BUDGET_BYTES`) and notes how many entries were omitted.
 
@@ -304,7 +315,7 @@ Key matching ignores `-`, `_`, and ASCII case, and a frontmatter block that is n
 
 ## Skills
 
-A skill is one `SKILL.md` plus the files in its folder. The "Available Skills" section of the system prompt holds only names and one-line descriptions; bodies are read when used. A skill with `disable-model-invocation: true` in its frontmatter is left out of that section, of the late-skill reminder and of memory recall. The user still starts it by name, and `manage_skill list` says that only the user does.
+A skill is one `SKILL.md` plus the files in its folder. The "Available Skills" section of the system prompt holds only names and one-line descriptions; bodies are read when used. A skill with `disable-model-invocation: true` (aliases `disable_model_invocation` and `disableModelInvocation`, accepting boolean `true` or trimmed `"true"`/`"yes"`/`"on"`, stored as `user_only`) is left out of that section, of the late-skill reminder, of unknown `read skill://` `Available:` suggestions, and of memory recall. The user still starts it by name (and direct `read skill://<name>` still works when named by the user), `manage_skill` `list`/`reload`/`reload_all` mark `user_only` skills (`only the user starts it`), and `manage_skill` accepts `content` as an alias for `body`. When a package declares only `user_only` skills, `package_skills_section` skips rebuilding the prompt skills section.
 
 ### Sources and priority
 
@@ -335,7 +346,7 @@ On Unix, `FileStamp` looks at length, modification time in nanoseconds, change t
 
 ### Name collisions
 
-- Two files whose contents and frontmatter match byte for byte are treated as one skill and the later one is dropped silently.
+- Two files whose contents and frontmatter (`description`, `allowed-tools`, and `user_only` via `same_frontmatter`) match byte for byte are treated as one skill and the later one is dropped silently.
 - When contents differ, both are kept. The earlier source keeps the original name and the later one becomes `<source id>/<name>`. If that is taken too, `<source id>/<name>~2`, `~3` follow in order.
 - A frontmatter name containing `/` or `\` skips that skill, because `/` is used for namespaces and `skill://` paths.
 - Managed skills receive no namespace. When a name collides with a human-written skill it is kept out of the list and the collision is logged.

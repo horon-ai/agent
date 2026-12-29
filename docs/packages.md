@@ -11,12 +11,12 @@ A package adds tools, commands and event observers. Its native executable or Nod
 
 | Command | Effect |
 | --- | --- |
-| `horon package install <dir> [--project <root>] [--replace]` | Validate, copy, register; installing is consent to run it with your permissions |
+| `horon package install <SOURCE> [--pi] [--project <DIR>] [--replace]` | Validate, copy, register (`<SOURCE>` accepts a Horon directory, a pi `.ts`/`.js`/`.mjs`/`.mts`/`.cjs`/`.cts` script, or `npm:name[@version]`); installing is consent to run it with your permissions |
 | `horon package list [--kind extension\|plugin]` | Source, version, scope, kind, state |
 | `horon package verify` | Re-check every published copy in the catalog against its recorded SHA-256 hashes (takes no `<id>`) |
 | `horon package disable <id>` | Keep the copy, stop loading it |
 | `horon package enable <id>` | Load the disabled copy again |
-| `horon package invoke <id>:<command> [args...]` | Run in a fresh session without calling a model. A template prints its expansion. |
+| `horon package invoke <id>:<command> [args...]` | Run in a fresh session without calling a model (`horon --plan package invoke` is refused at startup). A template prints its expansion. |
 | `horon package remove <id>` | Revoke the copy. The ID remains reserved until `--replace`. |
 
 A folder dropped into `<home>/packages/inbox/<id>/` is installed by a running daemon the same way.
@@ -47,6 +47,8 @@ The installer downloads pinned build tools and resolves npm dependencies with li
 | The digest no longer matches | The child is not started |
 | A hosted shared worker | Package children are refused ([hosting.md](hosting.md)) |
 | A `core` session | Package tools are listed behind `toolbox` like other non-eager tools |
+| `horon --plan package invoke` | Refused at startup (`package invoke cannot start an extension in plan mode`) |
+| `secrets_mode = "obfuscate"` on an executable package command | `lost_secret` refuses unresolved secret placeholders before approval or child launch |
 
 ## Writing one
 

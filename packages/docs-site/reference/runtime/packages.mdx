@@ -41,6 +41,8 @@ bundled hook files subscribe to are delivered now.
 | Package MCP servers | Implemented | `cargo test --locked -p horon-agent-app-core --test tool_dispatch_boundaries` |
 | Package commands: listing, templates, executable dispatch | Implemented | `cargo test --locked -p horon-agent-app-core --test package_commands` |
 | Package observation events and bundled hook files | Implemented | `cargo test --locked -p horon-agent-app-core --lib extensions::observer::tests` |
+| Pi extension installation and QuickJS supervised Node runner | Implemented | `tests/pi-extensions.test.mjs` |
+| `horon package enable` and `horon package invoke` | Implemented | `cargo test --locked --test package_cli` |
 
 ## Two package kinds
 
@@ -81,17 +83,17 @@ horon package invoke pi-event-bus:emit hello
 horon package install --pi .pi/extensions --project .
 ```
 
-`src/cli/packages/pi.rs` recognizes a script, `npm:` registry spec or local `package.json` with `pi.extensions`. A Horon manifest takes precedence by default. With `--pi`, select one directory explicitly, including `~/.pi/agent/extensions` or `.pi/extensions`. The importer resolves declared files, then index files or a one-level directory scan if no entries were declared. A scan uses `extensions/` when present. It deduplicates resolved entries within one installation. It does not monitor pi settings, clone git repositories, run workspace files at startup or process raw pi sources through the inbox. Reinstall the same source with `--replace` and the same `--project` scope to update. Choose a different filename or package name for a collision.
+`src/cli/packages/pi.rs` recognizes a script, `npm:` registry spec or local `package.json` with `pi.extensions`. A Horon manifest takes precedence by default. With `--pi`, select one directory explicitly, including `~/.pi/agent/extensions` or `.pi/extensions`. The importer resolves declared files, then index files or a one-level directory scan if no entries were declared. A scan uses `extensions/` when present. It deduplicates resolved entries within one installation, requires 1 to 64 scripts per install, and caps the derived `pi-` package ID at 32 characters (when longer, the first 23 characters plus `-` and 8 hex characters of the name's SHA-256). It does not monitor pi settings, clone git repositories, run workspace files at startup or process raw pi sources through the inbox. Reinstall the same source with `--replace` and the same `--project` scope to update. Choose a different filename or package name for a collision.
 
 | Surface | Behavior and limits |
 |---|---|
-| Modules | esbuild bundles JS, TS and compatible npm dependencies. The bridge maps selected `@earendil-works` and `@mariozechner` imports, `Type`, `StringEnum`, `defineTool` and TypeBox. Peer ranges are checked against the targeted pi versions 1.12.0 and 0.73.1. A passing range cannot guarantee API coverage. Conflicting local dependency specs require separate installs. |
+| Modules | esbuild bundles JS, TS and compatible npm dependencies. The bridge maps selected `@earendil-works` and `@mariozechner` imports, a `node:util` (`inspect`) shim, `Type`, `StringEnum`, `defineTool` and TypeBox. Peer ranges are checked against the targeted pi versions 1.12.0 and 0.73.1 and `typebox` 1.3.27. A passing range cannot guarantee API coverage. Conflicting local dependency specs require separate installs. |
 | Tools | `registerTool` produces `ext__pi-hello__hello` for `hello.ts`. `execute` gets a request ID, checked arguments, cancellation signal, text updates and isolated context. Results preserve content, details and structured data as JSON. The bridge checks declared output schemas. Renderers and turn termination are unsupported. Profiles, explicit denials and approvals still apply. The default `acp` tool profile hides package tools. Use `horon acp --tool-profile core` for model access. |
 | Commands and display | Use `/pi-event-bus:emit hello` in TUI, ACP v1/v2 and Tern. `invoke` starts a fresh session without a model. `notify` and status text are available through `/pi-event-bus:pi-status` in the originating session. `hasUI` is false. Interactive prompts, overlays and terminal control are unavailable. |
 | Events | `session_start` runs once per load, including registration probing, so startup tools can be declared. Later changes to the tool set are refused. `session_shutdown`, `turn_start`, `turn_end`, `agent_start`, `agent_end`, `tool_execution_start` and `tool_execution_end` use best-effort Horon metadata. Agent events follow turn boundaries. No tool payload or conversation is sent. |
 | Context and trust | `pi.events`, flags with defaults, `appendEntry` and entry reads are local to one package child. Restart or replacement clears them. No provider credentials, live model, host memory or history are available. There is no shared bus between separate installs. Blocking `tool_call`, `input`, `context` and provider mutation hooks fail registration because a one-way observer cannot change a decision. Unsupported APIs reached later fail on use. |
 
-Installation uses a private build directory with a cleared environment, pinned tool versions and npm lifecycle scripts disabled. npm and the compiler are trusted host programs and require network access. Install locally outside hosted mode. `src/cli/packages/pi/host.cjs` runs the extension inside QuickJS in a Node worker during the probe and at runtime. Guest code has no Node handles, host timers, shell, file or network API. The interpreter has a 48 MiB heap ceiling and a 2-second interruption deadline per request. A 4-second watchdog also stops the process. Queued calls can be cancelled before dispatch. Active asynchronous calls receive an abort notification and cancelled replies are discarded. A failed probe leaves the catalog unchanged. Once installed, the normal digest checks, supervised child and revocation rules apply. The first listing or command can pin a catalog before the first model turn.
+Installation uses a private build directory with a cleared environment, pinned tool versions and npm lifecycle scripts disabled. npm and the compiler are trusted host programs and require network access. Install locally outside hosted mode. `src/cli/packages/pi/host.cjs` runs the extension inside QuickJS in a Node worker (`maxOldGenerationSizeMb: 160`) during the probe and at runtime. Guest code has no Node handles, host timers, shell, file or network API. The interpreter has a 48 MiB heap ceiling, a 512 KiB stack cap, and a 2-second interruption deadline per request; a 4-second watchdog also stops the process. Guest responses are capped at 1,000,000 bytes, the host request queue is capped at 128 frames, and string results returned by `command/invoke` strip C0/C1 control characters (`[\x00-\x08\x0b-\x1f\x7f-\x9f]`). Queued calls can be cancelled before dispatch. Active asynchronous calls receive an abort notification and cancelled replies are discarded. A failed probe leaves the catalog unchanged. Once installed, the normal digest checks, supervised child and revocation rules apply. The first listing or command can pin a catalog before the first model turn.
 
 `tests/pi-extensions.test.mjs` exercises the official `hello`, `with-deps`, `event-bus` and `status-line` examples, the public calculator, rejection of `protected-paths`, update failures, cancellation and client calls. The upstream [extension guide](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/extensions.md) describes the broader pi API.
 
@@ -280,10 +282,10 @@ have finished.
 
 | Command | Effect |
 | --- | --- |
-| `horon package install <dir> [--project <root>] [--replace]` | validate, copy and register |
-| `horon package list [--kind extension\|plugin]` | show source, version, scope, kind and state |
+| `horon package install <SOURCE> [--pi] [--project <DIR>] [--replace]` | validate, copy and register (`<SOURCE>` accepts a Horon directory, a pi `.ts`/`.js`/`.mjs`/`.mts`/`.cjs`/`.cts` script, or `npm:name[@version]`) |
+| `horon package list [--kind extension\|plugin]` | show source, version, scope, kind and state (pi extensions display `from pi: <original source>`, `src/cli/packages.rs:161-165`) |
 | `horon package verify` | re-check every published copy in the catalog against its recorded hashes |
-| `horon package invoke <id>:<command> [args...]` | run in a fresh session or print the template expansion |
+| `horon package invoke <id>:<command> [args...]` | run in a fresh session or print the template expansion (`horon --plan package invoke` is refused at startup) |
 | `horon package enable <id>` | reactivate the retained copy |
 | `horon package disable <id>` | keep the copy and stop loading it |
 | `horon package remove <id>` | revoke the record and keep user-held originals |
@@ -362,8 +364,9 @@ the tool policy allows it, in this order:
 
 | Check | Refusal |
 | --- | --- |
-| Plan mode | A process effect is refused while plan mode is on |
+| Plan mode | A process effect is refused while plan mode is on (`horon --plan package invoke` is also refused at startup with `"package invoke cannot start an extension in plan mode"`, `src/cli/startup.rs:197-199`) |
 | Disabled names | `ext__<id>__<command>` in `[tools] disabled` or an SDK disabled list |
+| Unresolved secret placeholder | Under `secrets_mode = "obfuscate"`, `lost_secret::refuse_command` refuses unresolved `«SECRET:...»` placeholders and records `lifecycle::blocked(..., "lost_secret", None)` (`crates/app-core/src/tool/package_tool/command_gate.rs:43-65`) |
 | Approval mode | `write` and the tiers above it ask first; `off`/`yolo` do not |
 | `pre_tool` hook | A block answer stops the call, and the hook sees the payload the child receives |
 

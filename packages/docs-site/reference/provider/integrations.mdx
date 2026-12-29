@@ -40,7 +40,7 @@ HTTP+SSE servers. Existing stdio configuration keeps working.
 
 ### Configuration
 
-Remote servers are added to `~/.horon/mcp.json` or a project's `.mcp.json`.
+Remote servers are added to `~/.horon/mcp.json` or a project's `.horon/mcp.json` (which precedes `.mcp.json` and `.claude/mcp.json`). Each file accepts `mcpServers` or `servers`, maps `httpUrl`/`serverUrl` to `url`, accepts an array `command` with trailing arguments, coerces numbers and booleans in `args`, `env`, and `headers` to strings, normalizes `"args": ""` to `[]` and a single whitespace-free string to `[str]` (rejecting space-containing strings or non-array `args` beside an array `command`), reports `no mcpServers` on a bare single-server file, skips unknown external transports such as `type: "sdk"`, and isolates bad entries so valid servers still load while `unusable_files` diagnostics scrub quoted string bodies, secrets, and control characters (`crates/base/src/mcp/server_entry.rs`, `sources.rs`).
 
 ```json
 {
@@ -109,12 +109,19 @@ the corresponding explicit login command instead of waiting for a human response
 
 MCP management tools accept ad-hoc remote connections through `url`, `transport`, and `headers`,
 or connect to a named configured server without those fields. `command`, `args`, and `env` are
-still the local stdio connection fields.
+still the local stdio connection fields. `[tools] disabled` and subagent `disallowedTools` match
+canonical `(server, raw)` identities without hyphen/underscore collisions, gate every `mcp`
+management action (`list`, `connect`, `disconnect`, `status`, `logout`, `resources`,
+`read_resource`, `prompts`, `get_prompt`), and refuse ad-hoc stdio `connect` with `command` when
+`bash` is disallowed. `/mcp` reports `connected`, `connecting`,
+`not connected; /mcp probe <name> says why`, `enabled`, or `disabled`, `/mcp probe` adds a
+space-in-command `NotFound` hint, and stdio startup failures or mid-call exits append sanitized,
+secret-redacted `LastWords` stderr lines (`; it last wrote: ...`, `crates/base/src/mcp/last_words.rs`).
 
 ### Server-initiated requests
 
 A server may ask the client for something. Only two methods are answered, and both transports answer through
-one function so they cannot diverge (`crates/base/src/mcp/protocol.rs:144-157`).
+one function so they cannot diverge (`crates/base/src/mcp/protocol.rs:155-169`).
 
 | Method | Answer |
 | --- | --- |
@@ -124,9 +131,9 @@ one function so they cannot diverge (`crates/base/src/mcp/protocol.rs:144-157`).
 
 `roots` is declared only when the connection has a root list to serve, and that is off by default: the `[mcp] expose_roots`
 setting gates it, because answering tells every server which directory the session works in
-(`crates/base/src/config/default_file.rs:400-403`). With it on, the one root is the session project folder, or the process
-working directory when no project folder was given (`crates/base/src/mcp/client.rs:113-138`). Without a root list the
-capability is omitted and `roots/list` is refused (`crates/base/src/mcp/protocol.rs:76-102`). The list never changes after
+(`crates/base/src/config/default_file.rs:445-448`). With it on, the one root is the session project folder, or the process
+working directory when no project folder was given (`crates/base/src/mcp/client.rs:152-177`). Without a root list the
+capability is omitted and `roots/list` is refused (`crates/base/src/mcp/protocol.rs:91-117`). The list never changes after
 `initialize`, so a server is told it will hear no `notifications/roots/list_changed`.
 
 ### Startup, connection waits, and prompt caching
@@ -149,11 +156,16 @@ startup path waits for an interactive OAuth login.
 
 Headless mode also has one existing behavior of its own. Before the first turn, `horon run`
 waits up to 5 seconds for enabled servers that have no valid cached schema.
-With a warm cache it skips that wait, and a server that fails to connect ends it at once. A server
-that is missing from the run is named on stderr with the reason. `HORON_AGENT_RUN_MCP_WAIT_MS=0` turns it off, and any other
+With a warm cache it skips that wait, and a server that fails to connect ends it at once. Any
+unreadable `mcp.json` files (`unusable_files`) and any server that failed or timed out during the
+wait are named on stderr with the reason. `HORON_AGENT_RUN_MCP_WAIT_MS=0` turns it off, and any other
 millisecond value replaces the budget. `HORON_AGENT_RUN_MCP=0` skips MCP registration for the run
 entirely. Disabled servers consume no budget, and the readiness check uses the exact server
-identifier rather than a normalized tool-name prefix.
+identifier rather than a normalized tool-name prefix. A dead transport reconnects once only before
+sending (`crates/base/src/mcp/manager.rs:738-767`, coordinated with dynamic reconnect via
+`McpWatchState`) and never retries an already-sent tool call; discovery skips malformed items,
+deduplicates tools, defaults empty `inputSchema`, and marks `isError: true` replies as
+`ToolVerdict::Failed` (`crates/base/src/mcp/tool_result.rs:48-50`).
 
 In `auto` and `deferred` MCP modes, connect, disconnect, and tool discovery
 keep the immediately registered tool prefixes and the static system prompt stable.
