@@ -184,6 +184,7 @@ async fn run_inner(
             );
         }
         if args.plan {
+            crate::plan_mode::mark_run_scoped(agent.session_id());
             crate::plan_mode::command(agent.session_id(), &["on".to_owned()])?;
         }
         Ok(())

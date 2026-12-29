@@ -332,7 +332,9 @@ pub(super) async fn execute(
         }
         RuntimeCommand::Plan => {
             let answer = crate::plan_mode::command(agent.session_id(), args)?;
-            crate::plan_mode::save(agent.session_id());
+            if crate::plan_mode::command_mutates_state(args) {
+                crate::plan_mode::save(agent.session_id());
+            }
             return Ok(answer);
         }
         // Answered from the notes registry rather than the agent, so the server
