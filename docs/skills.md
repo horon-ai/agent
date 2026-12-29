@@ -1,6 +1,6 @@
 # Skills
 
-A skill is a folder with a `SKILL.md` (YAML frontmatter `name` and `description`, then instructions) and any files it refers to. The system prompt lists only skill names and one-line descriptions; the body is read when the skill is used. A colon in the description needs no quotes.
+A skill is a folder with a `SKILL.md` (YAML frontmatter `name` and `description`, then instructions) and any files it refers to. The system prompt lists only skill names and one-line descriptions; the body is read when the skill is used. A colon in the description needs no quotes. With `disable-model-invocation: true` the model is not told about the skill, and it runs only when the user names it.
 
 ## Where skills come from
 

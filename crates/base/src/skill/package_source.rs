@@ -40,6 +40,7 @@ impl SkillRegistry {
                 name: skill.name.clone(),
                 description: skill.description.clone(),
                 allowed_tools: skill.allowed_tools.clone(),
+                user_only: skill.user_only,
                 path: skill.path.clone(),
                 body: body::new_cache(),
             });

@@ -260,6 +260,9 @@ impl SkillTool {
                 output.push_str(&format!("## /{}\n", skill.name));
                 output.push_str(&format!("  {}\n", skill.description));
                 output.push_str(&format!("  Path: {}\n", skill.path.display()));
+                if skill.user_only {
+                    output.push_str("  Only the user starts it: use it when they name it\n");
+                }
                 if let Some(ref tools) = skill.allowed_tools {
                     output.push_str(&format!("  Tools: {}\n", tools.join(", ")));
                 }

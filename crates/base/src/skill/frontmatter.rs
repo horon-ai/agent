@@ -29,6 +29,19 @@ pub(crate) struct SkillFrontmatter {
     pub(crate) description: String,
     #[serde(rename = "allowed-tools")]
     pub(crate) allowed_tools: Option<AllowedTools>,
+    #[serde(rename = "disable-model-invocation", default)]
+    disable_model_invocation: serde_yaml::Value,
+}
+
+impl SkillFrontmatter {
+    /// Whether the author keeps the skill for the user to start.
+    pub(crate) fn user_only(&self) -> bool {
+        match &self.disable_model_invocation {
+            serde_yaml::Value::Bool(set) => *set,
+            serde_yaml::Value::String(text) => ["true", "yes", "on"].iter().any(|yes| text.eq_ignore_ascii_case(yes)),
+            _ => false,
+        }
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -261,5 +274,17 @@ mod tests {
                 parsed.body
             );
         }
+    }
+
+    #[test]
+    fn a_skill_kept_for_the_user_says_so_in_any_spelling() {
+        let user_only = |line: &str| {
+            let text = format!("---\nname: a\ndescription: b\n{line}\n---\nbody");
+            super::parse_text(&text).unwrap().frontmatter.user_only()
+        };
+        assert!(user_only("disable-model-invocation: true"));
+        assert!(user_only("disable-model-invocation: \"yes\""));
+        assert!(!user_only("disable-model-invocation: false"));
+        assert!(!user_only("license: MIT"));
     }
 }

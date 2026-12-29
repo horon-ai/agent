@@ -287,7 +287,7 @@ async fn run_with_args(args: Args, profile_applied: bool) -> Result<()> {
     crate::memory::register_synthetic_entry_provider(|| {
         let global = crate::skill::SkillRegistry::shared_snapshot();
         crate::skill::SkillRegistry::effective_for_working_dir(&global, None)
-            .list()
+            .offered()
             .into_iter()
             .filter_map(|skill| match skill.as_memory_entry() {
                 Ok(entry) => Some(entry),

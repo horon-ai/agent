@@ -54,6 +54,9 @@ pub struct Skill {
     pub name: String,
     pub description: String,
     pub allowed_tools: Option<Vec<String>>,
+    /// `disable-model-invocation: true`: the model is not offered it, and it
+    /// runs when the user names it.
+    pub user_only: bool,
     pub path: PathBuf,
     body: body::BodyCache,
 }
@@ -268,16 +271,19 @@ impl SkillRegistry {
     /// correct while other tests run in parallel.
     fn parse_skill_inner_with_stats(path: &Path) -> Result<(Skill, frontmatter::ReadStats)> {
         let (frontmatter, stats) = frontmatter::read_frontmatter(path)?;
+        let user_only = frontmatter.user_only();
         let SkillFrontmatter {
             name,
             description,
             allowed_tools,
+            ..
         } = frontmatter;
 
         let skill = Skill {
             name,
             description,
             allowed_tools: allowed_tools.map(AllowedTools::into_tools),
+            user_only,
             path: path.to_path_buf(),
             body: body::new_cache(),
         };
@@ -295,6 +301,14 @@ impl SkillRegistry {
     pub fn list(&self) -> Vec<&Skill> {
         let mut skills = filter::SkillFilter::from_env().select(&self.skills);
         skills.sort_by(|a, b| a.name.cmp(&b.name));
+        skills
+    }
+
+    /// The skills the model is told about: [`Self::list`] without those the
+    /// author keeps for the user to start.
+    pub fn offered(&self) -> Vec<&Skill> {
+        let mut skills = self.list();
+        skills.retain(|skill| !skill.user_only);
         skills
     }
 

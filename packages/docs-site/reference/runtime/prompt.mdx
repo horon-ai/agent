@@ -303,7 +303,7 @@ Key matching ignores `-`, `_`, and ASCII case, and a frontmatter block that is n
 
 ## Skills
 
-A skill is one `SKILL.md` plus the files in its folder. The "Available Skills" section of the system prompt holds only names and one-line descriptions; bodies are read when used.
+A skill is one `SKILL.md` plus the files in its folder. The "Available Skills" section of the system prompt holds only names and one-line descriptions; bodies are read when used. A skill with `disable-model-invocation: true` in its frontmatter is left out of that section, of the late-skill reminder and of memory recall. The user still starts it by name, and `manage_skill list` says that only the user does.
 
 ### Sources and priority
 

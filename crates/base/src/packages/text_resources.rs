@@ -63,6 +63,7 @@ pub struct PackageSkill {
     pub name: String,
     pub description: String,
     pub allowed_tools: Option<Vec<String>>,
+    pub user_only: bool,
     /// Absolute path of the installed `SKILL.md`.
     pub path: PathBuf,
 }
@@ -552,6 +553,7 @@ fn parse_skill(file: &ResourceFile, package_id: &str) -> Result<PackageSkill> {
         public.len() <= MAX_PUBLIC_NAME,
         "package skill name is too long: {public}"
     );
+    let user_only = parsed.frontmatter.user_only();
     let description = parsed.frontmatter.description;
     ensure!(
         !description.trim().is_empty(),
@@ -562,6 +564,7 @@ fn parse_skill(file: &ResourceFile, package_id: &str) -> Result<PackageSkill> {
         package_id: package_id.to_owned(),
         name: public,
         description,
+        user_only,
         allowed_tools: parsed.frontmatter.allowed_tools.map(AllowedTools::into_tools),
         path: file.path.clone(),
     })
