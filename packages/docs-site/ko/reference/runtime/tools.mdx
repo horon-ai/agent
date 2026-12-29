@@ -187,6 +187,7 @@ memory = "essential"
 - `state_for`는 항목이 없는 세션에 `Off`를 돌려준다 (`crates/app-core/src/plan_mode.rs:116`).
 - `set_state`는 `Off`를 저장하지 않고 항목을 지운다 (`crates/app-core/src/plan_mode.rs:127`).
 - `clear_state`는 세션 항목을 지운다 (`crates/app-core/src/plan_mode.rs:138`).
+- `keep.rs`는 `/plan on`으로 시작한 계획 모드를 답을 기다리는 계획, 승인한 계획과 함께 `$HORON_HOME/plan-mode/<session>.json`에 남긴다. 다시 시작한 뒤 그 세션의 에이전트를 만들 때 이어받으며, 그 사이에 한 답도 반영한다. 읽을 수 없는 기록은 `/plan off`를 할 때까지 세션을 읽기 전용으로 둔다. `horon run --plan`의 계획 모드는 그 실행과 함께 끝나며 기록하지 않는다.
 - `transition`은 상태를 바꾸고 그 전이를 세션 재생 타임라인에 기록한다 (`crates/app-core/src/plan_mode.rs:253`).
 
 거절 문구는 `block_message`가 만든다 (`crates/app-core/src/plan_mode.rs:241`). 무엇이 거절됐는지, 아무것도 바뀌지 않았는지, 빠져나갈 두 길이 무엇인지를 한 문단에 담는다. 같은 호출을 다시 보내도 결과가 같다는 점도 적는다.

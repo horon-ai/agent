@@ -88,7 +88,7 @@ impl PlanState {
 }
 
 /// A plan the model submitted and the user has not answered yet.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct SubmittedPlan {
     /// Permission request that carries the approval.
     pub request_id: String,
@@ -133,6 +133,8 @@ pub fn set_state(session_id: &str, state: PlanState) {
     } else {
         states.insert(session_id.to_string(), state);
     }
+    drop(states);
+    keep::update(session_id);
 }
 
 /// Forget everything recorded for `session_id`: the state, a plan awaiting an
@@ -631,6 +633,10 @@ fn report(session_id: &str, enabled: bool, lang: Language) -> String {
     }
     report
 }
+
+mod keep;
+pub(crate) use keep::restore;
+pub use keep::save;
 
 #[cfg(test)]
 #[path = "plan_mode_tests.rs"]

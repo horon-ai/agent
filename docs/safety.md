@@ -16,7 +16,7 @@ An administrator can fix the mode and the sandbox for a whole machine ([configur
 
 ## Plan mode
 
-With `[tools] plan_mode = true` (off by default), `alt+m` or `/plan on` makes the session read-only while it drafts a plan. Only read-only calls run, web searches and fetches among them; writes and process launches are refused with `plan_mode`. Once the plan is approved, effects are allowed again.
+With `[tools] plan_mode = true` (off by default), `alt+m` or `/plan on` makes the session read-only while it drafts a plan. Only read-only calls run, web searches and fetches among them; writes and process launches are refused with `plan_mode`. Once the plan is approved, effects are allowed again. `/plan off` leaves plan mode. A session stays in plan mode, with its plan, when the server restarts or you open it another day; `horon run --plan` covers that run only.
 
 ## Guards that always apply
 
