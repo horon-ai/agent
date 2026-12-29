@@ -309,3 +309,19 @@ fn home_file_agent_def_error_and_endorsed_source_honor_horon_home() {
     crate::env::set_var("HORON_HOME", "   ");
     assert_eq!(crate::storage::home_file("mcp.json"), "~/.horon/mcp.json");
 }
+
+#[test]
+fn a_short_model_name_of_claude_code_picks_what_the_provider_offers() {
+    use super::selection::definition_model;
+    let offered = ["gpt-5.5", "anthropic/claude-sonnet-5"].map(str::to_string);
+    let named = |name| definition_model(Some(name), &offered);
+    assert_eq!(named("sonnet"), Some("anthropic/claude-sonnet-5"));
+    // No such family on offer: the next layer decides, in the end the parent.
+    assert_eq!(named("haiku"), None);
+    assert_eq!(named("gpt-x"), Some("gpt-x"));
+    // A gateway may offer the short name itself.
+    assert_eq!(
+        definition_model(Some("sonnet"), &["sonnet".to_string()]),
+        Some("sonnet")
+    );
+}

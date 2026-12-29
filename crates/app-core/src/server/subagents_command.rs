@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 
 use crate::agent::Agent;
 use crate::agent_defs::AgentDefinition;
-use crate::agent_defs::selection::{Layers, Origin, Selection, select};
+use crate::agent_defs::selection::{Layers, Origin, Selection, definition_model, select};
 use crate::agent_defs::store::{self, Changes, Draft, Roots, Scope, Setting};
 use crate::config::Config;
 
@@ -179,11 +179,18 @@ fn list(agent: &Agent, roots: &Roots) -> (Value, String) {
     let config = Config::load();
     let session_model = agent.subagent_model();
     let preset = agent.model_preset_name();
+    let offered = agent.provider_handle().available_models_for_switching();
     let entries: Vec<(AgentDefinition, Selection)> = roots
         .discover()
         .into_iter()
         .map(|definition| {
-            let selection = selection_for(&definition, &config, session_model.as_deref(), preset.as_deref());
+            let selection = selection_for(
+                &definition,
+                &config,
+                session_model.as_deref(),
+                preset.as_deref(),
+                &offered,
+            );
             (definition, selection)
         })
         .collect();
@@ -233,6 +240,7 @@ fn show(agent: &Agent, roots: &Roots, name: &str) -> Result<(Value, String)> {
         &config,
         agent.subagent_model().as_deref(),
         agent.model_preset_name().as_deref(),
+        &agent.provider_handle().available_models_for_switching(),
     );
     let message = format!("{}\nprompt:\n{}", entry_line(definition, &selection), definition.prompt);
     Ok((entry_json(definition, &selection, true), message))
@@ -243,13 +251,14 @@ fn selection_for(
     config: &Config,
     session_model: Option<&str>,
     preset: Option<&str>,
+    offered: &[String],
 ) -> Selection {
     select(&Layers {
         preset: preset
             .and_then(|name| config.model_presets.get(name))
             .map_or([None, None], |preset| preset.subagent_layers(&definition.name)),
         setting: config.subagents.get(&definition.name),
-        definition_model: definition.model.as_deref(),
+        definition_model: definition_model(definition.model.as_deref(), offered),
         definition_effort: definition.effort.as_deref(),
         session_model,
         task_model: config.agents.task_model.as_deref(),

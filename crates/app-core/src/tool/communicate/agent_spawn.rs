@@ -6,6 +6,7 @@
 //! resolution rules are in `horon_agent_base::agent_defs`.
 
 use super::{CommunicateInput, REQUEST_ID};
+use crate::agent_defs::selection::definition_model;
 use crate::agent_defs::{AgentDefinition, AgentDefinitionError, compose_initial_message, discover, resolve};
 use crate::protocol::{Request, ServerEvent};
 use crate::tool::{Registry, ToolContext, ToolOutput};
@@ -202,7 +203,9 @@ fn configured_selection(
     };
     let models = [own, all, setting].map(|layer| layer.and_then(|layer| layer.model.as_ref()));
     let efforts = [own, all, setting].map(|layer| layer.and_then(|layer| layer.effort.as_ref()));
-    let model = pick([models[0], models[1], models[2], definition.model.as_ref()])
+    let offered = crate::tool::task::offered_models(session_id);
+    let named = definition_model(definition.model.as_deref(), &offered).map(str::to_string);
+    let model = pick([models[0], models[1], models[2], named.as_ref()])
         .map(|model| {
             if model.starts_with("role:") {
                 crate::agent::prewalk::concrete_model_id(&model)

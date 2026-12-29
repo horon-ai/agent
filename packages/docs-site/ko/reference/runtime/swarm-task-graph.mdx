@@ -448,6 +448,10 @@ Claude Code용으로 쓴 정의의 `disallowedTools`는 자식에게서 도구�
 `horon agents`와 `/subagents`가 그렇게 알려 준다. 역할의 제한은 `swarm` 자식과 함께 저장되므로 이어서
 쓰거나 갈라 내도 그대로 적용된다. 그 자식이 다시 시작한 자식에게는 전해지지 않는다.
 
+`model`에 Claude Code의 짧은 이름인 `sonnet`, `opus`, `haiku`, `fable`을 적으면 프로바이더 목록에 있는 그
+계열의 가장 새 Claude 모델을 쓴다. 목록에 없으면 정의가 모델을 정하지 않은 것으로 보고 다음 단계가 정하며,
+마지막에는 부모의 모델을 쓴다.
+
 다른 키는 읽지 않으며 그 키가 거는 제한도 적용되지 않는다. `horon agents`, `/subagents`,
 `list_agent_defs`, 그리고 `task` 결과 행의 `definition_note`가 이런 키를 알려 준다. `horon agents`와
 `/subagents`는 `tools` 항목 가운데 `task` 자식에게 아무것도 주지 않는 것도 알려 준다.

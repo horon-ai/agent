@@ -60,6 +60,44 @@ async fn the_memory_choice_of_a_session_outlives_its_agent() {
     assert_eq!(new_agent().effective_memory_backend(), Wiki);
 }
 
+/// The policy of a session lives in the server; the session itself brings it back.
+#[tokio::test]
+#[allow(clippy::await_holding_lock)]
+async fn the_trim_of_a_session_outlives_the_server_and_goes_with_a_fork() {
+    use crate::agent::tool_result_trim::{clear_policy, policy_for};
+    let _lock = crate::storage::lock_test_env();
+    let home = tempfile::tempdir().unwrap();
+    let _restore = Restore(std::env::var_os("HORON_HOME"));
+    crate::env::set_var("HORON_HOME", home.path());
+    crate::config::Config::invalidate_cache();
+    let mut agent = Agent::new(Arc::new(BoundSavedAccountProvider), Registry::empty());
+    let id = agent.session_id().to_string();
+    let text = "hi".to_string();
+    let hi = ContentBlock::Text {
+        text,
+        cache_control: None,
+    };
+    agent.add_message(Role::User, vec![hi]);
+    let limit = |id: &str| policy_for(id).map(|policy| policy.max_chars);
+    let reopen = || {
+        clear_policy(&id);
+        let stored = Session::load(&id).unwrap();
+        Agent::new_with_session(Arc::new(BoundSavedAccountProvider), Registry::empty(), stored, None)
+    };
+    agent.trim_command(&["apply".to_string(), "900".to_string()]).unwrap();
+    drop(agent);
+    let mut agent = reopen();
+    assert_eq!(limit(&id), Some(900));
+    let mut child = Session::create(None, None);
+    child.inherit_choices(&agent.session);
+    assert_eq!(child.trim_chars, Some(900));
+
+    agent.trim_command(&["off".to_string()]).unwrap();
+    drop(agent);
+    drop(reopen());
+    assert_eq!(limit(&id), None);
+}
+
 #[tokio::test]
 async fn renderer_rewind_undo_and_restart_keep_original_events() {
     let _lock = crate::storage::lock_test_env();
