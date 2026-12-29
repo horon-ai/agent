@@ -187,6 +187,7 @@ State lives in a process-global map keyed by session id. It is not a field on th
 - `state_for` returns `Off` for a session with no entry (`crates/app-core/src/plan_mode.rs:116`).
 - `set_state` stores no `Off`; it removes the entry (`crates/app-core/src/plan_mode.rs:127`).
 - `clear_state` removes the session entry (`crates/app-core/src/plan_mode.rs:138`).
+- `keep.rs` keeps the plan mode that `/plan on` started in `$HORON_HOME/plan-mode/<session>.json`, with the plan that waits for an answer and the approved one. An agent built for the session after a restart takes it up, and an answer given in between counts. A record that cannot be read keeps the session read-only until `/plan off`. The plan mode of `horon run --plan` ends with that run and is not recorded.
 - `transition` changes the state and records the transition in the session replay timeline (`crates/app-core/src/plan_mode.rs:253`).
 
 `block_message` writes the refusal text (`crates/app-core/src/plan_mode.rs:241`). One paragraph says what was refused, that nothing changed, and the two ways out. It also notes that resending the same call gives the same result.

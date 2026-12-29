@@ -181,6 +181,65 @@ async fn gate_applies_on_both_dispatch_paths() {
 }
 
 #[test]
+fn plan_mode_outlives_the_process_that_turned_it_on() {
+    let _env = crate::storage::lock_test_env();
+    let _home = IsolatedHome::new();
+    let config = crate::config::Config::path().expect("config path");
+    std::fs::create_dir_all(config.parent().expect("config dir")).expect("create config dir");
+    std::fs::write(&config, "[tools]\nplan_mode = true\n").expect("write config");
+    crate::config::Config::invalidate_cache();
+    let session = "session_plan_keep";
+    let restarted = || {
+        clear_state(session);
+        restore(session);
+        state_for(session)
+    };
+    let submit = |id: &str| {
+        let (request_id, text) = (id.to_string(), "1. edit".to_string());
+        record_submission(
+            session,
+            SubmittedPlan {
+                request_id,
+                text,
+                files: Vec::new(),
+            },
+        );
+        set_state(session, PlanState::PendingApproval);
+    };
+
+    // The plan mode of one run (`horon run --plan`) ends with it.
+    command(session, &["on".to_string()]).expect("on");
+    assert_eq!(restarted(), PlanState::Off);
+
+    command(session, &["on".to_string()]).expect("on");
+    save(session);
+    assert_eq!(restarted(), PlanState::Planning);
+    submit("req-keep-1");
+    assert_eq!(restarted(), PlanState::PendingApproval);
+    assert_eq!(pending_plan(session).expect("the plan").text, "1. edit");
+    // Answered while nothing ran.
+    crate::tool::ambient::shared_safety_system()
+        .record_decision("req-keep-1", false, "test", None)
+        .expect("reject");
+    assert_eq!(restarted(), PlanState::Planning);
+    submit("req-keep-2");
+    approve_pending_plan(session).expect("approve");
+    assert_eq!(restarted(), PlanState::Approved);
+    assert_eq!(approved_plan(session).as_deref(), Some("1. edit"));
+
+    // A damaged record does not open the session for writes; `/plan off` does.
+    let record = crate::storage::horon_agent_dir().expect("home").join("plan-mode");
+    for file in std::fs::read_dir(&record).expect("records").flatten() {
+        std::fs::write(file.path(), "{").expect("damage");
+    }
+    assert_eq!(restarted(), PlanState::Planning);
+    command(session, &["off".to_string()]).expect("off");
+    save(session);
+    assert_eq!(restarted(), PlanState::Off);
+    assert_eq!(std::fs::read_dir(&record).expect("records").count(), 0);
+}
+
+#[test]
 fn plan_command_reports_clear_off_state_accepts_reject_reason_and_localizes_korean() {
     let _env = crate::storage::lock_test_env();
     let home = IsolatedHome::new();

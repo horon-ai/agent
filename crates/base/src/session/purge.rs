@@ -94,6 +94,10 @@ pub fn purge_session_state_with(
     // The shared context a spawn gave the session, and the backup of a rewrite.
     targets.push((spawn_context_path.clone(), false));
     targets.push((home.join("spawn-context").join(format!("{session_id}.bak")), false));
+    for extension in ["json", "bak"] {
+        let file = home.join("plan-mode").join(format!("{session_id}.{extension}"));
+        targets.push((file, false));
+    }
     targets.push((home.join("durable-runtime").join(session_id), true));
     targets.push((home.join("failover-budget").join(format!("{session_id}.json")), false));
     // Edit statistics live beside the store root, not under the home root.

@@ -331,8 +331,9 @@ pub(super) async fn execute(
             json!({"enabled": agent.autojudge_enabled().unwrap_or(config.autojudge.enabled), "default_enabled": config.autojudge.enabled})
         }
         RuntimeCommand::Plan => {
-            let (data, message) = crate::plan_mode::command(agent.session_id(), args)?;
-            return Ok((data, message));
+            let answer = crate::plan_mode::command(agent.session_id(), args)?;
+            crate::plan_mode::save(agent.session_id());
+            return Ok(answer);
         }
         // Answered from the notes registry rather than the agent, so the server
         // routes this one before taking the agent lock.

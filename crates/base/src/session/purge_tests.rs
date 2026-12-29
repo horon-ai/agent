@@ -54,6 +54,8 @@ fn seed(session_id: &str) -> Vec<std::path::PathBuf> {
         format!("context-notes/{session_id}.bak"),
         format!("spawn-context/{session_id}.md"),
         format!("spawn-context/{session_id}.bak"),
+        format!("plan-mode/{session_id}.json"),
+        format!("plan-mode/{session_id}.bak"),
         format!("failover-budget/{session_id}.json"),
         format!("sessions/edit-stats/{session_id}.json"),
         format!("sessions/edit-stats/{session_id}.lock"),
