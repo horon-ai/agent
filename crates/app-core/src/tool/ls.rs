@@ -77,7 +77,7 @@ struct Listing {
 /// needs only a comparison.
 struct Ignore {
     names: Vec<String>,
-    globs: Vec<glob::Pattern>,
+    globs: Vec<crate::globs::Globs>,
 }
 
 impl Ignore {
@@ -85,8 +85,8 @@ impl Ignore {
         let names: Vec<String> = extra.into_iter().flatten().collect();
         let globs = names
             .iter()
-            .filter(|pattern| pattern.contains(['*', '?', '[']))
-            .filter_map(|pattern| glob::Pattern::new(pattern).ok())
+            .filter(|pattern| pattern.contains(['*', '?', '[', '{']))
+            .filter_map(|pattern| crate::globs::Globs::new(pattern).ok())
             .collect();
         Self { names, globs }
     }

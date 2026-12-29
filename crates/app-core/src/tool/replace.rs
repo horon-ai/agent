@@ -368,8 +368,8 @@ fn collect_files(root: &Path, glob: Option<&str>) -> Result<Vec<PathBuf>> {
     if root.is_file() {
         return Ok(vec![root.to_path_buf()]);
     }
-    let pattern = glob
-        .map(|glob| glob::Pattern::new(glob).with_context(|| format!("invalid glob: {glob}")))
+    let globs = glob
+        .map(|glob| crate::globs::Globs::new(glob).with_context(|| format!("invalid glob: {glob}")))
         .transpose()?;
     let options = glob::MatchOptions {
         require_literal_separator: true,
@@ -388,14 +388,16 @@ fn collect_files(root: &Path, glob: Option<&str>) -> Result<Vec<PathBuf>> {
         if entry.metadata().is_ok_and(|meta| meta.len() > MAX_FILE_BYTES) {
             continue;
         }
-        if let Some(pattern) = &pattern {
+        if let Some(globs) = &globs {
             let relative = path.strip_prefix(root).unwrap_or(path);
-            let matches = pattern.matches_path_with(relative, options)
-                // `*.rs` should also match nested files, like ripgrep's -g.
-                || (!pattern.as_str().contains('/')
-                    && relative
-                        .file_name()
-                        .is_some_and(|name| pattern.matches_with(&name.to_string_lossy(), options)));
+            let matches = globs.any(|pattern| {
+                pattern.matches_path_with(relative, options)
+                    // `*.rs` should also match nested files, like ripgrep's -g.
+                    || (!pattern.as_str().contains('/')
+                        && relative
+                            .file_name()
+                            .is_some_and(|name| pattern.matches_with(&name.to_string_lossy(), options)))
+            });
             if !matches {
                 continue;
             }

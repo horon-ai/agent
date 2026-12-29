@@ -55,7 +55,7 @@ struct StreamRule {
     /// The pattern watches these tool names, lowercased.
     tool_names: HashSet<String>,
     /// Globs on a tool call's `file_path`/`path` argument; empty matches any.
-    paths: Vec<glob::Pattern>,
+    paths: Vec<crate::globs::Globs>,
     delivery: crate::config::StreamRuleDelivery,
     repeat: crate::config::StreamRuleRepeat,
 }
@@ -93,7 +93,7 @@ impl StreamRule {
             .paths
             .iter()
             .map(|path| {
-                glob::Pattern::new(path)
+                crate::globs::Globs::new(path)
                     .map_err(|error| anyhow::anyhow!("the path glob '{path}' does not compile ({error})"))
             })
             .collect::<anyhow::Result<_>>()?;

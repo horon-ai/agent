@@ -8,6 +8,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::config::ForeignRulesMode;
+use crate::rules::frontmatter;
 
 pub const FOREIGN_RULES_BUDGET_BYTES: usize = 24 * 1024;
 
@@ -21,7 +22,7 @@ pub struct ForeignRule {
     pub body: String,
     /// Frontmatter `description`, when the rule carries one.
     pub description: Option<String>,
-    /// Frontmatter `globs`/`applyTo` entries, used for glob-triggered injection
+    /// Frontmatter `globs`/`applyTo`/`paths` entries, used for glob-triggered injection
     /// in rulebook mode.
     pub globs: Vec<String>,
 }
@@ -56,6 +57,8 @@ pub struct ForeignRules {
     pub injected_bytes: usize,
     pub omitted: usize,
 }
+
+const GLOB_KEYS: &[&str] = &["globs", "applyTo", "paths"];
 
 const SECTION_PREAMBLE: &str = "# Imported Foreign Rules\n\n\
      These rules were imported verbatim from other agent tools' configuration files in this workspace. \
@@ -145,7 +148,7 @@ pub fn load_with_mode(root: &Path, mode: ForeignRulesMode) -> ForeignRules {
         if let Some(index) = chunk.rule {
             emitted[index] = true;
         }
-        entries.push(chunk.text);
+        entries.push((chunk.single_newline, chunk.text));
     }
     let omitted = emitted.iter().filter(|emitted| !**emitted).count();
 
@@ -153,8 +156,8 @@ pub fn load_with_mode(root: &Path, mode: ForeignRulesMode) -> ForeignRules {
         None
     } else {
         let mut section = String::from(SECTION_PREAMBLE);
-        for entry in &entries {
-            section.push_str("\n\n");
+        for (single_newline, entry) in &entries {
+            section.push_str(if *single_newline { "\n" } else { "\n\n" });
             section.push_str(entry);
         }
         if omitted > 0 {
@@ -305,22 +308,17 @@ fn field_of(fields: &[(String, String)], names: &[&str]) -> Option<String> {
         .map(|(_, value)| value.trim().to_string())
 }
 
-/// Frontmatter globs from `globs` and `applyTo`, split on commas and stripped
-/// of YAML list brackets and quotes.
+/// The globs a rule names: `globs` in Cursor and Windsurf, `applyTo` in Copilot
+/// and `paths` in Cline.
 fn globs_of(fields: &[(String, String)]) -> Vec<String> {
     let mut globs = Vec::new();
     for (key, value) in fields {
-        if !key.eq_ignore_ascii_case("globs") && !key.eq_ignore_ascii_case("applyTo") {
+        if !GLOB_KEYS.iter().any(|name| key.eq_ignore_ascii_case(name)) {
             continue;
         }
-        let value = value.trim().trim_start_matches('[').trim_end_matches(']');
-        for entry in value.split(',') {
-            // `split_frontmatter` may already have stripped one outer quote
-            // pair from the whole value, so a list like `"a", "b"` arrives as
-            // `a", "b`. Trim quotes per entry instead of trusting the pair.
-            let entry = entry.trim().trim_matches('"').trim_matches('\'').trim();
-            if !entry.is_empty() && !globs.iter().any(|kept| kept == entry) {
-                globs.push(entry.to_string());
+        for glob in frontmatter::list(&value.as_str().into()) {
+            if !globs.contains(&glob) {
+                globs.push(glob);
             }
         }
     }
@@ -356,45 +354,18 @@ fn relative_path(root: &Path, path: &Path) -> String {
         .join("/")
 }
 
+/// The header as text, with a list as its items, and the body.
 fn split_frontmatter(text: &str) -> (Vec<(String, String)>, &str) {
-    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    let mut lines = text.split_inclusive('\n');
-    let Some(first) = lines.next() else {
-        return (Vec::new(), text);
-    };
-    if first.trim() != "---" {
-        return (Vec::new(), text);
-    }
-
-    let mut fields: Vec<(String, String)> = Vec::new();
-    let mut offset = first.len();
-    for line in lines {
-        offset += line.len();
-        let content = line.trim();
-        if content == "---" {
-            return (fields, &text[offset..]);
-        }
-        if content.is_empty() || content.starts_with('#') || content.starts_with("- ") {
-            continue;
-        }
-        if let Some((key, value)) = content.split_once(':') {
-            let key = key.trim();
-            if !key.is_empty() {
-                fields.push((key.to_string(), unquote(value.trim())));
-            }
-        }
-    }
-
-    (Vec::new(), text)
-}
-
-fn unquote(value: &str) -> String {
-    for quote in ['"', '\''] {
-        if value.len() >= 2 && value.starts_with(quote) && value.ends_with(quote) {
-            return value[1..value.len() - 1].to_string();
-        }
-    }
-    value.to_string()
+    let (yaml, body) = frontmatter::split(text);
+    let fields = yaml.map(frontmatter::fields).unwrap_or_default();
+    let fields = fields.into_iter().filter_map(|(key, value)| {
+        let text = match &value {
+            serde_yaml::Value::Sequence(_) => Some(frontmatter::list(&value).join(", ")),
+            value => frontmatter::scalar(value),
+        };
+        Some((key, text?))
+    });
+    (fields.collect(), body)
 }
 
 fn scope_of(fields: &[(String, String)]) -> String {
@@ -414,8 +385,9 @@ fn scope_of(fields: &[(String, String)]) -> String {
 
     let mut parts = Vec::new();
     for (key, value) in fields {
-        let known = ["alwaysApply", "globs", "trigger", "applyTo", "description"]
+        let known = ["alwaysApply", "trigger", "description"]
             .iter()
+            .chain(GLOB_KEYS)
             .any(|name| key.eq_ignore_ascii_case(name));
         if known && !value.trim().is_empty() {
             parts.push(format!("{key}:{value}"));
@@ -425,5 +397,25 @@ fn scope_of(fields: &[(String, String)]) -> String {
         "always".to_string()
     } else {
         parts.join(", ")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{globs_of, scope_of, split_frontmatter};
+
+    #[test]
+    fn the_globs_of_other_agents_are_read_in_each_of_their_forms() {
+        let globs = |header: &str| {
+            let text = format!("---\n{header}\n---\nbody\n");
+            let (fields, body) = split_frontmatter(&text);
+            assert_eq!(body.trim(), "body");
+            assert_ne!(scope_of(&fields), "always", "{header}");
+            globs_of(&fields)
+        };
+        assert_eq!(globs("description: When: asked\nglobs: *.ts,*.tsx"), ["*.ts", "*.tsx"]);
+        assert_eq!(globs("globs: \"**/*.{ts,tsx}\""), ["**/*.{ts,tsx}"]);
+        assert_eq!(globs("applyTo: '**/*.ts,**/*.go'"), ["**/*.ts", "**/*.go"]);
+        assert_eq!(globs("paths:\n  - \"src/**\"\n  - lib/**"), ["src/**", "lib/**"]);
     }
 }

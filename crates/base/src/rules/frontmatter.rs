@@ -105,7 +105,7 @@ pub(super) fn body_of(text: &str) -> &str {
 
 /// The frontmatter text and the body. A file without a closed frontmatter is
 /// all body.
-pub(super) fn split(text: &str) -> (Option<&str>, &str) {
+pub(crate) fn split(text: &str) -> (Option<&str>, &str) {
     split_inner(text, true)
 }
 
@@ -174,7 +174,8 @@ fn parse_meta(yaml: &str) -> RuleMeta {
         match normalize(&key).as_str() {
             "name" => meta.name = Some(scalar(&value).as_deref().unwrap_or("").to_string()),
             "description" => meta.description = scalar(&value).filter(|text| !text.is_empty()),
-            "globs" | "applyto" => {
+            // `paths` is how Claude Code writes it.
+            "globs" | "applyto" | "paths" => {
                 for glob in list(&value) {
                     if !meta.globs.contains(&glob) {
                         meta.globs.push(glob);
@@ -199,11 +200,11 @@ fn parse_meta(yaml: &str) -> RuleMeta {
 
 /// The key/value pairs of a frontmatter: the YAML mapping when it parses,
 /// otherwise one pair per `key: value` line with each value parsed alone.
-fn fields(yaml: &str) -> Vec<(String, serde_yaml::Value)> {
+pub(crate) fn fields(yaml: &str) -> Vec<(String, serde_yaml::Value)> {
     if yaml.trim().is_empty() {
         return Vec::new();
     }
-    if let Ok(mapping) = serde_yaml::from_str::<serde_yaml::Mapping>(yaml) {
+    if let Ok(mapping) = crate::markdown_header::read::<serde_yaml::Mapping>(yaml) {
         return mapping
             .into_iter()
             .filter_map(|(key, value)| key.as_str().map(|key| (key.to_string(), value)))
@@ -235,7 +236,7 @@ fn normalize(key: &str) -> String {
         .collect()
 }
 
-fn scalar(value: &serde_yaml::Value) -> Option<String> {
+pub(crate) fn scalar(value: &serde_yaml::Value) -> Option<String> {
     match value {
         serde_yaml::Value::String(text) => Some(text.trim().to_string()),
         serde_yaml::Value::Bool(flag) => Some(flag.to_string()),
@@ -245,16 +246,14 @@ fn scalar(value: &serde_yaml::Value) -> Option<String> {
 }
 
 /// A sequence, or one string holding a comma-separated list.
-fn list(value: &serde_yaml::Value) -> Vec<String> {
+pub(crate) fn list(value: &serde_yaml::Value) -> Vec<String> {
     let items: Vec<String> = match value {
         serde_yaml::Value::Sequence(items) => items.iter().filter_map(scalar).collect(),
         other => match scalar(other) {
-            Some(text) => text
-                .trim_start_matches('[')
-                .trim_end_matches(']')
-                .split(',')
-                .map(str::to_string)
-                .collect(),
+            Some(text) => {
+                let text = text.trim_start_matches('[').trim_end_matches(']');
+                crate::globs::split_list(text).into_iter().map(str::to_string).collect()
+            }
             None => return Vec::new(),
         },
     };

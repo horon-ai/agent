@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 
 mod filter;
-mod frontmatter;
+pub(crate) mod frontmatter;
 mod overlay_cache;
 mod sources;
 

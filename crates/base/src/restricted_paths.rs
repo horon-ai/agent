@@ -16,7 +16,7 @@ use std::sync::{Arc, LazyLock, RwLock};
 
 static WARNED_RESTRICTED_PATTERN: AtomicBool = AtomicBool::new(false);
 
-type CompiledRestricted = Result<Arc<[glob::Pattern]>, usize>;
+type CompiledRestricted = Result<Arc<[crate::globs::Globs]>, usize>;
 
 struct RestrictedPatternCache {
     key: Vec<String>,
@@ -296,10 +296,11 @@ pub fn restricted_candidates_match(configured: &[String], candidates: &[String])
     };
     // A name reads the same whether the disk stores its letters whole or not.
     let candidates: Vec<String> = candidates.iter().map(|path| composed(path).into_owned()).collect();
-    patterns
-        .iter()
-        .enumerate()
-        .find_map(|(index, pattern)| matches_any(pattern, &candidates).then(|| configured[index].clone()))
+    patterns.iter().enumerate().find_map(|(index, pattern)| {
+        pattern
+            .any(|one| matches_any(one, &candidates))
+            .then(|| configured[index].clone())
+    })
 }
 
 fn canonical_target(path: &Path) -> Option<PathBuf> {
@@ -364,10 +365,10 @@ fn compile_restricted(configured: &[String]) -> CompiledRestricted {
         return cached.compiled.clone();
     }
     let mut patterns = Vec::with_capacity(configured.len());
-    let mut compiled = Ok(Arc::<[glob::Pattern]>::from([]));
+    let mut compiled = Ok(Arc::<[crate::globs::Globs]>::from([]));
     let mut failed = false;
     for (index, pattern) in configured.iter().enumerate() {
-        match glob::Pattern::new(&composed(&with_home(pattern))) {
+        match crate::globs::Globs::new(&composed(&with_home(pattern))) {
             Ok(pattern) => patterns.push(pattern),
             Err(error) => {
                 if !WARNED_RESTRICTED_PATTERN.swap(true, Ordering::Relaxed) {
@@ -409,6 +410,15 @@ mod tests {
         );
         let other = home.join("ssh.md").to_string_lossy().into_owned();
         assert_eq!(restricted_candidates_match(&configured, &[other]), None);
+
+        let configured = ["**/*.{pem,key}".to_string()];
+        for path in ["/srv/tls/site.key", "/srv/site.pem"] {
+            assert!(restricted_candidates_match(&configured, &[path.to_string()]).is_some());
+        }
+        assert_eq!(
+            restricted_candidates_match(&configured, &["/srv/keys.md".to_string()]),
+            None
+        );
 
         // The same name with its letters whole and in pieces.
         let (whole, pieces) = (

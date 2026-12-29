@@ -328,7 +328,7 @@ fn relative_to_working_dir(file_path: &Path, working_dir: &Path) -> Option<Strin
 
 fn glob_matches(pattern: &str, relative: &str) -> bool {
     enum CachedGlob {
-        Valid(glob::Pattern),
+        Valid(crate::globs::Globs),
         Invalid,
     }
 
@@ -343,7 +343,7 @@ fn glob_matches(pattern: &str, relative: &str) -> bool {
     if let Some(compiled) = cache.get(pattern) {
         return matches!(compiled, CachedGlob::Valid(pat) if pat.matches(relative));
     }
-    let compiled = match glob::Pattern::new(pattern) {
+    let compiled = match crate::globs::Globs::new(pattern) {
         Ok(pat) => CachedGlob::Valid(pat),
         Err(_) => CachedGlob::Invalid,
     };

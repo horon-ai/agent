@@ -135,7 +135,8 @@ while `foreign_rules` is off, its default.
 as a `# Rulebook` list with just paths, descriptions, and applicable globs. The bodies of the other
 rules are attached once as a `<project-rule path="…">` block when `read`, `edit`, `write`,
 or `apply_patch` first touches a file matching their glob. Rule files need not be
-read in advance, and unrelated rules take no context.
+read in advance, and unrelated rules take no context. Globs come from `globs`, `applyTo` or `paths`,
+written as text with commas or as a YAML list.
 
 ### Notes
 
@@ -245,7 +246,7 @@ support ignores the keyword.
 
 ## Rules
 
-Native markdown rules are `.md` or `.mdc` files inside rule directories plus sticky `RULES.md` files. Always-applied rules enter `# Rules` inline; conditional rules with a `description` or `globs` enter `# Available Rules` as a compact index and load on demand.
+Native markdown rules are `.md` or `.mdc` files inside rule directories plus sticky `RULES.md` files. Always-applied rules enter `# Rules` inline; conditional rules with a `description` or `globs` enter `# Available Rules` as a compact index and load on demand. A file that is not always applied and has neither, such as one without frontmatter, is not in the prompt: only a `rule://<name>` that names it reads it.
 
 ### Sources and precedence
 
@@ -288,7 +289,7 @@ Prefer `anyhow::Context` at I/O boundaries.
 | `name` | `name` | Rule identifier (defaults to file stem; sticky `RULES.md` always uses `RULES@project` or `RULES`) |
 | `description` | `description` | Summary shown in `# Available Rules`, collapsed to one line and clipped at 240 characters |
 | `alwaysApply` | `alwaysApply`, `always_apply`, `always-apply`, `trigger: always_on` | Inline the rule body under `# Rules` (default `false`, except sticky `RULES.md` which is always `true`) |
-| `globs` | `globs`, `applyTo`, `apply_to` | Sequence or comma-separated workspace-relative globs for `# Available Rules` and automatic attachment |
+| `globs` | `globs`, `applyTo`, `apply_to`, `paths` | Sequence or comma-separated workspace-relative globs for `# Available Rules` and automatic attachment |
 | `enabled` | `enabled` | Keep (`true`, default) or suppress (`false`) this rule name |
 | `agents` | `agents` | Sequence or comma-separated role patterns (`main`, `sub`, `*`); empty matches all sessions |
 

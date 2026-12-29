@@ -223,6 +223,11 @@ fn non_utf8_imports_and_native_rules_decode_utf16_and_surface_unreadable_notices
         [0xff, 0xfe, 0x00, 0x00, b'A', 0x00, 0x00, 0x00],
     )
     .expect("write utf32_le");
+    fs::write(
+        rules_dir.join("claude_paths.md"),
+        "---\npaths:\n  - \"src/**/*.ts\"\n  - \"*.tsx\"\n---\nbody\n",
+    )
+    .expect("write claude_paths");
     fs::write(rules_dir.join("plain_utf8.md"), "plain utf8 rule without frontmatter\n").expect("write plain_utf8");
 
     let registry = crate::rules::RuleRegistry::load(Some(root), false);
@@ -250,6 +255,9 @@ fn non_utf8_imports_and_native_rules_decode_utf16_and_surface_unreadable_notices
             "unexpected body for {unreadable}: {body}"
         );
     }
+
+    let copied = registry.get("claude_paths").expect("claude_paths rule");
+    assert_eq!(copied.globs, vec!["src/**/*.ts", "*.tsx"]);
 
     let plain = registry.get("plain_utf8").expect("plain_utf8 rule");
     assert!(!plain.always_apply);
