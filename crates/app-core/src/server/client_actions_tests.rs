@@ -67,6 +67,10 @@ fn clone_split_session_uses_persisted_session_state() {
         compacted_count: 1,
         structured: None,
     });
+    parent.reasoning_effort = Some("high".into());
+    parent.subagent_model = Some("small-model".into());
+    parent.autoreview_enabled = Some(true);
+    parent.set_additional_dirs(vec!["/srv/library".into()]);
     parent.save().expect("save parent");
 
     let mut unsaved_parent = parent.clone();
@@ -79,9 +83,27 @@ fn clone_split_session_uses_persisted_session_state() {
             cache_control: None,
         }],
     );
+    crate::plan_mode::set_state(&parent.id, crate::plan_mode::PlanState::Planning);
     let (child_id, _child_name) =
         clone_split_session(&parent.id, Some(&unsaved_parent), false, None).expect("clone split");
     let child = crate::session::Session::load(&child_id).expect("load child");
+
+    // What the user chose for the conversation goes on in the branch.
+    assert_eq!(child.reasoning_effort.as_deref(), Some("high"));
+    assert_eq!(child.subagent_model.as_deref(), Some("small-model"));
+    assert_eq!(child.autoreview_enabled, Some(true));
+    assert_eq!(child.additional_dirs(), ["/srv/library"]);
+    let planning = crate::plan_mode::PlanState::Planning;
+    assert_eq!(crate::plan_mode::state_for(&child_id), planning);
+    let (side, _) = clone_split_session(&parent.id, Some(&unsaved_parent), true, None).expect("side split");
+    assert_ne!(
+        crate::plan_mode::state_for(&side),
+        planning,
+        "a side question only reads anyway"
+    );
+    for id in [&parent.id, &child_id] {
+        crate::plan_mode::clear_state(id);
+    }
 
     assert_eq!(child.parent_id.as_deref(), Some(parent.id.as_str()));
     assert_eq!(child.system_prompt, parent.system_prompt);

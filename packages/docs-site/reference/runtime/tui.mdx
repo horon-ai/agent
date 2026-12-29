@@ -693,7 +693,7 @@ Use `/diff` to see staged and unstaged changes separately. `/commit <message>` d
 
 If a repository has a commit or reference-transaction hook configured, use `git commit` in the terminal after reviewing the changes. The TUI preserves Git's signing settings. If a checkout races with confirmation, only the reviewed branch can receive the commit.
 
-Choose a saved user message in `/fork` to start a separate session containing the conversation before that message. The parent keeps its full history. In the new session, `/fork` also offers a row to return to the parent. The daemon refuses a history boundary that disappeared after the picker opened.
+Choose a saved user message in `/fork` to start a separate session containing the conversation before that message. The parent keeps its full history. The new session goes on with what you chose in the parent: model, effort, service tier, subagent models, extra directories, memory, trim, `/autoreview`, `/autojudge`, `/advisor`, and plan mode while it is on. In the new session, `/fork` also offers a row to return to the parent. The daemon refuses a history boundary that disappeared after the picker opened.
 
 Use `/voice consent` in the attached session before recording. Press Ctrl+Space or run `/voice` to start or stop. `/voice cancel` discards the recording and `/voice forget` withdraws consent. Recognized text goes into the draft and only goes to the model if you submit it. `/voice say <text>` and `/voice read` play text on this device.
 

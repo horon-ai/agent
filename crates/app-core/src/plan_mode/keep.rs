@@ -69,6 +69,16 @@ pub(super) fn update(session_id: &str) {
     }
 }
 
+/// A session branched off one that only plans may not write either. A plan that
+/// waits for an answer stays with the parent, whose user is asked.
+pub(crate) fn inherit(parent_id: &str, child_id: &str) {
+    restore(parent_id);
+    if state_for(parent_id).is_read_only() {
+        super::set_state(child_id, PlanState::Planning);
+        save(child_id);
+    }
+}
+
 /// Take up the recorded plan mode of a session this process does not know.
 ///
 /// A record that cannot be read keeps the session read-only: the user turned

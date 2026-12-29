@@ -621,6 +621,9 @@ fn clone_split_session(
     crate::i18n::inherit_session_language(parent_session_id, &child.id);
     crate::persona_session::inherit_session_persona(parent_session_id, &child.id, crate::persona::RenderMode::Full);
     child.save()?;
+    if !child.consult {
+        crate::plan_mode::inherit(parent_session_id, &child.id);
+    }
 
     let name = child.display_name().to_string();
     Ok((child.id.clone(), name))
@@ -670,11 +673,6 @@ fn create_transfer_child_session(
     child.model = parent.model.clone();
     child.provider_key = parent.provider_key.clone();
     child.route_api_method = parent.route_api_method.clone();
-    child.subagent_model = parent.subagent_model.clone();
-    child.model_preset = parent.model_preset.clone();
-    child.improve_mode = parent.improve_mode;
-    child.autoreview_enabled = parent.autoreview_enabled;
-    child.autojudge_enabled = parent.autojudge_enabled;
     // A handoff of a read-only consult child is still a consult child.
     child.consult = parent.consult;
     child.inherit_choices(parent);
@@ -685,6 +683,7 @@ fn create_transfer_child_session(
     crate::i18n::inherit_session_language(parent_session_id, &child.id);
     crate::persona_session::inherit_session_persona(parent_session_id, &child.id, crate::persona::RenderMode::Full);
     child.save()?;
+    crate::plan_mode::inherit(parent_session_id, &child.id);
     crate::todo::save_todos(&child.id, &todos)?;
     Ok((child.id.clone(), child.display_name().to_string()))
 }

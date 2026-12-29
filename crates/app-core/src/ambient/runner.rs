@@ -448,12 +448,6 @@ impl AmbientRunnerHandle {
                     .effective_agent_model("ambient", configured_model(&crate::config::Config::load())?)
                     .filter(|model| model != "inherit")
                     .or_else(|| parent.model.clone());
-                child.agent_model_overrides = parent.agent_model_overrides.clone();
-                child.subagent_model = parent.subagent_model.clone();
-                child.model_preset = parent.model_preset.clone();
-                child.improve_mode = parent.improve_mode;
-                child.autoreview_enabled = parent.autoreview_enabled;
-                child.autojudge_enabled = parent.autojudge_enabled;
                 child.is_debug = parent.is_debug;
                 child.memory_injections = parent.memory_injections.clone();
                 child.replay_events = parent.replay_events.clone();

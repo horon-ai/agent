@@ -668,8 +668,8 @@ fn report(session_id: &str, enabled: bool, lang: Language) -> String {
 }
 
 mod keep;
-pub(crate) use keep::restore;
 pub use keep::save;
+pub(crate) use keep::{inherit, restore};
 
 #[cfg(test)]
 #[path = "plan_mode_tests.rs"]
