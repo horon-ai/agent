@@ -144,8 +144,19 @@ fn expand_text(
             continue;
         }
 
-        let text = match crate::prompt::instruction_text::read_or_say(&candidate) {
-            Ok(text) => text,
+        let expanded = match crate::prompt::instruction_text::read(&candidate) {
+            Ok(text) => {
+                chain.push(candidate.clone());
+                let nested = match expand_text(&text, &candidate, project_dir, roots, chain, depth + 1) {
+                    Some(expanded) => expanded,
+                    None => text,
+                };
+                chain.pop();
+                nested
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::InvalidData => {
+                crate::prompt::instruction_text::unreadable_notice(&candidate)
+            }
             Err(error) => {
                 crate::logging::warn(&format!(
                     "context import skipped unreadable file {}: {error}",
@@ -156,14 +167,7 @@ fn expand_text(
             }
         };
 
-        chain.push(candidate.clone());
-        let nested = match expand_text(&text, &candidate, project_dir, roots, chain, depth + 1) {
-            Some(expanded) => expanded,
-            None => text,
-        };
-        chain.pop();
-
-        out.push_str(nested.trim_end());
+        out.push_str(expanded.trim_end());
         if line.ends_with('\n') {
             out.push('\n');
         }

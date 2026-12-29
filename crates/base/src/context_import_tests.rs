@@ -161,3 +161,98 @@ fn context_and_prompt_loaders_refuse_restricted_paths_and_fifos() {
         }
     }
 }
+
+#[test]
+fn non_utf8_imports_and_native_rules_decode_utf16_and_surface_unreadable_notices() {
+    let _guard = crate::storage::lock_test_env();
+    let _home = SandboxHome::new();
+    let project = TempDir::new().expect("project temp dir");
+    let root = project.path();
+
+    let utf16_le = |text: &str| -> Vec<u8> {
+        std::iter::once(0xfeffu16)
+            .chain(text.encode_utf16())
+            .flat_map(u16::to_le_bytes)
+            .collect()
+    };
+    let utf16_be = |text: &str| -> Vec<u8> {
+        std::iter::once(0xfeffu16)
+            .chain(text.encode_utf16())
+            .flat_map(u16::to_be_bytes)
+            .collect()
+    };
+
+    // 1. `@import` decodes UTF-16LE (and expands nested imports inside it) and surfaces
+    //    the UTF-8 notice for CP949 files without feeding notices back into expansion.
+    fs::write(root.join("nested.md"), "nested utf8 rule\n").expect("write nested");
+    fs::write(root.join("utf16_inc.md"), utf16_le("규칙 UTF16\n@nested.md\n")).expect("write utf16_inc");
+    fs::write(root.join("cp949_inc.md"), [0xb1, 0xd4, 0xc4, 0xa2]).expect("write cp949_inc");
+    let expanded = expand_context_imports("@utf16_inc.md\n@cp949_inc.md\n", &root.join("AGENTS.md"), root);
+    assert!(expanded.contains("규칙 UTF16"), "{expanded}");
+    assert!(expanded.contains("nested utf8 rule"), "{expanded}");
+    assert!(expanded.contains("cp949_inc.md"), "{expanded}");
+    assert!(expanded.contains("save it as UTF-8"), "{expanded}");
+
+    // 2. Native rules under `.horon/rules/` parse UTF-16LE/BE frontmatter (including
+    //    `enabled: false` and conditional metadata), surface unreadable non-UTF-8 files as
+    //    always-apply notices, and leave valid plain UTF-8 rules without frontmatter unchanged.
+    let rules_dir = root.join(".horon/rules");
+    fs::create_dir_all(&rules_dir).expect("create rules dir");
+    fs::write(
+        rules_dir.join("utf16_always.md"),
+        utf16_le("---\nalwaysApply: true\n---\nUTF16 sticky body\n"),
+    )
+    .expect("write utf16_always");
+    fs::write(
+        rules_dir.join("utf16_off.md"),
+        utf16_le("---\nenabled: false\nalwaysApply: true\n---\nshould stay disabled\n"),
+    )
+    .expect("write utf16_off");
+    fs::write(
+        rules_dir.join("utf16_cond.md"),
+        utf16_be("---\ndescription: Rust guide\nglobs: [\"*.rs\"]\n---\ncond body\n"),
+    )
+    .expect("write utf16_cond");
+    fs::write(rules_dir.join("cp949_plain.md"), [0xb1, 0xd4, 0xc4, 0xa2]).expect("write cp949_plain");
+    let mut cp949_fm = b"---\ndescription: ".to_vec();
+    cp949_fm.extend_from_slice(&[0xb1, 0xd4, 0xc4, 0xa2]);
+    cp949_fm.extend_from_slice(b"\n---\nbody\n");
+    fs::write(rules_dir.join("cp949_fm.md"), cp949_fm).expect("write cp949_fm");
+    fs::write(
+        rules_dir.join("utf32_le.md"),
+        [0xff, 0xfe, 0x00, 0x00, b'A', 0x00, 0x00, 0x00],
+    )
+    .expect("write utf32_le");
+    fs::write(rules_dir.join("plain_utf8.md"), "plain utf8 rule without frontmatter\n").expect("write plain_utf8");
+
+    let registry = crate::rules::RuleRegistry::load(Some(root), false);
+
+    let always = registry.get("utf16_always").expect("utf16_always rule");
+    assert!(always.always_apply);
+    assert_eq!(always.body().expect("utf16_always body").as_ref(), "UTF16 sticky body");
+
+    assert!(registry.get("utf16_off").is_none(), "enabled: false must omit rule");
+
+    let cond = registry.get("utf16_cond").expect("utf16_cond rule");
+    assert!(!cond.always_apply);
+    assert_eq!(cond.description.as_deref(), Some("Rust guide"));
+    assert_eq!(cond.globs, vec!["*.rs"]);
+    assert_eq!(cond.body().expect("utf16_cond body").as_ref(), "cond body");
+
+    for unreadable in ["cp949_plain", "cp949_fm", "utf32_le"] {
+        let rule = registry
+            .get(unreadable)
+            .unwrap_or_else(|| panic!("{unreadable} missing"));
+        assert!(rule.always_apply, "{unreadable} must surface as always_apply notice");
+        let body = rule.body().expect("unreadable rule body");
+        assert!(
+            body.contains("save it as UTF-8") && body.contains(unreadable),
+            "unexpected body for {unreadable}: {body}"
+        );
+    }
+
+    let plain = registry.get("plain_utf8").expect("plain_utf8 rule");
+    assert!(!plain.always_apply);
+    assert!(plain.description.is_none());
+    assert!(plain.globs.is_empty());
+}

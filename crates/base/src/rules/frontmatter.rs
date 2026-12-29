@@ -46,27 +46,56 @@ pub(super) fn read_meta(path: &Path) -> std::io::Result<RuleMeta> {
     let mut file = std::fs::File::open(path)?;
     let mut buf = Vec::with_capacity(CHUNK);
     let mut chunk = [0u8; CHUNK];
+    let first = file.read(&mut chunk)?;
+    if first == 0 {
+        return Ok(RuleMeta::default());
+    }
+    buf.extend_from_slice(&chunk[..first]);
+    if buf.starts_with(&[0xff, 0xfe, 0x00, 0x00]) {
+        return Ok(unreadable_meta());
+    }
+    if matches!(buf.get(..2), Some([0xff, 0xfe] | [0xfe, 0xff])) {
+        file.read_to_end(&mut buf)?;
+        return Ok(match crate::prompt::instruction_text::decode(buf) {
+            Ok(text) => match split(&text) {
+                (Some(yaml), _) => parse_meta(yaml),
+                (None, _) => RuleMeta::default(),
+            },
+            Err(_) => unreadable_meta(),
+        });
+    }
     loop {
-        let read = file.read(&mut chunk)?;
-        if read == 0 {
-            break;
-        }
-        buf.extend_from_slice(&chunk[..read]);
         match scan(&buf, false) {
             Scan::Absent => return Ok(RuleMeta::default()),
             Scan::Closed(yaml) => return Ok(parse_meta(&yaml)),
+            Scan::InvalidEncoding => return Ok(unreadable_meta()),
             Scan::Open => {}
         }
         if buf.len() >= PREFIX_MAX {
             file.read_to_end(&mut buf)?;
             break;
         }
+        let read = file.read(&mut chunk)?;
+        if read == 0 {
+            break;
+        }
+        buf.extend_from_slice(&chunk[..read]);
     }
     Ok(match scan(&buf, true) {
         Scan::Closed(yaml) => parse_meta(&yaml),
+        Scan::InvalidEncoding => unreadable_meta(),
         // Never closed: the whole file is body, as `split` treats it.
         Scan::Absent | Scan::Open => RuleMeta::default(),
     })
+}
+
+fn unreadable_meta() -> RuleMeta {
+    // Surface unreadable non-UTF-8 rule files through `# Rules` so `Rule::body`
+    // emits the UTF-8 notice instead of silently dropping the rule.
+    RuleMeta {
+        always_apply: true,
+        ..RuleMeta::default()
+    }
 }
 
 /// The body of a rule file: everything after the frontmatter, trimmed.
@@ -103,25 +132,38 @@ enum Scan {
     Absent,
     /// The frontmatter is closed; this is its text.
     Closed(String),
+    /// Invalid UTF-8 bytes appeared before a closed frontmatter could be parsed.
+    InvalidEncoding,
     /// More bytes are needed to decide.
     Open,
 }
 
 fn scan(buf: &[u8], eof: bool) -> Scan {
-    let text = match std::str::from_utf8(buf) {
-        Ok(text) => text,
-        // A chunk may end inside a character; decide on the complete prefix.
-        Err(error) => std::str::from_utf8(&buf[..error.valid_up_to()]).unwrap_or(""),
+    let (text, bad_utf8) = match std::str::from_utf8(buf) {
+        Ok(text) => (text, false),
+        // A chunk may end inside a character (`error_len() == None` before EOF);
+        // an invalid sequence (`error_len().is_some()` or error at EOF) is non-UTF-8.
+        Err(error) => (
+            std::str::from_utf8(&buf[..error.valid_up_to()]).unwrap_or(""),
+            error.error_len().is_some() || eof,
+        ),
     };
     let head = text.strip_prefix('\u{feff}').unwrap_or(text).trim_start();
     if head.len() < 4 {
-        return if eof { Scan::Absent } else { Scan::Open };
+        return if bad_utf8 {
+            Scan::InvalidEncoding
+        } else if eof {
+            Scan::Absent
+        } else {
+            Scan::Open
+        };
     }
     if !(head.starts_with("---\n") || head.starts_with("---\r\n")) {
-        return Scan::Absent;
+        return if bad_utf8 { Scan::InvalidEncoding } else { Scan::Absent };
     }
     match split_inner(text, eof) {
         (Some(yaml), _) => Scan::Closed(yaml.to_string()),
+        (None, _) if bad_utf8 => Scan::InvalidEncoding,
         (None, _) => Scan::Open,
     }
 }
