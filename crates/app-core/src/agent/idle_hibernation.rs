@@ -33,7 +33,7 @@ impl Agent {
         if self.session.migration_lease_block().is_some() {
             return None;
         }
-        if !self.pending_alerts.is_empty() {
+        if self.cold().is_some_and(|c| !c.pending_alerts.is_empty()) {
             return None;
         }
         // An attachment that is delivering saved History has not committed the
@@ -72,7 +72,9 @@ impl Agent {
 
         let released = IdleCacheRelease {
             provider_cache_bytes: self.session.memory_profile_snapshot().provider_cache_json_bytes,
-            tool_index_entries: self.tool_call_ids.len() + self.tool_result_ids.len(),
+            tool_index_entries: self
+                .cold()
+                .map_or(0, |c| c.tool_call_ids.len() + c.tool_result_ids.len()),
         };
         // `release_provider_messages_cache` is the only safe way to drop the
         // projection: it also resets the mode to `Full`, so the next
@@ -81,8 +83,10 @@ impl Agent {
         self.session.release_provider_messages_cache();
         // A fresh set, not `clear()`: `reset_tool_output_tracking` keeps the
         // allocation, and releasing the allocation is the point.
-        self.tool_call_ids = HashSet::new();
-        self.tool_result_ids = HashSet::new();
+        if let Some(cold) = self.cold.as_deref_mut() {
+            cold.tool_call_ids = HashSet::new();
+            cold.tool_result_ids = HashSet::new();
+        }
         self.tool_output_scan_index = 0;
         crate::tool::eval::release_idle_kernel(self.session_id());
         crate::tool::debug::forget_session(self.session_id());

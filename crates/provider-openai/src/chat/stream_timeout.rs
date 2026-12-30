@@ -8,15 +8,19 @@ use tokio::time::{Instant, timeout_at};
 impl super::OpenAiCompatibleProvider {
     /// Set independent limits for startup and silence during a streamed response.
     pub fn with_stream_timeouts(mut self, first_event: Option<Duration>, idle: Option<Duration>) -> Self {
-        self.stream_first_event_timeout = first_event;
-        self.stream_idle_timeout = idle;
+        if let Some(shared) = self.shared_mut() {
+            shared.stream_first_event_timeout = first_event;
+            shared.stream_idle_timeout = idle;
+        }
         self
     }
 
     /// Resolve the global idle budget at request time, using the same effort as
     /// the wire request. A profile's explicit idle timeout is already final.
     pub fn with_default_stream_idle_timeout(mut self, resolve: fn(Option<&str>) -> Duration) -> Self {
-        self.default_stream_idle_timeout = Some(resolve);
+        if let Some(shared) = self.shared_mut() {
+            shared.default_stream_idle_timeout = Some(resolve);
+        }
         self
     }
 }

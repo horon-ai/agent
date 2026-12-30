@@ -368,7 +368,7 @@ impl Agent {
         event_tx: &mpsc::UnboundedSender<ServerEvent>,
     ) {
         if let Some(notice) = Self::provider_guardrail_notice(stop_reason, text_empty, has_reasoning) {
-            self.last_guardrail_notice = Some(notice.clone());
+            self.set_last_guardrail_notice(Some(notice.clone()));
             logging::warn(&format!(
                 "{}: turn ended with no visible output (stop_reason={:?}, reasoning_chars={})",
                 Self::empty_turn_log_event(stop_reason),

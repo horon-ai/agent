@@ -250,7 +250,7 @@ fn stray_args(raw: &Value) -> Option<Value> {
 async fn missing_args(registry: &Registry, ctx: &ToolContext, name: &str) -> Result<Value> {
     let name = Registry::resolve_tool_name(name);
     let (tiers, policy) = tiers_for(ctx);
-    ensure_reachable(registry, policy.as_ref(), &tiers, name)?;
+    ensure_reachable(registry, policy.as_deref(), &tiers, name)?;
     let schema = match registry.definition(name).await {
         Some(definition) => definition.input_schema,
         None => bail!("Unknown tool: {name}"),
@@ -326,24 +326,34 @@ pub(crate) fn forget_session(session_id: &str) {
 /// tool between the eager and deferred sets mid-session. A registry built
 /// without an Agent (a bare `Registry::new` in a test or a remote client) has
 /// no snapshot, and resolves the current configuration instead.
-fn tiers_for(ctx: &ToolContext) -> (crate::config::ToolLoadTiers, Option<super::SessionToolPolicy>) {
+fn tiers_for(
+    ctx: &ToolContext,
+) -> (
+    std::sync::Arc<crate::config::ToolLoadTiers>,
+    Option<std::sync::Arc<super::SessionToolPolicy>>,
+) {
     tiers_for_session(&ctx.session_id)
 }
 
 /// The same snapshot, for a caller that holds a session id and no tool call.
-pub(crate) fn tiers_for_session(session_id: &str) -> (crate::config::ToolLoadTiers, Option<super::SessionToolPolicy>) {
-    let policy = super::session_tool_policy(session_id);
+pub(crate) fn tiers_for_session(
+    session_id: &str,
+) -> (
+    std::sync::Arc<crate::config::ToolLoadTiers>,
+    Option<std::sync::Arc<super::SessionToolPolicy>>,
+) {
+    let policy = super::session_tool_policy_shared(session_id);
     let tiers = policy
         .as_ref()
         .and_then(|policy| policy.load_tiers.clone())
         .unwrap_or_else(|| {
-            crate::config::config().tools.load_tiers(
-                policy.as_ref().and_then(|policy| policy.allowed_tools.as_ref()),
+            std::sync::Arc::new(crate::config::config().tools.load_tiers(
+                policy.as_ref().and_then(|policy| policy.allowed_tools.as_deref()),
                 // A registry with no Agent has no session snapshot to read a
                 // listing decision from, so it resolves the session as not
                 // core-listed.
                 false,
-            )
+            ))
         });
     (tiers, policy)
 }
@@ -357,7 +367,7 @@ pub(crate) fn tiers_for_session(session_id: &str) -> (crate::config::ToolLoadTie
 /// carries an SDK overlay's `enabled` and `disabled` entries.
 pub(crate) fn session_can_reach(registry: &Registry, session_id: &str, name: &str) -> bool {
     let (tiers, policy) = tiers_for_session(session_id);
-    reachable(registry, policy.as_ref(), &tiers, name)
+    reachable(registry, policy.as_deref(), &tiers, name)
 }
 
 /// Reject a tool this session cannot reach, and report the tier when it can.
@@ -418,7 +428,7 @@ async fn list(registry: &Registry, ctx: &ToolContext) -> Result<ToolOutput> {
                 || tiers.tier(&definition.name) == LoadMode::Discoverable
                 || (listed_mcp_surface && is_fixed_mcp_surface(&definition.name))
         })
-        .filter(|definition| reachable(registry, policy.as_ref(), &tiers, &definition.name))
+        .filter(|definition| reachable(registry, policy.as_deref(), &tiers, &definition.name))
         .map(|definition| {
             (
                 definition.name,
@@ -445,7 +455,7 @@ async fn list(registry: &Registry, ctx: &ToolContext) -> Result<ToolOutput> {
 async fn describe(registry: &Registry, ctx: &ToolContext, name: &str) -> Result<ToolOutput> {
     let name = Registry::resolve_tool_name(name);
     let (tiers, policy) = tiers_for(ctx);
-    ensure_reachable(registry, policy.as_ref(), &tiers, name)?;
+    ensure_reachable(registry, policy.as_deref(), &tiers, name)?;
 
     let definition = registry
         .definition(name)
@@ -467,7 +477,7 @@ async fn run(registry: &Registry, ctx: &ToolContext, name: &str, args: Value) ->
         bail!("toolbox cannot run itself");
     }
     let (tiers, policy) = tiers_for(ctx);
-    ensure_reachable(registry, policy.as_ref(), &tiers, name)?;
+    ensure_reachable(registry, policy.as_deref(), &tiers, name)?;
     if !args.is_object() {
         bail!("toolbox run needs `args` to be a JSON object, got {}", json_kind(&args));
     }

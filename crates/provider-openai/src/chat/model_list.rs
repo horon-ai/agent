@@ -14,9 +14,13 @@ impl OpenAiCompatibleProvider {
     /// then every model the last refresh found that the configuration does
     /// not already name.
     pub(super) fn listed_models(&self) -> Vec<String> {
-        let discovered = self.discovered.read().unwrap_or_else(|poisoned| poisoned.into_inner());
-        let mut listed = Vec::with_capacity(self.models.len() + discovered.len());
-        listed.extend(self.models.iter().cloned());
+        let shared = &self.shared;
+        let discovered = shared
+            .discovered
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut listed = Vec::with_capacity(shared.models.len() + discovered.len());
+        listed.extend(shared.models.iter().cloned());
         listed.extend(discovered.iter().cloned());
         listed
     }
@@ -36,10 +40,11 @@ struct ModelId {
 }
 
 pub(super) async fn fetch(provider: &OpenAiCompatibleProvider) -> Result<Vec<String>> {
-    if !matches!(provider.wire, WireProtocol::ChatCompletions | WireProtocol::Responses) {
+    let shared = &provider.shared;
+    if !matches!(shared.wire, WireProtocol::ChatCompletions | WireProtocol::Responses) {
         bail!("the wire does not support OpenAI model discovery");
     }
-    let mut url = Url::parse(&provider.base_url).map_err(|_| anyhow!("invalid model endpoint"))?;
+    let mut url = Url::parse(&shared.base_url).map_err(|_| anyhow!("invalid model endpoint"))?;
     let base = url.path().trim_end_matches('/');
     let base = ["/chat/completions", "/responses", "/models"]
         .iter()
@@ -57,8 +62,8 @@ pub(super) async fn fetch(provider: &OpenAiCompatibleProvider) -> Result<Vec<Str
         .user_agent(HORON_AGENT_USER_AGENT)
         .build()
         .map_err(|_| anyhow!("cannot initialize model discovery HTTP client"))?;
-    let mut request = apply_auth(client.get(url), &provider.auth, provider.api_key.as_deref())?;
-    for (name, value) in &provider.headers {
+    let mut request = apply_auth(client.get(url), &shared.auth, shared.api_key.as_deref())?;
+    for (name, value) in &shared.headers {
         request = request.header(name, value);
     }
     let mut response = request.send().await.map_err(|error| {

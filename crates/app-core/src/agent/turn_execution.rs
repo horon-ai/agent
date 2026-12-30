@@ -170,7 +170,10 @@ impl Agent {
             ),
             reminder => (std::borrow::Cow::Borrowed(user_message), reminder, display_role, false),
         };
-        self.current_turn_system_reminder = system_reminder;
+        match system_reminder {
+            Some(reminder) => self.cold_mut().current_turn_system_reminder = Some(reminder),
+            None => self.clear_current_turn_reminder(),
+        }
         self.report_hosted_refusals();
 
         self.resolve_armed_effort(continues_turn, display_role);
@@ -215,7 +218,7 @@ impl Agent {
             report.started(&event_tx, &self.session.id, run.run_id(), user_content);
         }
         let result = self.run_watched_turn(event_tx).await;
-        self.current_turn_system_reminder = None;
+        self.clear_current_turn_reminder();
         self.fire_turn_end_hook(&result, turn_started_at, start_message_index);
         if result.is_ok() {
             self.notify_memory_turn_end().await;
@@ -577,12 +580,14 @@ impl Agent {
         self.locked_tools_native_deferred = false;
         // Per-server definitions in the snapshot itself (eager mode) are
         // already described to the model; never announce them again.
-        self.announced_mcp_tools.extend(
-            tools
-                .iter()
-                .filter(|tool| tool.name.starts_with("mcp__"))
-                .map(|tool| tool.name.clone()),
-        );
+        let mcp_names = tools
+            .iter()
+            .filter(|tool| tool.name.starts_with("mcp__"))
+            .map(|tool| tool.name.clone())
+            .collect::<Vec<_>>();
+        if !mcp_names.is_empty() {
+            self.cold_mut().announced_mcp_tools.extend(mcp_names);
+        }
         tools
     }
 
@@ -612,14 +617,8 @@ impl Agent {
     /// Before the freeze the live registry count answers, because nothing has
     /// committed to a list yet.
     fn mcp_surface_eager(&self) -> bool {
-        match *self
-            .mcp_surface_eager
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-        {
-            Some(value) => value,
-            None => self.registry.configured_mcp_servers() > 0,
-        }
+        self.mcp_surface_eager_cached()
+            .unwrap_or_else(|| self.registry.configured_mcp_servers() > 0)
     }
 
     /// Freeze the MCP fixed-surface decision for the session and publish it.
@@ -630,13 +629,7 @@ impl Agent {
     /// moving `mcp_search`/`mcp_call` between the eager list and the index
     /// mid-session would rewrite the cached prefix.
     fn freeze_mcp_surface(&self) {
-        let mut slot = self
-            .mcp_surface_eager
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if slot.is_none() {
-            *slot = Some(self.registry.configured_mcp_servers() > 0);
-        }
+        self.set_mcp_surface_eager_if_unset(self.registry.configured_mcp_servers() > 0);
     }
 
     /// Publish the session's listing decision to the tool policy, where
@@ -737,13 +730,14 @@ impl Agent {
             .as_ref()
             .and_then(|c| c.enabled.as_ref())
             .map(|names| names.iter().cloned().collect());
-        let allowed = enabled.as_ref().or(self.allowed_tools.as_ref());
+        let allowed = enabled.as_ref().or(self.allowed_tools.as_deref());
+        let empty = HashSet::new();
         let disabled = if enabled.is_none() {
-            self.disabled_tools.clone()
+            self.disabled_tools.as_ref()
         } else {
-            HashSet::new()
+            &empty
         };
-        let mut tools = self.registry.definitions_filtered(allowed, &disabled).await;
+        let mut tools = self.registry.definitions_filtered(allowed, disabled).await;
         self.include_negotiated_a2ui_tool_def(&mut tools).await;
         self.apply_builtin_load_tiers(&mut tools);
         if apply_mcp_exposure {
@@ -828,17 +822,10 @@ impl Agent {
             self.freeze_mcp_surface();
         }
         let index = super::prompt_snapshot::ListedToolsIndex::new(self.build_listed_tools_index().await);
-        let mut slot = self
-            .listed_tools_index
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        *slot = Some(index);
+        self.store_listed_tools_index(index);
         if self.locked_tools.is_some() {
             self.listed_tools_index_frozen
                 .store(true, std::sync::atomic::Ordering::Release);
-        }
-        drop(slot);
-        if self.locked_tools.is_some() {
             self.publish_listed_mcp_surface();
         }
     }
@@ -863,7 +850,7 @@ impl Agent {
         let listed_mcp_surface = self.mcp_surface_listed();
         let tools = self
             .registry
-            .definitions_filtered(self.allowed_tools.as_ref(), &self.disabled_tools)
+            .definitions_filtered(self.allowed_tools.as_deref(), &self.disabled_tools)
             .await;
         tools
             .into_iter()
@@ -936,7 +923,7 @@ impl Agent {
         let Some(notice) = crate::agent::hosted_notice::take(self.session_id()) else {
             return;
         };
-        Self::merge_system_reminder(&mut self.current_turn_system_reminder, &notice);
+        self.merge_current_turn_reminder(&notice);
     }
 
     /// Announce MCP tools that became available after the tool list locked,
@@ -952,24 +939,24 @@ impl Agent {
             return;
         }
         self.seed_announced_mcp_tools_from_transcript();
-        let has_unannounced_mcp = self
-            .registry
-            .tool_names()
-            .await
-            .iter()
-            .any(|name| name.starts_with("mcp__") && !self.announced_mcp_tools.contains(name))
-            || crate::tool::sdk::config(&self.session.id).is_some_and(|cfg| {
-                cfg.custom
-                    .iter()
-                    .any(|tool| tool.name.starts_with("mcp__") && !self.announced_mcp_tools.contains(&tool.name))
-            });
+        let has_unannounced_mcp = self.registry.tool_names().await.iter().any(|name| {
+            name.starts_with("mcp__") && !self.cold().is_some_and(|c| c.announced_mcp_tools.contains(name))
+        }) || crate::tool::sdk::config(&self.session.id).is_some_and(|cfg| {
+            cfg.custom.iter().any(|tool| {
+                tool.name.starts_with("mcp__")
+                    && !self.cold().is_some_and(|c| c.announced_mcp_tools.contains(&tool.name))
+            })
+        });
         if !has_unannounced_mcp {
             return;
         }
         let current = self.build_filtered_tool_definitions_raw().await;
         let fresh: Vec<ToolDefinition> = current
             .into_iter()
-            .filter(|tool| tool.name.starts_with("mcp__") && !self.announced_mcp_tools.contains(&tool.name))
+            .filter(|tool| {
+                tool.name.starts_with("mcp__")
+                    && !self.cold().is_some_and(|c| c.announced_mcp_tools.contains(&tool.name))
+            })
             .collect();
         if fresh.is_empty() {
             return;
@@ -1008,7 +995,7 @@ impl Agent {
         }
         text.push_str("</system-reminder>");
         for tool in &fresh {
-            self.announced_mcp_tools.insert(tool.name.clone());
+            self.cold_mut().announced_mcp_tools.insert(tool.name.clone());
         }
         logging::info(&format!(
             "Announcing {} late MCP tool(s) in the transcript (tool list stays cache-stable)",
@@ -1037,7 +1024,7 @@ impl Agent {
         let fresh: Vec<crate::prompt::SkillInfo> = self
             .current_prompt_skill_infos()
             .into_iter()
-            .filter(|skill| !self.announced_skills.contains(&skill.name))
+            .filter(|skill| !self.cold().is_some_and(|c| c.announced_skills.contains(&skill.name)))
             .collect();
         if fresh.is_empty() {
             return;
@@ -1053,7 +1040,7 @@ impl Agent {
         }
         text.push_str("</system-reminder>");
         for skill in &fresh {
-            self.announced_skills.insert(skill.name.clone());
+            self.cold_mut().announced_skills.insert(skill.name.clone());
         }
         logging::info(&format!(
             "Announcing {} late skill(s) in the transcript (system prompt stays cache-stable)",
@@ -1086,7 +1073,10 @@ impl Agent {
                             .and_then(|rest| rest.split(' ').next())
                             .filter(|name| !name.is_empty())
                         {
-                            self.announced_skills.insert(name.to_string());
+                            self.cold
+                                .get_or_insert_with(Box::default)
+                                .announced_skills
+                                .insert(name.to_string());
                         }
                     }
                 }
@@ -1105,7 +1095,10 @@ impl Agent {
             for block in &message.content {
                 match block {
                     ContentBlock::ToolReference { tool_name, .. } => {
-                        self.announced_mcp_tools.insert(tool_name.clone());
+                        self.cold
+                            .get_or_insert_with(Box::default)
+                            .announced_mcp_tools
+                            .insert(tool_name.clone());
                     }
                     ContentBlock::Text { text, .. } if text.contains(LATE_MCP_ANNOUNCEMENT_MARKER) => {
                         for line in text.lines() {
@@ -1114,7 +1107,10 @@ impl Agent {
                                 .and_then(|rest| rest.split(':').next())
                                 .filter(|name| name.starts_with("mcp__"))
                             {
-                                self.announced_mcp_tools.insert(name.to_string());
+                                self.cold
+                                    .get_or_insert_with(Box::default)
+                                    .announced_mcp_tools
+                                    .insert(name.to_string());
                             }
                         }
                     }
@@ -1130,7 +1126,7 @@ impl Agent {
     /// locked snapshot. Used to detect the async MCP-registration race (#206).
     async fn registry_has_new_mcp_tools(&self, locked: &[ToolDefinition]) -> bool {
         let registry_names = self.registry.tool_names().await;
-        let allowed = self.allowed_tools.as_ref();
+        let allowed = self.allowed_tools.as_deref();
         registry_names.iter().any(|name| {
             name.starts_with("mcp__")
                 && allowed
@@ -1182,7 +1178,7 @@ impl Agent {
             .as_ref()
             .and_then(|c| c.enabled.as_ref())
             .map(|names| names.iter().cloned().collect());
-        let allowed = enabled.as_ref().or(self.allowed_tools.as_ref());
+        let allowed = enabled.as_ref().or(self.allowed_tools.as_deref());
         let sdk_disabled: HashSet<String> = sdk
             .as_ref()
             .map(|c| c.disabled.iter().cloned().collect())
@@ -1358,7 +1354,7 @@ impl Agent {
         if sdk_enabled {
             return Ok(());
         }
-        if let Some(allowed) = self.allowed_tools.as_ref()
+        if let Some(allowed) = self.allowed_tools.as_deref()
             && !self.registry.tool_is_allowed(allowed, name)
         {
             return Err(self.registry.not_allowed_error(allowed, &self.disabled_tools, name));
@@ -1486,14 +1482,12 @@ impl Agent {
             self.persistent_runtime,
             &self.soft_interrupt_queue,
         );
+        crate::tool::bind_session_compaction(&self.session.id, &self.registry.compaction());
         // A restored session resolves its MCP fixed surface from the registry and
         // configuration it is attached to now, so the previous decision does not
         // carry over. A conversation reset keeps it: the session and its tool
         // list are unchanged, so the cached prefix still holds.
-        *self
-            .mcp_surface_eager
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+        self.clear_mcp_surface_eager();
         crate::tool::register_session_listed_mcp(&self.session.id, false);
         let assign_ms = assign_start.elapsed().as_millis();
 

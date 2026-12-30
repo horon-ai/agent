@@ -7,6 +7,13 @@ use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
+#[derive(Default, Debug)]
+struct RecordedProbe {
+    reads: Mutex<Vec<ReadReceipt>>,
+    writes: Mutex<Vec<ReadReceipt>>,
+    publications: Mutex<Vec<ReadReceipt>>,
+}
+
 /// Observes the store's reads, appends and derived publications.
 ///
 /// A probe made with `Default` keeps one receipt per I/O call so a caller can
@@ -15,19 +22,13 @@ use std::sync::{Arc, Mutex};
 /// process-wide byte counters and stores no receipts.
 #[derive(Clone, Debug)]
 pub struct ReadProbe {
-    reads: Arc<Mutex<Vec<ReadReceipt>>>,
-    writes: Arc<Mutex<Vec<ReadReceipt>>>,
-    publications: Arc<Mutex<Vec<ReadReceipt>>>,
-    record: bool,
+    recorded: Option<Arc<RecordedProbe>>,
 }
 
 impl Default for ReadProbe {
     fn default() -> Self {
         Self {
-            reads: Arc::default(),
-            writes: Arc::default(),
-            publications: Arc::default(),
-            record: true,
+            recorded: Some(Arc::default()),
         }
     }
 }
@@ -43,19 +44,24 @@ impl ReadProbe {
     /// A probe that counts bytes but keeps no receipts, for a writer that lives
     /// as long as its session.
     pub fn unrecorded() -> Self {
-        Self {
-            record: false,
-            ..Self::default()
-        }
+        Self { recorded: None }
     }
     pub fn receipts(&self) -> Result<Vec<ReadReceipt>, StoreError> {
-        self.reads
+        let Some(recorded) = &self.recorded else {
+            return Ok(Vec::new());
+        };
+        recorded
+            .reads
             .lock()
             .map(|v| v.clone())
             .map_err(|_| crate::recovery::corrupt("read observation lock poisoned"))
     }
     pub fn writes(&self) -> Result<Vec<ReadReceipt>, StoreError> {
-        self.writes
+        let Some(recorded) = &self.recorded else {
+            return Ok(Vec::new());
+        };
+        recorded
+            .writes
             .lock()
             .map(|v| v.clone())
             .map_err(|_| crate::recovery::corrupt("write observation lock poisoned"))
@@ -68,7 +74,11 @@ impl ReadProbe {
     /// publication replaces its file, so its bytes are reported here instead of
     /// being mixed into that append stream.
     pub fn publications(&self) -> Result<Vec<ReadReceipt>, StoreError> {
-        self.publications
+        let Some(recorded) = &self.recorded else {
+            return Ok(Vec::new());
+        };
+        recorded
+            .publications
             .lock()
             .map(|v| v.clone())
             .map_err(|_| crate::recovery::corrupt("publication observation lock poisoned"))
@@ -95,10 +105,11 @@ impl ReadProbe {
     /// the write only after the publication succeeded.
     pub(crate) fn note_write(&self, path: &Path, offset: u64, bytes: usize) -> Result<(), StoreError> {
         horon_agent_perf_counters::record_io(0, 0, bytes as u64);
-        if !self.record {
+        let Some(recorded) = &self.recorded else {
             return Ok(());
-        }
-        self.publications
+        };
+        recorded
+            .publications
             .lock()
             .map_err(|_| crate::recovery::corrupt("publication observation lock poisoned"))?
             .push(ReadReceipt {
@@ -111,10 +122,11 @@ impl ReadProbe {
 
     fn record_write(&self, path: &Path, offset: u64, bytes: usize) -> Result<(), StoreError> {
         horon_agent_perf_counters::record_io(0, bytes as u64, 0);
-        if !self.record {
+        let Some(recorded) = &self.recorded else {
             return Ok(());
-        }
-        self.writes
+        };
+        recorded
+            .writes
             .lock()
             .map_err(|_| crate::recovery::corrupt("write observation lock poisoned"))?
             .push(ReadReceipt {
@@ -163,8 +175,8 @@ impl Read for ObservedFile {
         let count = self.file.read(buffer)?;
         horon_agent_perf_counters::record_io(count as u64, 0, 0);
         horon_agent_perf_counters::record_store_bytes_read(count as u64);
-        if self.probe.record {
-            self.probe
+        if let Some(recorded) = &self.probe.recorded {
+            recorded
                 .reads
                 .lock()
                 .map_err(|_| std::io::Error::other("probe poisoned"))?

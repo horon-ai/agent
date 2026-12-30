@@ -111,31 +111,34 @@ pub(super) struct EventState {
     pub source_hash: Option<String>,
     /// What `source_hash` was computed from, so an unchanged log is not read
     /// again and an appended one costs only its new bytes.
-    pub log: Option<LogView>,
+    pub log: Option<Box<LogView>>,
     /// This store's origin identity, which never changes once it exists.
     pub origin: Option<store::OriginId>,
     pub active_start: usize,
     pub pending: Vec<store::SealedEvent>,
     pub pending_base_len: usize,
     pub writer: Option<Arc<Writer>>,
-    pub auxiliary: serde_json::Value,
+    /// Last saved compaction snapshot: `None` before the first save, `Some(None)`
+    /// when saved without compaction, and `Some(Some(value))` when saved with one.
+    /// Avoids allocating a `serde_json::Map` (`BTreeMap` leaf) on every idle session.
+    pub auxiliary_compaction: Option<Option<Box<serde_json::Value>>>,
     pub auxiliary_digest: Option<String>,
     pub strip_images: bool,
     pub image_budget: Option<usize>,
     pub auxiliary_stripped: bool,
     pub tools: super::event_tools::ToolChain,
     pub explicit_head: bool,
-    pub prefix_usage: Option<crate::protocol::TokenUsageTotals>,
+    pub prefix_usage: Option<Box<crate::protocol::TokenUsageTotals>>,
     pub prefix_visible: usize,
     pub compaction_executable: bool,
-    pub identity: Option<super::event_compaction::RouteIdentity>,
-    pub fork_source: Option<serde_json::Value>,
-    pub external_source: Option<(PathBuf, String)>,
+    pub identity: Option<Box<super::event_compaction::RouteIdentity>>,
+    pub fork_source: Option<Box<serde_json::Value>>,
+    pub external_source: Option<Box<(PathBuf, String)>>,
     /// What this session saved last, and what the store's own projection states.
     /// They are one value unless a local execution binding differs.
     pub metadata: Option<Arc<store::SessionMetadata>>,
     pub source_metadata: Option<Arc<store::SessionMetadata>>,
-    pub local_binding: Option<super::event_wire::LocalRuntime>,
+    pub local_binding: Option<Box<super::event_wire::LocalRuntime>>,
     /// Whether `local-runtime.json` on disk was already confirmed to state
     /// `local_binding` at the newest known rev, so unchanged commits can skip
     /// re-reading and re-parsing the mirror file.
@@ -160,6 +163,15 @@ pub(super) struct EventState {
     /// A memory-only session never writes its event log, checkpoint, catalog
     /// row or writer lock. Only `horon-agent run --no-session` enables this.
     pub memory_only: bool,
+    pub pending_additional_dirs_reminder: Option<String>,
+    pub persist_state: super::journal::SessionPersistState,
+    pub provider_messages_cache: Option<Box<super::journal::ProviderMessagesCache>>,
+    pub provider_messages_revision: u64,
+    pub provider_messages_compaction_generation: u64,
+    pub provider_context_materializations: u64,
+    pub provider_context_clones: u64,
+    pub memory_profile_cache: Option<Box<super::memory_profile::SessionMemoryProfileCache>>,
+    pub memory_profile_clean: bool,
 }
 
 impl EventState {
@@ -169,6 +181,23 @@ impl EventState {
             Some(source) if **source == metadata => Arc::clone(source),
             _ => Arc::new(metadata),
         });
+    }
+
+    pub(super) fn compaction_changed(&self, compaction: Option<&super::StoredCompactionState>) -> Result<bool> {
+        match (&self.auxiliary_compaction, compaction) {
+            (None, _) => Ok(true),
+            (Some(None), None) => Ok(false),
+            (Some(None), Some(_)) | (Some(Some(_)), None) => Ok(true),
+            (Some(Some(stored)), Some(state)) => Ok(stored.as_ref() != &serde_json::to_value(state)?),
+        }
+    }
+
+    pub(super) fn record_compaction(&mut self, compaction: Option<&super::StoredCompactionState>) -> Result<()> {
+        self.auxiliary_compaction = Some(match compaction {
+            None => None,
+            Some(state) => Some(Box::new(serde_json::to_value(state)?)),
+        });
+        Ok(())
     }
 }
 
@@ -455,7 +484,7 @@ impl Session {
             None => false,
         };
         if !known {
-            self.event_state.log = read_log(paths, id)?;
+            self.event_state.log = read_log(paths, id)?.map(Box::new);
         }
         Ok(self.event_state.log.as_ref().map(|log| log.digest.hex()))
     }
@@ -513,10 +542,10 @@ impl Session {
     pub(super) fn has_unsaved_event_changes(&self) -> Result<bool> {
         let current = self.event_metadata()?;
         Ok(!self.event_state.pending.is_empty()
-            || self.persist_state.messages_mode != super::PersistVectorMode::Clean
-            || self.persist_state.env_snapshots_mode != super::PersistVectorMode::Clean
-            || self.persist_state.memory_injections_mode != super::PersistVectorMode::Clean
-            || self.persist_state.replay_events_mode != super::PersistVectorMode::Clean
+            || self.event_state.persist_state.messages_mode != super::PersistVectorMode::Clean
+            || self.event_state.persist_state.env_snapshots_mode != super::PersistVectorMode::Clean
+            || self.event_state.persist_state.memory_injections_mode != super::PersistVectorMode::Clean
+            || self.event_state.persist_state.replay_events_mode != super::PersistVectorMode::Clean
             || self
                 .event_state
                 .metadata
@@ -617,7 +646,7 @@ impl Session {
                 .and_then(Path::file_name)
                 .is_some_and(|name| name == "sessions");
             if !canonical_name || !sessions_parent {
-                session.event_state.external_source = Some((path.canonicalize()?, store::sha256_hex(&bytes)));
+                session.event_state.external_source = Some(Box::new((path.canonicalize()?, store::sha256_hex(&bytes))));
                 session.status = super::SessionStatus::Closed;
                 session.last_pid = None;
                 session.refresh_agent_model_overrides()?;

@@ -194,6 +194,7 @@ pub(super) async fn maybe_handle_session_admin_command(
             broadcast_swarm_status(swarm_id, swarm_members, swarms_by_id).await;
         }
 
+        super::heap_release::after_turn();
         return Ok(Some(format!("Session '{}' destroyed", target_id)));
     }
 

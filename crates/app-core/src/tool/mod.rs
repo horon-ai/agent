@@ -82,6 +82,9 @@ pub mod preview;
 mod read;
 mod read_selector;
 pub(crate) mod read_state;
+mod registry_template;
+pub(crate) use registry_template::RegistryTemplate;
+use registry_template::WeakRegistry;
 pub(crate) mod repair_event;
 mod replace;
 pub mod run_approval;
@@ -93,14 +96,15 @@ pub(crate) mod session_policy;
 pub(in crate::tool) use session_policy::SESSION_TOOL_POLICIES;
 pub(in crate::tool) use session_policy::SessionToolPolicy;
 pub(crate) use session_policy::{
-    SessionToolPolicyRegistration, allow_session_tool, register_session_additional_dirs, register_session_listed_mcp,
-    register_session_load_tiers, register_session_memory_only, register_session_runtime_options,
-    register_session_tool_policy, session_additional_dirs, session_allows_a2ui, session_is_memory_only,
-    session_lists_mcp_surface, session_mcp_alias_is_allowed,
+    SessionToolPolicyRegistration, allow_session_tool, bind_session_compaction, register_session_additional_dirs,
+    register_session_listed_mcp, register_session_load_tiers_shared, register_session_memory_only,
+    register_session_runtime_options_shared, register_session_tool_policy_shared, session_additional_dirs,
+    session_allows_a2ui, session_is_memory_only, session_lists_mcp_surface, session_mcp_alias_is_allowed,
 };
 #[cfg(test)]
 pub(crate) use session_policy::{
-    clear_session_tool_policy, session_tool_policy_allows_tool_for_test, set_session_tool_policy,
+    clear_session_tool_policy, register_session_load_tiers, register_session_tool_policy,
+    session_tool_policy_allows_tool_for_test, set_session_tool_policy,
 };
 use session_policy::{session_tool_policy, session_tool_policy_shared};
 mod session_search;
@@ -556,36 +560,6 @@ pub struct Registry {
     /// ACP editor MCP proxies of this session (`session_mcp`), shared with
     /// every clone and kept out of `tools`.
     session_mcp: Arc<StdRwLock<session_mcp::Overlay>>,
-}
-
-/// Non-owning handle used by tools stored inside a registry.
-///
-/// A tool cannot strongly own the registry containing it without creating an
-/// Arc cycle. Upgrade this handle only for the duration of a tool call.
-pub(super) struct WeakRegistry {
-    tools: std::sync::Weak<RwLock<HashMap<String, Arc<dyn Tool>>>>,
-    mcp_policy: Arc<StdRwLock<McpPolicyIndex>>,
-    configured_mcp_servers: Arc<AtomicUsize>,
-    skills: Arc<RwLock<SkillRegistry>>,
-    compaction: Arc<RwLock<CompactionManager>>,
-    lazy_activation: Arc<StdRwLock<LazyActivation>>,
-    /// ACP editor MCP proxies of this session (`session_mcp`), shared with
-    /// every clone and kept out of `tools`.
-    session_mcp: Arc<StdRwLock<session_mcp::Overlay>>,
-}
-
-impl WeakRegistry {
-    pub(super) fn upgrade(&self) -> Option<Registry> {
-        Some(Registry {
-            tools: self.tools.upgrade()?,
-            mcp_policy: Arc::clone(&self.mcp_policy),
-            configured_mcp_servers: Arc::clone(&self.configured_mcp_servers),
-            skills: Arc::clone(&self.skills),
-            compaction: Arc::clone(&self.compaction),
-            lazy_activation: Arc::clone(&self.lazy_activation),
-            session_mcp: Arc::clone(&self.session_mcp),
-        })
-    }
 }
 
 impl Clone for Registry {
@@ -1225,10 +1199,11 @@ impl Registry {
     /// the fixed `mcp_search`/`mcp_call` surface is omitted, because scripts
     /// address MCP tools directly. Used by `codemode`.
     pub(crate) async fn definitions_for_session(&self, session_id: &str) -> Vec<ToolDefinition> {
-        let policy = session_tool_policy(session_id);
-        let allowed = policy.as_ref().and_then(|p| p.allowed_tools.clone());
-        let disabled = policy.as_ref().map(|p| p.disabled_tools.clone()).unwrap_or_default();
-        let mut defs = self.definitions_filtered(allowed.as_ref(), &disabled).await;
+        let policy = session_tool_policy_shared(session_id);
+        let empty = HashSet::new();
+        let allowed = policy.as_ref().and_then(|p| p.allowed_tools.as_deref());
+        let disabled = policy.as_ref().map_or(&empty, |p| p.disabled_tools.as_ref());
+        let mut defs = self.definitions_filtered(allowed, disabled).await;
         defs.retain(|def| !is_fixed_mcp_tool(&def.name));
         defs
     }
@@ -2164,7 +2139,9 @@ impl Registry {
             output.output = preview;
             output.verdict = Some(ToolVerdict::after_cut(output.verdict));
         }
-        output = self.guard_context_overflow(name, output, accept_large_output).await;
+        output = self
+            .guard_context_overflow(&ctx.session_id, name, output, accept_large_output)
+            .await;
         if accept_large_output {
             mark_accept_large_output(&mut output);
         }
@@ -2204,11 +2181,14 @@ impl Registry {
     /// the query or knowingly pay by passing `accept_large_output`.
     async fn guard_context_overflow(
         &self,
+        session_id: &str,
         tool_name: &str,
         output: ToolOutput,
         accept_large_output: bool,
     ) -> ToolOutput {
-        let compaction = self.compaction.read().await;
+        let compaction_arc =
+            session_policy::session_compaction(session_id).unwrap_or_else(|| Arc::clone(&self.compaction));
+        let compaction = compaction_arc.read().await;
         let budget = compaction.token_budget();
         if budget == 0 {
             return output;

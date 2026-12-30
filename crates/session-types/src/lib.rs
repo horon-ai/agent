@@ -284,7 +284,7 @@ pub struct StoredCompactionState {
     pub original_turn_count: usize,
     pub compacted_count: usize,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub structured: Option<StoredSummaryMetadata>,
+    pub structured: Option<Box<StoredSummaryMetadata>>,
     /// Provider/model/route that produced `native_window`.
     ///
     /// A native window is only replayable on the route that created it: the
@@ -293,7 +293,7 @@ pub struct StoredCompactionState {
     /// compacted boundary must not advance until a fresh structured summary is
     /// built from the originals.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub native_route: Option<StoredNativeRoute>,
+    pub native_route: Option<Box<StoredNativeRoute>>,
     /// Ordered provider-native compaction window retained whole.
     ///
     /// `/responses/compact` returns a canonical next context window: a

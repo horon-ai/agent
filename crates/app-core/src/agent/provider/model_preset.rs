@@ -274,7 +274,7 @@ impl Agent {
         };
         match applied {
             Ok(()) => {
-                self.model_before_preset = Some(before);
+                self.cold_mut().model_before_preset = Some(before);
                 self.session.model_preset = Some(name.to_string());
                 self.rebind_task_parent();
                 self.refresh_compaction_budget();
@@ -288,7 +288,7 @@ impl Agent {
     /// provider, so it is set back in place before the session's own choices are
     /// applied.
     pub(crate) fn release_default_model_preset(&mut self) {
-        let Some((model, effort)) = self.model_before_preset.take() else {
+        let Some((model, effort)) = self.cold.as_deref_mut().and_then(|c| c.model_before_preset.take()) else {
             return;
         };
         let restored = self.provider.restore_model(&model).and_then(|()| {

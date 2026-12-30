@@ -44,10 +44,12 @@ impl Session {
         self.provider_messages();
         self.event_state.strip_images = true;
         let mut contents = self
+            .event_state
             .provider_messages_cache
-            .iter_mut()
-            .map(|m| &mut m.content)
-            .collect::<Vec<_>>();
+            .as_deref_mut()
+            .map_or_else(Vec::new, |cache| {
+                cache.messages.iter_mut().map(|m| &mut m.content).collect::<Vec<_>>()
+            });
         let stripped = horon_agent_compaction_core::strip_all_images_in_contents(&mut contents);
         self.mark_memory_profile_dirty();
         stripped

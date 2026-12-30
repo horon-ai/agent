@@ -62,7 +62,7 @@ fn record_of(
         source_hash: session.event_state.source_hash.clone().context("source hash missing")?,
         active_start: session.event_state.active_start,
         explicit_head: session.event_state.explicit_head,
-        prefix_usage: session.event_state.prefix_usage,
+        prefix_usage: session.event_state.prefix_usage.as_deref().copied(),
         prefix_visible: session.event_state.prefix_visible,
         compaction_executable: session.event_state.compaction_executable,
         tools: session.event_state.tools.clone(),
@@ -140,14 +140,14 @@ fn write_beside(session: &Session, write: impl FnOnce() -> Result<()> + Send + '
 }
 
 pub(super) fn publish(session: &Session) -> Result<()> {
-    if session.persist_state.transcript_stripped || session.event_state.auxiliary_stripped {
+    if session.event_state.persist_state.transcript_stripped || session.event_state.auxiliary_stripped {
         return Ok(());
     }
     publish_with_auxiliary(session, session.auxiliary_value())
 }
 
 pub(super) fn publish_with_auxiliary(session: &Session, auxiliary: Value) -> Result<()> {
-    if session.persist_state.transcript_stripped || session.event_state.auxiliary_stripped {
+    if session.event_state.persist_state.transcript_stripped || session.event_state.auxiliary_stripped {
         return Ok(());
     }
     let paths = session
@@ -304,7 +304,7 @@ fn restore_inner(
     if let Some((_, payload)) = &compaction {
         session.restore_event_compaction(payload, (record.active_start, record.active_start + active_count));
     }
-    session.event_state = event_store::EventState {
+    *session.event_state = event_store::EventState {
         source_metadata: Some(Arc::new(source_metadata)),
         paths: Some(paths.clone()),
         bound_id: Some(id.as_str().into()),
@@ -312,17 +312,17 @@ fn restore_inner(
         source_hash: Some(record.source_hash),
         active_start: record.active_start,
         explicit_head,
-        prefix_usage: record.prefix_usage,
+        prefix_usage: record.prefix_usage.map(Box::new),
         prefix_visible: record.prefix_visible,
         compaction_executable: record.compaction_executable,
         tools: record.tools,
-        auxiliary: json!({"compaction":session.compaction}),
         ..Default::default()
     };
-    session.event_state.identity = Some(session.route_identity());
+    session.event_state.record_compaction(session.compaction.as_ref())?;
+    session.event_state.identity = Some(Box::new(session.route_identity()));
     let binding = session.restore_local_runtime(paths, id)?;
     session.event_state.confirmed_binding = binding.journal().cloned().map(Box::new);
-    session.event_state.local_binding = Some(super::event_wire::LocalRuntime::capture(&session));
+    session.event_state.local_binding = Some(Box::new(super::event_wire::LocalRuntime::capture(&session)));
     session.refresh_agent_model_overrides()?;
     let metadata = session.event_metadata()?;
     session.event_state.set_metadata(metadata);

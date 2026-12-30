@@ -632,7 +632,7 @@ impl Agent {
                 self.queue_soft_interrupt(text, Vec::new(), false, SoftInterruptSource::System);
                 self.advisor_blocker_turn = Some(turn);
             } else {
-                Agent::merge_system_reminder(&mut self.current_turn_system_reminder, &text);
+                self.merge_current_turn_reminder(&text);
             }
         }
     }

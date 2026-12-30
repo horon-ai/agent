@@ -14,21 +14,112 @@ use horon_agent_base::durable_runtime::{
     Binding, DurableRuntimeStore, Payload, RunStarted, RunStopped, StopCause as JournalStopCause,
 };
 use horon_agent_base::session::RowLanding;
-use std::sync::{Mutex, PoisonError};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, PoisonError, mpsc as std_mpsc};
 
 /// One session's journal, or `None` until a row needs it.
 type RunJournal = Arc<Mutex<Option<DurableRuntimeStore>>>;
 
-/// The session journals this process already replayed.
+/// Bounded LRU of open session journals.
 ///
 /// Reopening a journal replays it, and a run boundary is once per turn, so
-/// reopening per turn would turn every turn into a full journal replay. The
-/// store is kept instead and reused: it already catches up on rows other writers
-/// appended before every append, so a cached handle never serves stale state.
+/// keeping the most recently active sessions warm avoids replay on rapid turns
+/// while preventing an idle 40-session daemon from holding every journal's
+/// `BTreeMap<String, RunEntry>` resident forever.
+const MAX_CACHED_JOURNALS: usize = 8;
+
+struct CachedJournal {
+    journal: RunJournal,
+    last_used: u64,
+}
+
+static RUN_JOURNALS: LazyLock<Mutex<HashMap<PathBuf, CachedJournal>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+static JOURNAL_TOUCH_SEQ: AtomicU64 = AtomicU64::new(1);
+
+/// Fixed lazy idle-retiring worker pool for run-row durability writes.
 ///
-/// Each journal has a lock of its own, because a row is flushed under it and one
-/// session's disk is no reason for another session to wait.
-static RUN_JOURNALS: LazyLock<Mutex<HashMap<PathBuf, RunJournal>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+/// Spawning an OS thread per `begin_run` / `finish_run` row creates two threads
+/// per session turn and fragments allocator magazines under concurrent turns.
+/// Two pooled workers serialize per-session writes with the same synchronous
+/// durability guarantee and retire after 100ms idle so no thread or stack stays
+/// resident between turns.
+const RUN_JOURNAL_WORKERS: usize = 2;
+const RUN_JOURNAL_WORKER_IDLE: Duration = Duration::from_millis(100);
+
+type JournalJob = Box<dyn FnOnce() + Send>;
+
+struct JournalWorker {
+    index: usize,
+    tx: std_mpsc::Sender<JournalJob>,
+    running: Mutex<bool>,
+    rx: Mutex<std_mpsc::Receiver<JournalJob>>,
+}
+
+static JOURNAL_POOL: [std::sync::OnceLock<JournalWorker>; RUN_JOURNAL_WORKERS] =
+    [const { std::sync::OnceLock::new() }; RUN_JOURNAL_WORKERS];
+
+impl JournalWorker {
+    fn new(index: usize) -> Self {
+        let (tx, rx) = std_mpsc::channel();
+        Self {
+            index,
+            tx,
+            running: Mutex::new(false),
+            rx: Mutex::new(rx),
+        }
+    }
+
+    fn dispatch(&'static self, job: JournalJob) {
+        let mut running = lock(&self.running);
+        if !*running {
+            match std::thread::Builder::new()
+                .name(format!("run-journal-{}", self.index))
+                .spawn(move || self.work())
+            {
+                Ok(_) => *running = true,
+                Err(_) => {
+                    drop(running);
+                    std::thread::spawn(job);
+                    return;
+                }
+            }
+        }
+        if let Err(std_mpsc::SendError(job)) = self.tx.send(job) {
+            drop(running);
+            std::thread::spawn(job);
+        }
+    }
+
+    fn work(&self) {
+        let rx = lock(&self.rx);
+        loop {
+            match rx.recv_timeout(RUN_JOURNAL_WORKER_IDLE) {
+                Ok(job) => job(),
+                Err(_) => {
+                    let mut running = lock(&self.running);
+                    match rx.try_recv() {
+                        Ok(job) => {
+                            drop(running);
+                            job();
+                        }
+                        Err(_) => {
+                            *running = false;
+                            return;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn journal_worker(session_id: &str) -> &'static JournalWorker {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    session_id.hash(&mut hasher);
+    let idx = (hasher.finish() % RUN_JOURNAL_WORKERS as u64) as usize;
+    JOURNAL_POOL[idx].get_or_init(|| JournalWorker::new(idx))
+}
 
 /// A `run.started` write still running, and the binding it confirms if it lands.
 struct PendingStart {
@@ -57,7 +148,7 @@ fn lock<T>(shared: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     shared.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Write one run row to `session_id`'s journal on a dedicated OS thread.
+/// Write one run row to `session_id`'s journal on a pooled worker thread.
 ///
 /// The answer is returned rather than awaited, because this entry point must
 /// reach its turn and publish its terminal event without yielding: an await in
@@ -70,15 +161,16 @@ fn dispatch_run_row(
     payload: Payload,
     written: impl FnOnce() + Send + 'static,
 ) -> RowLanding {
+    let worker = journal_worker(session_id);
     let session_id = session_id.to_string();
     let run_id = run_id.to_string();
     let landing = RowLanding::default();
     let answer = landing.clone();
-    std::thread::spawn(move || {
+    worker.dispatch(Box::new(move || {
         let append = std::panic::AssertUnwindSafe(|| append_run_row(&session_id, &run_id, payload, written));
         // Whoever waits must hear from this thread even when it panics.
         answer.settle(std::panic::catch_unwind(append).unwrap_or(false));
-    });
+    }));
     landing
 }
 
@@ -88,7 +180,28 @@ fn append_run_row(session_id: &str, run_id: &str, payload: Payload, written: imp
         logging::warn(&format!("run row not recorded for {session_id}: no agent home"));
         return false;
     };
-    let journal = Arc::clone(lock(&RUN_JOURNALS).entry(journal_key(root, session_id)).or_default());
+    let key = journal_key(root, session_id);
+    let journal = {
+        let mut journals = lock(&RUN_JOURNALS);
+        let touch = JOURNAL_TOUCH_SEQ.fetch_add(1, Ordering::Relaxed);
+        let entry = journals.entry(key.clone()).or_insert_with(|| CachedJournal {
+            journal: Arc::new(Mutex::new(None)),
+            last_used: touch,
+        });
+        entry.last_used = touch;
+        let handle = Arc::clone(&entry.journal);
+        if journals.len() > MAX_CACHED_JOURNALS {
+            let victim = journals
+                .iter()
+                .filter(|(k, v)| *k != &key && Arc::strong_count(&v.journal) == 1)
+                .min_by_key(|(_, v)| v.last_used)
+                .map(|(k, _)| k.clone());
+            if let Some(victim) = victim {
+                journals.remove(&victim);
+            }
+        }
+        handle
+    };
     let mut journal = lock(&journal);
     let store = match &mut *journal {
         Some(store) => store,

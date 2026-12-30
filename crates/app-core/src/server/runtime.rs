@@ -365,6 +365,7 @@ impl ServerRuntime {
         if let Some(Err(e)) = result {
             crate::logging::error(&format!("{}: {}", error_prefix, e));
         }
+        crate::logging::clear_task_context();
     }
 
     async fn run_debug_stream(self, stream: Stream, server_start_time: Instant, cancellation: CancellationToken) {
@@ -403,5 +404,6 @@ impl ServerRuntime {
         } {
             crate::logging::error(&format!("Debug client error: {}", e));
         }
+        crate::logging::clear_task_context();
     }
 }

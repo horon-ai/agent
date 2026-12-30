@@ -92,7 +92,7 @@ pub(super) fn base_system_prompt_parts(working_dir: Option<&Path>) -> Vec<String
 /// session, a cleared conversation, a new working directory), so a request that
 /// changed nothing reads no file and an edit made mid-session cannot move the
 /// cached prefix.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StaticPromptSources {
     /// The base prompt as read, kept so a persona switch re-applies without
     /// reading the file again.

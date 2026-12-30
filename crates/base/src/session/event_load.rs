@@ -49,7 +49,7 @@ impl Session {
             super::event_cache::restore_startup_stub(&paths, &id)?
         };
         if let Some(mut session) = restored {
-            session.event_state.external_source = external_source;
+            session.event_state.external_source = external_source.map(Box::new);
             return Ok(session);
         }
         let head = selected(&paths, &id)?;
@@ -159,22 +159,21 @@ impl Session {
         }
         let binding = session.restore_local_runtime(&paths, &id)?;
         let log = super::event_store::read_log_to(&paths, &id, scanned)?;
-        session.event_state = EventState {
+        *session.event_state = EventState {
             source_metadata: Some(Arc::new(projection.metadata().clone())),
-            local_binding: Some(super::event_wire::LocalRuntime::capture(&session)),
+            local_binding: Some(Box::new(super::event_wire::LocalRuntime::capture(&session))),
             confirmed_binding: binding.journal().cloned().map(Box::new),
-            external_source,
+            external_source: external_source.map(Box::new),
             paths: Some(paths.clone()),
             bound_id: Some(id.as_str().to_owned()),
             head: Some(projection.head().clone()),
             source_hash: log.as_ref().map(|log| log.digest.hex()),
-            log,
+            log: log.map(Box::new),
             active_start: projection.messages().len() - projection.active_messages().len(),
-            auxiliary: serde_json::json!({"compaction": session.compaction}),
             tools,
             explicit_head: super::event_store::explicit_selection(&paths, &id)?,
             compaction_executable: projection.compaction().is_some(),
-            prefix_usage: Some(super::aggregate_usage(
+            prefix_usage: Some(Box::new(super::aggregate_usage(
                 projection
                     .messages()
                     .iter()
@@ -184,7 +183,7 @@ impl Session {
                     cache_prompt_tokens: Some(0),
                     ..Default::default()
                 },
-            )),
+            ))),
             prefix_visible: projection
                 .messages()
                 .iter()
@@ -193,7 +192,8 @@ impl Session {
                 .count(),
             ..Default::default()
         };
-        session.event_state.identity = Some(session.route_identity());
+        session.event_state.record_compaction(session.compaction.as_ref())?;
+        session.event_state.identity = Some(Box::new(session.route_identity()));
         session.refresh_agent_model_overrides()?;
         session.backfill_prompt_title();
         let metadata = session.event_metadata()?;

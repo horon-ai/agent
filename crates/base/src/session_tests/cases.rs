@@ -292,7 +292,7 @@ fn save_legacy_fixture(session: &mut Session) -> Result<()> {
     session.updated_at = session.updated_at + horon_agent_time::Duration::seconds(1);
     let snapshot = session_path(&session.id)?;
     let journal = session_journal_path(&session.id)?;
-    if !snapshot.exists() || session.persist_state.messages_mode == PersistVectorMode::Full {
+    if !snapshot.exists() || session.event_state.persist_state.messages_mode == PersistVectorMode::Full {
         let mut old = session.history_snapshot()?;
         old.status = SessionStatus::Closed;
         old.last_pid = None;
@@ -306,7 +306,7 @@ fn save_legacy_fixture(session: &mut Session) -> Result<()> {
         meta.last_pid = None;
         let entry = SessionJournalEntry {
             meta,
-            append_messages: session.active_context()[session.persist_state.messages_len..].to_vec(),
+            append_messages: session.active_context()[session.event_state.persist_state.messages_len..].to_vec(),
             append_env_snapshots: Vec::new(),
             append_memory_injections: Vec::new(),
             append_replay_events: Vec::new(),

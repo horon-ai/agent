@@ -9,10 +9,19 @@
 
 use super::*;
 
+#[derive(Default)]
+pub(super) struct PromptToolCaches {
+    pub(super) listed_tools_index: Option<ListedToolsIndex>,
+    pub(super) static_token_estimate: Option<((usize, u64), usize)>,
+    pub(super) eager_tools_signature: Option<EagerToolsSignatureCache>,
+    pub(super) mcp_surface_eager: Option<bool>,
+}
+
 impl Agent {
     pub(super) fn refresh_agents_md_snapshot(&mut self) {
         let working_dir = self.session.working_dir.as_deref().map(std::path::Path::new);
-        self.agents_md_snapshot = crate::prompt::load_agents_md_files_from_dir(working_dir);
+        let (text, info) = crate::prompt::load_agents_md_files_from_dir(working_dir);
+        self.agents_md_snapshot = shared_tools::share_agents_md_snapshot((text.map(shared_tools::share_str), info));
         self.refresh_static_prompt_sources();
         self.refresh_prompt_skills_snapshot();
     }
@@ -26,8 +35,9 @@ impl Agent {
         self.persona_generation = crate::persona_session::generation();
         let (persona, mode) = crate::persona_session::resolve_for_session(&self.session.id, working_dir);
         crate::persona_session::record_applied(&self.session.id, working_dir, &persona);
-        self.static_prompt_sources =
-            crate::prompt::StaticPromptSources::load_with_persona(working_dir, is_subagent, &persona, mode);
+        self.static_prompt_sources = shared_tools::share_static_prompt_sources(
+            crate::prompt::StaticPromptSources::load_with_persona(working_dir, is_subagent, &persona, mode),
+        );
         self.applied_persona_key = crate::persona_session::applied_key(&persona, mode);
     }
 
@@ -51,7 +61,9 @@ impl Agent {
         if key == self.applied_persona_key {
             return;
         }
-        self.static_prompt_sources.apply_persona(&persona, mode);
+        let mut updated = (*self.static_prompt_sources).clone();
+        updated.apply_persona(&persona, mode);
+        self.static_prompt_sources = shared_tools::share_static_prompt_sources(updated);
         self.applied_persona_key = key;
     }
 
@@ -63,16 +75,24 @@ impl Agent {
         horon_agent_base::rules::register_session_role(&self.session.id, is_subagent);
         if is_subagent {
             let working_dir = self.session.working_dir.as_deref().map(std::path::Path::new);
-            self.static_prompt_sources.reload_rules(working_dir, true);
+            let mut updated = (*self.static_prompt_sources).clone();
+            updated.reload_rules(working_dir, true);
+            self.static_prompt_sources = shared_tools::share_static_prompt_sources(updated);
         }
-        self.prompt_skills_snapshot = self.current_prompt_skill_infos();
-        self.prompt_skills_section = crate::prompt::build_available_skills_section(&self.prompt_skills_snapshot);
+        let skills = self.current_prompt_skill_infos();
+        self.prompt_skills_section =
+            crate::prompt::build_available_skills_section(&skills).map(shared_tools::share_str);
         self.refresh_subagent_roster();
-        self.announced_skills = self
-            .prompt_skills_snapshot
-            .iter()
-            .map(|skill| skill.name.clone())
-            .collect();
+        if skills.is_empty() {
+            if let Some(cold) = self.cold.as_deref_mut() {
+                cold.prompt_skills_snapshot.clear();
+                cold.announced_skills.clear();
+            }
+        } else {
+            let cold = self.cold_mut();
+            cold.announced_skills = skills.iter().map(|skill| skill.name.clone()).collect();
+            cold.prompt_skills_snapshot = skills;
+        }
         self.announced_skills_scan_index = 0;
     }
 
@@ -83,7 +103,7 @@ impl Agent {
             None
         } else {
             let working_dir = self.session.working_dir.as_deref().map(std::path::Path::new);
-            super::prompting::swarm_delegation::custom_roster(working_dir)
+            super::prompting::swarm_delegation::custom_roster(working_dir).map(shared_tools::share_str)
         };
     }
 
@@ -214,18 +234,58 @@ impl Agent {
 
     /// Whether the listed-tools index has been stored, without copying it.
     pub(super) fn listed_tools_index_built(&self) -> bool {
-        self.listed_tools_index
+        self.prompt_tool_caches
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .is_some()
+            .as_deref()
+            .is_some_and(|caches| caches.listed_tools_index.is_some())
+    }
+
+    pub(super) fn store_listed_tools_index(&self, index: ListedToolsIndex) {
+        self.prompt_tool_caches
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get_or_insert_with(Box::default)
+            .listed_tools_index = Some(index);
+    }
+
+    pub(super) fn mcp_surface_eager_cached(&self) -> Option<bool> {
+        self.prompt_tool_caches
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .as_deref()
+            .and_then(|caches| caches.mcp_surface_eager)
+    }
+
+    pub(super) fn set_mcp_surface_eager_if_unset(&self, eager: bool) {
+        let mut guard = self
+            .prompt_tool_caches
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let caches = guard.get_or_insert_with(Box::default);
+        if caches.mcp_surface_eager.is_none() {
+            caches.mcp_surface_eager = Some(eager);
+        }
+    }
+
+    pub(super) fn clear_mcp_surface_eager(&self) {
+        if let Some(caches) = self
+            .prompt_tool_caches
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .as_deref_mut()
+        {
+            caches.mcp_surface_eager = None;
+        }
     }
 
     /// Whether the stored index names `mcp_search`, without cloning its rows.
     pub(super) fn listed_tools_names_mcp_surface(&self) -> Option<bool> {
-        self.listed_tools_index
+        self.prompt_tool_caches
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .as_ref()
+            .as_deref()
+            .and_then(|caches| caches.listed_tools_index.as_ref())
             .map(|index| index.names_mcp_surface)
     }
 
@@ -235,12 +295,12 @@ impl Agent {
     /// section and a warning: guessing here would seed the cached prefix with a
     /// list the session never resolved, and staying silent would hide a missing
     /// call site.
-    pub(crate) fn listed_tools_section(&self) -> Option<String> {
+    pub(crate) fn listed_tools_section(&self) -> Option<Arc<str>> {
         let slot = self
-            .listed_tools_index
+            .prompt_tool_caches
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if let Some(index) = slot.as_ref() {
+        if let Some(index) = slot.as_deref().and_then(|caches| caches.listed_tools_index.as_ref()) {
             return index.section.clone();
         }
         drop(slot);
@@ -251,17 +311,18 @@ impl Agent {
     /// Cached hash, byte length, and count of eager tools for a locked
     /// `Arc<[ToolDefinition]>` snapshot.
     pub(super) fn eager_tools_signature(&self, tools: &Arc<[ToolDefinition]>) -> EagerToolsSignature {
-        let mut cache = self
-            .eager_tools_signature_cache
+        let mut guard = self
+            .prompt_tool_caches
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if let Some(cached) = cache.as_ref()
+        let caches = guard.get_or_insert_with(Box::default);
+        if let Some(cached) = caches.eager_tools_signature.as_ref()
             && std::ptr::eq(cached.tools.as_ptr(), Arc::as_ptr(tools))
         {
             return cached.signature;
         }
         let signature = compute_eager_tools_signature(tools);
-        *cache = Some(EagerToolsSignatureCache {
+        caches.eager_tools_signature = Some(EagerToolsSignatureCache {
             tools: Arc::downgrade(tools),
             signature,
         });
@@ -277,23 +338,24 @@ impl Agent {
         if split.static_part.is_empty() {
             return split.estimated_tokens();
         }
-        let mut cache = self
-            .static_token_estimate
+        let mut guard = self
+            .prompt_tool_caches
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let caches = guard.get_or_insert_with(Box::default);
         let identity = (
             split.static_part.len(),
             super::stable_hash::stable_hash_str(&split.static_part),
         );
-        let static_tokens = match *cache {
+        let static_tokens = match caches.static_token_estimate {
             Some((estimated, tokens)) if estimated == identity => tokens,
             _ => {
                 let tokens = crate::util::estimate_tokens(&split.static_part);
-                *cache = Some((identity, tokens));
+                caches.static_token_estimate = Some((identity, tokens));
                 tokens
             }
         };
-        drop(cache);
+        drop(guard);
         if split.dynamic_part.is_empty() {
             static_tokens
         } else {
@@ -328,13 +390,13 @@ pub(crate) fn compute_eager_tools_signature(tools: &[ToolDefinition]) -> EagerTo
 /// rows when they were stored.
 pub(crate) struct ListedToolsIndex {
     pub(super) names_mcp_surface: bool,
-    pub(super) section: Option<String>,
+    pub(super) section: Option<Arc<str>>,
 }
 
 impl ListedToolsIndex {
     pub(super) fn new(rows: Vec<(String, String)>) -> Self {
         let names_mcp_surface = rows.iter().any(|(name, _)| name == "mcp_search");
-        let section = crate::prompt::build_additional_tools_section(&rows);
+        let section = crate::prompt::build_additional_tools_section(&rows).map(shared_tools::share_str);
         Self {
             names_mcp_surface,
             section,

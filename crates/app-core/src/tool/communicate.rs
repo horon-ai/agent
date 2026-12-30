@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 
 const REQUEST_ID: u64 = 1;
 
@@ -1709,8 +1709,8 @@ fn format_swarm_model_list(
 pub struct CommunicateTool {
     /// Full tool description including the user-tunable swarm prompt
     /// (model-routing guidance loaded from `swarm-prompt.md`). Computed once at
-    /// registry construction; sessions without a prompt of their own share one.
-    description: Cow<'static, str>,
+    /// registry construction; sessions with identical text share one `Arc<str>`.
+    description: Arc<str>,
 }
 
 impl CommunicateTool {
@@ -1724,13 +1724,33 @@ impl CommunicateTool {
             };
             format!("{BASE_DESCRIPTION}\n\nSwarm prompt (user-tunable via {path}):\n{body}")
         }
-        static BUILT_IN: LazyLock<String> =
-            LazyLock::new(|| describe(crate::prompt::DEFAULT_SWARM_PROMPT.trim(), "~/.horon/swarm-prompt.md"));
+        fn share_description(text: String) -> Arc<str> {
+            use std::sync::{Mutex, PoisonError, Weak};
+            static IN_USE: Mutex<Vec<Weak<str>>> = Mutex::new(Vec::new());
+            let mut entries = IN_USE.lock().unwrap_or_else(PoisonError::into_inner);
+            entries.retain(|entry| entry.strong_count() > 0);
+            if let Some(same) = entries
+                .iter()
+                .filter_map(Weak::upgrade)
+                .find(|entry| &**entry == text.as_str())
+            {
+                return same;
+            }
+            let shared: Arc<str> = text.into();
+            entries.push(Arc::downgrade(&shared));
+            shared
+        }
+        static BUILT_IN: LazyLock<Arc<str>> = LazyLock::new(|| {
+            Arc::from(describe(
+                crate::prompt::DEFAULT_SWARM_PROMPT.trim(),
+                "~/.horon/swarm-prompt.md",
+            ))
+        });
         let path = crate::storage::home_file("swarm-prompt.md");
         let description = match crate::prompt::load_swarm_prompt(None) {
-            Cow::Borrowed(_) if path == "~/.horon/swarm-prompt.md" => Cow::Borrowed(BUILT_IN.as_str()),
-            Cow::Borrowed(prompt) => Cow::Owned(describe(prompt, &path)),
-            Cow::Owned(prompt) => Cow::Owned(describe(&prompt, &path)),
+            Cow::Borrowed(_) if path == "~/.horon/swarm-prompt.md" => Arc::clone(&BUILT_IN),
+            Cow::Borrowed(prompt) => share_description(describe(prompt, &path)),
+            Cow::Owned(prompt) => share_description(describe(&prompt, &path)),
         };
         Self { description }
     }

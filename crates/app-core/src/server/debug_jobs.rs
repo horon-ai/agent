@@ -122,6 +122,8 @@ pub(super) async fn maybe_start_async_debug_job(
                 let mut agent = agent.lock().await;
                 agent.run_once_capture(&msg).await
             };
+            crate::logging::clear_task_context();
+            super::heap_release::after_turn();
             let partial_output = if result.is_err() {
                 let agent = agent.lock().await;
                 agent.last_assistant_text()

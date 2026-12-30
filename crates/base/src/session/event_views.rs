@@ -19,9 +19,9 @@ impl Session {
         self.replace_messages(parent.history_messages()?);
         crate::spawn_context::copy(&parent.id, &self.id)?;
         self.parent_id = Some(parent.id.clone());
-        self.event_state.fork_source = Some(serde_json::json!({
+        self.event_state.fork_source = Some(Box::new(serde_json::json!({
             "source_session_id":parent.id,"source_head_event_id":parent.selected_event_head()
-        }));
+        })));
         Ok(())
     }
 
@@ -51,9 +51,9 @@ impl Session {
         self.replace_messages(history);
         crate::spawn_context::copy(&parent.id, &self.id)?;
         self.parent_id = Some(parent.id.clone());
-        self.event_state.fork_source = Some(serde_json::json!({
+        self.event_state.fork_source = Some(Box::new(serde_json::json!({
             "source_session_id":parent.id,"source_head_event_id":parent.selected_event_head()
-        }));
+        })));
         Ok(kept)
     }
 
@@ -107,10 +107,10 @@ impl Session {
             tools.append(&message.message)?;
         }
         self.event_state.tools = tools;
-        if !self.persist_state.transcript_stripped {
+        if !self.event_state.persist_state.transcript_stripped {
             self.messages = projection.active_messages().iter().map(|m| m.message.clone()).collect();
             self.event_state.active_start = projection.messages().len() - self.messages.len();
-            self.event_state.prefix_usage = Some(super::aggregate_usage(
+            self.event_state.prefix_usage = Some(Box::new(super::aggregate_usage(
                 projection
                     .messages()
                     .iter()
@@ -120,7 +120,7 @@ impl Session {
                     cache_prompt_tokens: Some(0),
                     ..Default::default()
                 },
-            ));
+            )));
             self.event_state.prefix_visible = projection
                 .messages()
                 .iter()
@@ -173,7 +173,7 @@ impl Session {
         let id = store::SessionId::parse(self.event_state.bound_id.as_deref().unwrap_or(&self.id))?;
         let graph = event_store::graph(paths, &id)?;
         let projection = graph.replay(self.event_state.head.as_ref())?;
-        if self.persist_state.transcript_stripped {
+        if self.event_state.persist_state.transcript_stripped {
             return Ok(projection.messages().iter().map(|m| m.message.clone()).collect());
         }
         let mut history = projection
@@ -191,7 +191,7 @@ impl Session {
     /// Every turn asks, so only a session whose transcript was stripped from
     /// memory reads the log for it.
     pub fn history_message_count(&self) -> Result<usize> {
-        if self.persist_state.transcript_stripped {
+        if self.event_state.persist_state.transcript_stripped {
             return Ok(self.history_messages()?.len());
         }
         Ok(self.event_state.active_start + self.messages.len())
@@ -203,7 +203,7 @@ impl Session {
         let mut result = self.clone();
         result.messages = history;
         result.event_state = Default::default();
-        result.persist_state.transcript_stripped = false;
+        result.event_state.persist_state.transcript_stripped = false;
         result.reset_provider_messages_cache();
         Ok(result)
     }
@@ -231,12 +231,12 @@ impl Session {
         let id = store::SessionId::parse(self.event_state.bound_id.as_deref().unwrap_or(&self.id))?;
         let pages =
             store::HistoryPages::open(paths, &id, self.event_state.head.as_ref(), &store::ReadProbe::default())?;
-        let resident = if self.persist_state.transcript_stripped {
+        let resident = if self.event_state.persist_state.transcript_stripped {
             &[][..]
         } else {
             &self.messages[..]
         };
-        let prefix_end = if self.persist_state.transcript_stripped {
+        let prefix_end = if self.event_state.persist_state.transcript_stripped {
             pages.len()
         } else {
             self.event_state.active_start.min(pages.len())
@@ -336,7 +336,7 @@ impl Session {
 
     /// Clear selects a new empty root in this identity, preserving every old branch.
     pub fn clear_event_branch(&mut self) -> Result<()> {
-        if !self.persist_state.snapshot_exists || self.has_unsaved_event_changes()? {
+        if !self.event_state.persist_state.snapshot_exists || self.has_unsaved_event_changes()? {
             self.save_prepared()?;
         }
         self.replace_messages(Vec::new());

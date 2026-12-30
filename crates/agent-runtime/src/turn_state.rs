@@ -547,8 +547,16 @@ pub fn outcome_for_stop_reason(stop_reason: Option<&str>) -> TurnOutcome {
 }
 
 /// Progress and exit state for one turn.
+///
+/// Lazily boxed so idle sessions keep an 8-byte `None` instead of ~200 bytes
+/// of per-turn retry counters and buffers.
 #[derive(Debug, Default)]
 pub struct TurnState {
+    inner: Option<Box<TurnStateInner>>,
+}
+
+#[derive(Debug, Default)]
+struct TurnStateInner {
     context_limit_retries: u32,
     rate_limit_retries: u32,
     incomplete_continuations: u32,
@@ -571,53 +579,71 @@ impl TurnState {
         Self::default()
     }
 
+    fn inner_mut(&mut self) -> &mut TurnStateInner {
+        self.inner.get_or_insert_with(Box::default)
+    }
+
     pub fn context_limit_retries(&self) -> u32 {
-        self.context_limit_retries
+        self.inner.as_deref().map_or(0, |inner| inner.context_limit_retries)
     }
 
     pub fn record_context_limit_retry(&mut self) -> u32 {
-        self.context_limit_retries = self.context_limit_retries.saturating_add(1);
-        self.context_limit_retries
+        let inner = self.inner_mut();
+        inner.context_limit_retries = inner.context_limit_retries.saturating_add(1);
+        inner.context_limit_retries
     }
 
     pub fn reset_context_limit_retries(&mut self) {
-        self.context_limit_retries = 0;
+        if let Some(inner) = self.inner.as_deref_mut() {
+            inner.context_limit_retries = 0;
+        }
     }
 
     /// The session model a model fallback moved away from, until it is restored.
     pub fn model_fallback_original(&self) -> Option<&str> {
-        self.model_fallback_original.as_deref()
+        self.inner
+            .as_deref()
+            .and_then(|inner| inner.model_fallback_original.as_deref())
     }
 
     pub fn set_model_fallback_original(&mut self, model: String) {
-        self.model_fallback_original = Some(model);
+        self.inner_mut().model_fallback_original = Some(model);
     }
 
     pub fn take_model_fallback_original(&mut self) -> Option<String> {
-        self.model_fallback_original.take()
+        self.inner
+            .as_deref_mut()
+            .and_then(|inner| inner.model_fallback_original.take())
     }
 
     /// The fallback entries this turn already spent, oldest first.
     pub fn model_fallback_tried(&self) -> &[String] {
-        &self.model_fallback_tried
+        self.inner
+            .as_deref()
+            .map_or(&[], |inner| inner.model_fallback_tried.as_slice())
     }
 
     pub fn record_model_fallback_tried(&mut self, model: String) -> usize {
-        self.model_fallback_tried.push(model);
-        self.model_fallback_tried.len()
+        let inner = self.inner_mut();
+        inner.model_fallback_tried.push(model);
+        inner.model_fallback_tried.len()
     }
 
     pub fn clear_model_fallback_tried(&mut self) {
-        self.model_fallback_tried.clear();
+        if let Some(inner) = self.inner.as_deref_mut() {
+            inner.model_fallback_tried.clear();
+        }
     }
 
     /// The provider profiles this turn gave up on, oldest first.
     pub fn failed_profiles(&self) -> &[String] {
-        &self.failed_profiles
+        self.inner
+            .as_deref()
+            .map_or(&[], |inner| inner.failed_profiles.as_slice())
     }
 
     pub fn record_failed_profile(&mut self, profile: String) {
-        self.failed_profiles.push(profile);
+        self.inner_mut().failed_profiles.push(profile);
     }
 
     /// Start the retry budgets over for a request that moves to another
@@ -625,54 +651,66 @@ impl TurnState {
     /// model a fallback moved away from belongs to the last provider too, so it
     /// is no longer owed a restore.
     pub fn begin_provider(&mut self) {
-        self.rate_limit_retries = 0;
-        self.context_limit_retries = 0;
-        self.model_fallback_original = None;
-        self.model_fallback_tried.clear();
+        if let Some(inner) = self.inner.as_deref_mut() {
+            inner.rate_limit_retries = 0;
+            inner.context_limit_retries = 0;
+            inner.model_fallback_original = None;
+            inner.model_fallback_tried.clear();
+        }
     }
 
     pub fn rate_limit_retries(&self) -> u32 {
-        self.rate_limit_retries
+        self.inner.as_deref().map_or(0, |inner| inner.rate_limit_retries)
     }
 
     pub fn record_rate_limit_retry(&mut self) -> u32 {
-        self.rate_limit_retries = self.rate_limit_retries.saturating_add(1);
-        self.rate_limit_retries
+        let inner = self.inner_mut();
+        inner.rate_limit_retries = inner.rate_limit_retries.saturating_add(1);
+        inner.rate_limit_retries
     }
 
     pub fn incomplete_continuations(&self) -> u32 {
-        self.incomplete_continuations
+        self.inner.as_deref().map_or(0, |inner| inner.incomplete_continuations)
     }
 
     pub fn record_incomplete_continuation(&mut self) -> u32 {
-        self.incomplete_continuations = self.incomplete_continuations.saturating_add(1);
-        self.incomplete_continuations
+        let inner = self.inner_mut();
+        inner.incomplete_continuations = inner.incomplete_continuations.saturating_add(1);
+        inner.incomplete_continuations
     }
 
     pub fn empty_post_tool_continuations(&self) -> u32 {
-        self.empty_post_tool_continuations
+        self.inner
+            .as_deref()
+            .map_or(0, |inner| inner.empty_post_tool_continuations)
     }
 
     pub fn record_empty_post_tool_continuation(&mut self) -> u32 {
-        self.empty_post_tool_continuations = self.empty_post_tool_continuations.saturating_add(1);
-        self.empty_post_tool_continuations
+        let inner = self.inner_mut();
+        inner.empty_post_tool_continuations = inner.empty_post_tool_continuations.saturating_add(1);
+        inner.empty_post_tool_continuations
     }
 
     pub fn fable_guardrail_reconsiderations(&self) -> u32 {
-        self.fable_guardrail_reconsiderations
+        self.inner
+            .as_deref()
+            .map_or(0, |inner| inner.fable_guardrail_reconsiderations)
     }
 
     pub fn record_fable_guardrail_reconsideration(&mut self) -> u32 {
-        self.fable_guardrail_reconsiderations = self.fable_guardrail_reconsiderations.saturating_add(1);
-        self.fable_guardrail_reconsiderations
+        let inner = self.inner_mut();
+        inner.fable_guardrail_reconsiderations = inner.fable_guardrail_reconsiderations.saturating_add(1);
+        inner.fable_guardrail_reconsiderations
     }
 
     pub fn sequential_single_tool_rounds(&self) -> u32 {
-        self.sequential_single_tool_rounds
+        self.inner
+            .as_deref()
+            .map_or(0, |inner| inner.sequential_single_tool_rounds)
     }
 
     pub fn batch_nudge_pending(&self) -> bool {
-        self.batch_nudge_pending
+        self.inner.as_deref().is_some_and(|inner| inner.batch_nudge_pending)
     }
 
     /// Fold one completed tool round into the batch-nudge counters.
@@ -682,12 +720,18 @@ impl TurnState {
     /// next request that has the `batch` tool available.
     pub fn record_tool_round(&mut self, tool_count: usize, used_batch: bool, nudge_threshold: u32) {
         if tool_count == 1 && !used_batch {
-            self.sequential_single_tool_rounds = self.sequential_single_tool_rounds.saturating_add(1);
-        } else {
-            self.sequential_single_tool_rounds = 0;
-        }
-        if self.sequential_single_tool_rounds >= nudge_threshold {
-            self.batch_nudge_pending = true;
+            let inner = self.inner_mut();
+            inner.sequential_single_tool_rounds = inner.sequential_single_tool_rounds.saturating_add(1);
+            if inner.sequential_single_tool_rounds >= nudge_threshold {
+                inner.batch_nudge_pending = true;
+            }
+        } else if let Some(inner) = self.inner.as_deref_mut() {
+            inner.sequential_single_tool_rounds = 0;
+            if inner.sequential_single_tool_rounds >= nudge_threshold {
+                inner.batch_nudge_pending = true;
+            }
+        } else if nudge_threshold == 0 {
+            self.inner_mut().batch_nudge_pending = true;
         }
     }
 
@@ -696,68 +740,85 @@ impl TurnState {
     /// Returns false and leaves the nudge owed when `batch` is not registered,
     /// so the reminder still reaches the model once it is.
     pub fn take_batch_nudge(&mut self, batch_available: bool) -> bool {
-        if !(self.batch_nudge_pending && batch_available) {
+        let Some(inner) = self.inner.as_deref_mut() else {
+            return false;
+        };
+        if !(inner.batch_nudge_pending && batch_available) {
             return false;
         }
-        self.batch_nudge_pending = false;
-        self.sequential_single_tool_rounds = 0;
+        inner.batch_nudge_pending = false;
+        inner.sequential_single_tool_rounds = 0;
         true
     }
 
     pub fn consecutive_malformed_tool_rounds(&self) -> u32 {
-        self.consecutive_malformed_tool_rounds
+        self.inner
+            .as_deref()
+            .map_or(0, |inner| inner.consecutive_malformed_tool_rounds)
     }
 
     pub fn record_malformed_tool_round(&mut self) -> u32 {
-        self.consecutive_malformed_tool_rounds = self.consecutive_malformed_tool_rounds.saturating_add(1);
-        self.consecutive_malformed_tool_rounds
+        let inner = self.inner_mut();
+        inner.consecutive_malformed_tool_rounds = inner.consecutive_malformed_tool_rounds.saturating_add(1);
+        inner.consecutive_malformed_tool_rounds
     }
 
     pub fn reset_consecutive_malformed_tool_rounds(&mut self) {
-        self.consecutive_malformed_tool_rounds = 0;
+        if let Some(inner) = self.inner.as_deref_mut() {
+            inner.consecutive_malformed_tool_rounds = 0;
+        }
     }
 
     pub fn unparsed_tool_markup_nudges(&self) -> u32 {
-        self.unparsed_tool_markup_nudges
+        self.inner
+            .as_deref()
+            .map_or(0, |inner| inner.unparsed_tool_markup_nudges)
     }
 
     pub fn record_unparsed_tool_markup_nudge(&mut self) -> u32 {
-        self.unparsed_tool_markup_nudges = self.unparsed_tool_markup_nudges.saturating_add(1);
-        self.unparsed_tool_markup_nudges
+        let inner = self.inner_mut();
+        inner.unparsed_tool_markup_nudges = inner.unparsed_tool_markup_nudges.saturating_add(1);
+        inner.unparsed_tool_markup_nudges
     }
 
     pub fn auto_continuations(&self) -> u8 {
-        self.auto_continuations
+        self.inner.as_deref().map_or(0, |inner| inner.auto_continuations)
     }
 
     /// Spend one automatic continuation, never past the shared cap.
     pub fn record_auto_continuation(&mut self) -> u8 {
-        self.auto_continuations = self.auto_continuations.saturating_add(1).min(MAX_AUTO_CONTINUATIONS);
-        self.auto_continuations
+        let inner = self.inner_mut();
+        inner.auto_continuations = inner.auto_continuations.saturating_add(1).min(MAX_AUTO_CONTINUATIONS);
+        inner.auto_continuations
     }
 
     pub fn final_text(&self) -> &str {
-        &self.final_text
+        self.inner.as_deref().map_or("", |inner| inner.final_text.as_str())
     }
 
     pub fn set_final_text(&mut self, text: &str) {
-        self.final_text.clear();
-        self.final_text.push_str(text);
+        if text.is_empty() && self.inner.is_none() {
+            return;
+        }
+        let inner = self.inner_mut();
+        inner.final_text.clear();
+        inner.final_text.push_str(text);
     }
 
     pub fn outcome(&self) -> Option<TurnOutcome> {
-        self.outcome
+        self.inner.as_deref().and_then(|inner| inner.outcome)
     }
 
     /// Record how the turn ended: once, and never as `Error` with final text.
     pub fn finish(&mut self, outcome: TurnOutcome) -> Result<(), TurnStateError> {
-        if let Some(previous) = self.outcome {
+        let inner = self.inner_mut();
+        if let Some(previous) = inner.outcome {
             return Err(TurnStateError::AlreadyFinished(previous));
         }
-        if outcome == TurnOutcome::Error && !self.final_text.is_empty() {
+        if outcome == TurnOutcome::Error && !inner.final_text.is_empty() {
             return Err(TurnStateError::FinalTextNotAllowed(outcome));
         }
-        self.outcome = Some(outcome);
+        inner.outcome = Some(outcome);
         Ok(())
     }
 }

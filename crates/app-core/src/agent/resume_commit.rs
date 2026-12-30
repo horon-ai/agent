@@ -86,10 +86,10 @@ impl Agent {
         // erase the new one when both name the same session.
         self.pending_resume = None;
         owed_resume_commits().insert(self.session.id.clone());
-        self.pending_resume = Some(PendingResumeCommit {
+        self.pending_resume = Some(Box::new(PendingResumeCommit {
             session_id: self.session.id.clone(),
             env_snapshot_recorded: false,
-        });
+        }));
     }
 
     /// Release the owed commit without writing it.

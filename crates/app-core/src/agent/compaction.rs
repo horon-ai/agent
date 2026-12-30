@@ -187,7 +187,7 @@ impl Agent {
             manager.generation(),
             manager.context_budget().map(|budget| budget.threshold_tokens),
         );
-        if self.idle_compaction_refused_fingerprint == Some(fingerprint) {
+        if self.cold().and_then(|c| c.idle_compaction_refused_fingerprint) == Some(fingerprint) {
             return false;
         }
         let refusal = {
@@ -201,7 +201,7 @@ impl Agent {
                     | crate::compaction::jobs::StartRefusal::BelowLead
                     | crate::compaction::jobs::StartRefusal::NoPlan
             ) {
-                self.idle_compaction_refused_fingerprint = Some(fingerprint);
+                self.cold_mut().idle_compaction_refused_fingerprint = Some(fingerprint);
             }
             logging::info(&format!(
                 "[compaction/job] idle start pre-check refused reason={}",
@@ -209,7 +209,9 @@ impl Agent {
             ));
             return false;
         }
-        self.idle_compaction_refused_fingerprint = None;
+        if let Some(cold) = self.cold.as_deref_mut() {
+            cold.idle_compaction_refused_fingerprint = None;
+        }
         let provider = self.provider.fork();
         let provider_messages = self.session.messages_for_provider_ref();
         let started = manager.maybe_start_idle_compaction_with(provider_messages, provider, persistent);
@@ -741,11 +743,11 @@ impl Agent {
             summary_text: String::new(),
             openai_encrypted_content: Some(encrypted_content),
             native_window: window,
-            native_route: Some(crate::session::StoredNativeRoute {
+            native_route: Some(Box::new(crate::session::StoredNativeRoute {
                 provider: self.provider.name().to_string(),
                 model: self.provider.model(),
                 route: self.session.route_api_method.clone(),
-            }),
+            })),
             covers_up_to_turn: compacted_count,
             original_turn_count: compacted_count,
             compacted_count: compacted_count + self.session.active_history_offset(),

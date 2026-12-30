@@ -2,6 +2,7 @@
 
 mod advisor;
 mod call_ids;
+mod cold_state;
 mod compaction;
 pub(crate) mod consult;
 mod conversation_reset;
@@ -188,7 +189,7 @@ impl Agent {
             ttl_is_estimate: crate::provider::cache_ttl_is_estimate(&provider),
             provider,
             model: model.to_string(),
-            upstream_provider: self.last_upstream_provider.clone(),
+            upstream_provider: self.cold().and_then(|c| c.last_upstream_provider.clone()),
         };
         let signature = crate::kv_cache_monitor::RequestSignature {
             system_static_hash: *system_static_hash,
@@ -256,8 +257,8 @@ fn log_agent_provider_stream_lifecycle(
         (
             "connection_type".to_string(),
             agent
-                .last_connection_type
-                .clone()
+                .cold()
+                .and_then(|c| c.last_connection_type.clone())
                 .unwrap_or_else(|| "unknown".to_string()),
         ),
         ("elapsed_ms".to_string(), api_start.elapsed().as_millis().to_string()),
@@ -278,15 +279,14 @@ pub struct Agent {
     provider: Arc<dyn Provider>,
     registry: Registry,
     skills: Arc<SkillRegistry>,
-    session: Session,
-    active_skill: Option<String>,
-    allowed_tools: Option<HashSet<String>>,
-    disabled_tools: HashSet<String>,
+    session: Box<Session>,
+    allowed_tools: Option<Arc<HashSet<String>>>,
+    disabled_tools: Arc<HashSet<String>>,
     /// The caller's own tool policy, before the active memory backend adjusted
     /// the memory tool names. Every backend switch recomputes from this, so a
     /// restricted list is never widened and switching back to `wiki` restores
     /// the `memory` tool.
-    memory_tool_policy: memory_runtime::MemoryToolPolicyBaseline,
+    memory_tool_policy: Arc<memory_runtime::MemoryToolPolicyBaseline>,
     /// The first fresh user turn after a backend or project change carries no
     /// previous-turn reference into the backend, so an extraction prompt or its
     /// replay journal cannot cite the old store's conversation.
@@ -304,62 +304,24 @@ pub struct Agent {
     /// fixed for the session: a config reload or a late registration cannot
     /// move a tool between the eager and deferred sets and bust the provider
     /// prompt cache.
-    load_tiers: crate::config::ToolLoadTiers,
+    load_tiers: Arc<crate::config::ToolLoadTiers>,
     /// The `# Additional tools` system-prompt index, frozen for the session.
     ///
-    /// It is a projection of the session-frozen tiers and the built-in registry,
-    /// so nothing mid-session can change it: unlock, compaction, a late MCP
-    /// registration, and a provider switch all leave it alone, because rewriting
-    /// the cached system prefix would cost a prompt-cache miss. `None` means "not
-    /// built yet", which the prompt builder reports once instead of guessing;
-    /// `Some` with no rows means "this session lists nothing". The section is
-    /// rendered from the rows once, when they are stored. Interior mutability
-    /// because the prompt is assembled behind `&self`.
-    listed_tools_index: std::sync::Mutex<Option<prompt_snapshot::ListedToolsIndex>>,
-    /// Whether [`Agent::listed_tools_index`] is final.
-    ///
-    /// A warmup builds the index before the session locks its tool surface, and
-    /// MCP servers finish registering around then, so the lock rebuilds it once
-    /// and freezes it here. After that only a session restore may drop it: an
-    /// unlock, a compaction, a conversation clear, or a provider switch keeps the
-    /// session and its tier snapshot, so rewriting the rows would only cost a
-    /// prompt-cache miss.
+    /// Lazily-allocated session prompt and tool-surface caches behind one lock
+    /// so an idle session holds a single `Mutex<Option<Box<...>>>` instead of
+    /// four independent mutexes.
+    prompt_tool_caches: std::sync::Mutex<Option<Box<prompt_snapshot::PromptToolCaches>>>,
+    /// Whether `listed_tools_index` inside [`Agent::prompt_tool_caches`] is final.
     listed_tools_index_frozen: std::sync::atomic::AtomicBool,
-    /// (Length, hash) of the static prompt last estimated for the prefix log line, and its tokens.
-    static_token_estimate: std::sync::Mutex<Option<((usize, u64), usize)>>,
-    /// Cached KV-cache signature of eager tools keyed by `Weak<[ToolDefinition]>`.
-    eager_tools_signature_cache: std::sync::Mutex<Option<prompt_snapshot::EagerToolsSignatureCache>>,
-    /// Whether the MCP fixed surface (`mcp_search`/`mcp_call`) stays eager.
-    ///
-    /// `None` until the tool surface first locks, then `true` when at least one
-    /// MCP server was configured. Held for the session so a server connecting
-    /// later cannot move the two schemas between the eager list and the
-    /// system-prompt index, which would cost a prompt-cache miss. Interior
-    /// mutability because the index is built behind `&self`.
-    mcp_surface_eager: std::sync::Mutex<Option<bool>>,
     /// Provider-specific session ID for conversation resume (e.g., Claude Code CLI session)
     provider_session_id: Option<String>,
-    /// Last upstream provider (OpenRouter) observed for this session
-    last_upstream_provider: Option<String>,
-    /// Last observed transport/connection type for this session
-    last_connection_type: Option<String>,
-    /// Last provider-supplied human-readable transport detail for this session
-    last_status_detail: Option<String>,
-    /// Model id that produced the most recent stored assistant response.
-    last_serving_model: Option<String>,
-    /// Pending swarm alerts to inject into the next turn
-    pending_alerts: Vec<String>,
-    /// Turn-local provider reminder, omitted from session history.
-    current_turn_system_reminder: Option<String>,
+    /// Lazily allocated cold turn, transport, skill, and tool-tracking state.
+    cold: Option<Box<cold_state::AgentCold>>,
     /// Per-turn guard that warns, then refuses identical tool calls and stops after two refusals.
-    loop_guard: loop_guard::LoopGuard,
+    loop_guard: Option<Box<loop_guard::LoopGuard>>,
     /// Shared state for turn progress, exit and recovery counters.
     turn_state: TurnState,
-    swarm_budget: Option<swarm_budget::ChildBudget>,
-    /// Tool call ids observed in the current session transcript.
-    tool_call_ids: HashSet<String>,
-    /// Tool result ids observed in the current session transcript.
-    tool_result_ids: HashSet<String>,
+    swarm_budget: Option<Box<swarm_budget::ChildBudget>>,
     /// Number of stored session messages already indexed for missing tool-output repair.
     tool_output_scan_index: usize,
     /// Soft interrupt queue: messages to inject at next safe point without cancelling
@@ -400,35 +362,24 @@ pub struct Agent {
     /// would get a surface built for the other path (for example
     /// `mcp_search` without `mcp_call` or any MCP tools).
     locked_tools_native_deferred: bool,
-    /// MCP tools already described to the model, either in the locked tool
-    /// snapshot or by a late-tool transcript announcement.
-    announced_mcp_tools: HashSet<String>,
     /// Transcript index already scanned for MCP tools described there.
     announced_mcp_scan_index: usize,
     /// AGENTS.md is session bootstrap input. Keep the captured text stable so
     /// tool writes do not mutate the provider's cacheable prefix mid-session.
-    agents_md_snapshot: (Option<String>, crate::prompt::ContextInfo),
+    agents_md_snapshot: Arc<(Option<Arc<str>>, crate::prompt::ContextInfo)>,
     /// Base prompt, overlay and preferred-tools text, captured with AGENTS.md
     /// for the same reason and refreshed at the same session boundaries.
-    static_prompt_sources: crate::prompt::StaticPromptSources,
+    static_prompt_sources: Arc<crate::prompt::StaticPromptSources>,
     /// The persona generation this agent last resolved at, and a key of the
     /// persona its static prompt carries (`crate::persona_session`).
     persona_generation: u64,
     applied_persona_key: u64,
-    /// The "Available Skills" system-prompt section is session bootstrap input
-    /// too. Installing a skill mid-session must not rewrite the cached system
-    /// prefix (that forces a KV cache miss on everything after it), so the
-    /// list is frozen here and later installs are announced in the transcript.
-    prompt_skills_snapshot: Vec<crate::prompt::SkillInfo>,
-    /// That list rendered once as the system-prompt section, so a request
-    /// copies the captured text instead of rendering it again.
-    prompt_skills_section: Option<String>,
+    /// Frozen skills list rendered once as the system-prompt section, so a
+    /// request copies the captured text instead of rendering it again.
+    prompt_skills_section: Option<Arc<str>>,
     /// The custom subagent roles named in the delegation guidance, captured
     /// with the skills list at session boundaries for the same reason.
-    subagent_roster: Option<String>,
-    /// Skill names already described to the model, either in the frozen
-    /// system-prompt list or by a late-skill transcript announcement.
-    announced_skills: HashSet<String>,
+    subagent_roster: Option<Arc<str>>,
     /// Transcript index already scanned for late-skill announcements.
     announced_skills_scan_index: usize,
     /// Whether memory features are enabled for this session
@@ -436,11 +387,11 @@ pub struct Agent {
     /// True when this session runs inside ACP or RPC protocol mode (memory defaults to `off`).
     is_protocol_mode: bool,
     /// One-step undo snapshot captured before the most recent rewind.
-    rewind_undo_snapshot: Option<RewindUndoSnapshot>,
+    rewind_undo_snapshot: Option<Box<RewindUndoSnapshot>>,
     /// Channel for tools to request stdin input from the user
     stdin_request_tx: Option<tokio::sync::mpsc::UnboundedSender<crate::tool::StdinInputRequest>>,
     /// Canonical reducer-backed view of runtime provider/model selection.
-    provider_runtime_state: ProviderRuntimeState,
+    provider_runtime_state: Box<ProviderRuntimeState>,
     /// When true, this session is an inline swarm worker: stream a throttled
     /// output tail to the global bus so the coordinator's inline gallery can
     /// render a live viewport. Off for normal sessions to avoid bus traffic.
@@ -459,16 +410,7 @@ pub struct Agent {
     /// Every external entry point refuses to start while this is set, so an
     /// attachment can deliver already-saved History first without letting a
     /// turn or tool run ahead of the commit the resumed state depends on.
-    pending_resume: Option<resume_commit::PendingResumeCommit>,
-    /// Automatic failover attempt budget for the current run chain.
-    /// Persisted separately from the session journal so a restart cannot refund attempts.
-    failover_budget: failover_budget::FailoverBudgetState,
-    /// One-shot override for the current turn's reasoning effort.
-    ///
-    /// Resolved at the start of every turn from [`Agent::armed_effort_keyword`]
-    /// and cleared at the next turn start, so an unarmed turn can never inherit
-    /// an override and the next turn returns to the configured effort.
-    turn_effort_override: Option<String>,
+    pending_resume: Option<Box<resume_commit::PendingResumeCommit>>,
     /// Keyword armed by a user-authored turn entry point, consumed at turn start.
     ///
     /// `arm_effort_keywords` only stores what the scanner found; the ladder
@@ -478,14 +420,10 @@ pub struct Agent {
     /// True when the effort was explicitly pinned (`SetReasoningEffort`), so
     /// keyword overrides cannot lower it below the pinned value.
     reasoning_effort_pinned: bool,
-    /// Model and effort from before a default model preset, until a restore.
-    model_before_preset: Option<(String, Option<String>)>,
     /// True when this agent runs inside the persistent serve/api-bridge daemon.
     /// Idle background compaction only starts here; a one-shot `run` leaves it
     /// false so it never compacts a transcript nobody will resume.
     persistent_runtime: bool,
-    /// Memoized `(cache_key, generation, threshold)` for idle compaction refusals (see `agent/compaction.rs`).
-    idle_compaction_refused_fingerprint: Option<(u64, u64, Option<usize>)>,
     /// Opted-in advisor worker, created on the first completed tool round; `None` before that, after a disable, or when off.
     advisor: Option<advisor::Handle>,
     /// Number of main-session messages the advisor has already been fed.
@@ -495,12 +433,14 @@ pub struct Agent {
     /// Non-persisted advisor override for this agent (`--advisor` or isolated workers); `None` defers to `session.advisor` and `[advisor] enabled`.
     advisor_enabled: Option<bool>,
     /// Client-negotiated A2UI session capabilities; `None` until enabled for the session.
-    a2ui_capabilities: Option<horon_agent_tool_types::a2ui::A2uiSessionCapabilities>,
+    a2ui_capabilities: Option<Box<horon_agent_tool_types::a2ui::A2uiSessionCapabilities>>,
     /// Per-turn A2UI streaming and deferred block emission state.
-    a2ui_turn: a2ui::TurnA2uiState,
-    /// Guardrail or empty-response notice recorded on the latest turn.
-    last_guardrail_notice: Option<String>,
+    a2ui_turn: Option<Box<a2ui::TurnA2uiState>>,
 }
+
+// Keep `Arc<tokio::sync::Mutex<Agent>>` inside macOS libmalloc's MALLOC_TINY
+// class (<= 1008 B) so idle sessions avoid small-zone page fragmentation.
+const _: () = assert!(std::mem::size_of::<tokio::sync::Mutex<Agent>>() + 16 <= 1008);
 
 impl Agent {
     fn should_track_client_cache(&self) -> bool {
@@ -545,7 +485,7 @@ impl Agent {
         let consult::ToolSurface {
             allowed_tools,
             disabled_tools,
-            mut load_tiers,
+            load_tiers,
             default_core_profile,
         } = consult::tool_surface(&session, allowed_tools, disabled_tools, default_core_profile);
         let tool_config = &crate::config::config().tools;
@@ -586,13 +526,17 @@ impl Agent {
                 dir.as_deref(),
             );
         }
-        let mut allowed_tools = allowed_tools;
-        let mut disabled_tools = disabled_tools;
+        let mut allowed_tools = shared_tools::share_optional_string_set(allowed_tools);
+        let mut disabled_tools = shared_tools::share_string_set(disabled_tools);
+        let mut load_tiers = shared_tools::share_load_tiers(load_tiers);
         // The caller's list is captured before the backend adjusts it: the
         // backend's tools join only the untouched default `core` surface, and a
         // later switch recomputes from this snapshot instead of widening it.
-        let memory_tool_policy =
-            memory_runtime::MemoryToolPolicyBaseline::new(&allowed_tools, &disabled_tools, default_core_profile);
+        let memory_tool_policy = shared_tools::share_memory_tool_policy(memory_runtime::MemoryToolPolicyBaseline::new(
+            &allowed_tools,
+            &disabled_tools,
+            default_core_profile,
+        ));
         memory_tool_policy.apply(
             initial_backend,
             memory_cfg.autolearn.enabled,
@@ -601,51 +545,44 @@ impl Agent {
             &mut load_tiers,
         );
         let working_dir = session.working_dir.as_deref().map(std::path::Path::new);
-        let agents_md_snapshot = crate::prompt::load_agents_md_files_from_dir(working_dir);
+        let (agents_md_text, agents_md_info) = crate::prompt::load_agents_md_files_from_dir(working_dir);
+        let agents_md_snapshot =
+            shared_tools::share_agents_md_snapshot((agents_md_text.map(shared_tools::share_str), agents_md_info));
         // Read before resolving, so a change landing in between is picked up
         // at the first turn start instead of being missed.
         let persona_generation = crate::persona_session::generation();
         let (persona, persona_mode) = crate::persona_session::resolve_for_session(&session.id, working_dir);
         crate::persona_session::record_applied(&session.id, working_dir, &persona);
-        let static_prompt_sources =
-            crate::prompt::StaticPromptSources::load_with_persona(working_dir, false, &persona, persona_mode);
+        let static_prompt_sources = shared_tools::share_static_prompt_sources(
+            crate::prompt::StaticPromptSources::load_with_persona(working_dir, false, &persona, persona_mode),
+        );
         let initial_provider_model = provider.model();
         let registration = consult::register(&session, &allowed_tools, &disabled_tools);
         let soft_interrupt_queue = SoftInterruptQueue::new();
         crate::tool::bind_task_parent(&session, &provider, false, &soft_interrupt_queue);
+        crate::tool::bind_session_compaction(&session.id, &registry.compaction());
         let secret_vault_registration = crate::secrets::register_session_vault(&session.id);
         // Dispatch reads the same frozen tier snapshot as the tool list.
-        crate::tool::register_session_load_tiers(&session.id, load_tiers.clone());
+        crate::tool::register_session_load_tiers_shared(&session.id, Arc::clone(&load_tiers));
         crate::tool::register_session_additional_dirs(&session.id, &session.additional_dirs());
         let mut agent = Self {
             provider,
             registry,
             skills,
-            session,
-            active_skill: None,
+            session: Box::new(session),
             allowed_tools,
             disabled_tools,
             _tool_policy_registration: registration,
             _secret_vault_registration: secret_vault_registration,
             mcp_tools_mode: tool_config.mcp_tools,
             load_tiers,
-            listed_tools_index: std::sync::Mutex::new(None),
+            prompt_tool_caches: std::sync::Mutex::new(None),
             listed_tools_index_frozen: std::sync::atomic::AtomicBool::new(false),
-            static_token_estimate: std::sync::Mutex::new(None),
-            eager_tools_signature_cache: std::sync::Mutex::new(None),
-            mcp_surface_eager: std::sync::Mutex::new(None),
             provider_session_id: None,
-            last_upstream_provider: None,
-            last_connection_type: None,
-            last_status_detail: None,
-            last_serving_model: None,
-            pending_alerts: Vec::new(),
-            current_turn_system_reminder: None,
-            loop_guard: loop_guard::LoopGuard::new(),
+            cold: None,
+            loop_guard: None,
             turn_state: TurnState::new(),
             swarm_budget: None,
-            tool_call_ids: HashSet::new(),
-            tool_result_ids: HashSet::new(),
             tool_output_scan_index: 0,
             soft_interrupt_queue,
             background_tool_signal: InterruptSignal::new(),
@@ -657,16 +594,13 @@ impl Agent {
             locked_tools: None,
             mcp_late_register_resolved: false,
             locked_tools_native_deferred: false,
-            announced_mcp_tools: HashSet::new(),
             announced_mcp_scan_index: 0,
             agents_md_snapshot,
             static_prompt_sources,
             persona_generation,
             applied_persona_key: crate::persona_session::applied_key(&persona, persona_mode),
-            prompt_skills_snapshot: Vec::new(),
             prompt_skills_section: None,
             subagent_roster: None,
-            announced_skills: HashSet::new(),
             announced_skills_scan_index: 0,
             memory_enabled: initial_memory_enabled,
             memory_tool_policy,
@@ -674,26 +608,21 @@ impl Agent {
             is_protocol_mode,
             rewind_undo_snapshot: None,
             stdin_request_tx: None,
-            provider_runtime_state: ProviderRuntimeState::observed(initial_provider_model),
+            provider_runtime_state: Box::new(ProviderRuntimeState::observed(initial_provider_model)),
             inline_output_tap: false,
             inline_tail: inline_tail::InlineTailBuffer::default(),
             provisional_init_pending: false,
             closes_after_run: false,
             pending_resume: None,
-            failover_budget: failover_budget::FailoverBudgetState::default(),
             persistent_runtime: false,
-            idle_compaction_refused_fingerprint: None,
-            turn_effort_override: None,
             armed_effort_keyword: None,
             reasoning_effort_pinned: false,
-            model_before_preset: None,
             advisor: None,
             advisor_cursor: 0,
             advisor_blocker_turn: None,
             advisor_enabled: None,
             a2ui_capabilities: None,
-            a2ui_turn: a2ui::TurnA2uiState::default(),
-            last_guardrail_notice: None,
+            a2ui_turn: None,
         };
         agent.restore_failover_budget();
         agent.refresh_prompt_skills_snapshot();
@@ -714,17 +643,20 @@ impl Agent {
                     "failover_budget: restored session={} chain={} attempts={}",
                     self.session.id, stored.chain_id, stored.attempts
                 ));
-                self.failover_budget = failover_budget::FailoverBudgetState::restored(stored);
+                self.cold_mut().failover_budget = Some(failover_budget::FailoverBudgetState::restored(stored));
             }
             Ok(None) => {
-                self.failover_budget = failover_budget::FailoverBudgetState::fresh(&self.session.id);
+                if let Some(cold) = self.cold.as_deref_mut() {
+                    cold.failover_budget = None;
+                }
             }
             Err(error) => {
                 logging::warn(&format!(
                     "failover_budget: unreadable state for session={}: {error}; automatic failover stays blocked",
                     self.session.id
                 ));
-                self.failover_budget = failover_budget::FailoverBudgetState::unreadable(&self.session.id);
+                self.cold_mut().failover_budget =
+                    Some(failover_budget::FailoverBudgetState::unreadable(&self.session.id));
             }
         }
     }
@@ -734,14 +666,17 @@ impl Agent {
         let chain_id = failover_budget::new_chain_id();
         match failover_budget::begin_chain(&self.session.id, &chain_id) {
             Ok(stored) => {
-                self.failover_budget = failover_budget::FailoverBudgetState::restored(stored);
+                self.cold_mut().failover_budget = Some(failover_budget::FailoverBudgetState::restored(stored));
             }
             Err(error) => {
                 logging::warn(&format!(
                     "failover_budget: cannot begin chain {chain_id} for session={}: {error}; automatic failover stays blocked",
                     self.session.id
                 ));
-                self.failover_budget.set_unreadable_chain(chain_id.clone());
+                self.cold_mut()
+                    .failover_budget
+                    .get_or_insert_with(failover_budget::FailoverBudgetState::default)
+                    .set_unreadable_chain(chain_id.clone());
             }
         }
         chain_id
@@ -751,33 +686,39 @@ impl Agent {
     /// `None` before a chain was started. Reloads the persisted budget first,
     /// so a stale in-memory chain never outlives a re-pointed session.
     pub(crate) fn failover_chain_id(&mut self) -> Option<&str> {
-        self.reload_failover_budget_if_session_changed();
-        self.failover_budget.chain_id()
+        self.ensure_failover_budget().chain_id()
     }
 
     /// Attempts already spent in the current chain, reloaded from the persisted
     /// budget first so a restart cannot refund them.
     pub(crate) fn failover_attempts(&mut self) -> u32 {
-        self.reload_failover_budget_if_session_changed();
-        self.failover_budget.attempts()
+        self.ensure_failover_budget().attempts()
     }
 
     /// Whether the stored budget is unreadable rather than merely exhausted,
     /// so a caller can tell "the cap was reached" from "the budget cannot be
     /// trusted". Reloads the persisted budget first.
     pub(crate) fn failover_budget_unknown(&mut self) -> bool {
-        self.reload_failover_budget_if_session_changed();
-        self.failover_budget.is_unknown()
+        self.ensure_failover_budget().is_unknown()
     }
 
-    /// Re-read the stored budget when this Agent has been re-pointed at another
-    /// session without being reconstructed. The persisted record of the current
-    /// session is the source of truth, so a chain id from a previous session
-    /// must never be reported or spent against it.
-    fn reload_failover_budget_if_session_changed(&mut self) {
-        if !self.failover_budget.belongs_to(&self.session.id) {
+    fn ensure_failover_budget(&mut self) -> &mut failover_budget::FailoverBudgetState {
+        let matches_session = self
+            .cold()
+            .and_then(|c| c.failover_budget.as_ref())
+            .is_some_and(|budget| budget.belongs_to(&self.session.id));
+        if !matches_session {
             self.restore_failover_budget();
+            let session_id = self.session.id.clone();
+            let cold = self.cold_mut();
+            if cold.failover_budget.is_none() {
+                cold.failover_budget = Some(failover_budget::FailoverBudgetState::fresh(&session_id));
+            }
         }
+        let session_id = self.session.id.clone();
+        self.cold_mut()
+            .failover_budget
+            .get_or_insert_with(|| failover_budget::FailoverBudgetState::fresh(&session_id))
     }
 
     /// Spend one automatic-failover attempt for the current chain.
@@ -789,23 +730,22 @@ impl Agent {
     /// no request to name, and its chain id belongs in the error and reason
     /// text, not in a field that resolves to nothing.
     pub(crate) fn consume_failover_attempt(&mut self, request_id: Option<&str>, max: u32) -> bool {
-        self.reload_failover_budget_if_session_changed();
-        let chain_id = match self.failover_budget.chain_id().map(str::to_string) {
+        let chain_id = match self.ensure_failover_budget().chain_id().map(str::to_string) {
             Some(chain_id) => chain_id,
             None => self.begin_failover_chain(),
         };
-        if self.failover_budget.is_unknown() {
-            let attempts = self.failover_budget.attempts();
+        if self.ensure_failover_budget().is_unknown() {
+            let attempts = self.ensure_failover_budget().attempts();
             self.surface_failover_needs_human(request_id, "failover_budget_unreadable", attempts);
             return false;
         }
         match failover_budget::try_consume(&self.session.id, &chain_id, max) {
             failover_budget::ConsumeOutcome::Allowed { attempts } => {
-                self.failover_budget.set_attempts(attempts);
+                self.ensure_failover_budget().set_attempts(attempts);
                 true
             }
             failover_budget::ConsumeOutcome::Exhausted { attempts } => {
-                self.failover_budget.set_attempts(attempts);
+                self.ensure_failover_budget().set_attempts(attempts);
                 self.surface_failover_needs_human(request_id, "failover_budget_exhausted", attempts);
                 false
             }
@@ -814,8 +754,9 @@ impl Agent {
                     "failover_budget: cannot record an attempt for session={} chain={chain_id}: {error}",
                     self.session.id
                 ));
-                self.failover_budget.mark_unknown();
-                let attempts = self.failover_budget.attempts();
+                let budget = self.ensure_failover_budget();
+                budget.mark_unknown();
+                let attempts = budget.attempts();
                 self.surface_failover_needs_human(request_id, "failover_budget_unreadable", attempts);
                 false
             }
@@ -885,7 +826,7 @@ impl Agent {
         let budget = parent_id.as_ref().and_then(|_| swarm_budget::ChildBudget::configured());
         let mut agent =
             Self::new_with_initial_ownership(provider, registry, working_dir, parent_id, true, role_tools, true);
-        agent.swarm_budget = budget;
+        agent.swarm_budget = budget.map(Box::new);
         agent
     }
 
@@ -915,7 +856,7 @@ impl Agent {
         let root = parent_id.is_none();
         let mut session = Session::create(parent_id, None);
         session.working_dir = working_dir.map(str::to_string);
-        session.role_tools = (role_tools != RoleTools::default()).then_some(role_tools);
+        session.role_tools = (role_tools != RoleTools::default()).then(|| Box::new(role_tools));
         let mut agent = Self::build_base(
             provider,
             registry,
@@ -1082,12 +1023,14 @@ impl Agent {
     }
 
     fn reset_runtime_state_for_session_change(&mut self) {
-        self.active_skill = None;
-        self.last_upstream_provider = None;
-        self.last_connection_type = None;
-        self.last_status_detail = None;
-        self.pending_alerts.clear();
-        self.current_turn_system_reminder = None;
+        if let Some(cold) = self.cold.as_deref_mut() {
+            cold.active_skill = None;
+            cold.last_upstream_provider = None;
+            cold.last_connection_type = None;
+            cold.last_status_detail = None;
+            cold.pending_alerts.clear();
+            cold.current_turn_system_reminder = None;
+        }
         self.reset_tool_output_tracking();
         if let Ok(mut queue) = self.soft_interrupt_queue.lock() {
             queue.clear();
@@ -1112,10 +1055,14 @@ impl Agent {
     pub(crate) fn reset_listed_tools_index(&mut self) {
         self.listed_tools_index_frozen
             .store(false, std::sync::atomic::Ordering::Release);
-        *self
-            .listed_tools_index
+        if let Some(caches) = self
+            .prompt_tool_caches
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .as_deref_mut()
+        {
+            caches.listed_tools_index = None;
+        }
     }
 
     /// Synchronize the remote client's selected skill, accepting only names
@@ -1123,7 +1070,7 @@ impl Agent {
     pub(super) fn set_remote_active_skill(&mut self, active_skill: Option<String>) -> bool {
         let skills = self.current_skills_snapshot();
         let recognized = active_skill.as_ref().is_none_or(|name| skills.get(name).is_some());
-        self.active_skill = active_skill.filter(|name| skills.get(name).is_some());
+        self.set_active_skill(active_skill.filter(|name| skills.get(name).is_some()));
         recognized
     }
 
@@ -1396,14 +1343,17 @@ impl Agent {
             }
         }
 
-        self.tool_result_ids.extend(new_result_ids);
+        if !new_result_ids.is_empty() {
+            self.cold_mut().tool_result_ids.extend(new_result_ids);
+        }
 
         let mut missing_repairs: Vec<(usize, Vec<String>)> = Vec::new();
         for (index, tool_uses) in assistant_tool_uses {
             let mut missing_for_message = Vec::new();
             for id in tool_uses {
-                self.tool_call_ids.insert(id.clone());
-                if self.tool_result_ids.contains(&id) {
+                let cold = self.cold_mut();
+                cold.tool_call_ids.insert(id.clone());
+                if cold.tool_result_ids.contains(&id) {
                     continue;
                 }
                 // A tool that is still executing is not an interrupted tool:
@@ -1447,7 +1397,7 @@ impl Agent {
                 };
                 self.session
                     .insert_message(index + 1 + inserted + offset, stored_message);
-                self.tool_result_ids.insert(id.clone());
+                self.cold_mut().tool_result_ids.insert(id.clone());
                 repaired += 1;
             }
             inserted += missing_for_message.len();
@@ -1467,8 +1417,10 @@ impl Agent {
     }
 
     fn reset_tool_output_tracking(&mut self) {
-        self.tool_call_ids.clear();
-        self.tool_result_ids.clear();
+        if let Some(cold) = self.cold.as_deref_mut() {
+            cold.tool_call_ids.clear();
+            cold.tool_result_ids.clear();
+        }
         self.tool_output_scan_index = 0;
     }
 
@@ -1486,7 +1438,7 @@ impl Agent {
             session_id: Some(self.session.id.clone()),
             parent_session_id: self.session.parent_id.clone(),
             cache_root_id: self.session.cache_root_id.clone(),
-            reasoning_effort: self.turn_effort_override.clone(),
+            reasoning_effort: self.cold().and_then(|c| c.turn_effort_override.clone()),
             max_output_tokens: None,
         }
     }

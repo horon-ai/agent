@@ -250,31 +250,37 @@ pub type BackgroundToolSignal = Arc<std::sync::atomic::AtomicBool>;
 /// Signal to gracefully stop generation.
 pub type GracefulShutdownSignal = Arc<std::sync::atomic::AtomicBool>;
 
+struct InterruptSync {
+    /// Monotonic fire counter. Lets owners of a timed/deferred reset detect
+    /// that a *newer* fire landed in the meantime and skip the reset instead
+    /// of erasing a cancel the target has not observed yet (issue #428).
+    epoch: std::sync::atomic::AtomicU64,
+    notify: tokio::sync::Notify,
+}
+
 /// Async-aware interrupt signal that combines AtomicBool (sync read) with
 /// tokio::Notify (async wake). Eliminates spin-loops during tool execution.
 #[derive(Clone)]
 pub struct InterruptSignal {
     flag: Arc<std::sync::atomic::AtomicBool>,
-    /// Monotonic fire counter. Lets owners of a timed/deferred reset detect
-    /// that a *newer* fire landed in the meantime and skip the reset instead
-    /// of erasing a cancel the target has not observed yet (issue #428).
-    epoch: Arc<std::sync::atomic::AtomicU64>,
-    notify: Arc<tokio::sync::Notify>,
+    sync: Arc<InterruptSync>,
 }
 
 impl InterruptSignal {
     pub fn new() -> Self {
         Self {
             flag: Arc::new(std::sync::atomic::AtomicBool::new(false)),
-            epoch: Arc::new(std::sync::atomic::AtomicU64::new(0)),
-            notify: Arc::new(tokio::sync::Notify::new()),
+            sync: Arc::new(InterruptSync {
+                epoch: std::sync::atomic::AtomicU64::new(0),
+                notify: tokio::sync::Notify::new(),
+            }),
         }
     }
 
     pub fn fire(&self) {
-        self.epoch.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.sync.epoch.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         self.flag.store(true, std::sync::atomic::Ordering::SeqCst);
-        self.notify.notify_waiters();
+        self.sync.notify.notify_waiters();
     }
 
     pub fn is_set(&self) -> bool {
@@ -289,7 +295,7 @@ impl InterruptSignal {
     /// later reset only that specific fire via
     /// [`reset_if_epoch`](Self::reset_if_epoch).
     pub fn epoch(&self) -> u64 {
-        self.epoch.load(std::sync::atomic::Ordering::SeqCst)
+        self.sync.epoch.load(std::sync::atomic::Ordering::SeqCst)
     }
 
     /// Reset the signal only if no newer [`fire`](Self::fire) happened since
@@ -299,21 +305,21 @@ impl InterruptSignal {
     /// fire is restored (flag re-set and waiters re-notified) so no cancel
     /// is ever silently erased.
     pub fn reset_if_epoch(&self, epoch: u64) -> bool {
-        if self.epoch.load(std::sync::atomic::Ordering::SeqCst) != epoch {
+        if self.sync.epoch.load(std::sync::atomic::Ordering::SeqCst) != epoch {
             return false;
         }
         self.flag.store(false, std::sync::atomic::Ordering::SeqCst);
-        if self.epoch.load(std::sync::atomic::Ordering::SeqCst) != epoch {
+        if self.sync.epoch.load(std::sync::atomic::Ordering::SeqCst) != epoch {
             // A newer fire raced with the reset; restore it.
             self.flag.store(true, std::sync::atomic::Ordering::SeqCst);
-            self.notify.notify_waiters();
+            self.sync.notify.notify_waiters();
             return false;
         }
         true
     }
 
     pub async fn notified(&self) {
-        let mut notified = std::pin::pin!(self.notify.notified());
+        let mut notified = std::pin::pin!(self.sync.notify.notified());
         // Explicitly register this waiter with the Notify before checking the
         // flag. `notify_waiters()` (used by `fire()`) wakes only registered
         // waiters; current tokio registers a `notified()` future at creation,

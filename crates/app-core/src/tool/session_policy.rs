@@ -5,11 +5,11 @@ use std::sync::{Arc, LazyLock, RwLock as StdRwLock};
 
 #[derive(Clone, Debug, Default)]
 pub(in crate::tool) struct SessionToolPolicy {
-    pub(super) allowed_tools: Option<HashSet<String>>,
-    pub(super) disabled_tools: HashSet<String>,
+    pub(super) allowed_tools: Option<Arc<HashSet<String>>>,
+    pub(super) disabled_tools: Arc<HashSet<String>>,
     /// The tiers the session resolved when it started, so a dispatcher such as
     /// `toolbox` reads the same frozen snapshot the definition list uses.
-    pub(super) load_tiers: Option<crate::config::ToolLoadTiers>,
+    pub(super) load_tiers: Option<Arc<crate::config::ToolLoadTiers>>,
     /// Whether `mcp_search`/`mcp_call` are listed rather than eager here.
     ///
     /// The Agent publishes it when it takes the decision, because the two tools
@@ -25,6 +25,9 @@ pub(in crate::tool) struct SessionToolPolicy {
     /// Additional explicitly granted workspace directories (`--add-dir`).
     pub(super) additional_dirs: Vec<std::path::PathBuf>,
     pub(super) provider: Option<std::sync::Weak<dyn crate::provider::Provider>>,
+    /// This session's own compaction manager, so tools invoked through a shared
+    /// registry template still enforce the calling session's real context budget.
+    pub(super) compaction: Option<std::sync::Weak<tokio::sync::RwLock<crate::compaction::CompactionManager>>>,
     pub(super) task_parent: Option<super::task::Parent>,
     /// The session's active model preset, for subagent models.
     pub(super) model_preset: Option<String>,
@@ -111,9 +114,11 @@ pub(crate) fn allow_session_tool(session_id: &str, tool_name: &str) {
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     if let Some(policy) = policies.get_mut(session_id).map(Arc::make_mut) {
         if let Some(allowed) = policy.allowed_tools.as_mut() {
-            allowed.insert(tool_name.to_string());
+            Arc::make_mut(allowed).insert(tool_name.to_string());
         }
-        policy.disabled_tools.remove(tool_name);
+        if policy.disabled_tools.contains(tool_name) {
+            Arc::make_mut(&mut policy.disabled_tools).remove(tool_name);
+        }
     }
 }
 
@@ -130,15 +135,24 @@ pub(crate) fn allow_session_ambient_tool(session_id: &str, tool_name: &str) {
         if let Some(allowed) = policy.allowed_tools.as_mut()
             && !allowed.is_empty()
         {
-            allowed.insert(tool_name.to_string());
+            Arc::make_mut(allowed).insert(tool_name.to_string());
         }
     }
 }
 
+#[cfg(test)]
 pub(crate) fn register_session_tool_policy(
     session_id: &str,
     allowed_tools: Option<HashSet<String>>,
     disabled_tools: HashSet<String>,
+) -> SessionToolPolicyRegistration {
+    register_session_tool_policy_shared(session_id, allowed_tools.map(Arc::new), Arc::new(disabled_tools))
+}
+
+pub(crate) fn register_session_tool_policy_shared(
+    session_id: &str,
+    allowed_tools: Option<Arc<HashSet<String>>>,
+    disabled_tools: Arc<HashSet<String>>,
 ) -> SessionToolPolicyRegistration {
     let owner = NEXT_SESSION_TOOL_POLICY_OWNER.fetch_add(1, Ordering::Relaxed);
     let mut policies = SESSION_TOOL_POLICIES
@@ -159,6 +173,32 @@ pub(crate) fn register_session_tool_policy(
     }
 }
 
+/// Bind this session's own `CompactionManager` to its registered policy so
+/// tools executing via a shared registry template still check this session's
+/// context budget.
+pub(crate) fn bind_session_compaction(
+    session_id: &str,
+    compaction: &Arc<tokio::sync::RwLock<crate::compaction::CompactionManager>>,
+) {
+    let mut policies = SESSION_TOOL_POLICIES
+        .write()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(policy) = policies.get_mut(session_id).map(Arc::make_mut) {
+        policy.compaction = Some(Arc::downgrade(compaction));
+    }
+}
+
+pub(super) fn session_compaction(
+    session_id: &str,
+) -> Option<Arc<tokio::sync::RwLock<crate::compaction::CompactionManager>>> {
+    SESSION_TOOL_POLICIES
+        .read()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .get(session_id)
+        .and_then(|policy| policy.compaction.as_ref())
+        .and_then(std::sync::Weak::upgrade)
+}
+
 /// Attach the tiers an Agent resolved at session start to its registered policy.
 ///
 /// A registry that executes a tool on the session's behalf (`toolbox`) needs
@@ -166,7 +206,12 @@ pub(crate) fn register_session_tool_policy(
 /// configuration there would let a reload disagree with the locked tool list.
 /// A session with no policy entry is left alone, so this can never create an
 /// entry whose lifetime nothing owns.
+#[cfg(test)]
 pub(crate) fn register_session_load_tiers(session_id: &str, tiers: crate::config::ToolLoadTiers) {
+    register_session_load_tiers_shared(session_id, Arc::new(tiers));
+}
+
+pub(crate) fn register_session_load_tiers_shared(session_id: &str, tiers: Arc<crate::config::ToolLoadTiers>) {
     let mut policies = SESSION_TOOL_POLICIES
         .write()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -240,9 +285,9 @@ pub(crate) fn session_additional_dirs(session_id: &str) -> Vec<std::path::PathBu
 }
 
 /// Update load tiers, ephemeral `--no-session` flag, and `--add-dir` roots in one call.
-pub(crate) fn register_session_runtime_options(
+pub(crate) fn register_session_runtime_options_shared(
     session_id: &str,
-    tiers: crate::config::ToolLoadTiers,
+    tiers: Arc<crate::config::ToolLoadTiers>,
     memory_only: bool,
     additional_dirs: &[String],
 ) {
@@ -268,8 +313,8 @@ pub(crate) fn set_session_tool_policy(
     policies.insert(
         session_id.to_string(),
         Arc::new(SessionToolPolicy {
-            allowed_tools,
-            disabled_tools,
+            allowed_tools: allowed_tools.map(Arc::new),
+            disabled_tools: Arc::new(disabled_tools),
             ..Default::default()
         }),
     );
@@ -302,12 +347,18 @@ pub(super) fn session_tool_policy_shared(session_id: &str) -> Option<Arc<Session
     // empty enabled list that later gains SDK custom names.
     policy.a2ui_negotiated = policy.allows_a2ui() && config.enabled.as_ref().is_none_or(|tools| !tools.is_empty());
     if let Some(enabled) = config.enabled {
-        policy.allowed_tools = Some(enabled.into_iter().collect());
-        policy.disabled_tools.clear();
+        policy.allowed_tools = Some(Arc::new(enabled.into_iter().collect()));
+        if !policy.disabled_tools.is_empty() {
+            policy.disabled_tools = Arc::new(HashSet::new());
+        }
     }
-    policy.disabled_tools.extend(config.disabled);
-    if let Some(allowed) = policy.allowed_tools.as_mut() {
-        allowed.extend(config.custom.into_iter().map(|t| t.name));
+    if !config.disabled.is_empty() {
+        Arc::make_mut(&mut policy.disabled_tools).extend(config.disabled);
+    }
+    if let Some(allowed) = policy.allowed_tools.as_mut()
+        && !config.custom.is_empty()
+    {
+        Arc::make_mut(allowed).extend(config.custom.into_iter().map(|t| t.name));
     }
     Some(Arc::new(policy))
 }

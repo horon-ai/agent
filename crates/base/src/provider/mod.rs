@@ -177,6 +177,8 @@ use self::state::ProviderState;
 pub use self::state::{ProviderModelSelectionSource, ProviderRuntimeState, ProviderStateEvent};
 pub use session_restore::*;
 
+type CompatibleProfileEntry = (Arc<str>, Arc<dyn Provider>);
+
 /// MultiProvider wraps multiple providers and allows seamless model switching
 pub struct MultiProvider {
     openai: RwLock<Option<Arc<dyn Provider>>>,
@@ -186,8 +188,8 @@ pub struct MultiProvider {
     /// identities: keying them by profile id prevents a compatible endpoint
     /// selection from corrupting later model switches, catalog display, or auth
     /// refresh handling.
-    openai_compatible_profiles: RwLock<HashMap<String, Arc<dyn Provider>>>,
-    active_openai_compatible_profile: RwLock<Option<String>>,
+    openai_compatible_profiles: RwLock<Vec<CompatibleProfileEntry>>,
+    active_openai_compatible_profile: RwLock<Option<Arc<str>>>,
     active: RwLock<ActiveProvider>,
     /// Notifications generated during provider/account auto-selection.
     /// The TUI should drain and display these on session start.
@@ -1183,30 +1185,7 @@ impl Provider for MultiProvider {
     }
 
     fn fork(&self) -> Arc<dyn Provider> {
-        let current_model = self.model();
-        let active = self.active_provider();
-
-        // Nothing can create a built-in OpenAI runtime, so the slot is empty in
-        // production. Preserve whatever it holds (tests inject a stub) by
-        // forking the provider instead of rebuilding it.
-        let openai = self.openai_provider().map(|provider| provider.fork());
-
-        let provider = Self {
-            openai: RwLock::new(openai),
-            openai_compatible_profiles: RwLock::new(HashMap::new()),
-            active_openai_compatible_profile: RwLock::new(None),
-            active: RwLock::new(active),
-            startup_notices: RwLock::new(Vec::new()),
-            initial_provider: self.initial_provider,
-            catalog_scope: self.catalog_scope,
-            routes_memo: Mutex::new(None),
-            post_auth_refreshes_pending: Arc::clone(&self.post_auth_refreshes_pending),
-        };
-
-        provider.spawn_openai_catalog_refresh_if_needed();
-        let switch_request = self.fork_model_switch_request(active, &current_model);
-        let _ = provider.set_model(&switch_request);
-        Arc::new(provider)
+        self.fork_inner()
     }
 
     fn fork_for_new_session(&self) -> Arc<dyn Provider> {

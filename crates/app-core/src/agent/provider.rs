@@ -153,7 +153,7 @@ impl Agent {
     /// Prepare the next model request: clear the status detail and refuse the
     /// request once the run's spend ceiling is reached.
     pub(super) fn begin_request(&mut self) -> Result<()> {
-        self.last_status_detail = None;
+        self.set_last_status_detail(None);
         self.admit_request()
     }
 
@@ -195,7 +195,7 @@ impl Agent {
     pub(super) fn record_model_turn_usage(&mut self, turn_id: &str) {
         // Identity is recorded even when usage is not, so runtime info can name
         // the model that served the last response after a fallback switch.
-        self.last_serving_model = Some(self.provider_model());
+        self.cold_mut().last_serving_model = Some(self.provider_model());
         if self.session.is_debug {
             return;
         }
@@ -280,14 +280,16 @@ impl Agent {
         if name.is_empty() {
             return;
         }
-        self.load_tiers.force_essential(name);
+        Arc::make_mut(&mut self.load_tiers).force_essential(name);
         if let Some(allowed) = self.allowed_tools.as_mut() {
-            allowed.insert(name.to_string());
+            Arc::make_mut(allowed).insert(name.to_string());
         }
-        self.disabled_tools.remove(name);
+        if self.disabled_tools.contains(name) {
+            Arc::make_mut(&mut self.disabled_tools).remove(name);
+        }
         // The dispatcher reads the policy's frozen tier snapshot, so it has to
         // see the same eager entry the definition list now uses.
-        crate::tool::register_session_load_tiers(&self.session.id, self.load_tiers.clone());
+        crate::tool::register_session_load_tiers_shared(&self.session.id, Arc::clone(&self.load_tiers));
         crate::tool::allow_session_tool(&self.session.id, name);
     }
 
@@ -308,11 +310,11 @@ impl Agent {
             if allowed.is_empty() {
                 return;
             }
-            allowed.insert(name.to_string());
+            Arc::make_mut(allowed).insert(name.to_string());
         }
         if explicit.is_none() {
-            self.load_tiers.force_essential(name);
-            crate::tool::register_session_load_tiers(&self.session.id, self.load_tiers.clone());
+            Arc::make_mut(&mut self.load_tiers).force_essential(name);
+            crate::tool::register_session_load_tiers_shared(&self.session.id, Arc::clone(&self.load_tiers));
         }
         crate::tool::session_policy::allow_session_ambient_tool(&self.session.id, name);
     }
@@ -329,7 +331,7 @@ impl Agent {
             return;
         }
         if let Some(allowed) = self.allowed_tools.as_mut() {
-            allowed.insert(name.to_string());
+            Arc::make_mut(allowed).insert(name.to_string());
         }
         crate::tool::allow_session_tool(&self.session.id, name);
     }

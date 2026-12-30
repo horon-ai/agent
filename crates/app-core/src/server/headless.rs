@@ -6,11 +6,13 @@ use crate::server::{
     register_session_interrupt_queue, swarm_id_for_session,
 };
 use crate::session_scope::RoleTools;
-use crate::tool::Registry;
+use crate::tool::{Registry, RegistryTemplate};
 use anyhow::{Context, Result};
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex as StdMutex, PoisonError};
-use std::time::Instant;
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, LazyLock, Mutex as StdMutex, PoisonError};
+use std::time::{Instant, SystemTime};
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::{Mutex, RwLock};
 
@@ -22,7 +24,7 @@ type SessionAgents = Arc<RwLock<HashMap<String, Arc<Mutex<Agent>>>>>;
 /// every real swarm worker was forced into throwaway test storage and could
 /// never read what the session that spawned it remembered. Naming the two cases
 /// makes the wrong one hard to pick by accident and obvious in review.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) enum HeadlessMemoryScope {
     /// Real project/global memory, scoped to the session's working directory.
     /// Correct for swarm-spawned workers, which are real user sessions.
@@ -98,6 +100,119 @@ pub(super) fn unheard_events() -> UnboundedSender<ServerEvent> {
     shared.insert(events).clone()
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct FileStamp {
+    len: u64,
+    modified: SystemTime,
+}
+
+fn file_stamp(path: &Path) -> Option<FileStamp> {
+    let Ok(meta) = std::fs::metadata(path) else {
+        return None;
+    };
+    let Ok(modified) = meta.modified() else {
+        return None;
+    };
+    Some(FileStamp {
+        len: meta.len(),
+        modified,
+    })
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct HeadlessRegistryKey {
+    working_dir: Option<PathBuf>,
+    memory_scope: HeadlessMemoryScope,
+    mcp_pool_ptr: usize,
+    horon_home: Option<OsString>,
+    run_mcp: Option<OsString>,
+    protocol_mode: Option<OsString>,
+    config_ptr: usize,
+    swarm_prompt_stamps: [Option<FileStamp>; 2],
+    memory_toml_stamp: Option<FileStamp>,
+}
+
+impl HeadlessRegistryKey {
+    fn current(
+        working_dir: Option<&Path>,
+        memory_scope: HeadlessMemoryScope,
+        mcp_pool: Option<&Arc<crate::mcp::SharedMcpPool>>,
+    ) -> Self {
+        let project_dir = working_dir.unwrap_or(Path::new("."));
+        let project_swarm = file_stamp(&project_dir.join(".horon").join("swarm-prompt.md"));
+        let global_swarm = match crate::storage::horon_agent_dir() {
+            Ok(dir) => file_stamp(&dir.join("swarm-prompt.md")),
+            Err(_) => None,
+        };
+        let memory_toml_stamp = working_dir.and_then(|dir| file_stamp(&dir.join(".horon").join("memory.toml")));
+        Self {
+            working_dir: working_dir.map(Path::to_path_buf),
+            memory_scope,
+            mcp_pool_ptr: mcp_pool.map_or(0, |pool| Arc::as_ptr(pool) as usize),
+            horon_home: std::env::var_os("HORON_HOME"),
+            run_mcp: std::env::var_os("HORON_AGENT_RUN_MCP"),
+            protocol_mode: std::env::var_os("HORON_AGENT_PROTOCOL_MODE"),
+            config_ptr: crate::config::config() as *const crate::config::Config as usize,
+            swarm_prompt_stamps: [project_swarm, global_swarm],
+            memory_toml_stamp,
+        }
+    }
+}
+
+static HEADLESS_REGISTRY_TEMPLATES: LazyLock<StdMutex<HashMap<HeadlessRegistryKey, RegistryTemplate>>> =
+    LazyLock::new(|| StdMutex::new(HashMap::new()));
+
+async fn headless_registry_for_session(
+    provider: Arc<dyn Provider>,
+    working_dir: Option<&Path>,
+    mcp_pool: Option<Arc<crate::mcp::SharedMcpPool>>,
+    memory_scope: HeadlessMemoryScope,
+    needs_private_registry: bool,
+) -> Registry {
+    let template_key =
+        (!needs_private_registry).then(|| HeadlessRegistryKey::current(working_dir, memory_scope, mcp_pool.as_ref()));
+    if let Some(key) = template_key.as_ref() {
+        let templates = HEADLESS_REGISTRY_TEMPLATES
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(registry) = templates
+            .get(key)
+            .and_then(RegistryTemplate::upgrade_for_independent_session)
+        {
+            return registry;
+        }
+    }
+
+    let registry = Registry::new_with_working_dir(provider, working_dir).await;
+    if memory_scope == HeadlessMemoryScope::IsolatedTest {
+        registry.enable_memory_test_mode().await;
+    }
+    registry
+        .register_mcp_tools_for_dir(
+            None,
+            mcp_pool,
+            Some("headless".to_string()),
+            working_dir.map(Path::to_path_buf),
+        )
+        .await;
+
+    if let Some(key) = template_key {
+        let mut templates = HEADLESS_REGISTRY_TEMPLATES
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        templates.retain(|_, template| template.is_alive());
+        if let Some(existing) = templates
+            .get(&key)
+            .and_then(RegistryTemplate::upgrade_for_independent_session)
+        {
+            return existing;
+        }
+        templates.insert(key, registry.downgrade_template());
+    }
+
+    registry
+}
+
 #[expect(
     clippy::too_many_arguments,
     reason = "headless session creation wires provider, global session, swarm state, interrupts, and MCP pool together"
@@ -147,15 +262,16 @@ pub(super) async fn create_headless_session(
     };
 
     let provider = provider_template.fork();
-    let registry = Registry::new_with_working_dir(provider.clone(), working_dir.as_deref()).await;
-
-    if memory_scope == HeadlessMemoryScope::IsolatedTest {
-        registry.enable_memory_test_mode().await;
-    }
-
-    registry
-        .register_mcp_tools_for_dir(None, mcp_pool, Some("headless".to_string()), working_dir.clone())
-        .await;
+    // A child with `output_schema` calls `install_yield`, mutating `registry.tools`;
+    // keep its registry private so sibling sessions never see its `yield` tool.
+    let registry = headless_registry_for_session(
+        provider.clone(),
+        working_dir.as_deref(),
+        mcp_pool,
+        memory_scope,
+        output_schema.is_some(),
+    )
+    .await;
 
     // Resolve the consult source before the child exists, so an id outside the
     // caller's spawn tree refuses the spawn instead of starting a child that
@@ -464,6 +580,8 @@ pub(super) async fn create_headless_session(
                     .unwrap_or_else(|| "headless swarm=<none>".to_string()),
             ),
     );
+
+    super::heap_release::after_turn();
 
     Ok(serde_json::json!({
         "session_id": client_session_id,

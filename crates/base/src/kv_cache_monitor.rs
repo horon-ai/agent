@@ -173,8 +173,8 @@ struct Pending {
 /// intentionally replaced (compaction, rewind, clear).
 #[derive(Debug, Clone, Default)]
 pub struct KvCacheMonitor {
-    baseline: Option<Baseline>,
-    pending: Option<Pending>,
+    baseline: Option<Box<Baseline>>,
+    pending: Option<Box<Pending>>,
 }
 
 impl KvCacheMonitor {
@@ -188,7 +188,7 @@ impl KvCacheMonitor {
     }
 
     pub fn begin_request(&mut self, route: RequestRoute, signature: RequestSignature) {
-        self.pending = Some(Pending { route, signature });
+        self.pending = Some(Box::new(Pending { route, signature }));
     }
 
     /// Record completed usage. `effective_prompt_tokens` is the full prompt
@@ -196,18 +196,18 @@ impl KvCacheMonitor {
     /// `read_tokens` is `None` when the provider did not report cache reads,
     /// which is never treated as a miss.
     pub fn finish_request(&mut self, effective_prompt_tokens: u64, read_tokens: Option<u64>) -> Option<KvCacheMiss> {
-        let pending = self.pending.take()?;
+        let pending = *self.pending.take()?;
         let miss = self
             .baseline
-            .as_ref()
+            .as_deref()
             .and_then(|baseline| classify(baseline, &pending, read_tokens));
         if effective_prompt_tokens > 0 {
-            self.baseline = Some(Baseline {
+            self.baseline = Some(Box::new(Baseline {
                 route: pending.route,
                 signature: pending.signature,
                 effective_prompt_tokens,
                 completed_at: Instant::now(),
-            });
+            }));
         }
         miss
     }
