@@ -9,6 +9,14 @@
 
 use super::*;
 
+#[derive(Default)]
+pub(super) struct PromptToolCaches {
+    pub(super) listed_tools_index: Option<ListedToolsIndex>,
+    pub(super) static_token_estimate: Option<((usize, u64), usize)>,
+    pub(super) eager_tools_signature: Option<EagerToolsSignatureCache>,
+    pub(super) mcp_surface_eager: Option<bool>,
+}
+
 impl Agent {
     pub(super) fn refresh_agents_md_snapshot(&mut self) {
         let working_dir = self.session.working_dir.as_deref().map(std::path::Path::new);
@@ -221,18 +229,58 @@ impl Agent {
 
     /// Whether the listed-tools index has been stored, without copying it.
     pub(super) fn listed_tools_index_built(&self) -> bool {
-        self.listed_tools_index
+        self.prompt_tool_caches
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .is_some()
+            .as_deref()
+            .is_some_and(|caches| caches.listed_tools_index.is_some())
+    }
+
+    pub(super) fn store_listed_tools_index(&self, index: ListedToolsIndex) {
+        self.prompt_tool_caches
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get_or_insert_with(Box::default)
+            .listed_tools_index = Some(index);
+    }
+
+    pub(super) fn mcp_surface_eager_cached(&self) -> Option<bool> {
+        self.prompt_tool_caches
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .as_deref()
+            .and_then(|caches| caches.mcp_surface_eager)
+    }
+
+    pub(super) fn set_mcp_surface_eager_if_unset(&self, eager: bool) {
+        let mut guard = self
+            .prompt_tool_caches
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let caches = guard.get_or_insert_with(Box::default);
+        if caches.mcp_surface_eager.is_none() {
+            caches.mcp_surface_eager = Some(eager);
+        }
+    }
+
+    pub(super) fn clear_mcp_surface_eager(&self) {
+        if let Some(caches) = self
+            .prompt_tool_caches
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .as_deref_mut()
+        {
+            caches.mcp_surface_eager = None;
+        }
     }
 
     /// Whether the stored index names `mcp_search`, without cloning its rows.
     pub(super) fn listed_tools_names_mcp_surface(&self) -> Option<bool> {
-        self.listed_tools_index
+        self.prompt_tool_caches
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .as_ref()
+            .as_deref()
+            .and_then(|caches| caches.listed_tools_index.as_ref())
             .map(|index| index.names_mcp_surface)
     }
 
@@ -244,10 +292,10 @@ impl Agent {
     /// call site.
     pub(crate) fn listed_tools_section(&self) -> Option<Arc<str>> {
         let slot = self
-            .listed_tools_index
+            .prompt_tool_caches
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if let Some(index) = slot.as_ref() {
+        if let Some(index) = slot.as_deref().and_then(|caches| caches.listed_tools_index.as_ref()) {
             return index.section.clone();
         }
         drop(slot);
@@ -258,17 +306,18 @@ impl Agent {
     /// Cached hash, byte length, and count of eager tools for a locked
     /// `Arc<[ToolDefinition]>` snapshot.
     pub(super) fn eager_tools_signature(&self, tools: &Arc<[ToolDefinition]>) -> EagerToolsSignature {
-        let mut cache = self
-            .eager_tools_signature_cache
+        let mut guard = self
+            .prompt_tool_caches
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if let Some(cached) = cache.as_ref()
+        let caches = guard.get_or_insert_with(Box::default);
+        if let Some(cached) = caches.eager_tools_signature.as_ref()
             && std::ptr::eq(cached.tools.as_ptr(), Arc::as_ptr(tools))
         {
             return cached.signature;
         }
         let signature = compute_eager_tools_signature(tools);
-        *cache = Some(EagerToolsSignatureCache {
+        caches.eager_tools_signature = Some(EagerToolsSignatureCache {
             tools: Arc::downgrade(tools),
             signature,
         });
@@ -284,23 +333,24 @@ impl Agent {
         if split.static_part.is_empty() {
             return split.estimated_tokens();
         }
-        let mut cache = self
-            .static_token_estimate
+        let mut guard = self
+            .prompt_tool_caches
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let caches = guard.get_or_insert_with(Box::default);
         let identity = (
             split.static_part.len(),
             super::stable_hash::stable_hash_str(&split.static_part),
         );
-        let static_tokens = match *cache {
+        let static_tokens = match caches.static_token_estimate {
             Some((estimated, tokens)) if estimated == identity => tokens,
             _ => {
                 let tokens = crate::util::estimate_tokens(&split.static_part);
-                *cache = Some((identity, tokens));
+                caches.static_token_estimate = Some((identity, tokens));
                 tokens
             }
         };
-        drop(cache);
+        drop(guard);
         if split.dynamic_part.is_empty() {
             static_tokens
         } else {

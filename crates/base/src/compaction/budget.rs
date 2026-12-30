@@ -1,12 +1,64 @@
 use super::{
-    CompactionManager, ContextBudget, ContextBudgetError, ContextBudgetSettings, MIN_TURNS_TO_KEEP, Message, Summary,
-    SummaryLimits, compute_context_budget, estimate_compaction_tokens_from_text, recent_cutoff_for_token_budget,
+    CompactionManager, ContextBudget, ContextBudgetError, ContextBudgetSettings, EMBEDDING_HISTORY_WINDOW,
+    MIN_TURNS_TO_KEEP, Message, MethodFailures, SEMANTIC_EMBED_CACHE_CAPACITY, Summary, SummaryLimits,
+    TOKEN_HISTORY_WINDOW, compute_context_budget, estimate_compaction_tokens_from_text, recent_cutoff_for_token_budget,
     resolve_budget_reserve_tokens,
 };
 use horon_agent_compaction_core::{
     align_cutoff_to_turn_start, estimate_compaction_tokens_from_parts, is_user_intent, tail_budget_tokens,
 };
+use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, PoisonError};
+
+/// Lazily-allocated proactive/semantic compaction history and failure counters.
+#[derive(Default)]
+pub(super) struct ProactiveSemanticState {
+    pub(super) method_failures: MethodFailures,
+    pub(super) token_history: VecDeque<u64>,
+    pub(super) embedding_history: VecDeque<Vec<f32>>,
+    pub(super) semantic_embed_cache: HashMap<u64, (Option<Vec<f32>>, u64)>,
+    pub(super) semantic_embed_cache_counter: u64,
+}
+
+impl ProactiveSemanticState {
+    pub(super) fn push_token(&mut self, tokens: u64) {
+        self.token_history.push_back(tokens);
+        if self.token_history.len() > TOKEN_HISTORY_WINDOW {
+            self.token_history.pop_front();
+        }
+    }
+
+    pub(super) fn push_embedding(&mut self, embedding: Vec<f32>) {
+        self.embedding_history.push_back(embedding);
+        if self.embedding_history.len() > EMBEDDING_HISTORY_WINDOW {
+            self.embedding_history.pop_front();
+        }
+    }
+
+    pub(super) fn lookup_embedding(&mut self, key: u64) -> Option<Option<Vec<f32>>> {
+        let (cached, recency) = self.semantic_embed_cache.get_mut(&key)?;
+        let counter = self.semantic_embed_cache_counter;
+        self.semantic_embed_cache_counter = counter.wrapping_add(1);
+        *recency = counter;
+        Some(cached.clone())
+    }
+
+    pub(super) fn insert_embedding(&mut self, key: u64, embedding: Option<Vec<f32>>) {
+        if self.semantic_embed_cache.len() >= SEMANTIC_EMBED_CACHE_CAPACITY {
+            let oldest_key = self
+                .semantic_embed_cache
+                .iter()
+                .min_by_key(|(_, (_, recency))| *recency)
+                .map(|(&key, _)| key);
+            if let Some(oldest_key) = oldest_key {
+                self.semantic_embed_cache.remove(&oldest_key);
+            }
+        }
+        let counter = self.semantic_embed_cache_counter;
+        self.semantic_embed_cache_counter = counter.wrapping_add(1);
+        self.semantic_embed_cache.insert(key, (embedding, counter));
+    }
+}
 
 pub(super) fn shared_compaction_config(config: &crate::config::Config) -> Arc<crate::config::CompactionConfig> {
     static CACHED: Mutex<Option<(usize, Arc<crate::config::CompactionConfig>)>> = Mutex::new(None);

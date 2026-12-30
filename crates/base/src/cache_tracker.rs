@@ -13,9 +13,17 @@ use std::collections::VecDeque;
 /// Maximum number of prefix hashes to remember (for detecting intermittent violations)
 const MAX_HISTORY: usize = 10;
 
-/// Tracks message prefixes to detect cache violations
+/// Tracks message prefixes to detect cache violations.
+///
+/// Lazily boxed so sessions without client cache tracking keep an 8-byte `None`
+/// instead of an inline `VecDeque` and violation slot.
 #[derive(Debug, Clone, Default)]
 pub struct CacheTracker {
+    inner: Option<Box<CacheTrackerInner>>,
+}
+
+#[derive(Debug, Clone, Default)]
+struct CacheTrackerInner {
     /// Hash of the previous message prefix
     previous_prefix_hash: Option<u64>,
     /// Number of messages in the previous request
@@ -78,7 +86,7 @@ impl CacheTracker {
     pub fn record_prefix_hashes(&mut self, prefix_hashes: &[u64]) -> Option<CacheViolation> {
         let current_count = prefix_hashes.len();
         let current_full_hash = prefix_hashes.last().copied();
-        let previous_count = self.previous_message_count;
+        let previous_count = self.previous_message_count();
         let prefix_hash_at_previous_count = if previous_count == 0 || previous_count > current_count {
             None
         } else {
@@ -93,23 +101,24 @@ impl CacheTracker {
         prefix_hash_at_previous_count: Option<u64>,
         current_full_hash: Option<u64>,
     ) -> Option<CacheViolation> {
-        self.turn_count += 1;
+        let inner = self.inner.get_or_insert_with(Box::default);
+        inner.turn_count += 1;
 
         // First turn - just record the baseline
-        if self.turn_count == 1 || self.previous_prefix_hash.is_none() {
+        if inner.turn_count == 1 || inner.previous_prefix_hash.is_none() {
             let hash = current_full_hash.unwrap_or(0);
-            self.previous_prefix_hash = Some(hash);
-            self.previous_message_count = current_count;
-            self.hash_history.push_back(hash);
-            if self.hash_history.len() > MAX_HISTORY {
-                self.hash_history.pop_front();
+            inner.previous_prefix_hash = Some(hash);
+            inner.previous_message_count = current_count;
+            inner.hash_history.push_back(hash);
+            if inner.hash_history.len() > MAX_HISTORY {
+                inner.hash_history.pop_front();
             }
-            self.last_violation = None;
+            inner.last_violation = None;
             return None;
         }
 
-        let previous_hash = self.previous_prefix_hash.as_ref()?;
-        let previous_count = self.previous_message_count;
+        let previous_hash = inner.previous_prefix_hash.as_ref()?;
+        let previous_count = inner.previous_message_count;
 
         // For append-only caching, the current messages should START with
         // all the previous messages (same prefix)
@@ -117,7 +126,7 @@ impl CacheTracker {
             // Messages were removed - definite violation
             let current_hash = current_full_hash.unwrap_or(0);
             let violation = CacheViolation {
-                turn: self.turn_count,
+                turn: inner.turn_count,
                 message_count: current_count,
                 _expected_hash: Self::hash_label(*previous_hash),
                 _actual_hash: Self::hash_label(current_hash),
@@ -128,13 +137,13 @@ impl CacheTracker {
             };
 
             // Update state
-            self.previous_prefix_hash = Some(current_hash);
-            self.previous_message_count = current_count;
-            self.hash_history.push_back(current_hash);
-            if self.hash_history.len() > MAX_HISTORY {
-                self.hash_history.pop_front();
+            inner.previous_prefix_hash = Some(current_hash);
+            inner.previous_message_count = current_count;
+            inner.hash_history.push_back(current_hash);
+            if inner.hash_history.len() > MAX_HISTORY {
+                inner.hash_history.pop_front();
             }
-            self.last_violation = Some(Box::new(violation.clone()));
+            inner.last_violation = Some(Box::new(violation.clone()));
             return Some(violation);
         }
 
@@ -144,7 +153,7 @@ impl CacheTracker {
         if prefix_hash != *previous_hash {
             // Prefix changed - violation
             let violation = CacheViolation {
-                turn: self.turn_count,
+                turn: inner.turn_count,
                 message_count: current_count,
                 _expected_hash: Self::hash_label(*previous_hash),
                 _actual_hash: Self::hash_label(prefix_hash),
@@ -158,48 +167,46 @@ impl CacheTracker {
 
             // Update state
             let current_hash = current_full_hash.unwrap_or(0);
-            self.previous_prefix_hash = Some(current_hash);
-            self.previous_message_count = current_count;
-            self.hash_history.push_back(current_hash);
-            if self.hash_history.len() > MAX_HISTORY {
-                self.hash_history.pop_front();
+            inner.previous_prefix_hash = Some(current_hash);
+            inner.previous_message_count = current_count;
+            inner.hash_history.push_back(current_hash);
+            if inner.hash_history.len() > MAX_HISTORY {
+                inner.hash_history.pop_front();
             }
-            self.last_violation = Some(Box::new(violation.clone()));
+            inner.last_violation = Some(Box::new(violation.clone()));
             return Some(violation);
         }
 
         // No violation - update state with new full message list
         let full_hash = current_full_hash.unwrap_or(0);
-        self.previous_prefix_hash = Some(full_hash);
-        self.previous_message_count = current_count;
-        self.hash_history.push_back(full_hash);
-        if self.hash_history.len() > MAX_HISTORY {
-            self.hash_history.pop_front();
+        inner.previous_prefix_hash = Some(full_hash);
+        inner.previous_message_count = current_count;
+        inner.hash_history.push_back(full_hash);
+        if inner.hash_history.len() > MAX_HISTORY {
+            inner.hash_history.pop_front();
         }
-        self.last_violation = None;
+        inner.last_violation = None;
         None
     }
 
     /// Get the current turn count
     pub fn turn_count(&self) -> u32 {
-        self.turn_count
+        self.inner.as_deref().map_or(0, |inner| inner.turn_count)
     }
 
     pub fn previous_message_count(&self) -> usize {
-        self.previous_message_count
+        self.inner.as_deref().map_or(0, |inner| inner.previous_message_count)
     }
 
     /// Reset the tracker (e.g., when switching models or compacting)
     pub fn reset(&mut self) {
-        self.previous_prefix_hash = None;
-        self.previous_message_count = 0;
-        self.turn_count = 0;
-        self.hash_history.clear();
-        self.last_violation = None;
+        self.inner = None;
     }
 
     /// Check if we detected a violation on the last request
     pub fn had_violation(&self) -> bool {
-        self.last_violation.is_some()
+        self.inner
+            .as_deref()
+            .is_some_and(|inner| inner.last_violation.is_some())
     }
 }

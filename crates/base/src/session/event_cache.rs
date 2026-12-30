@@ -316,9 +316,9 @@ fn restore_inner(
         prefix_visible: record.prefix_visible,
         compaction_executable: record.compaction_executable,
         tools: record.tools,
-        auxiliary: json!({"compaction":session.compaction}),
         ..Default::default()
     };
+    session.event_state.record_compaction(session.compaction.as_ref())?;
     session.event_state.identity = Some(Box::new(session.route_identity()));
     let binding = session.restore_local_runtime(paths, id)?;
     session.event_state.confirmed_binding = binding.journal().cloned().map(Box::new);

@@ -296,6 +296,7 @@ impl LoopGuard {
 
     /// Start a fresh turn: no history, no refusal counts, no cycle ladder, and
     /// a full poll allowance.
+    #[cfg(test)]
     pub(crate) fn reset(&mut self) {
         self.window.clear();
         self.refusals.clear();

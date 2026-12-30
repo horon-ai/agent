@@ -372,7 +372,7 @@ pub struct Session {
     #[serde(skip)]
     provider_context_clones: u64,
     #[serde(skip)]
-    memory_profile_cache: SessionMemoryProfileCache,
+    memory_profile_cache: Option<Box<SessionMemoryProfileCache>>,
     #[serde(skip)]
     memory_profile_dirty: bool,
 }
@@ -604,10 +604,10 @@ impl Session {
         self.memory_profile_dirty = true;
     }
 
-    fn rebuild_memory_profile_cache(&mut self) {
+    fn compute_memory_profile_cache(&self) -> SessionMemoryProfileCache {
         let message_stats = summarize_message_content(self.messages.iter().map(|message| &message.content));
 
-        self.memory_profile_cache = SessionMemoryProfileCache {
+        SessionMemoryProfileCache {
             messages_count: self.messages.len(),
             messages_json_bytes: self.messages.iter().map(estimate_json_bytes).sum(),
             message_stats,
@@ -617,42 +617,47 @@ impl Session {
             memory_injections_json_bytes: self.memory_injections.iter().map(estimate_json_bytes).sum(),
             replay_events_count: self.replay_events.len(),
             replay_events_json_bytes: self.replay_events.iter().map(estimate_json_bytes).sum(),
-        };
-        self.memory_profile_dirty = false;
-    }
-
-    fn ensure_memory_profile_cache(&mut self) {
-        if self.memory_profile_dirty {
-            self.rebuild_memory_profile_cache();
         }
     }
 
     pub fn memory_profile_snapshot(&mut self) -> SessionMemoryProfileSnapshot {
-        self.ensure_memory_profile_cache();
+        if self.memory_profile_dirty || self.memory_profile_cache.is_none() {
+            let rebuilt = self.compute_memory_profile_cache();
+            self.memory_profile_cache = Some(Box::new(rebuilt));
+            self.memory_profile_dirty = false;
+        }
         let compaction_json_bytes = self.compaction.as_ref().map(estimate_json_bytes).unwrap_or(0);
         let provider_cache_stats =
             summarize_message_content(self.provider_messages_cache.iter().map(|message| &message.content));
         let provider_cache_json_bytes = self.provider_projection_json_bytes();
+        let fallback;
+        let cache = match self.memory_profile_cache.as_deref() {
+            Some(cache) => cache,
+            None => {
+                fallback = self.compute_memory_profile_cache();
+                &fallback
+            }
+        };
 
         SessionMemoryProfileSnapshot {
-            message_count: self.memory_profile_cache.messages_count,
+            message_count: cache.messages_count,
             released_prefix_message_count: self.event_state.active_start,
             resident_tail_budget_bytes: RESIDENT_TAIL_BUDGET_BYTES,
             provider_cache_message_count: self.provider_messages_cache.len(),
-            env_snapshot_count: self.memory_profile_cache.env_snapshots_count,
-            memory_injection_count: self.memory_profile_cache.memory_injections_count,
-            replay_event_count: self.memory_profile_cache.replay_events_count,
-            payload_text_bytes: self.memory_profile_cache.message_stats.payload_text_bytes(),
-            total_json_bytes: self.memory_profile_cache.messages_json_bytes
+            env_snapshot_count: cache.env_snapshots_count,
+            memory_injection_count: cache.memory_injections_count,
+            replay_event_count: cache.replay_events_count,
+            payload_text_bytes: cache.message_stats.payload_text_bytes(),
+            total_json_bytes: cache.messages_json_bytes
                 + provider_cache_json_bytes
-                + self.memory_profile_cache.env_snapshots_json_bytes
-                + self.memory_profile_cache.memory_injections_json_bytes
-                + self.memory_profile_cache.replay_events_json_bytes
+                + cache.env_snapshots_json_bytes
+                + cache.memory_injections_json_bytes
+                + cache.replay_events_json_bytes
                 + compaction_json_bytes,
             provider_cache_json_bytes,
-            canonical_tool_result_bytes: self.memory_profile_cache.message_stats.tool_result_bytes,
+            canonical_tool_result_bytes: cache.message_stats.tool_result_bytes,
             provider_cache_tool_result_bytes: provider_cache_stats.tool_result_bytes,
-            canonical_large_blob_bytes: self.memory_profile_cache.message_stats.large_block_bytes,
+            canonical_large_blob_bytes: cache.message_stats.large_block_bytes,
             provider_cache_large_blob_bytes: provider_cache_stats.large_block_bytes,
         }
     }
@@ -762,8 +767,8 @@ impl Session {
             provider_messages_compaction_generation: 0,
             provider_context_materializations: 0,
             provider_context_clones: 0,
-            memory_profile_cache: SessionMemoryProfileCache::default(),
-            memory_profile_dirty: false,
+            memory_profile_cache: None,
+            memory_profile_dirty: true,
         };
         session.reset_persist_state(false);
         session
@@ -842,8 +847,8 @@ impl Session {
             provider_messages_compaction_generation: 0,
             provider_context_materializations: 0,
             provider_context_clones: 0,
-            memory_profile_cache: SessionMemoryProfileCache::default(),
-            memory_profile_dirty: false,
+            memory_profile_cache: None,
+            memory_profile_dirty: true,
         };
         session.reset_persist_state(false);
         session
@@ -913,8 +918,10 @@ impl Session {
 
     /// Record an environment snapshot for post-mortem debugging
     pub fn record_env_snapshot(&mut self, snapshot: EnvSnapshot) {
-        self.memory_profile_cache.env_snapshots_count += 1;
-        self.memory_profile_cache.env_snapshots_json_bytes += estimate_json_bytes(&snapshot);
+        if let Some(cache) = self.memory_profile_cache.as_deref_mut() {
+            cache.env_snapshots_count += 1;
+            cache.env_snapshots_json_bytes += estimate_json_bytes(&snapshot);
+        }
         if self.env_snapshots.is_empty() {
             self.env_snapshots.reserve_exact(1);
         }
@@ -1353,11 +1360,11 @@ request in this new forked session, using the inherited conversation only as con
     }
 
     pub fn append_stored_message(&mut self, message: StoredMessage) {
-        self.memory_profile_cache.messages_count += 1;
-        self.memory_profile_cache.messages_json_bytes += estimate_json_bytes(&message);
-        self.memory_profile_cache
-            .message_stats
-            .merge_from(&summarize_blocks(&message.content));
+        if let Some(cache) = self.memory_profile_cache.as_deref_mut() {
+            cache.messages_count += 1;
+            cache.messages_json_bytes += estimate_json_bytes(&message);
+            cache.message_stats.merge_from(&summarize_blocks(&message.content));
+        }
         self.adopt_prompt_title(&message);
         let adds_tool_image = message_has_tool_image(&message.content);
         self.messages.push(message);
@@ -1561,8 +1568,10 @@ request in this new forked session, using the inherited conversation only as con
             before_message: Some(self.messages.len()),
             timestamp: Timestamp::now(),
         };
-        self.memory_profile_cache.memory_injections_count += 1;
-        self.memory_profile_cache.memory_injections_json_bytes += estimate_json_bytes(&injection);
+        if let Some(cache) = self.memory_profile_cache.as_deref_mut() {
+            cache.memory_injections_count += 1;
+            cache.memory_injections_json_bytes += estimate_json_bytes(&injection);
+        }
         self.memory_injections.push(injection);
         self.mark_memory_injections_append_dirty();
     }
@@ -1589,8 +1598,10 @@ request in this new forked session, using the inherited conversation only as con
                 content: content.into(),
             },
         };
-        self.memory_profile_cache.replay_events_count += 1;
-        self.memory_profile_cache.replay_events_json_bytes += estimate_json_bytes(&event);
+        if let Some(cache) = self.memory_profile_cache.as_deref_mut() {
+            cache.replay_events_count += 1;
+            cache.replay_events_json_bytes += estimate_json_bytes(&event);
+        }
         self.replay_events.push(event);
         self.mark_replay_events_append_dirty();
     }
@@ -1720,7 +1731,8 @@ request in this new forked session, using the inherited conversation only as con
         self.env_snapshots.clear();
         self.memory_injections.clear();
         self.replay_events.clear();
-        self.rebuild_memory_profile_cache();
+        self.memory_profile_cache = None;
+        self.memory_profile_dirty = true;
         self.reset_provider_messages_cache();
         self.reset_persist_state(true);
         self.persist_state.transcript_stripped = true;

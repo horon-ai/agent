@@ -170,7 +170,6 @@ impl Session {
             source_hash: log.as_ref().map(|log| log.digest.hex()),
             log: log.map(Box::new),
             active_start: projection.messages().len() - projection.active_messages().len(),
-            auxiliary: serde_json::json!({"compaction": session.compaction}),
             tools,
             explicit_head: super::event_store::explicit_selection(&paths, &id)?,
             compaction_executable: projection.compaction().is_some(),
@@ -193,6 +192,7 @@ impl Session {
                 .count(),
             ..Default::default()
         };
+        session.event_state.record_compaction(session.compaction.as_ref())?;
         session.event_state.identity = Some(Box::new(session.route_identity()));
         session.refresh_agent_model_overrides()?;
         session.backfill_prompt_title();

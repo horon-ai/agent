@@ -118,7 +118,10 @@ pub(super) struct EventState {
     pub pending: Vec<store::SealedEvent>,
     pub pending_base_len: usize,
     pub writer: Option<Arc<Writer>>,
-    pub auxiliary: serde_json::Value,
+    /// Last saved compaction snapshot: `None` before the first save, `Some(None)`
+    /// when saved without compaction, and `Some(Some(value))` when saved with one.
+    /// Avoids allocating a `serde_json::Map` (`BTreeMap` leaf) on every idle session.
+    pub auxiliary_compaction: Option<Option<Box<serde_json::Value>>>,
     pub auxiliary_digest: Option<String>,
     pub strip_images: bool,
     pub image_budget: Option<usize>,
@@ -169,6 +172,23 @@ impl EventState {
             Some(source) if **source == metadata => Arc::clone(source),
             _ => Arc::new(metadata),
         });
+    }
+
+    pub(super) fn compaction_changed(&self, compaction: Option<&super::StoredCompactionState>) -> Result<bool> {
+        match (&self.auxiliary_compaction, compaction) {
+            (None, _) => Ok(true),
+            (Some(None), None) => Ok(false),
+            (Some(None), Some(_)) | (Some(Some(_)), None) => Ok(true),
+            (Some(Some(stored)), Some(state)) => Ok(stored.as_ref() != &serde_json::to_value(state)?),
+        }
+    }
+
+    pub(super) fn record_compaction(&mut self, compaction: Option<&super::StoredCompactionState>) -> Result<()> {
+        self.auxiliary_compaction = Some(match compaction {
+            None => None,
+            Some(state) => Some(Box::new(serde_json::to_value(state)?)),
+        });
+        Ok(())
     }
 }
 

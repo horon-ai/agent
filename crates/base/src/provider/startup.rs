@@ -164,7 +164,7 @@ impl MultiProvider {
 
         let result = Self {
             openai: RwLock::new(openai),
-            openai_compatible_profiles: RwLock::new(HashMap::new()),
+            openai_compatible_profiles: RwLock::new(Vec::new()),
             active_openai_compatible_profile: RwLock::new(None),
             active: RwLock::new(active),
             startup_notices: RwLock::new(Vec::new()),
@@ -355,13 +355,18 @@ impl MultiProvider {
         // Fork already-built OpenAI-compatible profiles instead of rebuilding
         // them from config, so sibling sessions share immutable profile
         // metadata and the converted `WireToolsCache`.
-        let compatible_profiles: HashMap<String, Arc<dyn Provider>> = self
+        let source_profiles = self
             .openai_compatible_profiles
             .read()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .iter()
-            .map(|(id, runtime)| (id.clone(), runtime.fork()))
-            .collect();
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut compatible_profiles = Vec::new();
+        if !source_profiles.is_empty() {
+            compatible_profiles.reserve_exact(source_profiles.len());
+            for (id, runtime) in source_profiles.iter() {
+                compatible_profiles.push((Arc::clone(id), runtime.fork()));
+            }
+        }
+        drop(source_profiles);
         let active_compatible = self
             .active_openai_compatible_profile
             .read()
@@ -369,7 +374,7 @@ impl MultiProvider {
             .clone();
         let already_routed = active_compatible
             .as_deref()
-            .is_some_and(|id| compatible_profiles.contains_key(id));
+            .is_some_and(|id| compatible_profiles.iter().any(|(key, _)| key.as_ref() == id));
 
         let provider = Self {
             openai: RwLock::new(openai),

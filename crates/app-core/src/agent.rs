@@ -307,36 +307,12 @@ pub struct Agent {
     load_tiers: Arc<crate::config::ToolLoadTiers>,
     /// The `# Additional tools` system-prompt index, frozen for the session.
     ///
-    /// It is a projection of the session-frozen tiers and the built-in registry,
-    /// so nothing mid-session can change it: unlock, compaction, a late MCP
-    /// registration, and a provider switch all leave it alone, because rewriting
-    /// the cached system prefix would cost a prompt-cache miss. `None` means "not
-    /// built yet", which the prompt builder reports once instead of guessing;
-    /// `Some` with no rows means "this session lists nothing". The section is
-    /// rendered from the rows once, when they are stored. Interior mutability
-    /// because the prompt is assembled behind `&self`.
-    listed_tools_index: std::sync::Mutex<Option<prompt_snapshot::ListedToolsIndex>>,
-    /// Whether [`Agent::listed_tools_index`] is final.
-    ///
-    /// A warmup builds the index before the session locks its tool surface, and
-    /// MCP servers finish registering around then, so the lock rebuilds it once
-    /// and freezes it here. After that only a session restore may drop it: an
-    /// unlock, a compaction, a conversation clear, or a provider switch keeps the
-    /// session and its tier snapshot, so rewriting the rows would only cost a
-    /// prompt-cache miss.
+    /// Lazily-allocated session prompt and tool-surface caches behind one lock
+    /// so an idle session holds a single `Mutex<Option<Box<...>>>` instead of
+    /// four independent mutexes.
+    prompt_tool_caches: std::sync::Mutex<Option<Box<prompt_snapshot::PromptToolCaches>>>,
+    /// Whether `listed_tools_index` inside [`Agent::prompt_tool_caches`] is final.
     listed_tools_index_frozen: std::sync::atomic::AtomicBool,
-    /// (Length, hash) of the static prompt last estimated for the prefix log line, and its tokens.
-    static_token_estimate: std::sync::Mutex<Option<((usize, u64), usize)>>,
-    /// Cached KV-cache signature of eager tools keyed by `Weak<[ToolDefinition]>`.
-    eager_tools_signature_cache: std::sync::Mutex<Option<prompt_snapshot::EagerToolsSignatureCache>>,
-    /// Whether the MCP fixed surface (`mcp_search`/`mcp_call`) stays eager.
-    ///
-    /// `None` until the tool surface first locks, then `true` when at least one
-    /// MCP server was configured. Held for the session so a server connecting
-    /// later cannot move the two schemas between the eager list and the
-    /// system-prompt index, which would cost a prompt-cache miss. Interior
-    /// mutability because the index is built behind `&self`.
-    mcp_surface_eager: std::sync::Mutex<Option<bool>>,
     /// Provider-specific session ID for conversation resume (e.g., Claude Code CLI session)
     provider_session_id: Option<String>,
     /// Last upstream provider (OpenRouter) observed for this session
@@ -352,7 +328,7 @@ pub struct Agent {
     /// Turn-local provider reminder, omitted from session history.
     current_turn_system_reminder: Option<String>,
     /// Per-turn guard that warns, then refuses identical tool calls and stops after two refusals.
-    loop_guard: loop_guard::LoopGuard,
+    loop_guard: Option<Box<loop_guard::LoopGuard>>,
     /// Shared state for turn progress, exit and recovery counters.
     turn_state: TurnState,
     swarm_budget: Option<Box<swarm_budget::ChildBudget>>,
@@ -633,11 +609,8 @@ impl Agent {
             _secret_vault_registration: secret_vault_registration,
             mcp_tools_mode: tool_config.mcp_tools,
             load_tiers,
-            listed_tools_index: std::sync::Mutex::new(None),
+            prompt_tool_caches: std::sync::Mutex::new(None),
             listed_tools_index_frozen: std::sync::atomic::AtomicBool::new(false),
-            static_token_estimate: std::sync::Mutex::new(None),
-            eager_tools_signature_cache: std::sync::Mutex::new(None),
-            mcp_surface_eager: std::sync::Mutex::new(None),
             provider_session_id: None,
             last_upstream_provider: None,
             last_connection_type: None,
@@ -645,7 +618,7 @@ impl Agent {
             last_serving_model: None,
             pending_alerts: Vec::new(),
             current_turn_system_reminder: None,
-            loop_guard: loop_guard::LoopGuard::new(),
+            loop_guard: None,
             turn_state: TurnState::new(),
             swarm_budget: None,
             tool_call_ids: HashSet::new(),
@@ -1116,10 +1089,14 @@ impl Agent {
     pub(crate) fn reset_listed_tools_index(&mut self) {
         self.listed_tools_index_frozen
             .store(false, std::sync::atomic::Ordering::Release);
-        *self
-            .listed_tools_index
+        if let Some(caches) = self
+            .prompt_tool_caches
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .as_deref_mut()
+        {
+            caches.listed_tools_index = None;
+        }
     }
 
     /// Synchronize the remote client's selected skill, accepting only names

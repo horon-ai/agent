@@ -177,6 +177,8 @@ use self::state::ProviderState;
 pub use self::state::{ProviderModelSelectionSource, ProviderRuntimeState, ProviderStateEvent};
 pub use session_restore::*;
 
+type CompatibleProfileEntry = (Arc<str>, Arc<dyn Provider>);
+
 /// MultiProvider wraps multiple providers and allows seamless model switching
 pub struct MultiProvider {
     openai: RwLock<Option<Arc<dyn Provider>>>,
@@ -186,8 +188,8 @@ pub struct MultiProvider {
     /// identities: keying them by profile id prevents a compatible endpoint
     /// selection from corrupting later model switches, catalog display, or auth
     /// refresh handling.
-    openai_compatible_profiles: RwLock<HashMap<String, Arc<dyn Provider>>>,
-    active_openai_compatible_profile: RwLock<Option<String>>,
+    openai_compatible_profiles: RwLock<Vec<CompatibleProfileEntry>>,
+    active_openai_compatible_profile: RwLock<Option<Arc<str>>>,
     active: RwLock<ActiveProvider>,
     /// Notifications generated during provider/account auto-selection.
     /// The TUI should drain and display these on session start.

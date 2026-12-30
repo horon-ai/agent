@@ -19,8 +19,10 @@ impl super::Session {
             timestamp: Timestamp::now(),
             kind,
         };
-        self.memory_profile_cache.replay_events_count += 1;
-        self.memory_profile_cache.replay_events_json_bytes += super::estimate_json_bytes(&event);
+        if let Some(cache) = self.memory_profile_cache.as_deref_mut() {
+            cache.replay_events_count += 1;
+            cache.replay_events_json_bytes += super::estimate_json_bytes(&event);
+        }
         self.replay_events.push(event);
         self.mark_replay_events_append_dirty();
     }

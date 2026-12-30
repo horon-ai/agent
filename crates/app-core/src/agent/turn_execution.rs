@@ -612,14 +612,8 @@ impl Agent {
     /// Before the freeze the live registry count answers, because nothing has
     /// committed to a list yet.
     fn mcp_surface_eager(&self) -> bool {
-        match *self
-            .mcp_surface_eager
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-        {
-            Some(value) => value,
-            None => self.registry.configured_mcp_servers() > 0,
-        }
+        self.mcp_surface_eager_cached()
+            .unwrap_or_else(|| self.registry.configured_mcp_servers() > 0)
     }
 
     /// Freeze the MCP fixed-surface decision for the session and publish it.
@@ -630,13 +624,7 @@ impl Agent {
     /// moving `mcp_search`/`mcp_call` between the eager list and the index
     /// mid-session would rewrite the cached prefix.
     fn freeze_mcp_surface(&self) {
-        let mut slot = self
-            .mcp_surface_eager
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if slot.is_none() {
-            *slot = Some(self.registry.configured_mcp_servers() > 0);
-        }
+        self.set_mcp_surface_eager_if_unset(self.registry.configured_mcp_servers() > 0);
     }
 
     /// Publish the session's listing decision to the tool policy, where
@@ -829,17 +817,10 @@ impl Agent {
             self.freeze_mcp_surface();
         }
         let index = super::prompt_snapshot::ListedToolsIndex::new(self.build_listed_tools_index().await);
-        let mut slot = self
-            .listed_tools_index
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        *slot = Some(index);
+        self.store_listed_tools_index(index);
         if self.locked_tools.is_some() {
             self.listed_tools_index_frozen
                 .store(true, std::sync::atomic::Ordering::Release);
-        }
-        drop(slot);
-        if self.locked_tools.is_some() {
             self.publish_listed_mcp_surface();
         }
     }
@@ -1492,10 +1473,7 @@ impl Agent {
         // configuration it is attached to now, so the previous decision does not
         // carry over. A conversation reset keeps it: the session and its tool
         // list are unchanged, so the cached prefix still holds.
-        *self
-            .mcp_surface_eager
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+        self.clear_mcp_surface_eager();
         crate::tool::register_session_listed_mcp(&self.session.id, false);
         let assign_ms = assign_start.elapsed().as_millis();
 

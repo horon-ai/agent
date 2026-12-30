@@ -110,7 +110,10 @@ impl Agent {
 
         let mut verdicts = Vec::with_capacity(calls.len());
         for call in calls {
-            let verdict = self.loop_guard.record_and_decide(&call.name, &call.input);
+            let guard = self
+                .loop_guard
+                .get_or_insert_with(|| Box::new(loop_guard::LoopGuard::new()));
+            let verdict = guard.record_and_decide(&call.name, &call.input);
             if let LoopGuardVerdict::Warn(message) = &verdict {
                 Self::merge_system_reminder(&mut self.current_turn_system_reminder, message);
             }
@@ -443,7 +446,7 @@ impl Agent {
         // turn's guard set must not leak into the next one. The streaming entry
         // point cleared the reminder before this change; the non-streaming one
         // never did, which leaked a warn message across turns.
-        self.loop_guard.reset();
+        self.loop_guard = None;
         self.begin_turn_state();
         // A new run begins only here, where new external input starts executing.
         // Provider retries, failover switches, and automatic continuations stay

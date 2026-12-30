@@ -92,8 +92,7 @@ impl Session {
             }
         }
         self.updated_at = Timestamp::now();
-        let compaction_changed =
-            self.event_state.auxiliary.get("compaction") != Some(&serde_json::to_value(&self.compaction)?);
+        let compaction_changed = self.event_state.compaction_changed(self.compaction.as_ref())?;
         let identity_changed = self
             .event_state
             .identity
@@ -303,7 +302,7 @@ impl Session {
         self.event_state.paths = Some(paths.clone());
         self.event_state.bound_id = Some(self.id.clone());
         if !self.persist_state.transcript_stripped {
-            self.event_state.auxiliary = json!({"compaction":self.compaction});
+            self.event_state.record_compaction(self.compaction.as_ref())?;
         }
         self.event_state.auxiliary_digest = Some(auxiliary_digest);
         if !incremental {

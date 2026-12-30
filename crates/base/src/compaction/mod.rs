@@ -23,7 +23,6 @@ use crate::provider::openai_request::{
 use anyhow::Result;
 use horon_agent_compaction_core::NativeRouteBinding;
 use source_projection::SourceProjection;
-use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 use std::time::Instant;
 use summary::{PriorSummary, SummaryLimits};
@@ -182,10 +181,6 @@ pub struct CompactionManager {
     /// compaction stay available when this is off.
     background_enabled: bool,
 
-    /// Consecutive per-method failures, so a method that cannot produce a
-    /// boundary is retired from `method_order` without suspending compaction.
-    method_failures: MethodFailures,
-
     /// Last observed provider route, used to detect a model change.
     route_identity: Option<(String, String)>,
 
@@ -292,28 +287,12 @@ pub struct CompactionManager {
     /// set, no compaction plan can be made and no provider call is issued.
     context_budget_error: Option<Box<ContextBudgetError>>,
 
-    // ── Proactive mode state ───────────────────────────────────────────────
-    /// Rolling window of observed token counts, one entry per turn snapshot.
-    /// Used to compute EWMA growth rate for proactive compaction.
-    token_history: VecDeque<u64>,
-
     /// Total turns elapsed since the last successful compaction.
     /// Used as a cooldown anti-signal.
     turns_since_last_compact: usize,
 
-    // ── Semantic mode state ────────────────────────────────────────────────
-    /// Per-turn embedding snapshots for topic-shift detection.
-    /// Each entry is the L2-normalized embedding of the last assistant message
-    /// of that turn (truncated to EMBED_MAX_CHARS_PER_MSG for speed).
-    embedding_history: VecDeque<Vec<f32>>,
-
-    /// Local cache for semantic compaction embeddings keyed by truncated-text hash.
-    /// Stores both successful embeddings and failed lookups (`None`) so repeated
-    /// semantic scans do not redo the same work.
-    semantic_embed_cache: HashMap<u64, (Option<Vec<f32>>, u64)>,
-
-    /// Monotonic recency counter for the semantic embedding cache LRU.
-    semantic_embed_cache_counter: u64,
+    /// Lazily-allocated proactive/semantic history and per-method failure state.
+    cold_history: Option<Box<budget::ProactiveSemanticState>>,
 }
 
 impl CompactionManager {
@@ -333,7 +312,6 @@ impl CompactionManager {
             job_slot: jobs::SingleFlight::new(),
             last_job_report: None,
             background_enabled: cfg.background,
-            method_failures: MethodFailures::default(),
             route_identity: None,
             route_identity_method: None,
             pending_trigger: None,
@@ -361,11 +339,8 @@ impl CompactionManager {
             configured_strategy: strategy,
             context_budget: None,
             context_budget_error: None,
-            token_history: VecDeque::new(),
             turns_since_last_compact: 0,
-            embedding_history: VecDeque::new(),
-            semantic_embed_cache: HashMap::new(),
-            semantic_embed_cache_counter: 0,
+            cold_history: None,
         };
         manager.refresh_context_cap();
         manager
@@ -728,11 +703,13 @@ impl CompactionManager {
         self.observed_input_tokens = None;
         self.observed_estimate_tokens = None;
         self.last_compaction = None;
-        self.token_history.clear();
         self.turns_since_last_compact = 0;
-        self.embedding_history.clear();
-        self.semantic_embed_cache.clear();
-        self.semantic_embed_cache_counter = 0;
+        if let Some(history) = self.cold_history.as_deref_mut() {
+            history.token_history.clear();
+            history.embedding_history.clear();
+            history.semantic_embed_cache.clear();
+            history.semantic_embed_cache_counter = 0;
+        }
         self.total_turns = total_messages;
         let has_summary = state.has_summary();
         self.compacted_count = if has_summary {
@@ -1135,10 +1112,7 @@ impl CompactionManager {
     /// Pushes the value into the rolling history window used by the proactive
     /// and semantic modes. Also increments the cooldown counter.
     pub fn push_token_snapshot(&mut self, tokens: u64) {
-        self.token_history.push_back(tokens);
-        if self.token_history.len() > TOKEN_HISTORY_WINDOW {
-            self.token_history.pop_front();
-        }
+        self.cold_history.get_or_insert_with(Box::default).push_token(tokens);
         self.turns_since_last_compact += 1;
     }
 
@@ -1150,10 +1124,7 @@ impl CompactionManager {
     pub fn push_embedding_snapshot(&mut self, text: &str) {
         let snippet: String = text.chars().take(EMBED_MAX_CHARS_PER_MSG).collect();
         if let Some(emb) = self.cached_semantic_embedding(&snippet) {
-            self.embedding_history.push_back(emb);
-            if self.embedding_history.len() > EMBEDDING_HISTORY_WINDOW {
-                self.embedding_history.pop_front();
-            }
+            self.cold_history.get_or_insert_with(Box::default).push_embedding(emb);
         }
     }
 
@@ -1179,20 +1150,17 @@ impl CompactionManager {
         }
 
         // 3. Not enough token history to project from.
-        if self.token_history.len() < cfg.min_samples {
+        let Some(token_history) = self.cold_history.as_deref().map(|history| &history.token_history) else {
+            return true;
+        };
+        if token_history.len() < cfg.min_samples {
             return true;
         }
 
         // 4. Growth has stalled: last stall_window snapshots show no increase.
         //    If tokens haven't grown, there's no urgency.
-        if self.token_history.len() >= cfg.stall_window {
-            let recent: Vec<u64> = self
-                .token_history
-                .iter()
-                .rev()
-                .take(cfg.stall_window)
-                .cloned()
-                .collect();
+        if token_history.len() >= cfg.stall_window {
+            let recent: Vec<u64> = token_history.iter().rev().take(cfg.stall_window).cloned().collect();
             let oldest = recent[recent.len() - 1];
             let newest = recent[0];
             if newest <= oldest {
@@ -1221,7 +1189,10 @@ impl CompactionManager {
 
         // Compute EWMA of per-turn token deltas.
         // We need at least 2 snapshots to get a delta.
-        let snapshots: Vec<u64> = self.token_history.iter().cloned().collect();
+        let Some(history) = self.cold_history.as_deref() else {
+            return false;
+        };
+        let snapshots: Vec<u64> = history.token_history.iter().cloned().collect();
         if snapshots.len() < 2 {
             return false;
         }
@@ -1263,7 +1234,10 @@ impl CompactionManager {
         }
 
         // Need enough embedding history to split into two halves.
-        let history_len = self.embedding_history.len();
+        let Some(embedding_history) = self.cold_history.as_deref().map(|history| &history.embedding_history) else {
+            return self.should_compact_proactively(all_messages);
+        };
+        let history_len = embedding_history.len();
         if history_len < 4 {
             // Fall back to proactive trigger.
             return self.should_compact_proactively(all_messages);
@@ -1272,8 +1246,8 @@ impl CompactionManager {
         let cfg = &self.compaction_config;
         let half = history_len / 2;
 
-        let old_embeddings: Vec<&Vec<f32>> = self.embedding_history.iter().take(half).collect();
-        let new_embeddings: Vec<&Vec<f32>> = self.embedding_history.iter().skip(half).collect();
+        let old_embeddings: Vec<&Vec<f32>> = embedding_history.iter().take(half).collect();
+        let new_embeddings: Vec<&Vec<f32>> = embedding_history.iter().skip(half).collect();
 
         let dim = old_embeddings[0].len();
 
@@ -1714,7 +1688,10 @@ impl CompactionManager {
 
         let active_snapshot = active.to_vec();
         let native_route = self.current_native_route();
-        let chain = self.method_chain().without_exhausted(&self.method_failures);
+        let chain = match self.cold_history.as_deref() {
+            Some(history) => self.method_chain().without_exhausted(&history.method_failures),
+            None => self.method_chain(),
+        };
         let msg_count = cutoff;
         let label = trigger.as_str().to_string();
         self.pending_job = Some(Box::new(job));
@@ -2071,7 +2048,10 @@ impl CompactionManager {
     /// failure in the breaker.
     fn finish_failed_job(&mut self, kind: jobs::JobOutcomeKind, method: Option<Method>, now: tokio::time::Instant) {
         if let Some(method) = method {
-            self.method_failures.record(method);
+            self.cold_history
+                .get_or_insert_with(Box::default)
+                .method_failures
+                .record(method);
         }
         let Some(job) = self.pending_job.take() else {
             self.pending_cancel = None;
@@ -2284,7 +2264,9 @@ impl CompactionManager {
         self.job_slot.mark_applied(job.id);
         self.job_slot.finish(job.id);
         self.job_slot.record_success();
-        self.method_failures.reset();
+        if let Some(history) = self.cold_history.as_deref_mut() {
+            history.method_failures.reset();
+        }
         self.last_job_report = Some(Box::new(jobs::JobReport {
             job_id: job.id,
             trigger: job.trigger,
@@ -2454,34 +2436,18 @@ impl CompactionManager {
 
     fn cached_semantic_embedding(&mut self, text: &str) -> Option<Vec<f32>> {
         let key = semantic_cache_key(text);
-
-        if let Some((cached, recency)) = self.semantic_embed_cache.get_mut(&key) {
-            let counter = self.semantic_embed_cache_counter;
-            self.semantic_embed_cache_counter = counter.wrapping_add(1);
-            *recency = counter;
-            return cached.clone();
+        if let Some(cached) = self
+            .cold_history
+            .as_deref_mut()
+            .and_then(|history| history.lookup_embedding(key))
+        {
+            return cached;
         }
-
         let embedding = crate::embedding::embed(text).ok();
-        self.insert_semantic_embedding_cache(key, embedding.clone());
+        self.cold_history
+            .get_or_insert_with(Box::default)
+            .insert_embedding(key, embedding.clone());
         embedding
-    }
-
-    fn insert_semantic_embedding_cache(&mut self, key: u64, embedding: Option<Vec<f32>>) {
-        if self.semantic_embed_cache.len() >= SEMANTIC_EMBED_CACHE_CAPACITY {
-            let oldest_key = self
-                .semantic_embed_cache
-                .iter()
-                .min_by_key(|(_, (_, recency))| *recency)
-                .map(|(&key, _)| key);
-            if let Some(oldest_key) = oldest_key {
-                self.semantic_embed_cache.remove(&oldest_key);
-            }
-        }
-
-        let counter = self.semantic_embed_cache_counter;
-        self.semantic_embed_cache_counter = counter.wrapping_add(1);
-        self.semantic_embed_cache.insert(key, (embedding, counter));
     }
 
     /// Poll for compaction completion and return an event if one was applied.

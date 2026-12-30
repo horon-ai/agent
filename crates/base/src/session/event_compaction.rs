@@ -175,7 +175,7 @@ impl Session {
         if !state.has_summary() {
             return Ok(());
         }
-        if self.event_state.auxiliary.get("compaction") == Some(&serde_json::to_value(state)?) {
+        if !self.event_state.compaction_changed(Some(state))? {
             return Ok(());
         }
         // Old records without source identity remain exact inert auxiliary data.
