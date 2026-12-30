@@ -82,6 +82,16 @@ pub(super) async fn run_main(mut args: Args, standalone: bool, startup: &mut sup
         return super::install_release::run(assets, agent_version, source_binary).await;
     }
     launch_checks::check_config_file(&args.command)?;
+    args.promote_rpc_mode();
+    if args.command.is_none() && super::tern_handoff::is_eligible_args(&args) {
+        super::launch_overrides::refuse_managed(&args, &crate::config::Managed::current())?;
+        if let Some(code) = super::tern_handoff::maybe_handoff(&args) {
+            if code == 0 {
+                return Ok(());
+            }
+            crate::logging::exit(code);
+        }
+    }
     apply_tool_launch_flags(&args);
 
     // One-time config migration: users whose config.toml still carries the old
@@ -95,16 +105,6 @@ pub(super) async fn run_main(mut args: Args, standalone: bool, startup: &mut sup
     }
     if let Some(Command::Persona { ref command }) = args.command {
         return commands::persona_cli::run(command);
-    }
-    args.promote_rpc_mode();
-    if args.command.is_none() && super::tern_handoff::is_eligible_args(&args) {
-        super::launch_overrides::refuse_managed(&args, &crate::config::Managed::current())?;
-        if let Some(code) = super::tern_handoff::maybe_handoff(&args) {
-            if code == 0 {
-                return Ok(());
-            }
-            crate::logging::exit(code);
-        }
     }
     // Bare `--resume` on a terminal that can start the interactive client opens
     // that client's session list for this directory. Every other shape (a pipe,
@@ -145,9 +145,14 @@ pub(super) async fn run_main(mut args: Args, standalone: bool, startup: &mut sup
     }
     super::launch_overrides::apply(&mut args)?;
     crate::agent::Agent::set_launch_model_pinned(args.model.is_some());
-    if args.launch.model_preset.is_some() && !matches!(args.command, None | Some(Command::Run { .. } | Command::Repl)) {
+    if args.launch.model_preset.is_some()
+        && !matches!(
+            args.command,
+            None | Some(Command::Run { .. } | Command::Repl | Command::Acp)
+        )
+    {
         anyhow::bail!(
-            "--model-preset applies to `run`, `repl` and the interactive client; for a server set [agents] model_preset or HORON_AGENT_MODEL_PRESET"
+            "--model-preset applies to `run`, `repl`, `acp` and the interactive client; for a server set [agents] model_preset or HORON_AGENT_MODEL_PRESET"
         );
     }
 
@@ -202,11 +207,12 @@ pub(super) async fn run_main(mut args: Args, standalone: bool, startup: &mut sup
             server.run().await?;
         }
         Some(Command::Acp) => {
-            acp::run_acp_command(
+            acp::run_acp_command_with_preset(
                 args.provider,
                 args.model.clone(),
                 args.provider_profile.clone(),
                 args.tool_profile.is_some(),
+                args.launch.model_preset.clone(),
             )
             .await?;
         }
