@@ -202,3 +202,17 @@ fn rejected_overlay_value_is_not_echoed_in_run_errors() {
         assert!(!String::from_utf8_lossy(&stream).contains("private-fixture"));
     }
 }
+
+#[test]
+fn closed_pipe_during_a_startup_error_exits_quietly() {
+    let root = tempfile::tempdir().unwrap();
+    let (reader, writer) = std::io::pipe().unwrap();
+    drop(reader);
+    let output = isolated(root.path())
+        .args(["-C", "absent", "run", "--ndjson", "hi"])
+        .stdout(writer)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(141), "{output:?}");
+    assert!(output.stderr.is_empty(), "{output:?}");
+}

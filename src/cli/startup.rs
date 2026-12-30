@@ -41,7 +41,13 @@ pub fn run_standalone() -> Result<()> {
     }
     let args = super::habits::parse_args();
     let mut startup = RunStartup::for_args(&args);
-    run_parsed(args, &mut startup).inspect_err(|error| startup.report(error))
+    run_parsed(args, &mut startup).map_err(|error| {
+        let error = startup.report(error);
+        if !matches!(startup, RunStartup::Silent) && output::is_closed_stdout(&error) {
+            crate::logging::exit(output::CLOSED_STDOUT_EXIT);
+        }
+        error
+    })
 }
 
 /// Before a turn starts, failures can come from profile selection, runtime
@@ -61,18 +67,22 @@ impl RunStartup {
         }
     }
 
-    fn report(&self, error: &anyhow::Error) {
+    fn report(&self, error: anyhow::Error) -> anyhow::Error {
         use std::io::Write;
-        if matches!(self, Self::Silent) || output::is_closed_stdout(error) {
-            return;
+        if matches!(self, Self::Silent) || output::is_closed_stdout(&error) {
+            return error;
         }
         let payload = serde_json::json!({"type": "error", "message": format!("{error:#}")});
         let mut out = std::io::stdout().lock();
-        // Keep the original error if the reader has already gone away.
-        if matches!(self, Self::Json) {
-            let _ = writeln!(out, "{payload:#}");
+        let written = if matches!(self, Self::Json) {
+            writeln!(out, "{payload:#}")
         } else {
-            let _ = writeln!(out, "{payload}");
+            writeln!(out, "{payload}")
+        };
+        match written {
+            Ok(()) => error,
+            Err(write_error) if write_error.kind() == std::io::ErrorKind::BrokenPipe => write_error.into(),
+            Err(write_error) => error.context(format!("Could not write the startup error to stdout: {write_error}")),
         }
     }
 }
@@ -128,7 +138,7 @@ pub async fn run() -> Result<()> {
     let mut startup = RunStartup::for_args(&args);
     run_with_args(args, false, &mut startup)
         .await
-        .inspect_err(|error| startup.report(error))
+        .map_err(|error| startup.report(error))
 }
 
 fn prepare_isolated_profile(args: &Args) -> Result<bool> {
