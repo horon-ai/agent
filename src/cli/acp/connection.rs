@@ -398,6 +398,9 @@ pub(super) struct AcpRuntime {
     /// Set by `run_acp_command` when neither `--tool-profile` nor an explicit
     /// `[acp] tool_profile` was configured; resolved during `initialize`.
     pub(super) deferred_tool_profile: Option<DeferredToolProfile>,
+    /// One-shot launch overrides consumed by the first `session/new`,
+    /// `session/load`, or `session/resume` on this connection.
+    pub(super) pending_launch: Arc<Mutex<Option<launch::SessionLaunchPlan>>>,
 }
 
 /// One session's request FIFO: the entry in [`AcpRuntime::session_queues`] and
@@ -462,6 +465,7 @@ impl AcpRuntime {
             daemon_connector: None,
             session_catalog: None,
             deferred_tool_profile: None,
+            pending_launch: Arc::new(Mutex::new(None)),
         }
     }
 

@@ -148,7 +148,15 @@ pub(super) fn session_config_options(state: &SessionUiState, mode: AcpMode) -> V
         }));
     }
 
-    let efforts = available_efforts(state);
+    let mut efforts = available_efforts(state);
+    if efforts.is_empty()
+        && state
+            .reasoning_effort
+            .as_deref()
+            .is_some_and(|effort| !effort.trim().is_empty())
+    {
+        efforts = horon_agent_tool_types::slash::EFFORT_LEVELS.to_vec();
+    }
     if !efforts.is_empty() {
         let current = state
             .reasoning_effort
