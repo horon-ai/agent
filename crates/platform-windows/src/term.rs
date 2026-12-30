@@ -71,12 +71,21 @@ pub fn detached_shell_command(_command: &str, _cwd_file: Option<&std::path::Path
 /// The locale is only filled in when the parent left it unset, so a caller's
 /// own locale still wins.
 pub fn shell_env_overrides() -> Vec<(&'static str, String)> {
+    const LOCALE_VARS: [&str; 8] = [
+        "LANG",
+        "LC_ALL",
+        "LC_CTYPE",
+        "LC_COLLATE",
+        "LC_MONETARY",
+        "LC_NUMERIC",
+        "LC_TIME",
+        "LC_MESSAGES",
+    ];
     let mut env: Vec<(&'static str, String)> = vec![
         ("PYTHONIOENCODING", "utf-8".to_string()),
         ("PYTHONUTF8", "1".to_string()),
     ];
-    let has_locale = std::env::var_os("LANG").is_some()
-        || std::env::vars_os().any(|(key, _)| key.as_encoded_bytes().starts_with(b"LC_"));
+    let has_locale = LOCALE_VARS.iter().any(|name| std::env::var_os(name).is_some());
     if !has_locale {
         env.push(("LANG", "C.UTF-8".to_string()));
         env.push(("LC_ALL", "C.UTF-8".to_string()));

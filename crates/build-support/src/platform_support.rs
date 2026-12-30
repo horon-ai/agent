@@ -38,7 +38,12 @@ pub fn atomic_symlink_swap(src: &Path, dst: &Path, temp: &Path) -> std::io::Resu
         // aside, then put the staged file at the stable path. This is the same
         // rename-aside strategy used by the PowerShell installer.
         let _ = std::fs::remove_file(temp);
-        std::fs::copy(src, temp)?;
+        // Same-volume NTFS hard links avoid copying ~100 MB executables across
+        // channel/launcher entries and triggering repeated Defender PE scans.
+        // Fall back to copying across volumes or non-NTFS filesystems.
+        if std::fs::hard_link(src, temp).is_err() {
+            std::fs::copy(src, temp)?;
+        }
 
         let operation_id = format!(
             "{}-{}",
@@ -104,6 +109,15 @@ mod tests {
             !dir.path()
                 .join(format!(".horon-agent-launcher-old-{}.exe", std::process::id()))
                 .exists()
+        );
+
+        let src_v2 = dir.path().join("source-v2.exe");
+        std::fs::write(&src_v2, b"newer binary").expect("source v2");
+        atomic_symlink_swap(&src_v2, &dst, &temp).expect("second swap succeeds");
+        assert_eq!(std::fs::read(&dst).expect("updated launcher"), b"newer binary");
+        assert_eq!(
+            std::fs::read(&src).expect("prior immutable binary stays intact"),
+            b"new binary"
         );
     }
 }
