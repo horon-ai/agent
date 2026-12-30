@@ -913,8 +913,9 @@ jobs:
           # Only this tag could restore the guest image it would cache, and the
           # image is a tenth of the repository's cache quota.
           disable-cache: "true"
-          # Give the build VM enough room: aws-lc-sys + tract pull in heavy C/Rust.
-          mem: 6144
+          # Give the build VM enough room: parallel rustc on horon-agent-app-core
+          # and horon-agent exceeded 6144 MiB on ubuntu-24.04 (16 GiB host).
+          mem: 10240
           cpu: 4
           # The project is OpenSSL-free (rustls + aws-lc-rs): only a C/C++
           # toolchain, cmake, perl (aws-lc-sys CMake probes) and rust are needed.
@@ -948,8 +949,8 @@ jobs:
             export CARGO_PROFILE_RELEASE_OPT_LEVEL="${{ env.CARGO_PROFILE_RELEASE_OPT_LEVEL }}"
             export CARGO_PROFILE_RELEASE_DEBUG=0
             export CARGO_INCREMENTAL=0
-            # CARGO_BUILD_JOBS keeps memory in check; aws-lc-sys is memory hungry.
-            export CARGO_BUILD_JOBS=3
+            # CARGO_BUILD_JOBS=2 keeps peak concurrent rustc memory well under 10 GiB.
+            export CARGO_BUILD_JOBS=2
             export HORON_AGENT_RELEASE_BUILD=1
             export HORON_AGENT_CI_BUILD=1
             export HORON_AGENT_BUILD_SEMVER="${{ env.RELEASE_TAG }}"
