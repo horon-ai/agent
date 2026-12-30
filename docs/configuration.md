@@ -66,7 +66,7 @@ Use `/settings` → **Memory** or `horon config set mnemopi.recall_limit 12` to 
 
 Use `horon --language ko --tz Asia/Seoul run "Summarize the changes"` for one launch. To save the defaults, run `horon config set language ko` and `horon config set timezone Asia/Seoul`. Check them with `horon config get language` and `horon config get timezone`.
 
-For each setting, a launch flag overrides the environment. In the file, an explicit `[display]` value wins. If it is absent or `auto`, Horon checks the top-level key before detecting the host setting. Avoid defining the same key in both places. Daemon slash commands (`/plan`, `/memory`, `/trim`, `/loop`, `/goal`, `/dirs`) reply in the session's active language. For a running terminal client, see [tui.md](tui.md). For session-only overrides, see [harness-api.md](harness-api.md).
+For each setting, a launch flag overrides the environment. In the file, an explicit `[display]` value wins. If it is absent or `auto`, Horon checks the top-level key before detecting the host setting. Avoid defining the same key in both places. `config set` preserves comments on existing top-level keys. Resetting a setting to `auto` also resets its top-level fallback. Daemon slash commands (`/plan`, `/memory`, `/trim`, `/loop`, `/goal`, `/dirs`) reply in the session's active language. For a running terminal client, see [tui.md](tui.md). For session-only overrides, see [harness-api.md](harness-api.md).
 
 ## Defaults that matter
 

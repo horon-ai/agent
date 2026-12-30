@@ -216,3 +216,32 @@ fn closed_pipe_during_a_startup_error_exits_quietly() {
     assert_eq!(output.status.code(), Some(141), "{output:?}");
     assert!(output.stderr.is_empty(), "{output:?}");
 }
+
+#[test]
+fn changing_legacy_display_settings_keeps_comments_and_can_restore_auto() {
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path().join("home");
+    std::fs::create_dir(&home).unwrap();
+    let config = home.join("config.toml");
+    std::fs::write(
+        &config,
+        "# team defaults\nlanguage = \"en\" # voice\ntimezone = \"UTC\" # local clock\n[display]\ntimezone = \"Asia/Seoul\" # override\n",
+    )
+    .unwrap();
+    for (key, value) in [("language", "ko"), ("timezone", "auto")] {
+        let result = isolated(root.path())
+            .args(["config", "set", key, value])
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{result:?}");
+        let result = isolated(root.path()).args(["config", "get", key]).output().unwrap();
+        assert_eq!(
+            String::from_utf8(result.stdout).unwrap().split_whitespace().next(),
+            Some(value)
+        );
+    }
+    let text = std::fs::read_to_string(config).unwrap();
+    for comment in ["# team defaults", "# voice", "# local clock", "# override"] {
+        assert!(text.contains(comment), "{text}");
+    }
+}

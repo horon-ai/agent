@@ -151,12 +151,8 @@ impl Config {
         Ok(Self::read_file_config()?.map(|(_, _, config)| config))
     }
 
-    /// The file-only config and the TOML document it came from.
-    ///
-    /// One read of the file yields both, so a caller that names the file as the
-    /// source of a value is describing the same bytes the daemon applied. A file
-    /// that does not parse is an error, and one that is absent is `None`; either
-    /// way it supplied nothing.
+    /// Return the file-only config and its TOML document from the same read.
+    /// A missing file returns `None`. An invalid one returns the parse error.
     pub(crate) fn load_file_layer() -> anyhow::Result<Option<(Self, toml::Value)>> {
         if overlay::active() {
             let Some(path) = Self::path() else {
@@ -227,8 +223,12 @@ impl Config {
         let managed = managed::Managed::current();
         managed.keep("display.language", setting != managed.config.language_setting())?;
         let mut cfg = Self::load_for_update()?;
-        cfg.display.language = setting;
-        cfg.language = None;
+        // Keep comments attached to the shorthand. With both keys present,
+        // resetting to auto must not revive a previous fallback.
+        if cfg.language.is_none() || !cfg.display.language.is_auto() {
+            cfg.display.language = setting;
+        }
+        cfg.language = cfg.language.map(|_| setting);
         cfg.save()?;
         crate::logging::info(&format!("Saved language to config: {}", setting.as_str()));
         Ok(())
