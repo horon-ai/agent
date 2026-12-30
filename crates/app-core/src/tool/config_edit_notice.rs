@@ -25,10 +25,18 @@ fn comparable(path: &Path) -> std::path::PathBuf {
 ///
 /// Compares resolved paths so `~/.horon/config.toml`, a relative path, and a
 /// symlinked horon-agent home all resolve to the same file.
-fn is_active_config_file(path: &Path) -> bool {
+fn is_active_config_file(path: &Path, known_not_symlink: bool) -> bool {
     let Some(config_path) = crate::config::Config::path() else {
         return false;
     };
+    // A regular file whose filename differs from `config.toml` can only alias
+    // the active config file through a symlink; skip two canonicalize calls on
+    // ordinary file writes.
+    if path.file_name() != config_path.file_name()
+        && (known_not_symlink || !std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink()))
+    {
+        return false;
+    }
     comparable(path) == comparable(&config_path)
 }
 
@@ -37,7 +45,11 @@ fn is_active_config_file(path: &Path) -> bool {
 /// Returns `None` for non-config files and for edits that changed no settings
 /// (comments or formatting), so ordinary writes stay untouched.
 pub fn config_edit_notice(path: &Path, before: &str, after: &str) -> Option<String> {
-    if !is_active_config_file(path) {
+    config_edit_notice_inner(path, before, after, false)
+}
+
+fn config_edit_notice_inner(path: &Path, before: &str, after: &str, known_not_symlink: bool) -> Option<String> {
+    if !is_active_config_file(path, known_not_symlink) {
         return None;
     }
     // Force the next config() call to re-read instead of waiting out the
@@ -64,6 +76,20 @@ pub fn config_edit_notice(path: &Path, before: &str, after: &str) -> Option<Stri
 /// Append [`config_edit_notice`] to a tool output body when applicable.
 pub fn append_config_edit_notice(body: &mut String, path: &Path, before: &str, after: &str) {
     if let Some(notice) = config_edit_notice(path, before, after) {
+        body.push_str(&notice);
+    }
+}
+
+/// Append [`config_edit_notice`] when the caller already verified `path` is not
+/// a symbolic link (for example, a newly created regular file).
+pub(super) fn append_config_edit_notice_checked(
+    body: &mut String,
+    path: &Path,
+    before: &str,
+    after: &str,
+    known_not_symlink: bool,
+) {
+    if let Some(notice) = config_edit_notice_inner(path, before, after, known_not_symlink) {
         body.push_str(&notice);
     }
 }

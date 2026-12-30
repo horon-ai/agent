@@ -41,9 +41,12 @@ impl Session {
         // Only the log may be ahead of its confirmation. A commit that also moves
         // the selected head or the binding answers when those are durable, unless
         // a journal row states the binding already or is being written.
-        let binding_stated = expected_row.is_some()
-            || matches!(&self.event_state.local_binding, Some(published) if published.states_same(&runtime));
+        let binding_matches =
+            matches!(&self.event_state.local_binding, Some(published) if published.states_same(&runtime));
+        let binding_stated = expected_row.is_some() || binding_matches;
         let ahead = pace == Pace::Ahead && !explicit_head && external_source.is_none() && binding_stated;
+        let skip_runtime_publish = self.event_state.binding_on_disk && expected_row.is_none() && binding_matches;
+        let skip_select = !explicit_head && self.event_state.implicit_head_confirmed;
         // The row's version of the binding is known to this commit alone.
         let publishes = if expected_row.is_some() {
             Publishes::Row
@@ -127,8 +130,16 @@ impl Session {
                 // Selection and the runtime binding are local, durable, and never
                 // exported as replica state. Their files are flushed individually
                 // and the session directory once, after both.
-                let runtime_changed = runtime.publish(&paths, &id, stated)?;
-                let selected_changed = event_store::select(&paths, &id, &selected, explicit_head)?;
+                let runtime_changed = if skip_runtime_publish {
+                    false
+                } else {
+                    runtime.publish(&paths, &id, stated)?
+                };
+                let selected_changed = if skip_select {
+                    false
+                } else {
+                    event_store::select(&paths, &id, &selected, explicit_head)?
+                };
                 if runtime_changed || selected_changed {
                     event_store::sync_local_state(&paths, &id)?;
                 }
@@ -140,6 +151,12 @@ impl Session {
         } else {
             writer.commit(append, Box::new(confirm))?
         };
+        if !ahead {
+            self.event_state.binding_on_disk = true;
+            self.event_state.implicit_head_confirmed = !explicit_head;
+        } else if explicit_head {
+            self.event_state.implicit_head_confirmed = false;
+        }
         let log = committed
             .value
             .zip(committed.log)

@@ -95,41 +95,99 @@ impl Tool for WriteTool {
         // The editor's unsaved buffer is the text this write replaces, so the
         // diff and stats describe what the user sees, not a stale disk copy. A
         // client that fails costs the diff its fidelity, never the write.
-        let mut on_disk = None;
-        let (existed, old_content) = match super::client_fs::read_text(&path, &ctx).await {
-            Ok(super::client_fs::TextRead::Client(text)) => (true, Some(text)),
-            Ok(super::client_fs::TextRead::NotFound) => (false, None),
-            Ok(super::client_fs::TextRead::Local) | Err(_) => {
-                let before = super::undo::capture(&path).await;
-                let seen = match &before {
-                    FileContent::Absent => (false, None),
-                    FileContent::Bytes(bytes) => match std::str::from_utf8(bytes) {
-                        Ok(text) => (true, Some(text.to_string())),
-                        Err(_) => (true, None),
-                    },
-                    FileContent::Unreadable { .. } => (path.exists(), None),
+        let (existed, old_content, final_content, wrote_to_client, made_executable, is_symlink) =
+            if !super::client_fs::is_active(&ctx) {
+                let target = path.clone();
+                let display_path = params.file_path.clone();
+                let raw_content = content.to_string();
+                let local = tokio::task::spawn_blocking(move || -> Result<_> {
+                    let (before, is_symlink) = super::file_write::read_with_symlink(&target);
+                    let (existed, old_content) = match &before {
+                        FileContent::Absent => (false, None),
+                        FileContent::Bytes(bytes) => match std::str::from_utf8(bytes) {
+                            Ok(text) => (true, Some(text.to_string())),
+                            Err(_) => (true, None),
+                        },
+                        FileContent::Unreadable { .. } => (target.exists(), None),
+                    };
+                    if existed && let Some(refusal) = super::generated_guard::refusal(&target, &display_path) {
+                        return Err(anyhow::anyhow!(refusal));
+                    }
+                    let cells = super::notebook::written_as_cells(&target, &raw_content, old_content.as_deref())?;
+                    let final_content = cells.unwrap_or(raw_content);
+                    super::file_write::put_sync(&target, final_content.as_bytes(), &before)?;
+                    let change = super::undo::PendingFile {
+                        path: target,
+                        before,
+                        after: FileContent::Bytes(final_content.as_bytes().to_vec()),
+                    };
+                    Ok((existed, old_content, final_content, change, is_symlink))
+                })
+                .await
+                .map_err(|error| anyhow::anyhow!("writing {} did not finish: {error}", path.display()))??;
+                let (existed, old_content, final_content, change, is_symlink) = local;
+                super::undo::record(&ctx, vec![change]);
+                let made_executable = !existed && write_shebang::make_executable(&path, &final_content).await?;
+                (existed, old_content, final_content, false, made_executable, is_symlink)
+            } else {
+                let mut on_disk = None;
+                let mut is_symlink = true;
+                let (existed, old_content) = match super::client_fs::read_text(&path, &ctx).await {
+                    Ok(super::client_fs::TextRead::Client(text)) => (true, Some(text)),
+                    Ok(super::client_fs::TextRead::NotFound) => (false, None),
+                    Ok(super::client_fs::TextRead::Local) | Err(_) => {
+                        let target = path.clone();
+                        let (before, symlink) =
+                            tokio::task::spawn_blocking(move || super::file_write::read_with_symlink(&target))
+                                .await
+                                .unwrap_or_else(|error| {
+                                    (
+                                        FileContent::Unreadable {
+                                            reason: error.to_string(),
+                                        },
+                                        true,
+                                    )
+                                });
+                        is_symlink = symlink;
+                        let seen = match &before {
+                            FileContent::Absent => (false, None),
+                            FileContent::Bytes(bytes) => match std::str::from_utf8(bytes) {
+                                Ok(text) => (true, Some(text.to_string())),
+                                Err(_) => (true, None),
+                            },
+                            FileContent::Unreadable { .. } => (path.exists(), None),
+                        };
+                        on_disk = Some(before);
+                        seen
+                    }
                 };
-                on_disk = Some(before);
-                seen
-            }
-        };
 
-        if existed && let Some(refusal) = super::generated_guard::refusal(&path, &params.file_path) {
-            return Err(anyhow::anyhow!(refusal));
-        }
+                if existed && let Some(refusal) = super::generated_guard::refusal(&path, &params.file_path) {
+                    return Err(anyhow::anyhow!(refusal));
+                }
 
-        let cells = super::notebook::written_as_cells(&path, content, old_content.as_deref())?;
-        let content = cells.as_deref().unwrap_or(content);
+                let cells = super::notebook::written_as_cells(&path, content, old_content.as_deref())?;
+                let final_content = cells.unwrap_or_else(|| content.to_string());
 
-        let wrote_to_client = super::client_fs::write_text(&path, content, &ctx).await?;
-        // Only a local create can change a mode, and only its own: an overwrite
-        // keeps the mode the file already had.
-        let mut made_executable = false;
-        if !wrote_to_client {
-            let change = super::file_write::replace(&path, content.as_bytes(), on_disk).await?;
-            super::undo::record(&ctx, vec![change]);
-            made_executable = !existed && write_shebang::make_executable(&path, content).await?;
-        }
+                let wrote_to_client = super::client_fs::write_text(&path, &final_content, &ctx).await?;
+                // Only a local create can change a mode, and only its own: an overwrite
+                // keeps the mode the file already had.
+                let mut made_executable = false;
+                if !wrote_to_client {
+                    let change = super::file_write::replace(&path, final_content.as_bytes(), on_disk).await?;
+                    super::undo::record(&ctx, vec![change]);
+                    made_executable = !existed && write_shebang::make_executable(&path, &final_content).await?;
+                }
+                (
+                    existed,
+                    old_content,
+                    final_content,
+                    wrote_to_client,
+                    made_executable,
+                    is_symlink,
+                )
+            };
+        let content = final_content.as_str();
 
         let line_count = content.lines().count();
         let old_text = old_content.as_deref().unwrap_or("");
@@ -190,11 +248,12 @@ impl Tool for WriteTool {
         if wrote_to_client {
             body.push_str("\n\nWritten through the ACP client's file buffer; the file on disk is unchanged.");
         } else {
-            super::config_edit_notice::append_config_edit_notice(
+            super::config_edit_notice::append_config_edit_notice_checked(
                 &mut body,
                 &path,
                 old_content.as_deref().unwrap_or(""),
                 content,
+                !is_symlink,
             );
         }
         if let Some(extra) = super::nested_agents::inject_rules_for_path(&path, &ctx) {

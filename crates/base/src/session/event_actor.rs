@@ -69,8 +69,8 @@ pub(super) struct Committed<T> {
 /// commit that has to be durable would pay for it. A model takes far longer to
 /// answer than all of this.
 pub(super) const SHARED_CONFIRMATION: Pause = Pause {
-    delay: Duration::from_millis(10),
-    limit: Duration::from_millis(30),
+    delay: Duration::from_millis(25),
+    limit: Duration::from_millis(60),
     lapses: false,
 };
 

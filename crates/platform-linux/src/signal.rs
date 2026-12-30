@@ -89,6 +89,11 @@ impl ChildExits {
         }
     }
 
+    /// Whether the underlying `SIGCHLD` listener is active.
+    pub fn is_active(&self) -> bool {
+        self.0.is_some()
+    }
+
     pub async fn next(&mut self) {
         if let Some(stream) = &mut self.0
             && stream.recv().await.is_some()

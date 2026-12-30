@@ -2,11 +2,160 @@
 
 use crate::tool::ToolContext;
 use horon_agent_agent_runtime::InterruptSignal;
-use horon_agent_platform::process::ProcessGroupGuard;
-use std::process::ExitStatus;
+use horon_agent_platform::process::{DetachedPipedChild, ProcessGroupGuard};
+use std::path::Path;
+use std::process::{ExitStatus, Stdio};
 use std::time::Duration;
 use tokio::sync::oneshot;
 use tokio::task::{AbortHandle, JoinError, JoinHandle};
+
+use super::bash_pty::{BoxedReader, BoxedWriter, PtyPlan};
+
+enum ForegroundProcess {
+    Tokio(tokio::process::Child),
+    Detached(DetachedPipedChild),
+}
+
+/// Owns a foreground shell child until it exits or the calling cell is dropped.
+pub(super) struct ForegroundChild {
+    process: Option<ForegroundProcess>,
+    bridge_pid: Option<u32>,
+}
+
+impl ForegroundChild {
+    pub(super) async fn wait(&mut self) -> std::io::Result<ExitStatus> {
+        let Some(process) = self.process.as_mut() else {
+            return Err(std::io::Error::other("foreground child already reaped"));
+        };
+        let status = match process {
+            ForegroundProcess::Tokio(child) => child.wait().await?,
+            ForegroundProcess::Detached(child) => child.wait().await?,
+        };
+        self.process = None;
+        Ok(status)
+    }
+}
+
+impl Drop for ForegroundChild {
+    fn drop(&mut self) {
+        if let Some(pid) = self.bridge_pid {
+            if horon_agent_platform::process::process_groups_supported() {
+                // The group can still have live children after its leader exits.
+                horon_agent_platform::process::kill_process_group(pid);
+            } else if let Some(ForegroundProcess::Tokio(child)) = self.process.take() {
+                drop(tokio::task::spawn_blocking(move || {
+                    crate::tool::eval::stop_child(child)
+                }));
+            }
+        }
+    }
+}
+
+pub(super) struct SpawnedForeground {
+    pub(super) child: ForegroundChild,
+    pub(super) pid: u32,
+    pub(super) stdin: Option<BoxedWriter>,
+    pub(super) stdout: Option<BoxedReader>,
+    pub(super) stderr: Option<BoxedReader>,
+    pub(super) pipe_note: Option<&'static str>,
+}
+
+/// Spawn a foreground shell child, preferring the platform's direct detached
+/// `posix_spawn` path (macOS) for piped commands and falling back to
+/// `tokio::process::Command` elsewhere or when a PTY is attached.
+pub(super) fn spawn_foreground_child(
+    mut command: tokio::process::Command,
+    plan: PtyPlan,
+    start_dir: Option<&Path>,
+    has_stdin_channel: bool,
+    bridged: bool,
+) -> anyhow::Result<SpawnedForeground> {
+    if let Some(dir) = start_dir {
+        command.current_dir(dir);
+    }
+    match plan {
+        PtyPlan::Pipe { note } => {
+            if let Some(mut detached) =
+                horon_agent_platform::process::spawn_detached_piped(command.as_std(), has_stdin_channel).map_err(
+                    |error| anyhow::anyhow!("Cannot start the shell: {error}. Is `bash` installed and on `PATH`?"),
+                )?
+            {
+                drop(command);
+                let pid = detached.id();
+                let stdin = detached.stdin.take().map(|stdin| Box::new(stdin) as BoxedWriter);
+                let stdout = detached.stdout.take().map(|stdout| Box::new(stdout) as BoxedReader);
+                let stderr = detached.stderr.take().map(|stderr| Box::new(stderr) as BoxedReader);
+                return Ok(SpawnedForeground {
+                    child: ForegroundChild {
+                        process: Some(ForegroundProcess::Detached(detached)),
+                        bridge_pid: bridged.then_some(pid),
+                    },
+                    pid,
+                    stdin,
+                    stdout,
+                    stderr,
+                    pipe_note: note,
+                });
+            }
+            horon_agent_platform::process::detach_from_terminal(command.as_std_mut());
+            command.stdout(Stdio::piped()).stderr(Stdio::piped());
+            // Never this process's own input: a server started from a terminal
+            // still has it open, and a command that reads would take the keys
+            // the user types into the client.
+            command.stdin(if has_stdin_channel {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            });
+            let mut child = command.spawn().map_err(|error| {
+                anyhow::anyhow!("Cannot start the shell: {error}. Is `bash` installed and on `PATH`?")
+            })?;
+            drop(command);
+            let pid = child.id().unwrap_or(0);
+            let stdin = child.stdin.take().map(|stdin| Box::new(stdin) as BoxedWriter);
+            let stdout = child.stdout.take().map(|stdout| Box::new(stdout) as BoxedReader);
+            let stderr = child.stderr.take().map(|stderr| Box::new(stderr) as BoxedReader);
+            Ok(SpawnedForeground {
+                child: ForegroundChild {
+                    process: Some(ForegroundProcess::Tokio(child)),
+                    bridge_pid: bridged.then_some(pid),
+                },
+                pid,
+                stdin,
+                stdout,
+                stderr,
+                pipe_note: note,
+            })
+        }
+        PtyPlan::Terminal(mut handle) => {
+            handle.configure(&mut command)?;
+            let child = command.spawn().map_err(|error| {
+                anyhow::anyhow!("Cannot start the shell: {error}. Is `bash` installed and on `PATH`?")
+            })?;
+            // Drop the parent's copies of slave descriptors so EOF propagates cleanly.
+            drop(command);
+            let pid = child.id().unwrap_or(0);
+            let stdin = if has_stdin_channel {
+                Some(Box::new(handle.writer()?) as BoxedWriter)
+            } else {
+                None
+            };
+            let stdout = Some(Box::new(handle.reader()?) as BoxedReader);
+            drop(handle);
+            Ok(SpawnedForeground {
+                child: ForegroundChild {
+                    process: Some(ForegroundProcess::Tokio(child)),
+                    bridge_pid: bridged.then_some(pid),
+                },
+                pid,
+                stdin,
+                stdout,
+                stderr: None,
+                pipe_note: None,
+            })
+        }
+    }
+}
 
 pub(super) fn prepare(
     ctx: &ToolContext,

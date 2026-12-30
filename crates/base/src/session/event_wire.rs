@@ -402,6 +402,7 @@ impl Session {
     /// alone, because the journal already answers the same value after a crash.
     pub fn note_journal_binding(&mut self, binding: Binding) {
         self.event_state.confirmed_binding = Some(Box::new(binding));
+        self.event_state.binding_on_disk = false;
     }
 
     /// Say that a run row stating `binding` is being written while the next save
@@ -409,6 +410,7 @@ impl Session {
     /// with a flush of its own if it did not.
     pub fn expect_journal_binding(&mut self, binding: Binding, landing: RowLanding) {
         self.event_state.expected_row = Some(Box::new((binding, landing)));
+        self.event_state.binding_on_disk = false;
     }
 
     /// The binding a run row for this session should carry.

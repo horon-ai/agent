@@ -12,7 +12,26 @@ pub use horon_agent_platform_api::{Confinement, ReadyChild, StopRequest};
 use crate::Current;
 use crate::PlatformAdapter;
 
+#[cfg(all(unix, not(target_os = "macos")))]
+use horon_agent_platform_linux::spawn as os_spawn;
+#[cfg(target_os = "macos")]
+use horon_agent_platform_macos::spawn as os_spawn;
+#[cfg(windows)]
+use horon_agent_platform_windows::spawn as os_spawn;
+
+pub use os_spawn::{DetachedPipedChild, PipeReader, PipeWriter};
+
 pub mod package_child;
+
+/// Spawn `command` detached in its own session (`setsid`) with piped
+/// stdout/stderr and piped or `/dev/null` stdin, avoiding `fork()` where the
+/// operating system provides a native primitive (macOS `posix_spawn`).
+///
+/// Returns `Ok(None)` on platforms without a faster path so callers fall back
+/// to `tokio::process::Command`.
+pub fn spawn_detached_piped(command: &Command, stdin_piped: bool) -> io::Result<Option<DetachedPipedChild>> {
+    os_spawn::spawn_detached_piped(command, stdin_piped)
+}
 
 /// Place `command`'s child in its own process group so the whole tree can be
 /// signalled as a unit.

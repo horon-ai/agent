@@ -143,6 +143,13 @@ pub(super) fn publish(session: &Session) -> Result<()> {
     if session.persist_state.transcript_stripped || session.event_state.auxiliary_stripped {
         return Ok(());
     }
+    publish_with_auxiliary(session, session.auxiliary_value())
+}
+
+pub(super) fn publish_with_auxiliary(session: &Session, auxiliary: Value) -> Result<()> {
+    if session.persist_state.transcript_stripped || session.event_state.auxiliary_stripped {
+        return Ok(());
+    }
     let paths = session
         .event_state
         .paths
@@ -153,7 +160,6 @@ pub(super) fn publish(session: &Session) -> Result<()> {
         let (paths, id) = (paths.clone(), id.clone());
         move || -> Result<PathBuf> { Ok(paths.session_dir(&id)?.join("facade-cache.json")) }
     };
-    let auxiliary = session.auxiliary_value();
     // Large auxiliary originals remain queryable; never truncate them into a cache.
     if string_bytes(&auxiliary) > FACADE_LIMIT {
         #[cfg(test)]
@@ -161,20 +167,25 @@ pub(super) fn publish(session: &Session) -> Result<()> {
         return drop_cache(session, file);
     }
     let record = record_of(session, &paths, &id, auxiliary)?;
-    // Counting the bytes walks the record but allocates no copy of it, so an oversized payload
-    // costs a scan and never the megabyte string plus value tree it would have become.
-    if serialized_len(&record)? > FACADE_LIMIT {
-        return drop_cache(session, file);
-    }
-    let payload = serde_json::to_value(record)?;
-    #[cfg(test)]
-    note_canonical_pass();
-    let bytes = store::canonical_json(&payload)?;
-    if bytes.len() > FACADE_LIMIT {
-        return drop_cache(session, file);
-    }
-    let encoded = json!({"payload":payload,"sha256":store::sha256_hex(bytes.as_bytes())});
-    write_beside(session, move || event_store::publish_local_derived(&file()?, &encoded))
+    // Serialize, canonicalize, and hash only when the deferred write actually
+    // runs (rapid consecutive commits replace the queued job before it fires).
+    write_beside(session, move || {
+        // Counting the bytes walks the record but allocates no copy of it, so an
+        // oversized payload costs a scan and never the megabyte string plus value
+        // tree it would have become.
+        if serialized_len(&record)? > FACADE_LIMIT {
+            return remove_file(&file()?);
+        }
+        let payload = serde_json::to_value(record)?;
+        #[cfg(test)]
+        note_canonical_pass();
+        let bytes = store::canonical_json(&payload)?;
+        if bytes.len() > FACADE_LIMIT {
+            return remove_file(&file()?);
+        }
+        let encoded = json!({"payload":payload,"sha256":store::sha256_hex(bytes.as_bytes())});
+        event_store::publish_local_derived(&file()?, &encoded)
+    })
 }
 
 /// The session as its record and checkpoint hold it.

@@ -104,39 +104,85 @@ pub(crate) async fn read_regular_text(path: &Path) -> io::Result<String> {
     tokio::fs::read_to_string(path).await
 }
 
-/// The content of `path` as the undo journal records it.
-pub(crate) fn read(path: &Path) -> FileContent {
-    if let Ok(lmeta) = std::fs::symlink_metadata(path)
-        && lmeta.file_type().is_symlink()
-        && matches!(std::fs::metadata(path), Err(err) if err.kind() == io::ErrorKind::NotFound)
-    {
-        return FileContent::Unreadable {
-            reason: "dangling symbolic link".to_string(),
-        };
+/// The content of `path` as the undo journal records it, plus whether `path`
+/// itself is a symbolic link.
+pub(crate) fn read_with_symlink(path: &Path) -> (FileContent, bool) {
+    let lmeta = match std::fs::symlink_metadata(path) {
+        Ok(meta) => meta,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return (FileContent::Absent, false),
+        Err(error) => {
+            return (
+                FileContent::Unreadable {
+                    reason: error.to_string(),
+                },
+                false,
+            );
+        }
+    };
+    let is_symlink = lmeta.file_type().is_symlink();
+    if is_symlink {
+        match std::fs::metadata(path) {
+            Ok(meta) if !meta.is_file() => {
+                return (
+                    FileContent::Unreadable {
+                        reason: "not a regular file".to_string(),
+                    },
+                    true,
+                );
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                return (
+                    FileContent::Unreadable {
+                        reason: "dangling symbolic link".to_string(),
+                    },
+                    true,
+                );
+            }
+            Err(error) => {
+                return (
+                    FileContent::Unreadable {
+                        reason: error.to_string(),
+                    },
+                    true,
+                );
+            }
+            Ok(_) => {}
+        }
+    } else if !lmeta.is_file() {
+        return (
+            FileContent::Unreadable {
+                reason: "not a regular file".to_string(),
+            },
+            false,
+        );
     }
-    if let Ok(meta) = std::fs::metadata(path)
-        && !meta.is_file()
-    {
-        return FileContent::Unreadable {
-            reason: "not a regular file".to_string(),
-        };
-    }
-    match std::fs::read(path) {
+    let content = match std::fs::read(path) {
         Ok(bytes) => FileContent::Bytes(bytes),
         Err(error) if error.kind() == io::ErrorKind::NotFound => FileContent::Absent,
         Err(error) => FileContent::Unreadable {
             reason: error.to_string(),
         },
-    }
+    };
+    (content, is_symlink)
+}
+
+/// The content of `path` as the undo journal records it.
+pub(crate) fn read(path: &Path) -> FileContent {
+    read_with_symlink(path).0
+}
+
+pub(crate) fn put_sync(path: &Path, content: &[u8], before: &FileContent) -> Result<()> {
+    put(path, content, before)
 }
 
 fn put(path: &Path, content: &[u8], before: &FileContent) -> Result<()> {
-    let mut file = open(path).map_err(|error| anyhow!("cannot write {}: {error}", path.display()))?;
-    let Err(error) = overwrite(&mut file, content) else {
+    let (mut file, created_new) = open(path, matches!(before, FileContent::Absent))
+        .map_err(|error| anyhow!("cannot write {}: {error}", path.display()))?;
+    let Err(error) = overwrite(&mut file, content, created_new) else {
         return Ok(());
     };
     let put_back = match before {
-        FileContent::Bytes(old) => file.rewind().and_then(|()| overwrite(&mut file, old)),
+        FileContent::Bytes(old) => file.rewind().and_then(|()| overwrite(&mut file, old, false)),
         FileContent::Absent => {
             drop(file);
             std::fs::remove_file(path)
@@ -155,23 +201,51 @@ fn put(path: &Path, content: &[u8], before: &FileContent) -> Result<()> {
     })
 }
 
-fn open(path: &Path) -> io::Result<File> {
-    if let Ok(lmeta) = std::fs::symlink_metadata(path)
-        && lmeta.file_type().is_symlink()
-        && matches!(std::fs::metadata(path), Err(err) if err.kind() == io::ErrorKind::NotFound)
-    {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            format!("{} is a dangling symbolic link", path.display()),
-        ));
+fn open(path: &Path, expect_absent: bool) -> io::Result<(File, bool)> {
+    if expect_absent {
+        let mut create_new = OpenOptions::new();
+        create_new.write(true).create_new(true);
+        match create_new.open(path) {
+            Ok(file) => return Ok((file, true)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                if let Some(folder) = path.parent() {
+                    std::fs::create_dir_all(folder)?;
+                    match create_new.open(path) {
+                        Ok(file) => return Ok((file, true)),
+                        Err(retry) if retry.kind() != io::ErrorKind::AlreadyExists => return Err(retry),
+                        Err(_) => {}
+                    }
+                } else {
+                    return Err(error);
+                }
+            }
+            Err(error) if error.kind() != io::ErrorKind::AlreadyExists => return Err(error),
+            Err(_) => {}
+        }
     }
-    if let Ok(meta) = std::fs::metadata(path)
-        && !meta.is_file()
-    {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            format!("{} is not a regular file", path.display()),
-        ));
+    match std::fs::symlink_metadata(path) {
+        Ok(lmeta) if lmeta.file_type().is_symlink() => match std::fs::metadata(path) {
+            Ok(meta) if !meta.is_file() => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!("{} is not a regular file", path.display()),
+                ));
+            }
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!("{} is a dangling symbolic link", path.display()),
+                ));
+            }
+            Ok(_) | Err(_) => {}
+        },
+        Ok(lmeta) if !lmeta.is_file() => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("{} is not a regular file", path.display()),
+            ));
+        }
+        Ok(_) | Err(_) => {}
     }
     let mut options = OpenOptions::new();
     options.write(true).create(true).truncate(false);
@@ -181,13 +255,16 @@ fn open(path: &Path) -> io::Result<File> {
         && let Some(folder) = path.parent()
     {
         std::fs::create_dir_all(folder)?;
-        return options.open(path);
+        return Ok((options.open(path)?, false));
     }
-    opened
+    Ok((opened?, false))
 }
 
-fn overwrite(file: &mut File, content: &[u8]) -> io::Result<()> {
+fn overwrite(file: &mut File, content: &[u8], created_new: bool) -> io::Result<()> {
     file.write_all(content)?;
+    if created_new {
+        return Ok(());
+    }
     let held = file.metadata()?;
     let length = content.len() as u64;
     // A device or a pipe has no length to cut.

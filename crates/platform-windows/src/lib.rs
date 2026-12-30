@@ -14,6 +14,7 @@ mod power;
 mod process_usage;
 mod resources;
 pub mod signal;
+pub mod spawn;
 pub mod term;
 mod timezone;
 mod tls;

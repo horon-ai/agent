@@ -146,6 +146,7 @@ impl Session {
             })?;
             // The writer took this job after every confirmation it still owed.
             self.event_state.unconfirmed = false;
+            self.event_state.binding_on_disk = true;
             self.event_state.local_binding = Some(super::event_wire::LocalRuntime::capture(self));
             self.reset_persist_state(true);
             return Ok(());
@@ -317,7 +318,7 @@ impl Session {
         self.event_state.local_binding = Some(super::event_wire::LocalRuntime::capture(self));
         self.event_state.reset_requested = false;
         self.reset_persist_state(true);
-        if let Err(error) = super::event_cache::publish(self) {
+        if let Err(error) = super::event_cache::publish_with_auxiliary(self, auxiliary) {
             crate::logging::warn(&format!("Session committed; auxiliary cache needs repair: {error}"));
         }
         Ok(())

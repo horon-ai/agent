@@ -75,8 +75,8 @@ pub fn shell_env_overrides() -> Vec<(&'static str, String)> {
         ("PYTHONIOENCODING", "utf-8".to_string()),
         ("PYTHONUTF8", "1".to_string()),
     ];
-    let has_locale =
-        std::env::vars_os().any(|(key, _)| key.to_string_lossy() == "LANG" || key.to_string_lossy().starts_with("LC_"));
+    let has_locale = std::env::var_os("LANG").is_some()
+        || std::env::vars_os().any(|(key, _)| key.as_encoded_bytes().starts_with(b"LC_"));
     if !has_locale {
         env.push(("LANG", "C.UTF-8".to_string()));
         env.push(("LC_ALL", "C.UTF-8".to_string()));

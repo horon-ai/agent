@@ -75,6 +75,13 @@ fn path_param(path: &Path) -> Result<String> {
         .ok_or_else(|| anyhow::anyhow!("path is not valid UTF-8: {}", path.display()))
 }
 
+/// Whether the active ACP client handles either text reads or text writes for
+/// this turn. When `false`, local disk I/O runs without client delegation.
+pub(crate) fn is_active(ctx: &ToolContext) -> bool {
+    client_bridge::for_session(&ctx.session_id)
+        .is_some_and(|bridge| bridge.caps().fs_read_text_file || bridge.caps().fs_write_text_file)
+}
+
 /// Read `path` through the client when it serves text reads.
 ///
 /// [`TextRead::Local`] means the caller must use local disk: nothing answers

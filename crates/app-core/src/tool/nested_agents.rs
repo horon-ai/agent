@@ -228,14 +228,15 @@ pub(crate) fn inject_rules_for_path(file_path: &Path, ctx: &ToolContext) -> Opti
     let relative = relative_to_working_dir(file_path, working_dir)?;
 
     let is_subagent = horon_agent_base::rules::session_is_subagent(&ctx.session_id);
-    let native_rules: Vec<_> = horon_agent_base::rules::effective_for_session(Some(working_dir), is_subagent)
-        .into_iter()
-        .filter(|rule| {
-            !rule.always_apply
-                && !rule.globs.is_empty()
-                && rule.globs.iter().any(|pattern| glob_matches(pattern, &relative))
-        })
-        .collect();
+    let native_rules: Vec<_> =
+        horon_agent_base::rules::effective_glob_rules_for_session(Some(working_dir), is_subagent)
+            .into_iter()
+            .filter(|rule| {
+                !rule.always_apply
+                    && !rule.globs.is_empty()
+                    && rule.globs.iter().any(|pattern| glob_matches(pattern, &relative))
+            })
+            .collect();
 
     let config = crate::config::config();
     let foreign_rules: Vec<_> = if config.features.foreign_rules

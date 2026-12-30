@@ -136,6 +136,13 @@ pub(super) struct EventState {
     pub metadata: Option<Arc<store::SessionMetadata>>,
     pub source_metadata: Option<Arc<store::SessionMetadata>>,
     pub local_binding: Option<super::event_wire::LocalRuntime>,
+    /// Whether `local-runtime.json` on disk was already confirmed to state
+    /// `local_binding` at the newest known rev, so unchanged commits can skip
+    /// re-reading and re-parsing the mirror file.
+    pub binding_on_disk: bool,
+    /// Whether the implicit-head state (no explicit selection on disk) was
+    /// already confirmed while holding the session writer lock.
+    pub implicit_head_confirmed: bool,
     /// The newest session binding the runtime journal carries, read at load or
     /// recorded when a run row carrying it is durable. A mirror publish of this
     /// binding takes its `rev` and needs no flush.
