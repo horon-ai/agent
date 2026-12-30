@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -87,7 +88,29 @@ class Provider(BaseHTTPRequestHandler):
 
 @contextmanager
 def isolated(root):
+    agent_path = os.environ.get('HORON_TEST_AGENT') or shutil.which('horon-agent')
+    if not agent_path:
+        raise FileNotFoundError('horon-agent binary not found (set HORON_TEST_AGENT or install on PATH)')
+    candidate_agent = Path(agent_path).resolve(strict=True)
+    tui_env = os.environ.get('HORON_TEST_TUI')
+    if tui_env:
+        candidate_tui = Path(tui_env).resolve(strict=True)
+    elif (sibling_tui := candidate_agent.parent / 'horon-tui').is_file():
+        candidate_tui = sibling_tui.resolve(strict=True)
+    else:
+        tui_path = shutil.which('horon-tui')
+        if not tui_path:
+            raise FileNotFoundError('horon-tui binary not found (set HORON_TEST_TUI or install beside horon-agent)')
+        candidate_tui = Path(tui_path).resolve(strict=True)
+
+    stage_bin = root / 'bin'
+    stage_bin.mkdir(mode=0o700)
+    (stage_bin / 'horon').symlink_to(candidate_agent)
+    (stage_bin / 'horon-agent').symlink_to(candidate_agent)
+    (stage_bin / 'horon-tui').symlink_to(candidate_tui)
+
     env = {k: v for k, v in os.environ.items() if not k.startswith(('TERN_', 'HORON_', 'STENCIL_'))}
+    env['PATH'] = f"{stage_bin}:{env['PATH']}" if env.get('PATH') else str(stage_bin)
     env.update(HOME=str(root), TERN_CONFIG_DIR=str(root / 'tern'), TERN_DAEMON_SOCKET=str(root / 'd'),
                HORON_HOME=str(root / '.horon'), HORON_AGENT_RUNTIME_DIR=str(root / 'run'),
                STENCIL_LOG_DIR=str(root / 'logs'), SHELL='/bin/zsh')
@@ -95,16 +118,20 @@ def isolated(root):
     (root / '.zshrc').touch()
     env['ZDOTDIR'] = str(root)
     exports = {key: env[key] for key in ('HORON_HOME', 'HORON_AGENT_RUNTIME_DIR', 'HOME')}
-    binds = {str(Path(shutil.which(cmd)).parent) for cmd in ('horon', 'python3')}
-    (root / '.zshenv').write_text('export PATH=' + shlex.quote(':'.join(sorted(binds))) + ':$PATH\n'
+    other_binds = sorted({
+        str(Path(found).parent)
+        for cmd in ('tern', 'horon', 'python3')
+        if (found := shutil.which(cmd)) and str(Path(found).parent) != str(stage_bin)
+    })
+    zsh_path = ':'.join([str(stage_bin), *other_binds])
+    (root / '.zshenv').write_text('export PATH=' + shlex.quote(zsh_path) + ':$PATH\n'
                                   + ''.join(f'export {k}={shlex.quote(v)}\n' for k, v in exports.items()))
     for folder in ['tern', '.horon', 'run']:
         (root / folder).mkdir(mode=0o700)
-    installed = Path(shutil.which('horon-agent')).resolve().parent
     active = root / '.horon/builds/current'
     active.mkdir(parents=True)
-    for binary in ('horon-agent', 'horon-tui'):
-        (active / binary).symlink_to((installed / binary).resolve(strict=True))
+    (active / 'horon-agent').symlink_to(candidate_agent)
+    (active / 'horon-tui').symlink_to(candidate_tui)
     with ThreadingHTTPServer(('127.0.0.1', 0), Provider) as server:
         # A deterministic PNG served only by this loopback provider.
         import base64
@@ -136,6 +163,9 @@ roles.image = "test-image"
 id = "test-a"
 [[providers.local-test.models]]
 id = "test-b"
+[model_presets.astra-high]
+model = "test-b"
+effort = "high"
 [acp]
 profile = "standard"
 tool_profile = "acp"
@@ -190,6 +220,20 @@ def smoke(root, env, server):
         run('tern', 'send', '@focused', 'text', text)
         run('tern', 'send', '@focused', 'keys', 'Enter')
 
+    def open_pane():
+        created = run('tern', 'new', 'tab', '--cwd', str(root)).strip()
+        run('tern', 'focus', created)
+        run('tern', 'wait', created, '--until', 'prompt', '--timeout', '6')
+        return created
+
+    staged_agent = (root / 'bin' / 'horon-agent').resolve(strict=True)
+    staged_tui = (root / 'bin' / 'horon-tui').resolve(strict=True)
+    resolved_horon = Path(shutil.which('horon', path=env['PATH'])).resolve(strict=True)
+    assert resolved_horon == staged_agent, f'expected staged horon {staged_agent}, got {resolved_horon}'
+    horon_version = run('horon', '--version').strip()
+    assert 'horon' in horon_version.lower(), f'unexpected horon --version: {horon_version!r}'
+    print(f'staged binaries: agent={staged_agent} tui={staged_tui} version={horon_version}', flush=True)
+
     socket = str(root / 'ctrl')
     run('tern', 'plugin', 'install', str(ROOT))
     window = subprocess.Popen(['tern', '--control', socket, str(root)], env=env, cwd=root)
@@ -209,9 +253,7 @@ def smoke(root, env, server):
         settings = json.loads(settings_file.read_text())
         assert any(a['id'] == 'horon' and a['name'] == 'Horon' for a in settings['agents']['custom'])
         assert settings.get('agent_command', 'omp') == 'omp'
-        pane = run('tern', 'new', 'tab', '--cwd', str(root)).strip()
-        run('tern', 'focus', pane)
-        run('tern', 'wait', pane, '--until', 'prompt', '--timeout', '6')
+        pane = open_pane()
         send('command -v horon > launch-path')
         path = until(lambda: (root / 'launch-path').exists() and (root / 'launch-path').read_text().strip(), 'launcher')
         print('new shell:', path)
@@ -226,9 +268,94 @@ def smoke(root, env, server):
             send('direct-test')
             expect('verified-reply test-a')
             run('tern', 'close', pane)
-            pane = run('tern', 'new', 'tab', '--cwd', str(root)).strip()
-            run('tern', 'focus', pane)
-            run('tern', 'wait', pane, '--until', 'prompt', '--timeout', '6')
+            pane = open_pane()
+        def walk_nodes(nodes):
+            for node in nodes:
+                yield node
+                yield from walk_nodes(node.get('children', ()))
+
+        def surface_with_config(model=None, effort=None):
+            text = capture()
+            if 'Horon' not in text.splitlines():
+                return None
+            tree_raw = ctl('tree')
+            if model and f'"{model}"' not in tree_raw:
+                return None
+            tree_data = json.loads(tree_raw)
+            effort_titles = [
+                node.get('title', '')
+                for node in walk_nodes(tree_data.get('tree', ()))
+                if 'sf-effort' in node.get('class', '').split()
+            ]
+            if effort and not any(re.search(rf'\b{re.escape(effort)}\b', title, re.I) for title in effort_titles):
+                return None
+            return text, tree_raw, effort_titles
+
+        # Check 1: horon --model-preset astra-high opens native Tern ACP chat with preset model and effort.
+        send('horon --model-preset astra-high')
+        check1_surface, _, check1_efforts = until(
+            lambda: surface_with_config(model='test-b', effort='high'),
+            'horon --model-preset astra-high native ACP chat with test-b and high',
+        )
+        print(f'check1[horon --model-preset astra-high] model=test-b effort={check1_efforts!r} surface={check1_surface.strip()!r}', flush=True)
+        send('/modelpreset list')
+        def check1_preset_probe():
+            text = capture()
+            if '/modelpreset list' not in text:
+                return None
+            after = text.split('/modelpreset list', 1)[1]
+            return after if 'astra-high' in after else None
+
+        check1_preset = until(
+            check1_preset_probe,
+            '/modelpreset list response showing active astra-high',
+        )
+        print('check1[/modelpreset list] response:', check1_preset.strip(), flush=True)
+        send('preset-test')
+        expect('verified-reply test-b')
+        print('check1[preset-test] surface:', capture()[-450:], flush=True)
+        run('tern', 'close', pane)
+        pane = open_pane()
+        # Check 2: horon --model-preset astra-high --unknown-flag=1 keeps native ACP chat and renders notice.
+        send('horon --model-preset astra-high --unknown-flag=1')
+        def check2_probe():
+            state = surface_with_config(model='test-b', effort='high')
+            if state is None:
+                return None
+            text, tree_raw, efforts = state
+            _, sep, after_welcome = text.partition('\nHoron\n')
+            if sep and '--unknown-flag=1' in after_welcome:
+                return after_welcome, None, efforts
+            tree_data = json.loads(tree_raw)
+            for node in walk_nodes(tree_data.get('tree', ())):
+                classes = set(node.get('class', '').split())
+                if classes & {'sf-caption', 'sf-caption-title', 'tt', 'nm'}:
+                    continue
+                for field in (node.get('text', ''), node.get('title', '')):
+                    if '--unknown-flag=1' in field and 'horon --model-preset' not in field:
+                        return after_welcome, field, efforts
+            return None
+
+        check2_surface, check2_notice_node, check2_efforts = until(
+            check2_probe,
+            'horon --model-preset astra-high --unknown-flag=1 native ACP chat and explicit notice',
+        )
+        print(
+            f'check2[unknown-flag] model=test-b effort={check2_efforts!r} notice_node={check2_notice_node!r} '
+            f'surface:\n{check2_surface[-550:]}',
+            flush=True,
+        )
+        run('tern', 'close', pane)
+        pane = open_pane()
+        # Check 3: direct horon-tui --model-preset=astra-high bypasses launch.sh and hits mod.rs directly.
+        send(shlex.quote(str(root / 'bin' / 'horon-tui')) + ' --model-preset=astra-high')
+        check3_surface, _, check3_efforts = until(
+            lambda: surface_with_config(model='test-b', effort='high'),
+            'horon-tui --model-preset=astra-high native ACP chat with test-b and high',
+        )
+        print(f'check3[horon-tui --model-preset=astra-high] model=test-b effort={check3_efforts!r} surface={check3_surface.strip()!r}', flush=True)
+        run('tern', 'close', pane)
+        pane = open_pane()
         send('horon-tui --model test-b')
         until(lambda: '"test-b"' in ctl('tree') and 'Horon' in capture().splitlines(), 'model')
         version = run('horon', '--version').split()[1].lstrip('v')
