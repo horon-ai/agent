@@ -106,14 +106,65 @@ else
   DOWNLOAD_CACHE="$HOME/.cache/horon-agent/release"
 fi
 
-# Collect removal targets.
+# Compare the target with this installation, not just the executable name.
+# The normal aliases point straight at the channel, Termux at the launcher.
+managed_link() {
+  local path="$1" name="$2" target
+  [ -L "$path" ] || return 1
+  target=$(readlink "$path") || return 1
+  case "$target" in
+    /*) ;;
+    *) target="${path%/*}/${target#./}" ;;
+  esac
+  case "$target" in
+    "$BUILDS_DIR/current/$name"|"$BUILDS_DIR/stable/$name") return 0 ;;
+    "$LAUNCHER") [ "$path" != "$LAUNCHER" ] && [ "$owns_launcher" = true ] ;;
+    *) return 1 ;;
+  esac
+}
+
+managed_client() {
+  local path="$1" installed
+  if [ -L "$path" ]; then
+    managed_link "$path" "${path##*/}"
+    return
+  fi
+  [ -f "$path" ] || return 1
+  # The Termux installer writes this wrapper instead of a symlink.
+  if printf '%s\n' '#!/usr/bin/env bash' 'unset LD_PRELOAD' "exec \"$BUILDS_DIR/current/horon-tui\" \"\$@\"" | cmp -s - "$path"; then
+    return 0
+  fi
+  for installed in "$BUILDS_DIR"/versions/*/"${path##*/}"; do
+    if [ -f "$installed" ] && cmp -s "$path" "$installed"; then return 0; fi
+  done
+  return 1
+}
+
+# Use the same selection for the preview and the actual removal. Never
+# recursively delete a directory occupying a launcher name.
 TARGETS=()
-[ -e "$LAUNCHER" ] || [ -L "$LAUNCHER" ] && TARGETS+=("$LAUNCHER (launcher)")
+LAUNCHERS=()
+owns_launcher=false
+launcher_name="${LAUNCHER##*/}"
+if managed_link "$LAUNCHER" "$launcher_name" || { [ ! -L "$LAUNCHER" ] && [ -f "$LAUNCHER" ]; }; then
+  TARGETS+=("$LAUNCHER (launcher)")
+  LAUNCHERS+=("$LAUNCHER")
+  owns_launcher=true
+fi
+for alias in horon hrn; do
+  alias_path="$LAUNCHER_DIR/$alias${LAUNCHER##*horon-agent}"
+  if managed_link "$alias_path" "$launcher_name" ||
+     { [ "$IS_WINDOWS" = true ] && [ "$owns_launcher" = true ] && [ ! -L "$alias_path" ] &&
+       [ -f "$alias_path" ] && cmp -s "$alias_path" "$LAUNCHER"; }; then
+    TARGETS+=("$alias_path (alias)")
+    LAUNCHERS+=("$alias_path")
+  fi
+done
 [ -d "$BUILDS_DIR" ] && TARGETS+=("$BUILDS_DIR (installed binaries: stable/current/canary/versions)")
-# The interactive client lives inside the version directories above. A copy
-# beside the launcher is defensive: earlier layouts and wrappers could leave one.
-if [ -e "$LAUNCHER_DIR/horon-tui${LAUNCHER##*horon-agent}" ]; then
-  TARGETS+=("$LAUNCHER_DIR/horon-tui${LAUNCHER##*horon-agent} (interactive client)")
+tui_path="$LAUNCHER_DIR/horon-tui${LAUNCHER##*horon-agent}"
+if managed_client "$tui_path"; then
+  TARGETS+=("$tui_path (interactive client)")
+  LAUNCHERS+=("$tui_path")
 fi
 if [ "$OS" = "Darwin" ]; then
   # Only CLI-generated bundles. A HoronAgent Desktop app placed in ~/Applications
@@ -171,7 +222,7 @@ fi
 
 # Stop any running horon-agent server scoped to this installation so files are
 # not recreated mid-wipe, without touching daemons owned by other homes.
-if [ -x "$LAUNCHER" ]; then
+if [ "$owns_launcher" = true ] && [ -x "$LAUNCHER" ]; then
   HORON_HOME="$USER_DATA_DIR" HORON_AGENT_NO_AUTO_UPDATE=1 \
     "$LAUNCHER" server stop </dev/null >/dev/null 2>&1 || true
 fi
@@ -182,7 +233,11 @@ if command -v ps >/dev/null 2>&1; then
     cmd="${line#* }"
     [ -n "$pid" ] && [ "$pid" != "$$" ] || continue
     case "$cmd" in
-      "$LAUNCHER"|"$LAUNCHER "*|"$BUILDS_DIR/"*)
+      "$LAUNCHER"|"$LAUNCHER "*)
+        [ "$owns_launcher" = true ] || continue
+        stop_pids="$stop_pids $pid"
+        ;;
+      "$BUILDS_DIR/"*)
         stop_pids="$stop_pids $pid"
         ;;
     esac
@@ -201,20 +256,10 @@ remove() {
   fi
 }
 
-# Alias launchers (horon, hrn) are removed only when they are ours: a symlink to
-# a horon-agent binary, or (Windows) a byte-identical copy of the launcher.
-for alias in horon hrn; do
-  alias_path="$LAUNCHER_DIR/$alias${LAUNCHER##*horon-agent}"
-  if [ -L "$alias_path" ] && [ "$(basename "$(readlink "$alias_path")")" = "$(basename "$LAUNCHER")" ]; then
-    remove "$alias_path"
-  elif [ -f "$alias_path" ] && [ ! -L "$alias_path" ] && [ -f "$LAUNCHER" ] && cmp -s "$alias_path" "$LAUNCHER"; then
-    remove "$alias_path"
-  fi
+for path in ${LAUNCHERS[@]+"${LAUNCHERS[@]}"}; do
+  rm -f -- "$path"
+  info "Removed $path"
 done
-remove "$LAUNCHER"
-# A copy of the interactive client beside the launcher is not inside the version
-# directories, so it is removed explicitly when present.
-remove "$LAUNCHER_DIR/horon-tui${LAUNCHER##*horon-agent}"
 if [ "$OS" = "Darwin" ]; then
   for app in "$HOME/Applications/HoronAgent.app" "$HOME/Applications/horon-agent.app" "$HOME/Applications/HoronAgent Notifications.app"; do
     if is_cli_bundle "$app"; then

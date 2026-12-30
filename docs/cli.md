@@ -31,6 +31,10 @@
 | Separate or resume sessions | `--isolated-profile <name>` (separate config, sessions, credentials and sockets), `--show-profile`, `--resume [<id>]`, `--continue` (latest session) |
 | Control startup and output | `--quiet`, `--trace`, `--no-update` |
 
+After argument parsing, `run --json` and `run --ndjson` report startup failures on stdout with `type` set to `error` and a `message`. Check the exit status too. Invalid command syntax exits `2` and prints usage on stderr. `-C <dir>` also sets the base directory for `agents create|edit --prompt-file`, `images --copy` and `tokens --file`.
+
+For tab completion, run `source <(horon completions bash)` in Bash, `source <(horon completions zsh)` after `compinit` in Zsh, or `horon completions fish | source` in Fish. The scripts also recognize `horon-agent`, `hrn` and command aliases such as `sessions`.
+
 On a terminal, `horon run`, `horon repl` and the session commands leave control sequences out of answers, tool output, titles and paths, so a file or a web page cannot change the window title, the clipboard or lines already printed. A pipe or a file gets every byte. When a command uses an unfamiliar flag or subcommand from another agent's CLI habits, Horon appends an `In horon this is: ...` hint to stderr (`src/cli/habits.rs`).
 
 ## Providers and models

@@ -9,7 +9,8 @@ mkdir -p "$tmp/bin" "$tmp/home" "$tmp/install"
 # The installer keeps a per-user download cache. Every scenario below gets its
 # own HOME, so dropping an inherited XDG_CACHE_HOME keeps every run's cache
 # inside $tmp and away from the real user cache.
-unset XDG_CACHE_HOME
+unset XDG_CONFIG_HOME HORON_NO_SETUP HORON_AGENT_VERSION HORON_AGENT_NO_DOWNLOAD_CACHE
+unset XDG_CACHE_HOME HORON_AGENT_INSTALL_DIR HORON_HOME HORON_AGENT_SOCKET HORON_AGENT_API_SOCKET
 
 sha256() {
   if command -v sha256sum >/dev/null 2>&1; then
@@ -247,7 +248,7 @@ grep -Fq "Run 'horon setup'" "$tmp/full.out" \
 # it to the hint. `script` gives the installer a real pseudo-terminal; the
 # util-linux and BSD versions take their arguments differently.
 run_in_tty() {
-  if script --version 2>/dev/null | grep -q util-linux; then
+  if grep -q util-linux < <(script --version 2>/dev/null); then
     script -qec "$(printf '%q ' "$@")" /dev/null
   else
     script -q /dev/null "$@"
@@ -765,14 +766,18 @@ for argument in "\$@"; do
   previous="\$argument"
 done
 if [ -n "\${RETRY_FAIL_IMAGE:-}" ] && [ "\${archive##*/}" = "bootstrap.tar" ]; then
-  [ -z "\${RETRY_TAR_LOG:-}" ] || printf '%s\n' "\$mode" >> "\$RETRY_TAR_LOG"
+  [ -z "\${RETRY_TAR_LOG:-}" ] || printf 'image\n' >> "\$RETRY_TAR_LOG"
   case "\$mode" in
     -xf) printf 'partial' > "\${HORON_BOOTSTRAP_DIR:?}/\${RETRY_PARTIAL_NAME:?}"; exit 2 ;;
     -xOf) printf 'partial'; exit 2 ;;
   esac
 fi
 if [ -n "\${RETRY_TAR_LOG:-}" ]; then
-  case "\$mode" in -xf|-xOf|-xzf) printf '%s\n' "\$mode" >> "\$RETRY_TAR_LOG" ;; esac
+  # BSD tar streams one member at a time with -xOf for either archive.
+  # Count the executable, not the separate reads of its companion files.
+  case "\$mode:\${argument#./}" in
+    -xzf:*|-xOf:horon-agent-linux-x86_64) printf '%s\n' "\${archive##*/}" >> "\$RETRY_TAR_LOG" ;;
+  esac
 fi
 exec "$real_tar" "\$@"
 EOF
@@ -853,9 +858,9 @@ run_inflate_case "$tmp/home-retry" "$tmp/bin-retry:$inflate_path" \
 test "$(cat "$tmp/home-retry/.horon/builds/current-version")" = "1.2.3"
 [ "$(grep -c . "$tmp/gzip-archive-retry.log" 2>/dev/null)" = 1 ] \
   || { echo "the retried install did not start from the expanded image" >&2; exit 1; }
-[ "$(grep -cE -- '^-x(Of|f)$' "$tmp/tar-retry.log")" = 1 ] \
+[ "$(grep -cx image "$tmp/tar-retry.log")" = 1 ] \
   || { echo "the failing image extraction was not attempted exactly once" >&2; exit 1; }
-[ "$(grep -c -- '^-xzf$' "$tmp/tar-retry.log")" = 1 ] \
+[ "$(grep -cxF 'horon-agent-linux-x86_64.tar.gz' "$tmp/tar-retry.log")" = 1 ] \
   || { echo "the install did not fall back to the downloaded archive exactly once" >&2; exit 1; }
 grep -qx -- "asset:horon-agent-linux-x86_64.tar.gz" "$tmp/cli-args-home-retry.log"
 
@@ -1018,16 +1023,36 @@ custom_horon="$tmp/custom-horon-home"
 mkdir -p "$custom_real_home/.horon/builds" "$custom_real_home/.local/bin" \
   "$custom_horon/builds/versions/1.2.3" "$custom_horon/bin"
 printf '#!/bin/sh\nexit 0\n' > "$custom_real_home/.local/bin/horon-agent"
-printf '#!/bin/sh\nexit 0\n' > "$custom_horon/bin/horon-agent"
+# Two homes may share an inode. Ownership follows the link's path.
+ln "$custom_real_home/.local/bin/horon-agent" "$custom_horon/bin/horon-agent"
 printf 'keep=1\n' > "$custom_horon/config.toml"
 chmod +x "$custom_real_home/.local/bin/horon-agent" "$custom_horon/bin/horon-agent"
+ln -s "$custom_real_home/.local/bin/horon-agent" "$custom_horon/bin/horon"
+ln -s horon-agent "$custom_horon/bin/hrn"
+printf 'my wrapper\n' > "$custom_horon/bin/horon-tui"
+HOME="$custom_real_home" HORON_HOME="$custom_horon" \
+  bash "$repo_dir/scripts/install/uninstall.sh" --dry-run > "$tmp/uninstall-preview"
+grep -Fq "$custom_horon/bin/hrn" "$tmp/uninstall-preview"
+if grep -Fq "$custom_horon/bin/horon-tui" "$tmp/uninstall-preview"; then
+  echo 'uninstall listed a user-managed wrapper' >&2
+  exit 1
+fi
 HOME="$custom_real_home" HORON_HOME="$custom_horon" \
   bash "$repo_dir/scripts/install/uninstall.sh" --yes >/dev/null 2>&1
 test ! -e "$custom_horon/builds"
 test ! -e "$custom_horon/bin/horon-agent"
+test -L "$custom_horon/bin/horon"
+test ! -L "$custom_horon/bin/hrn"
+grep -qx 'my wrapper' "$custom_horon/bin/horon-tui"
 test -f "$custom_horon/config.toml"
 test -e "$custom_real_home/.horon/builds"
 test -e "$custom_real_home/.local/bin/horon-agent"
+# A partly removed installation may have only a channel alias left.
+mkdir -p "$custom_horon/builds/current"
+ln -s "$custom_horon/builds/current/horon-agent" "$custom_horon/bin/hrn"
+HOME="$custom_real_home" HORON_HOME="$custom_horon" \
+  bash "$repo_dir/scripts/install/uninstall.sh" --yes >/dev/null 2>&1
+test ! -L "$custom_horon/bin/hrn"
 if HOME="$custom_real_home" HORON_HOME="$custom_real_home" \
   bash "$repo_dir/scripts/install/uninstall.sh" --purge --yes >/dev/null 2>&1; then
   echo "uninstall.sh allowed --purge when HORON_HOME equals HOME" >&2

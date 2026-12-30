@@ -312,8 +312,9 @@ fn read(path: &Path) -> anyhow::Result<Option<Table>> {
         Err(error) => return Err(error).with_context(|| format!("Cannot read {}", path.display())),
     };
     // Read from the text once, because that error names the line.
-    toml::from_str::<Config>(&text).with_context(|| format!("Cannot read {}", path.display()))?;
-    let table = text.parse()?;
+    let diagnostic = |error| overlay::parse_error("policy", path, &text, error);
+    toml::from_str::<Config>(&text).map_err(diagnostic)?;
+    let table = text.parse().map_err(diagnostic)?;
     check(&table).with_context(|| format!("Cannot apply {}", path.display()))?;
     Ok(Some(table))
 }

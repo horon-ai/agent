@@ -40,6 +40,54 @@ pub fn run_standalone() -> Result<()> {
         }
     }
     let args = super::habits::parse_args();
+    let mut startup = RunStartup::for_args(&args);
+    run_parsed(args, &mut startup).map_err(|error| {
+        let error = startup.report(error);
+        if !matches!(startup, RunStartup::Silent) && output::is_closed_stdout(&error) {
+            crate::logging::exit(output::CLOSED_STDOUT_EXIT);
+        }
+        error
+    })
+}
+
+/// Before a turn starts, failures can come from profile selection, runtime
+/// setup or dispatch. Once the turn owns stdout it writes its own final frame.
+pub(super) enum RunStartup {
+    Silent,
+    Json,
+    Ndjson,
+}
+
+impl RunStartup {
+    fn for_args(args: &Args) -> Self {
+        match args.command {
+            Some(Command::Run { json: true, .. }) => Self::Json,
+            Some(Command::Run { ndjson: true, .. }) => Self::Ndjson,
+            _ => Self::Silent,
+        }
+    }
+
+    fn report(&self, error: anyhow::Error) -> anyhow::Error {
+        use std::io::Write;
+        if matches!(self, Self::Silent) || output::is_closed_stdout(&error) {
+            return error;
+        }
+        let payload = serde_json::json!({"type": "error", "message": format!("{error:#}")});
+        let mut out = std::io::stdout().lock();
+        let written = if matches!(self, Self::Json) {
+            writeln!(out, "{payload:#}")
+        } else {
+            writeln!(out, "{payload}")
+        };
+        match written {
+            Ok(()) => error,
+            Err(write_error) if write_error.kind() == std::io::ErrorKind::BrokenPipe => write_error.into(),
+            Err(write_error) => error.context(format!("Could not write the startup error to stdout: {write_error}")),
+        }
+    }
+}
+
+fn run_parsed(args: Args, startup: &mut RunStartup) -> Result<()> {
     let prints_and_exits = prints_and_exits(&args);
     if prints_and_exits {
         output::exit_when_stdout_closes();
@@ -62,7 +110,7 @@ pub fn run_standalone() -> Result<()> {
         .thread_keep_alive(BLOCKING_THREAD_IDLE)
         .build()?;
     let result = runtime.block_on(async {
-        let result = run_with_args(args, true).await;
+        let result = run_with_args(args, true, startup).await;
         crate::otel::flush().await;
         result
     });
@@ -86,7 +134,11 @@ pub fn run_standalone() -> Result<()> {
 }
 
 pub async fn run() -> Result<()> {
-    run_with_args(super::habits::parse_args(), false).await
+    let args = super::habits::parse_args();
+    let mut startup = RunStartup::for_args(&args);
+    run_with_args(args, false, &mut startup)
+        .await
+        .map_err(|error| startup.report(error))
 }
 
 fn prepare_isolated_profile(args: &Args) -> Result<bool> {
@@ -105,6 +157,21 @@ fn prepare_isolated_profile(args: &Args) -> Result<bool> {
 }
 
 fn offline_command(args: &Args) -> Option<Result<()>> {
+    // Keep a relative HORON_HOME anchored at launch. Only workspace files
+    // should resolve against -C for these offline commands.
+    let cwd = args.cwd.as_deref().map(std::path::Path::new);
+    if matches!(
+        args.command,
+        Some(Command::Tokens { .. } | Command::Agents(_) | Command::Images(_))
+    ) && args.ssh.is_none()
+        && let Some(dir) = cwd
+        && !dir.is_dir()
+    {
+        return Some(Err(anyhow::anyhow!(
+            "--cwd: cannot enter {}: expected an accessible directory",
+            dir.display()
+        )));
+    }
     match &args.command {
         Some(Command::Completions { shell }) => Some(completions::write(*shell, std::io::stdout().lock())),
         Some(Command::StreamRules { sample }) => Some(stream_rule_preview::run(sample.as_deref())),
@@ -114,7 +181,7 @@ fn offline_command(args: &Args) -> Option<Result<()>> {
         Some(Command::Tokens { text, file }) => Some(tokens::run(
             text.as_deref(),
             file.as_deref(),
-            args.cwd.as_deref().map(std::path::Path::new),
+            cwd,
             args.model.as_deref(),
         )),
         Some(Command::Agents(_)) if args.ssh.is_some() => {
@@ -122,10 +189,7 @@ fn offline_command(args: &Args) -> Option<Result<()>> {
         }
         Some(Command::Agents(agents)) => {
             crate::workspace_trust::set_cli_trust_workspace(args.trust_workspace);
-            Some(agent_catalog::run(
-                agents,
-                args.cwd.as_deref().map(std::path::Path::new),
-            ))
+            Some(agent_catalog::run(agents, cwd))
         }
         Some(Command::Changelog { .. }) if args.ssh.is_some() => {
             Some(Err(anyhow::anyhow!("changelog runs locally without --ssh")))
@@ -137,7 +201,7 @@ fn offline_command(args: &Args) -> Option<Result<()>> {
         Some(Command::Images(_)) if args.ssh.is_some() => {
             Some(Err(anyhow::anyhow!("images runs locally without --ssh")))
         }
-        Some(Command::Images(images)) => Some(images::run(images)),
+        Some(Command::Images(images)) => Some(images::run(images, cwd)),
         Some(Command::Provider(ProviderCommand::Status { json })) => Some(provider_status::run(*json)),
         Some(Command::Setup { .. }) if args.ssh.is_some() => {
             Some(Err(anyhow::anyhow!("setup runs locally without --ssh")))
@@ -152,7 +216,7 @@ fn offline_command(args: &Args) -> Option<Result<()>> {
     }
 }
 
-async fn run_with_args(args: Args, profile_applied: bool) -> Result<()> {
+async fn run_with_args(args: Args, profile_applied: bool, startup: &mut RunStartup) -> Result<()> {
     // A new version may be what the file needs, and `config` says what is wrong.
     if !matches!(
         args.command,
@@ -166,25 +230,8 @@ async fn run_with_args(args: Args, profile_applied: bool) -> Result<()> {
     if let Some(result) = offline_command(&args) {
         return result;
     }
-    if args.ssh.is_none()
-        && let Err(error) = crate::server::hosted_tenant::confirm_before_side_effects()
-    {
-        if let Some(Command::Run { json, ndjson, .. }) = &args.command
-            && (*json || *ndjson)
-        {
-            let payload = serde_json::json!({
-                "type": "error",
-                "message": format!("{error:#}"),
-            });
-            if *json {
-                if let Ok(text) = serde_json::to_string_pretty(&payload) {
-                    println!("{text}");
-                }
-            } else if let Ok(text) = serde_json::to_string(&payload) {
-                println!("{text}");
-            }
-        }
-        return Err(error);
+    if args.ssh.is_none() {
+        crate::server::hosted_tenant::confirm_before_side_effects()?;
     }
     super::home_sockets::select(&args).await?;
     crate::workspace_trust::set_cli_trust_workspace(args.trust_workspace);
@@ -211,7 +258,7 @@ async fn run_with_args(args: Args, profile_applied: bool) -> Result<()> {
                 if let Some(cwd) = &args.cwd {
                     enter_working_dir(cwd)?;
                 }
-                return dispatch::run_main(args, profile_applied).await;
+                return dispatch::run_main(args, profile_applied, startup).await;
             }
             _ => {}
         }
@@ -323,7 +370,7 @@ async fn run_with_args(args: Args, profile_applied: bool) -> Result<()> {
     let args = parse_and_prepare_args(args)?;
     spawn_background_update_check(&args);
 
-    if let Err(e) = dispatch::run_main(args, profile_applied).await {
+    if let Err(e) = dispatch::run_main(args, profile_applied, startup).await {
         if !e.is::<super::commands::RunInterrupted>() && !output::is_closed_stdout(&e) {
             report_main_error(&e);
         }

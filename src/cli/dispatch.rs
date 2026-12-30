@@ -40,7 +40,7 @@ fn arm_debug_client_parent_death_signal() {
     }
 }
 
-pub(crate) async fn run_main(mut args: Args, standalone: bool) -> Result<()> {
+pub(super) async fn run_main(mut args: Args, standalone: bool, startup: &mut super::startup::RunStartup) -> Result<()> {
     arm_debug_client_parent_death_signal();
     if args.goal.is_some() && !matches!(args.command, None | Some(Command::Run { .. })) {
         anyhow::bail!("--goal only applies when opening the terminal client or running one message");
@@ -277,6 +277,7 @@ pub(crate) async fn run_main(mut args: Args, standalone: bool) -> Result<()> {
             one_shot::run(
                 &args,
                 standalone && horon_agent_platform::signal::TERMINATION_SIGNALS_SUPPORTED,
+                startup,
             )
             .await?;
         }

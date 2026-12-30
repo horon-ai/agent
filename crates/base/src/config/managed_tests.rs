@@ -87,9 +87,11 @@ fn a_setting_that_would_do_nothing_is_an_error() {
         ("[tools]\naproval_mode = \"write\"", "tools.aproval_mode"),
         ("[sandbox]\nenabled = \"yes\"", "line 2"),
         ("language = \"ko\"", "[display]"),
+        ("[providers.demo]\napi_key = \"private-fixture\n", "line 2"),
     ] {
         std::fs::write(&path, text).expect("the file");
         let error = read(&path).expect_err(text);
+        assert!(!format!("{error:#}").contains("private-fixture"));
         assert!(format!("{error:#}").contains(named), "{text}: {error:#}");
     }
 }

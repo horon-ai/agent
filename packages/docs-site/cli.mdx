@@ -36,6 +36,10 @@ TLS), and `--stdio` (Unix only) serves one connection on stdin/stdout for SSH
 clients. The global `--socket` selects the *internal daemon* socket, which is a
 different socket.
 
+After argument parsing, `run --json` and `run --ndjson` report startup failures on stdout with `type` set to `error` and a `message`. Check the exit status too. Invalid command syntax exits `2` and prints usage on stderr. `-C <dir>` also sets the base directory for `agents create|edit --prompt-file`, `images --copy` and `tokens --file`.
+
+For tab completion, run `source <(horon completions bash)` in Bash, `source <(horon completions zsh)` after `compinit` in Zsh, or `horon completions fish | source` in Fish. The scripts also recognize `horon-agent`, `hrn` and command aliases such as `sessions`.
+
 ## Global launch flags
 
 These flags apply across commands (including bare `horon`, `run`, `repl`, `serve`, `acp`, and `rpc`):

@@ -113,7 +113,7 @@ function Test-HoronAgentSafePurgePath([string]$PathValue) {
         return $false
     }
 
-    if ($pathKey -eq $rootKey -or $leafName -notmatch '(?i)^\.?horon-agent(?:[-_ ].*)?$') {
+    if ($pathKey -eq $rootKey -or $leafName -notmatch '(?i)^(?:\.horon|\.?horon-agent(?:[-_ ].*)?)$') {
         return $false
     }
 
@@ -267,6 +267,32 @@ function Remove-HoronAgentUserPath {
 }
 
 
+# Keep user wrappers, junctions and links to other installations. A Windows
+# launcher is a copy or hard link of a client in the version store.
+function Test-HoronAgentRegularFile([string]$Path) {
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $false }
+    $item = Get-Item -LiteralPath $Path -Force
+    return -not ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint)
+}
+
+function Test-HoronAgentAliasCopy([string]$Path, [string]$Launcher) {
+    if (-not (Test-HoronAgentRegularFile $Path) -or -not (Test-HoronAgentRegularFile $Launcher)) { return $false }
+    return (Get-FileHash -LiteralPath $Path).Hash -eq (Get-FileHash -LiteralPath $Launcher).Hash
+}
+
+function Test-HoronAgentClientCopy([string]$Path, [string]$BuildsDir) {
+    if (-not (Test-HoronAgentRegularFile $Path)) { return $false }
+    $versions = Join-Path $BuildsDir 'versions'
+    if (-not (Test-Path -LiteralPath $versions -PathType Container)) { return $false }
+    $digest = (Get-FileHash -LiteralPath $Path).Hash
+    foreach ($version in (Get-ChildItem -LiteralPath $versions -Directory)) {
+        $client = Join-Path $version.FullName 'horon-tui.exe'
+        if ((Test-Path -LiteralPath $client -PathType Leaf) -and
+            (Get-FileHash -LiteralPath $client).Hash -eq $digest) { return $true }
+    }
+    return $false
+}
+
 function Invoke-HoronAgentUninstall {
     param(
         [string]$InstallDir,
@@ -311,11 +337,21 @@ if ($Purge -and -not (Test-HoronAgentSafePurgePath $userDataDir)) {
 }
 
 $targets = @()
-if (Test-Path -LiteralPath $launcherPath) { $targets += "$launcherPath (launcher)" }
+$removeLauncher = Test-HoronAgentRegularFile $launcherPath
+if ($removeLauncher) { $targets += "$launcherPath (launcher)" }
+$aliasPaths = @()
+foreach ($alias in @("horon.exe", "hrn.exe")) {
+    $aliasPath = Join-Path $InstallDir $alias
+    if (Test-HoronAgentAliasCopy $aliasPath $launcherPath) {
+        $targets += "$aliasPath (alias)"
+        $aliasPaths += $aliasPath
+    }
+}
 # The interactive client lives inside the version directories above. A copy
 # beside the launcher is defensive: earlier layouts and wrappers could leave one.
 $tuiLauncherPath = Join-Path $InstallDir "horon-tui.exe"
-if (Test-Path -LiteralPath $tuiLauncherPath) { $targets += "$tuiLauncherPath (interactive client)" }
+$removeClient = Test-HoronAgentClientCopy $tuiLauncherPath $buildsDir
+if ($removeClient) { $targets += "$tuiLauncherPath (interactive client)" }
 foreach ($path in $launcherBackupPaths) { $targets += "$path (previous live-upgrade launcher)" }
 if (Test-Path -LiteralPath $buildsDir) { $targets += "$buildsDir (installed binaries)" }
 if ($downloadCachePresent) { $targets += "$downloadCacheDir (downloaded archives)" }
@@ -386,21 +422,17 @@ if (-not $Purge) {
     Clear-HoronAgentHotkeySetupState -UserDataDir $userDataDir
 }
 
-# Alias launchers (horon.exe, hrn.exe) are copies of the launcher; remove only
-# byte-identical ones so an unrelated program with the same name survives.
-foreach ($alias in @("horon.exe", "hrn.exe")) {
-    $aliasPath = Join-Path $InstallDir $alias
-    if ((Test-Path -LiteralPath $aliasPath) -and (Test-Path -LiteralPath $launcherPath) -and
-        ((Get-FileHash -LiteralPath $aliasPath).Hash -eq (Get-FileHash -LiteralPath $launcherPath).Hash)) {
+foreach ($aliasPath in $aliasPaths) {
+    if (Test-HoronAgentAliasCopy $aliasPath $launcherPath) {
         Remove-Item -LiteralPath $aliasPath -Force
         Write-Info "Removed $aliasPath"
     }
 }
-if (Test-Path -LiteralPath $launcherPath) {
+if ($removeLauncher -and (Test-HoronAgentRegularFile $launcherPath)) {
     Remove-Item -LiteralPath $launcherPath -Force
     Write-Info "Removed $launcherPath"
 }
-if (Test-Path -LiteralPath $tuiLauncherPath) {
+if ($removeClient -and (Test-HoronAgentClientCopy $tuiLauncherPath $buildsDir)) {
     Remove-Item -LiteralPath $tuiLauncherPath -Force
     Write-Info "Removed $tuiLauncherPath"
 }
@@ -412,33 +444,29 @@ foreach ($path in $launcherBackupPaths) {
     }
 }
 
-if (Test-Path -LiteralPath $InstallDir) {
+if ((Test-Path -LiteralPath $InstallDir -PathType Container) -and
+    @(Get-ChildItem -LiteralPath $InstallDir -Force).Count -eq 0) {
     try { Remove-Item -LiteralPath $InstallDir -Force -ErrorAction SilentlyContinue } catch {}
 }
 
-if ($Purge) {
-    foreach ($path in @($localHoronAgentRoot, $userDataDir)) {
-        if ($path -and (Test-Path -LiteralPath $path)) {
-            Remove-Item -LiteralPath $path -Recurse -Force
-            Write-Info "Removed $path"
-        }
+if (Test-Path -LiteralPath $buildsDir) {
+    Remove-Item -LiteralPath $buildsDir -Recurse -Force
+    Write-Info "Removed $buildsDir"
+}
+if ($downloadCachePresent) {
+    Remove-Item -LiteralPath $downloadCacheDir -Recurse -Force
+    Write-Info "Removed $downloadCacheDir"
+    if (Test-Path -LiteralPath $downloadCacheParent -PathType Container) {
+        try {
+            if (@(Get-ChildItem -LiteralPath $downloadCacheParent -Force -ErrorAction SilentlyContinue).Count -eq 0) {
+                Remove-Item -LiteralPath $downloadCacheParent -Force -ErrorAction SilentlyContinue
+            }
+        } catch {}
     }
-} else {
-    if (Test-Path -LiteralPath $buildsDir) {
-        Remove-Item -LiteralPath $buildsDir -Recurse -Force
-        Write-Info "Removed $buildsDir"
-    }
-    if ($downloadCachePresent) {
-        Remove-Item -LiteralPath $downloadCacheDir -Recurse -Force
-        Write-Info "Removed $downloadCacheDir"
-        if (Test-Path -LiteralPath $downloadCacheParent -PathType Container) {
-            try {
-                if (@(Get-ChildItem -LiteralPath $downloadCacheParent -Force -ErrorAction SilentlyContinue).Count -eq 0) {
-                    Remove-Item -LiteralPath $downloadCacheParent -Force -ErrorAction SilentlyContinue
-                }
-            } catch {}
-        }
-    }
+}
+if ($Purge -and (Test-Path -LiteralPath $userDataDir)) {
+    Remove-Item -LiteralPath $userDataDir -Recurse -Force
+    Write-Info "Removed $userDataDir"
 }
 
 $pathUpdate = Remove-HoronAgentUserPath -InstallDir $InstallDir
