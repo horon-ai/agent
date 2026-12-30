@@ -3,8 +3,9 @@ use anyhow::{Context, Result};
 use super::{Args, commands, provider_init, register_on_demand_server_spawner_for_run};
 use crate::agent::Agent;
 use crate::cli::args::RunModelOverrides;
+use crate::cli::startup::RunStartup;
 
-pub(super) async fn run(args: &Args, watch_process_signals: bool) -> Result<()> {
+pub(super) async fn run(args: &Args, watch_process_signals: bool, startup: &mut RunStartup) -> Result<()> {
     let Some(super::Command::Run {
         message,
         json: emit_json,
@@ -23,64 +24,10 @@ pub(super) async fn run(args: &Args, watch_process_signals: bool) -> Result<()> 
         anyhow::bail!("Expected a run command");
     };
     let (emit_json, emit_ndjson) = (*emit_json, *emit_ndjson);
-    let mut emitted_structured_error = false;
-    let outcome = run_inner(
-        args,
-        message,
-        emit_json,
-        emit_ndjson,
-        *no_pty,
-        *no_session,
-        overrides,
-        *max_time,
-        *wait_async,
-        *warn_cost,
-        *max_cost,
-        system_template.as_deref(),
-        *print_thoughts,
-        watch_process_signals,
-        &mut emitted_structured_error,
-    )
-    .await;
-    if let Err(ref error) = outcome
-        && (emit_json || emit_ndjson)
-        && !emitted_structured_error
-        && !error.is::<commands::RunDeadlineExceeded>()
-        && !error.is::<commands::RunInterrupted>()
-    {
-        let payload = serde_json::json!({
-            "type": "error",
-            "message": format!("{error:#}"),
-        });
-        if emit_json {
-            if let Ok(text) = serde_json::to_string_pretty(&payload) {
-                println!("{text}");
-            }
-        } else if let Ok(text) = serde_json::to_string(&payload) {
-            println!("{text}");
-        }
-    }
-    outcome
-}
-
-#[allow(clippy::too_many_arguments)]
-async fn run_inner(
-    args: &Args,
-    message: &str,
-    emit_json: bool,
-    emit_ndjson: bool,
-    no_pty: bool,
-    no_session: bool,
-    overrides: &RunModelOverrides,
-    max_time: Option<std::time::Duration>,
-    wait_async: bool,
-    warn_cost: Option<f64>,
-    max_cost: Option<f64>,
-    system_template: Option<&std::path::Path>,
-    print_thoughts: bool,
-    watch_process_signals: bool,
-    emitted_structured_error: &mut bool,
-) -> Result<()> {
+    let (no_pty, no_session, wait_async, print_thoughts) = (*no_pty, *no_session, *wait_async, *print_thoughts);
+    let (max_time, warn_cost, max_cost) = (*max_time, *warn_cost, *max_cost);
+    let system_template = system_template.as_deref();
+    let message = message.as_str();
     if message.trim().is_empty() {
         anyhow::bail!("the message is empty; usage: horon run \"<message>\"");
     }
@@ -217,7 +164,7 @@ async fn run_inner(
     }
     // User-authored `run` message; later helper turns are synthetic.
     agent.arm_effort_keywords(message);
-    *emitted_structured_error = emit_json || emit_ndjson;
+    *startup = RunStartup::Silent;
     let message = format!("{goal_note}{message}");
     let result =
         commands::run_single_message_with_agent(&mut agent, provider, &message, emit_json, emit_ndjson, limits).await;

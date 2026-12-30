@@ -265,19 +265,26 @@ pub fn launcher_tui_path() -> Result<PathBuf> {
     Ok(launcher_dir()?.join(tui_binary_name()))
 }
 
-/// An alias path is ours to replace when it is absent, a symlink to a
-/// `horon-agent` binary (Unix), or a byte-identical copy of the previous
-/// launcher (Windows, where launchers are copies). Anything else is another
-/// program that happens to use the same name and must not be overwritten.
+/// A matching filename alone could belong to a different installation.
+/// Check the link itself so a missing channel can still be repaired.
+fn links_to_channel(link: &Path, name: &str) -> bool {
+    let (Ok(target), Ok(builds)) = (std::fs::read_link(link), crate::builds_dir()) else {
+        return false;
+    };
+    let target = link.parent().unwrap_or(Path::new(".")).join(target);
+    ["current", "stable"]
+        .iter()
+        .any(|channel| target == builds.join(channel).join(name))
+        || (name == binary_name() && launcher_binary_path().is_ok_and(|path| path == target))
+}
+
+/// An existing regular alias is ours only if it matches the previous launcher.
 fn alias_is_replaceable(alias: &Path, previous_launcher: Option<&[u8]>) -> bool {
     let Ok(meta) = std::fs::symlink_metadata(alias) else {
         return !alias.exists();
     };
     if meta.file_type().is_symlink() {
-        return match std::fs::read_link(alias) {
-            Ok(target) => target.file_stem().is_some_and(|stem| stem == binary_stem()),
-            Err(_) => false,
-        };
+        return links_to_channel(alias, binary_name());
     }
     meta.is_file()
         && previous_launcher.is_some_and(|previous| {
@@ -285,8 +292,8 @@ fn alias_is_replaceable(alias: &Path, previous_launcher: Option<&[u8]>) -> bool 
         })
 }
 
-/// The `horon-tui` launcher is ours to replace when it is absent, a symlink to a
-/// `horon-tui` file (Unix), or a byte-identical copy of a client in an installed
+/// The `horon-tui` launcher is ours to replace when it is absent, a symlink to this
+/// installation’s `horon-tui` file (Unix), or a byte-identical copy of a client in an installed
 /// version directory (Windows, where launchers are copies). A different program
 /// that happens to use the name is left alone.
 fn tui_launcher_is_replaceable(launcher: &Path) -> bool {
@@ -294,10 +301,7 @@ fn tui_launcher_is_replaceable(launcher: &Path) -> bool {
         return !launcher.exists();
     };
     if meta.file_type().is_symlink() {
-        return match std::fs::read_link(launcher) {
-            Ok(target) => target.file_stem().is_some_and(|stem| stem == tui_binary_stem()),
-            Err(_) => false,
-        };
+        return links_to_channel(launcher, &tui_binary_name());
     }
     if !meta.is_file() {
         return false;

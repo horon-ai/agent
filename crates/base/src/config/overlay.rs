@@ -116,7 +116,12 @@ impl Config {
 /// otherwise leave that run on the setting it meant to change.
 fn known_settings_only(path: &Path, table: toml::Table) -> anyhow::Result<toml::Table> {
     let document = toml::Value::Table(table);
-    let mut unknown = super::collect_unknown_config_keys(&document)?;
+    let mut unknown = super::collect_unknown_config_keys(&document).map_err(|_| {
+        anyhow::anyhow!(
+            "Invalid setting in config overlay {}. Check the value types and allowed choices.",
+            path.display()
+        )
+    })?;
     unknown.extend(super::tool_surface::unknown_access_values(&document));
     if !unknown.is_empty() {
         anyhow::bail!(
@@ -131,11 +136,28 @@ fn known_settings_only(path: &Path, table: toml::Table) -> anyhow::Result<toml::
     }
 }
 
+/// The parser's Display includes the source line, which can contain credentials.
+/// Its message can also quote a rejected value. Keep the location for repair.
+pub(super) fn parse_error(kind: &str, path: &Path, text: &str, error: toml::de::Error) -> anyhow::Error {
+    let location = error
+        .span()
+        .and_then(|span| text.get(..span.start))
+        .map_or_else(String::new, |prefix| {
+            let line = prefix.bytes().filter(|&byte| byte == b'\n').count() + 1;
+            let column = prefix.rsplit('\n').next().unwrap_or_default().chars().count() + 1;
+            format!(" at line {line}, column {column}")
+        });
+    anyhow::anyhow!(
+        "Failed to parse config {kind} {}{location}. Check the TOML syntax and value types.",
+        path.display()
+    )
+}
+
 fn read_table(path: &Path) -> anyhow::Result<toml::Table> {
     let text = crate::restricted_paths::read_regular_file(path)
         .map_err(|error| anyhow::anyhow!("Failed to read config overlay {}: {error}", path.display()))?;
     text.parse::<toml::Table>()
-        .map_err(|error| anyhow::anyhow!("Failed to parse config overlay {}: {error}", path.display()))
+        .map_err(|error| parse_error("overlay", path, &text, error))
 }
 
 /// Merge `top` into `base`: tables merge key by key, any other value replaces.
@@ -155,7 +177,7 @@ fn read_base_table(path: &Path) -> anyhow::Result<toml::Table> {
         let text = crate::restricted_paths::read_regular_file(path)
             .map_err(|error| anyhow::anyhow!("Failed to read config file {}: {error}", path.display()))?;
         text.parse::<toml::Table>()
-            .map_err(|error| anyhow::anyhow!("Failed to parse config file {}: {error}", path.display()))
+            .map_err(|error| parse_error("file", path, &text, error))
     } else {
         Ok(toml::Table::new())
     }
@@ -174,9 +196,12 @@ fn merge_and_parse(path: &Path, tables: impl IntoIterator<Item = toml::Table>) -
     for overlay_table in tables {
         merge(&mut table, overlay_table);
     }
-    let config: Config = toml::Value::Table(table)
-        .try_into()
-        .map_err(|error| anyhow::anyhow!("Invalid configuration after applying the run overlays: {error}"))?;
+    let config: Config = toml::Value::Table(table).try_into().map_err(|_| {
+        anyhow::anyhow!(
+            "Invalid configuration after applying the run overlays to {}. Check the value types and allowed choices.",
+            path.display()
+        )
+    })?;
     validate_merged_config(config)
 }
 
@@ -193,9 +218,12 @@ fn read_merged_table_from_active_overlays(path: &Path) -> anyhow::Result<toml::T
 /// retaining or cloning the intermediate TOML document.
 pub(super) fn load_config(path: &Path) -> anyhow::Result<Config> {
     let table = read_merged_table_from_active_overlays(path)?;
-    let config: Config = toml::Value::Table(table)
-        .try_into()
-        .map_err(|error| anyhow::anyhow!("Invalid configuration after applying the run overlays: {error}"))?;
+    let config: Config = toml::Value::Table(table).try_into().map_err(|_| {
+        anyhow::anyhow!(
+            "Invalid configuration after applying the run overlays to {}. Check the value types and allowed choices.",
+            path.display()
+        )
+    })?;
     validate_merged_config(config)
 }
 
@@ -203,10 +231,12 @@ pub(super) fn load_config(path: &Path) -> anyhow::Result<Config> {
 /// whole, with the document that produced it.
 pub(super) fn load(path: &Path) -> anyhow::Result<(Config, toml::Value)> {
     let document = toml::Value::Table(read_merged_table_from_active_overlays(path)?);
-    let config: Config = document
-        .clone()
-        .try_into()
-        .map_err(|error| anyhow::anyhow!("Invalid configuration after applying the run overlays: {error}"))?;
+    let config: Config = document.clone().try_into().map_err(|_| {
+        anyhow::anyhow!(
+            "Invalid configuration after applying the run overlays to {}. Check the value types and allowed choices.",
+            path.display()
+        )
+    })?;
     Ok((validate_merged_config(config)?, document))
 }
 

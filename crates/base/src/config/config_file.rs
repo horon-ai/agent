@@ -170,8 +170,8 @@ impl Config {
         // The same text the config came from, kept as a document so a caller can
         // ask which keys it declared. A failed second parse is impossible after
         // `Self` parsed, and still reported rather than swallowed.
-        let document = toml::from_str::<toml::Value>(&content)
-            .map_err(|e| anyhow::anyhow!("Failed to parse config file {}: {}", path.display(), e))?;
+        let document =
+            toml::from_str::<toml::Value>(&content).map_err(|e| overlay::parse_error("file", &path, &content, e))?;
         Ok(Some((config, document)))
     }
 
@@ -196,8 +196,7 @@ impl Config {
 
     /// `content` of the file at `path`, as the loader accepts it.
     fn parse_file(path: &std::path::Path, content: &str) -> anyhow::Result<Self> {
-        let config = toml::from_str::<Self>(content)
-            .map_err(|e| anyhow::anyhow!("Failed to parse config file {}: {}", path.display(), e))?;
+        let config = toml::from_str::<Self>(content).map_err(|e| overlay::parse_error("file", path, content, e))?;
         if content.contains("timezone")
             && let Ok(document) = toml::from_str::<toml::Value>(content)
             && let Err(err) = timezone::validate_document_timezone(&document, &path.display().to_string(), false)

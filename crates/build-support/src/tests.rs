@@ -11,15 +11,22 @@ fn test_env_lock() -> std::sync::MutexGuard<'static, ()> {
 fn with_temp_horon_agent_home<T>(f: impl FnOnce() -> T) -> T {
     let _guard = test_env_lock();
     let temp_home = tempfile::tempdir().expect("tempdir");
+    let prev_install = std::env::var_os("HORON_AGENT_INSTALL_DIR");
+    horon_agent_core::env::set_var("HORON_AGENT_INSTALL_DIR", temp_home.path().join("bin"));
     let prev_home = std::env::var_os("HORON_HOME");
     horon_agent_core::env::set_var("HORON_HOME", temp_home.path());
-    let result = f();
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
+    if let Some(previous) = prev_install {
+        horon_agent_core::env::set_var("HORON_AGENT_INSTALL_DIR", previous);
+    } else {
+        horon_agent_core::env::remove_var("HORON_AGENT_INSTALL_DIR");
+    }
     if let Some(prev_home) = prev_home {
         horon_agent_core::env::set_var("HORON_HOME", prev_home);
     } else {
         horon_agent_core::env::remove_var("HORON_HOME");
     }
-    result
+    result.unwrap_or_else(|panic| std::panic::resume_unwind(panic))
 }
 
 /// Simulate the channel mutations performed by `/update`'s stable install path
@@ -93,6 +100,27 @@ fn launcher_update_never_replaces_an_unrelated_program_named_like_an_alias() {
             "#!/bin/sh\necho other\n"
         );
         assert!(bin.join(format!("hrn{suffix}")).exists());
+    });
+}
+
+#[test]
+fn updating_launchers_keeps_links_to_a_different_installation() {
+    with_temp_horon_agent_home(|| {
+        install_release_pair("1.0.0", b"local agent", b"local client");
+        update_current_symlink("1.0.0").unwrap();
+        let other = tempfile::tempdir().unwrap();
+        let bin = launcher_dir().unwrap();
+        std::fs::create_dir_all(&bin).unwrap();
+        let alias = launcher_alias_paths().unwrap().remove(0);
+        let client = launcher_tui_path().unwrap();
+        for (path, name) in [(&alias, binary_name().to_owned()), (&client, tui_binary_name())] {
+            let source = other.path().join(name);
+            std::fs::write(&source, b"other installation").unwrap();
+            platform_support::atomic_symlink_swap(&source, path, &bin.join("staged")).unwrap();
+        }
+        update_launcher_symlink_to_current().unwrap();
+        assert_eq!(std::fs::read(alias).unwrap(), b"other installation");
+        assert_eq!(std::fs::read(client).unwrap(), b"other installation");
     });
 }
 

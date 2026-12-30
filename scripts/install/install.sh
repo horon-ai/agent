@@ -17,7 +17,7 @@ warn() { printf 'warning: %s\n' "$*" >&2; }
 err()  { printf '\033[1;31merror: %s\033[0m\n' "$*" >&2; exit 1; }
 
 valid_release_tag() {
-  printf '%s' "$1" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+([+.-][[:alnum:].-]+)?$'
+  [[ "$1" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([+.-][[:alnum:].-]+)?$ ]]
 }
 
 sha256_file() {
@@ -182,7 +182,7 @@ if [ -x "$launcher_path" ]; then
 fi
 
 if [ -n "$EXISTING" ]; then
-  if echo "$EXISTING" | grep -qF "$version"; then
+  if [[ "$EXISTING" == *"$version"* ]]; then
     info "horon-agent $VERSION is already installed — reinstalling"
   else
     info "Updating horon-agent ${EXISTING#horon-agent } → $VERSION"
@@ -210,7 +210,7 @@ fetch_release_asset() {
 manifest_digest() {
   digest=$(awk -v asset="$1" '$2 == asset || $2 == "*" asset { print tolower($1); exit }' \
     "$assets_dir/SHA256SUMS") || return 1
-  printf '%s' "$digest" | grep -Eq '^[0-9a-f]{64}$' || return 1
+  [[ "$digest" =~ ^[0-9a-f]{64}$ ]] || return 1
   printf '%s' "$digest"
 }
 
@@ -815,7 +815,8 @@ EOF
   # Aliases must go through the same wrapper so LD_PRELOAD is cleared for them too.
   for alias in horon hrn; do
     alias_path="$INSTALL_DIR/$alias"
-    if [ ! -e "$alias_path" ] || [ -L "$alias_path" ]; then
+    if { [ ! -e "$alias_path" ] && [ ! -L "$alias_path" ]; } ||
+       { [ -L "$alias_path" ] && [ "$(readlink "$alias_path")" = "$builds_dir/current/$bin_name" ]; }; then
       ln -sf "$launcher_path" "$alias_path"
     fi
   done
@@ -824,7 +825,8 @@ EOF
   # preload the same way and follows the current channel's client.
   tui_launcher_path="$INSTALL_DIR/horon-tui"
   if [ -e "$builds_dir/current/horon-tui" ] \
-    && { [ ! -e "$tui_launcher_path" ] || [ -L "$tui_launcher_path" ]; }; then
+    && { { [ ! -e "$tui_launcher_path" ] && [ ! -L "$tui_launcher_path" ]; } ||
+         { [ -L "$tui_launcher_path" ] && [ "$(readlink "$tui_launcher_path")" = "$builds_dir/current/horon-tui" ]; }; }; then
     rm -f "$tui_launcher_path"
     cat > "$tui_launcher_path" <<EOF
 #!/usr/bin/env bash
