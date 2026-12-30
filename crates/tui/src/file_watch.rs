@@ -582,7 +582,7 @@ mod imp {
 
     impl Backend {
         pub(super) fn start(shared: Arc<Shared>) -> Option<Self> {
-            let _ = &shared.reader;
+            let _reader = &shared.reader;
             None
         }
 
