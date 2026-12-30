@@ -442,15 +442,6 @@ pub(crate) async fn run_acp_command(
     model: Option<String>,
     provider_profile: Option<String>,
     explicit_tool_profile: bool,
-) -> Result<()> {
-    run_acp_command_with_preset(provider_choice, model, provider_profile, explicit_tool_profile, None).await
-}
-
-pub(crate) async fn run_acp_command_with_preset(
-    provider_choice: ProviderChoice,
-    model: Option<String>,
-    provider_profile: Option<String>,
-    explicit_tool_profile: bool,
     model_preset: Option<String>,
 ) -> Result<()> {
     crate::server::hosted_tenant::enforce_at_startup()?;

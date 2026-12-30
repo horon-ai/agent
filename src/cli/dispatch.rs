@@ -207,7 +207,7 @@ pub(super) async fn run_main(mut args: Args, standalone: bool, startup: &mut sup
             server.run().await?;
         }
         Some(Command::Acp) => {
-            acp::run_acp_command_with_preset(
+            acp::run_acp_command(
                 args.provider,
                 args.model.clone(),
                 args.provider_profile.clone(),

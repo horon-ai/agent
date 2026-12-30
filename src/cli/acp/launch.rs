@@ -7,9 +7,7 @@ use crate::cli::launch_overrides::{ROLE_PROFILE_ENV, profile_model_spec, session
 use crate::cli::provider_init::parse_provider_choice;
 use crate::config::{LanguageSetting, Managed, McpToolsMode, ModelRole, PrewalkConfig, TimezoneSetting};
 
-#[path = "../../../packages/tern-plugin/launch_args.rs"]
-#[allow(dead_code)]
-mod launch_args;
+use crate::cli::tern_handoff::launch_args;
 
 pub(super) use launch_args::AcpLaunchPayload;
 

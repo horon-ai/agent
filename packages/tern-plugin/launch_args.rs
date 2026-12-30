@@ -154,10 +154,7 @@ impl AcpLaunchPayload {
         if self.is_empty() {
             return None;
         }
-        match serde_json::to_string(&self.to_json_value()) {
-            Ok(encoded) => Some(encoded),
-            Err(_) => None,
-        }
+        serde_json::to_string(&self.to_json_value()).ok()
     }
 
     /// Parse a JSON object encoded by [`Self::to_json_value`].
@@ -231,7 +228,7 @@ impl TernLaunchPlan {
 #[allow(dead_code)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ParseOutcome {
-    Handoff(TernLaunchPlan),
+    Handoff(Box<TernLaunchPlan>),
     Bypass,
 }
 
@@ -741,7 +738,7 @@ where
         plan.tern_args.push(OsString::from(prompt));
     }
 
-    ParseOutcome::Handoff(plan)
+    ParseOutcome::Handoff(Box::new(plan))
 }
 
 fn is_bypass_flag(flag: &str, inline: Option<&str>, mode: LaunchMode, next: Option<&OsStr>) -> bool {
@@ -918,7 +915,7 @@ mod tests {
 
     fn handoff(args: &[&str], mode: LaunchMode) -> TernLaunchPlan {
         match parse(args, mode) {
-            ParseOutcome::Handoff(plan) => plan,
+            ParseOutcome::Handoff(plan) => *plan,
             ParseOutcome::Bypass => panic!("expected handoff for {args:?}"),
         }
     }
@@ -1148,7 +1145,7 @@ mod tests {
             LaunchMode::Cli,
             |id| Some(format!("full-{id}")),
         ) {
-            ParseOutcome::Handoff(plan) => plan,
+            ParseOutcome::Handoff(plan) => *plan,
             ParseOutcome::Bypass => panic!("expected handoff"),
         };
         assert_eq!(

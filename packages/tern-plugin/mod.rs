@@ -112,7 +112,7 @@ where
     I: IntoIterator<Item = OsString>,
 {
     match settings::launch_args::parse_launch_args(args, settings::launch_args::LaunchMode::Tui, |_| None) {
-        settings::launch_args::ParseOutcome::Handoff(plan) => Some(plan),
+        settings::launch_args::ParseOutcome::Handoff(plan) => Some(*plan),
         settings::launch_args::ParseOutcome::Bypass => None,
     }
 }

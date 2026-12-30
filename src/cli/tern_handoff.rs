@@ -19,6 +19,7 @@ use super::provider_init::ProviderChoice;
 #[path = "../../packages/tern-plugin/settings.rs"]
 mod settings;
 
+pub(super) use settings::launch_args;
 use settings::launch_args::{AcpLaunchPayload, LaunchMode, ParseOutcome, TernLaunchPlan};
 
 fn tern_config_dir() -> Option<PathBuf> {
@@ -355,7 +356,7 @@ pub(super) fn plan_raw_handoff(
         return None;
     }
     let mut plan = match settings::launch_args::parse_launch_args(raw_args.iter().cloned(), LaunchMode::Cli, |_| None) {
-        ParseOutcome::Handoff(plan) => plan,
+        ParseOutcome::Handoff(plan) => *plan,
         ParseOutcome::Bypass => return None,
     };
     resolve_isolated_profile_conflict(&mut plan);
