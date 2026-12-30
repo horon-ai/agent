@@ -68,12 +68,29 @@ pub(crate) fn ensure_started() {
     }
 
     handle.spawn(async move {
-        tokio::time::sleep(INITIAL_SWEEP_DELAY).await;
+        let initial_delay = if any_configured_profile_needs_refresh() {
+            INITIAL_SWEEP_DELAY
+        } else {
+            SWEEP_INTERVAL
+        };
+        tokio::time::sleep(initial_delay).await;
         loop {
             sweep_stale_profile_catalogs();
             tokio::time::sleep(SWEEP_INTERVAL).await;
         }
     });
+}
+
+/// Whether at least one configured built-in OpenAI-compatible profile currently
+/// has a missing or stale catalog cache that warrants the short initial sweep.
+fn any_configured_profile_needs_refresh() -> bool {
+    crate::provider_catalog::openai_compatible_profiles()
+        .iter()
+        .copied()
+        .any(|profile| {
+            crate::provider_catalog::openai_compatible_profile_is_configured(profile)
+                && profile_catalog_cache_needs_refresh(profile)
+        })
 }
 
 /// Whether a profile's on-disk catalog cache is missing, mismatched, or stale
