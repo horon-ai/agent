@@ -630,6 +630,79 @@ PATH="$tmp/bin:$PATH" \
 grep -q '/horon-agent-freebsd-x86_64.tar.gz$' "$freebsd_url_log"
 test "$(cat "$tmp/home-freebsd/.horon/builds/current-version")" = "1.2.3"
 
+# macOS arm64 installs from a standard archive, accepts older archives whose
+# members carry a leading ./ prefix, and rejects archives with unexpected
+# members before invoking install-release.
+darwin_assets="$tmp/assets-darwin"
+build_assets "$darwin_assets" horon-agent-macos-aarch64
+build_tui_asset "$darwin_assets" horon-tui-macos-aarch64 single
+mkdir -p "$tmp/home-darwin"
+PATH="$tmp/bin:$PATH" \
+  HOME="$tmp/home-darwin" \
+  HORON_HOME="$tmp/home-darwin/.horon" \
+  HORON_AGENT_INSTALL_DIR="$tmp/install-darwin" \
+  ASSET_SOURCE_DIR="$darwin_assets" \
+  CLI_ARG_LOG="$tmp/cli-args-darwin.log" \
+  TEST_UNAME_S=Darwin \
+  TEST_UNAME_M=arm64 \
+  HORON_AGENT_SKIP_SERVER_RELOAD=1 \
+  bash "$repo_dir/scripts/install/install.sh" >/dev/null
+test "$(cat "$tmp/home-darwin/.horon/builds/current-version")" = "1.2.3"
+grep -qx -- "asset:horon-agent-macos-aarch64.tar.gz" "$tmp/cli-args-darwin.log"
+grep -qx -- "asset:horon-tui-macos-aarch64.tar.gz" "$tmp/cli-args-darwin.log"
+
+darwin_dot_assets="$tmp/assets-darwin-dot"
+mkdir -p "$darwin_dot_assets/stage"
+printf '%s\n' "$cli_body" > "$darwin_dot_assets/stage/horon-agent-macos-aarch64"
+chmod +x "$darwin_dot_assets/stage/horon-agent-macos-aarch64"
+printf 'MIT License\n' > "$darwin_dot_assets/stage/LICENSE"
+tar -czf "$darwin_dot_assets/horon-agent-macos-aarch64.tar.gz" -C "$darwin_dot_assets/stage" ./horon-agent-macos-aarch64 ./LICENSE
+(
+  cd "$darwin_dot_assets"
+  printf '%s  %s\n' "$(sha256 horon-agent-macos-aarch64.tar.gz)" 'horon-agent-macos-aarch64.tar.gz'
+) > "$darwin_dot_assets/SHA256SUMS"
+rm -rf "$darwin_dot_assets/stage"
+mkdir -p "$tmp/home-darwin-dot"
+PATH="$tmp/bin:$PATH" \
+  HOME="$tmp/home-darwin-dot" \
+  HORON_HOME="$tmp/home-darwin-dot/.horon" \
+  HORON_AGENT_INSTALL_DIR="$tmp/install-darwin-dot" \
+  ASSET_SOURCE_DIR="$darwin_dot_assets" \
+  CLI_ARG_LOG="$tmp/cli-args-darwin-dot.log" \
+  TEST_UNAME_S=Darwin \
+  TEST_UNAME_M=arm64 \
+  HORON_AGENT_SKIP_SERVER_RELOAD=1 \
+  bash "$repo_dir/scripts/install/install.sh" >/dev/null 2>/dev/null
+test "$(cat "$tmp/home-darwin-dot/.horon/builds/current-version")" = "1.2.3"
+
+darwin_odd_assets="$tmp/assets-darwin-odd"
+mkdir -p "$darwin_odd_assets/stage"
+printf '%s\n' "$cli_body" > "$darwin_odd_assets/stage/horon-agent-macos-aarch64"
+chmod +x "$darwin_odd_assets/stage/horon-agent-macos-aarch64"
+printf 'unexpected\n' > "$darwin_odd_assets/stage/surprise.txt"
+tar -czf "$darwin_odd_assets/horon-agent-macos-aarch64.tar.gz" -C "$darwin_odd_assets/stage" horon-agent-macos-aarch64 surprise.txt
+(
+  cd "$darwin_odd_assets"
+  printf '%s  %s\n' "$(sha256 horon-agent-macos-aarch64.tar.gz)" 'horon-agent-macos-aarch64.tar.gz'
+) > "$darwin_odd_assets/SHA256SUMS"
+rm -rf "$darwin_odd_assets/stage"
+mkdir -p "$tmp/home-darwin-odd"
+if PATH="$tmp/bin:$PATH" \
+  HOME="$tmp/home-darwin-odd" \
+  HORON_HOME="$tmp/home-darwin-odd/.horon" \
+  HORON_AGENT_INSTALL_DIR="$tmp/install-darwin-odd" \
+  ASSET_SOURCE_DIR="$darwin_odd_assets" \
+  CLI_ARG_LOG="$tmp/cli-args-darwin-odd.log" \
+  TEST_UNAME_S=Darwin \
+  TEST_UNAME_M=arm64 \
+  HORON_AGENT_SKIP_SERVER_RELOAD=1 \
+  bash "$repo_dir/scripts/install/install.sh" >/dev/null 2>"$tmp/darwin-odd.err"; then
+  echo "macOS installer accepted an archive with an unexpected member" >&2
+  exit 1
+fi
+grep -q 'unexpected member: surprise.txt' "$tmp/darwin-odd.err"
+test ! -e "$tmp/cli-args-darwin-odd.log"
+
 # An archive carrying a member the installer does not expect is refused instead
 # of being unpacked wholesale.
 odd_assets="$tmp/assets-odd-member"

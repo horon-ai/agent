@@ -300,6 +300,8 @@ try {
         $profile = New-IsolatedWindowsProfile 'uninstall-cleanup'
         New-Item -ItemType Directory -Path $profile.InstallDir -Force | Out-Null
         New-Item -ItemType Directory -Path (Join-Path $profile.BuildsDir 'stable') -Force | Out-Null
+        $downloadCacheDir = Join-Path $profile.LocalAppData 'horon-agent\cache\release'
+        New-Item -ItemType Directory -Path $downloadCacheDir -Force | Out-Null
         New-Item -ItemType Directory -Path $profile.HoronAgentHome -Force | Out-Null
         New-Item -ItemType Directory -Path $profile.HotkeyDir -Force | Out-Null
         New-Item -ItemType Directory -Path (Split-Path -Parent $profile.StartupShortcutPath) -Force | Out-Null
@@ -307,6 +309,7 @@ try {
         $oldLauncherPath = Join-Path $profile.InstallDir '.horon-agent-launcher-old-a1b2c3.exe'
         Set-Content -Path $oldLauncherPath -Value 'previous running launcher' -NoNewline
         Set-Content -Path (Join-Path $profile.BuildsDir 'stable\horon-agent.exe') -Value 'stable build' -NoNewline
+        Set-Content -Path (Join-Path $downloadCacheDir 'horon-agent-windows-x86_64.tar.gz') -Value 'cached archive' -NoNewline
         Set-Content -Path (Join-Path $profile.HoronAgentHome 'config.toml') -Value 'kept = true' -NoNewline
         Set-Content -Path (Join-Path $profile.HotkeyDir 'horon-agent-hotkey.ps1') -Value 'legacy listener' -NoNewline
         Set-Content -Path $profile.StartupShortcutPath -Value 'startup shortcut' -NoNewline
@@ -322,6 +325,7 @@ try {
         Assert-PathMissing $oldLauncherPath 'uninstall should remove renamed live-upgrade launchers'
         Assert-PathMissing $profile.InstallDir 'uninstall should remove the empty launcher directory'
         Assert-PathMissing $profile.BuildsDir 'uninstall should remove installed build binaries'
+        Assert-PathMissing $downloadCacheDir 'uninstall should remove downloaded release archive cache'
         Assert-PathMissing $profile.StartupShortcutPath 'uninstall should remove the launch-hotkey Startup shortcut'
         Assert-PathMissing (Join-Path $profile.HotkeyDir 'horon-agent-hotkey.ps1') 'uninstall should remove legacy launch-hotkey artifacts'
         Assert-PathExists (Join-Path $profile.HoronAgentHome 'config.toml') 'uninstall without -Purge should keep user data'
