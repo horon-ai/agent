@@ -280,7 +280,9 @@ fn alias_is_replaceable(alias: &Path, previous_launcher: Option<&[u8]>) -> bool 
         };
     }
     meta.is_file()
-        && previous_launcher.is_some_and(|previous| std::fs::read(alias).is_ok_and(|bytes| bytes == previous))
+        && previous_launcher.is_some_and(|previous| {
+            meta.len() == previous.len() as u64 && std::fs::read(alias).is_ok_and(|bytes| bytes == previous)
+        })
 }
 
 /// The `horon-tui` launcher is ours to replace when it is absent, a symlink to a
@@ -323,11 +325,20 @@ fn update_launcher_symlink(target: &Path) -> Result<PathBuf> {
         storage::ensure_dir(parent)?;
     }
 
-    // Where launchers are copies (Windows), ownership of an alias is judged against
-    // the launcher's content from before this swap.
-    let previous_launcher = match std::fs::symlink_metadata(&launcher) {
-        Ok(meta) if meta.is_file() => std::fs::read(&launcher).map(Some)?,
-        _ => None,
+    // Where launchers are copies/hard-links (Windows), ownership of an existing
+    // regular alias is judged against the launcher's content from before this
+    // swap. Skip reading the full launcher binary when no regular alias exists.
+    let aliases = launcher_alias_paths()?;
+    let has_regular_alias = aliases.iter().any(|alias| {
+        std::fs::symlink_metadata(alias).is_ok_and(|meta| !meta.file_type().is_symlink() && meta.is_file())
+    });
+    let previous_launcher = if has_regular_alias {
+        match std::fs::symlink_metadata(&launcher) {
+            Ok(meta) if meta.is_file() => std::fs::read(&launcher).map(Some)?,
+            _ => None,
+        }
+    } else {
+        None
     };
 
     let temp = launcher.parent().unwrap_or_else(|| Path::new(".")).join(format!(
@@ -339,7 +350,7 @@ fn update_launcher_symlink(target: &Path) -> Result<PathBuf> {
     crate::platform_support::atomic_symlink_swap(target, &launcher, &temp)?;
 
     // The alias directory is the launcher directory, which was just written.
-    for alias in launcher_alias_paths()? {
+    for alias in aliases {
         if alias_is_replaceable(&alias, previous_launcher.as_deref()) {
             crate::platform_support::atomic_symlink_swap(target, &alias, &temp)?;
         }
