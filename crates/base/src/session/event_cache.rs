@@ -140,14 +140,14 @@ fn write_beside(session: &Session, write: impl FnOnce() -> Result<()> + Send + '
 }
 
 pub(super) fn publish(session: &Session) -> Result<()> {
-    if session.persist_state.transcript_stripped || session.event_state.auxiliary_stripped {
+    if session.event_state.persist_state.transcript_stripped || session.event_state.auxiliary_stripped {
         return Ok(());
     }
     publish_with_auxiliary(session, session.auxiliary_value())
 }
 
 pub(super) fn publish_with_auxiliary(session: &Session, auxiliary: Value) -> Result<()> {
-    if session.persist_state.transcript_stripped || session.event_state.auxiliary_stripped {
+    if session.event_state.persist_state.transcript_stripped || session.event_state.auxiliary_stripped {
         return Ok(());
     }
     let paths = session
@@ -304,7 +304,7 @@ fn restore_inner(
     if let Some((_, payload)) = &compaction {
         session.restore_event_compaction(payload, (record.active_start, record.active_start + active_count));
     }
-    session.event_state = event_store::EventState {
+    *session.event_state = event_store::EventState {
         source_metadata: Some(Arc::new(source_metadata)),
         paths: Some(paths.clone()),
         bound_id: Some(id.as_str().into()),

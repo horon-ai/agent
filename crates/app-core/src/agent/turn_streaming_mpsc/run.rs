@@ -54,7 +54,7 @@ impl Agent {
                 .await;
             (outcome, None)
         };
-        self.current_turn_system_reminder = None;
+        self.clear_current_turn_reminder();
         match outcome {
             Ok(result) => {
                 let result = if let Some(events) = expired_events {

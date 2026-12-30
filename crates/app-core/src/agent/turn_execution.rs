@@ -170,7 +170,10 @@ impl Agent {
             ),
             reminder => (std::borrow::Cow::Borrowed(user_message), reminder, display_role, false),
         };
-        self.current_turn_system_reminder = system_reminder;
+        match system_reminder {
+            Some(reminder) => self.cold_mut().current_turn_system_reminder = Some(reminder),
+            None => self.clear_current_turn_reminder(),
+        }
         self.report_hosted_refusals();
 
         self.resolve_armed_effort(continues_turn, display_role);
@@ -215,7 +218,7 @@ impl Agent {
             report.started(&event_tx, &self.session.id, run.run_id(), user_content);
         }
         let result = self.run_watched_turn(event_tx).await;
-        self.current_turn_system_reminder = None;
+        self.clear_current_turn_reminder();
         self.fire_turn_end_hook(&result, turn_started_at, start_message_index);
         if result.is_ok() {
             self.notify_memory_turn_end().await;
@@ -577,12 +580,14 @@ impl Agent {
         self.locked_tools_native_deferred = false;
         // Per-server definitions in the snapshot itself (eager mode) are
         // already described to the model; never announce them again.
-        self.announced_mcp_tools.extend(
-            tools
-                .iter()
-                .filter(|tool| tool.name.starts_with("mcp__"))
-                .map(|tool| tool.name.clone()),
-        );
+        let mcp_names = tools
+            .iter()
+            .filter(|tool| tool.name.starts_with("mcp__"))
+            .map(|tool| tool.name.clone())
+            .collect::<Vec<_>>();
+        if !mcp_names.is_empty() {
+            self.cold_mut().announced_mcp_tools.extend(mcp_names);
+        }
         tools
     }
 
@@ -918,7 +923,7 @@ impl Agent {
         let Some(notice) = crate::agent::hosted_notice::take(self.session_id()) else {
             return;
         };
-        Self::merge_system_reminder(&mut self.current_turn_system_reminder, &notice);
+        self.merge_current_turn_reminder(&notice);
     }
 
     /// Announce MCP tools that became available after the tool list locked,
@@ -934,24 +939,24 @@ impl Agent {
             return;
         }
         self.seed_announced_mcp_tools_from_transcript();
-        let has_unannounced_mcp = self
-            .registry
-            .tool_names()
-            .await
-            .iter()
-            .any(|name| name.starts_with("mcp__") && !self.announced_mcp_tools.contains(name))
-            || crate::tool::sdk::config(&self.session.id).is_some_and(|cfg| {
-                cfg.custom
-                    .iter()
-                    .any(|tool| tool.name.starts_with("mcp__") && !self.announced_mcp_tools.contains(&tool.name))
-            });
+        let has_unannounced_mcp = self.registry.tool_names().await.iter().any(|name| {
+            name.starts_with("mcp__") && !self.cold().is_some_and(|c| c.announced_mcp_tools.contains(name))
+        }) || crate::tool::sdk::config(&self.session.id).is_some_and(|cfg| {
+            cfg.custom.iter().any(|tool| {
+                tool.name.starts_with("mcp__")
+                    && !self.cold().is_some_and(|c| c.announced_mcp_tools.contains(&tool.name))
+            })
+        });
         if !has_unannounced_mcp {
             return;
         }
         let current = self.build_filtered_tool_definitions_raw().await;
         let fresh: Vec<ToolDefinition> = current
             .into_iter()
-            .filter(|tool| tool.name.starts_with("mcp__") && !self.announced_mcp_tools.contains(&tool.name))
+            .filter(|tool| {
+                tool.name.starts_with("mcp__")
+                    && !self.cold().is_some_and(|c| c.announced_mcp_tools.contains(&tool.name))
+            })
             .collect();
         if fresh.is_empty() {
             return;
@@ -990,7 +995,7 @@ impl Agent {
         }
         text.push_str("</system-reminder>");
         for tool in &fresh {
-            self.announced_mcp_tools.insert(tool.name.clone());
+            self.cold_mut().announced_mcp_tools.insert(tool.name.clone());
         }
         logging::info(&format!(
             "Announcing {} late MCP tool(s) in the transcript (tool list stays cache-stable)",
@@ -1019,7 +1024,7 @@ impl Agent {
         let fresh: Vec<crate::prompt::SkillInfo> = self
             .current_prompt_skill_infos()
             .into_iter()
-            .filter(|skill| !self.announced_skills.contains(&skill.name))
+            .filter(|skill| !self.cold().is_some_and(|c| c.announced_skills.contains(&skill.name)))
             .collect();
         if fresh.is_empty() {
             return;
@@ -1035,7 +1040,7 @@ impl Agent {
         }
         text.push_str("</system-reminder>");
         for skill in &fresh {
-            self.announced_skills.insert(skill.name.clone());
+            self.cold_mut().announced_skills.insert(skill.name.clone());
         }
         logging::info(&format!(
             "Announcing {} late skill(s) in the transcript (system prompt stays cache-stable)",
@@ -1068,7 +1073,10 @@ impl Agent {
                             .and_then(|rest| rest.split(' ').next())
                             .filter(|name| !name.is_empty())
                         {
-                            self.announced_skills.insert(name.to_string());
+                            self.cold
+                                .get_or_insert_with(Box::default)
+                                .announced_skills
+                                .insert(name.to_string());
                         }
                     }
                 }
@@ -1087,7 +1095,10 @@ impl Agent {
             for block in &message.content {
                 match block {
                     ContentBlock::ToolReference { tool_name, .. } => {
-                        self.announced_mcp_tools.insert(tool_name.clone());
+                        self.cold
+                            .get_or_insert_with(Box::default)
+                            .announced_mcp_tools
+                            .insert(tool_name.clone());
                     }
                     ContentBlock::Text { text, .. } if text.contains(LATE_MCP_ANNOUNCEMENT_MARKER) => {
                         for line in text.lines() {
@@ -1096,7 +1107,10 @@ impl Agent {
                                 .and_then(|rest| rest.split(':').next())
                                 .filter(|name| name.starts_with("mcp__"))
                             {
-                                self.announced_mcp_tools.insert(name.to_string());
+                                self.cold
+                                    .get_or_insert_with(Box::default)
+                                    .announced_mcp_tools
+                                    .insert(name.to_string());
                             }
                         }
                     }

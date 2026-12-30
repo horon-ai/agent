@@ -163,6 +163,15 @@ pub(super) struct EventState {
     /// A memory-only session never writes its event log, checkpoint, catalog
     /// row or writer lock. Only `horon-agent run --no-session` enables this.
     pub memory_only: bool,
+    pub pending_additional_dirs_reminder: Option<String>,
+    pub persist_state: super::journal::SessionPersistState,
+    pub provider_messages_cache: Option<Box<super::journal::ProviderMessagesCache>>,
+    pub provider_messages_revision: u64,
+    pub provider_messages_compaction_generation: u64,
+    pub provider_context_materializations: u64,
+    pub provider_context_clones: u64,
+    pub memory_profile_cache: Option<Box<super::memory_profile::SessionMemoryProfileCache>>,
+    pub memory_profile_clean: bool,
 }
 
 impl EventState {
@@ -533,10 +542,10 @@ impl Session {
     pub(super) fn has_unsaved_event_changes(&self) -> Result<bool> {
         let current = self.event_metadata()?;
         Ok(!self.event_state.pending.is_empty()
-            || self.persist_state.messages_mode != super::PersistVectorMode::Clean
-            || self.persist_state.env_snapshots_mode != super::PersistVectorMode::Clean
-            || self.persist_state.memory_injections_mode != super::PersistVectorMode::Clean
-            || self.persist_state.replay_events_mode != super::PersistVectorMode::Clean
+            || self.event_state.persist_state.messages_mode != super::PersistVectorMode::Clean
+            || self.event_state.persist_state.env_snapshots_mode != super::PersistVectorMode::Clean
+            || self.event_state.persist_state.memory_injections_mode != super::PersistVectorMode::Clean
+            || self.event_state.persist_state.replay_events_mode != super::PersistVectorMode::Clean
             || self
                 .event_state
                 .metadata

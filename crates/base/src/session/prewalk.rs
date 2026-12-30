@@ -19,7 +19,7 @@ impl super::Session {
             timestamp: Timestamp::now(),
             kind,
         };
-        if let Some(cache) = self.memory_profile_cache.as_deref_mut() {
+        if let Some(cache) = self.event_state.memory_profile_cache.as_deref_mut() {
             cache.replay_events_count += 1;
             cache.replay_events_json_bytes += super::estimate_json_bytes(&event);
         }

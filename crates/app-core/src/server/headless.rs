@@ -581,6 +581,8 @@ pub(super) async fn create_headless_session(
             ),
     );
 
+    super::heap_release::after_turn();
+
     Ok(serde_json::json!({
         "session_id": client_session_id,
         "working_dir": working_dir,

@@ -159,7 +159,7 @@ impl Session {
         }
         let binding = session.restore_local_runtime(&paths, &id)?;
         let log = super::event_store::read_log_to(&paths, &id, scanned)?;
-        session.event_state = EventState {
+        *session.event_state = EventState {
             source_metadata: Some(Arc::new(projection.metadata().clone())),
             local_binding: Some(Box::new(super::event_wire::LocalRuntime::capture(&session))),
             confirmed_binding: binding.journal().cloned().map(Box::new),

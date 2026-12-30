@@ -21,7 +21,7 @@ impl Agent {
     pub(super) fn refresh_agents_md_snapshot(&mut self) {
         let working_dir = self.session.working_dir.as_deref().map(std::path::Path::new);
         let (text, info) = crate::prompt::load_agents_md_files_from_dir(working_dir);
-        self.agents_md_snapshot = (text.map(shared_tools::share_str), info);
+        self.agents_md_snapshot = (text.map(shared_tools::share_str), Box::new(info));
         self.refresh_static_prompt_sources();
         self.refresh_prompt_skills_snapshot();
     }
@@ -79,15 +79,20 @@ impl Agent {
             updated.reload_rules(working_dir, true);
             self.static_prompt_sources = shared_tools::share_static_prompt_sources(updated);
         }
-        self.prompt_skills_snapshot = self.current_prompt_skill_infos();
+        let skills = self.current_prompt_skill_infos();
         self.prompt_skills_section =
-            crate::prompt::build_available_skills_section(&self.prompt_skills_snapshot).map(shared_tools::share_str);
+            crate::prompt::build_available_skills_section(&skills).map(shared_tools::share_str);
         self.refresh_subagent_roster();
-        self.announced_skills = self
-            .prompt_skills_snapshot
-            .iter()
-            .map(|skill| skill.name.clone())
-            .collect();
+        if skills.is_empty() {
+            if let Some(cold) = self.cold.as_deref_mut() {
+                cold.prompt_skills_snapshot.clear();
+                cold.announced_skills.clear();
+            }
+        } else {
+            let cold = self.cold_mut();
+            cold.announced_skills = skills.iter().map(|skill| skill.name.clone()).collect();
+            cold.prompt_skills_snapshot = skills;
+        }
         self.announced_skills_scan_index = 0;
     }
 

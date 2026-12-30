@@ -153,7 +153,7 @@ impl Agent {
     /// Prepare the next model request: clear the status detail and refuse the
     /// request once the run's spend ceiling is reached.
     pub(super) fn begin_request(&mut self) -> Result<()> {
-        self.last_status_detail = None;
+        self.set_last_status_detail(None);
         self.admit_request()
     }
 
@@ -195,7 +195,7 @@ impl Agent {
     pub(super) fn record_model_turn_usage(&mut self, turn_id: &str) {
         // Identity is recorded even when usage is not, so runtime info can name
         // the model that served the last response after a fallback switch.
-        self.last_serving_model = Some(self.provider_model());
+        self.cold_mut().last_serving_model = Some(self.provider_model());
         if self.session.is_debug {
             return;
         }

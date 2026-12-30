@@ -605,7 +605,7 @@ impl Agent {
     ) {
         for hit in stream_rule_state.passive_text_hits(text_content) {
             let reminder = text_passive_reminder(&hit);
-            Self::merge_system_reminder(&mut self.current_turn_system_reminder, &reminder);
+            self.merge_current_turn_reminder(&reminder);
         }
         stream_rule_state.flush_ledger(&mut self.session.stream_rule_ledger);
     }

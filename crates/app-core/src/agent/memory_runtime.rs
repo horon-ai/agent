@@ -578,15 +578,7 @@ impl Agent {
     }
 
     fn append_memory_change_reminder(&mut self, reminder: &str) {
-        match self.current_turn_system_reminder.as_mut() {
-            Some(existing) if !existing.trim().is_empty() => {
-                existing.push_str("\n\n");
-                existing.push_str(reminder);
-            }
-            _ => {
-                self.current_turn_system_reminder = Some(reminder.to_string());
-            }
-        }
+        self.merge_current_turn_reminder(reminder);
     }
 
     /// Notify active pluggable backend when an assistant turn finishes.

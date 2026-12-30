@@ -53,7 +53,7 @@ impl Agent {
         let allowed_tools = shared_tools::share_optional_string_set(surface.allowed_tools);
         let disabled_tools = shared_tools::share_string_set(surface.disabled_tools);
         let load_tiers = shared_tools::share_load_tiers(surface.load_tiers);
-        self.memory_tool_policy =
+        *self.memory_tool_policy =
             MemoryToolPolicyBaseline::new(&allowed_tools, &disabled_tools, surface.default_core_profile);
         self.allowed_tools = allowed_tools;
         self.disabled_tools = disabled_tools;

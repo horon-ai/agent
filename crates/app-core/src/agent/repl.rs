@@ -161,7 +161,7 @@ pub(super) async fn run_repl_with_io<R: BufRead + Send + 'static, W: Write>(
             if let Some(skill) = skills.get(invocation.name) {
                 println!("{}", format_repl_skill(lang, &skill.name));
                 println!("{}\n", skill.description);
-                agent.active_skill = Some(invocation.name.to_string());
+                agent.set_active_skill(Some(invocation.name.to_string()));
                 if let Some(prompt) = invocation.prompt {
                     agent.arm_effort_keywords(prompt);
                     if let Err(e) = agent.run_once(prompt).await {
@@ -216,8 +216,8 @@ impl Agent {
         if self.turn_state.outcome() == Some(TurnOutcome::Aborted) {
             return None;
         }
-        if let Some(notice) = &self.last_guardrail_notice {
-            return Some(notice.clone());
+        if let Some(notice) = self.cold().and_then(|c| c.last_guardrail_notice.as_deref()) {
+            return Some(notice.to_string());
         }
         if self.turn_state.outcome() == Some(TurnOutcome::Length) {
             return Some(

@@ -205,9 +205,9 @@ impl Agent {
             server_has_update: None,
             was_interrupted: None,
             reload_recovery: None,
-            connection_type: self.last_connection_type.clone(),
-            status_detail: self.last_status_detail.clone(),
-            upstream_provider: self.last_upstream_provider.clone(),
+            connection_type: self.cold().and_then(|c| c.last_connection_type.clone()),
+            status_detail: self.cold().and_then(|c| c.last_status_detail.clone()),
+            upstream_provider: self.cold().and_then(|c| c.last_upstream_provider.clone()),
             resolved_credential: self.active_resolved_credential(),
             reasoning_effort: self.provider.reasoning_effort(),
             service_tier: self.provider.service_tier(),
@@ -353,7 +353,7 @@ impl Agent {
             ));
             // The history reply carries this as its status detail, so a caller
             // sees both the rewind and why the report is missing.
-            self.last_status_detail = Some(format!("rewind summary failed: {detail}"));
+            self.set_last_status_detail(Some(format!("rewind summary failed: {detail}")));
         }
     }
 

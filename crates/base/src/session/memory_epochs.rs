@@ -77,6 +77,9 @@ impl Session {
             .last()
             .and_then(|range| range.end_position)
             .unwrap_or(0);
+        if self.memory_off_ranges.is_empty() {
+            self.memory_off_ranges.reserve_exact(1);
+        }
         self.memory_off_ranges.push(MemoryOffRange {
             start_position: position.max(floor),
             end_position: None,
@@ -107,6 +110,9 @@ impl Session {
             .map_or(position, |epoch| position.max(epoch.start_position));
         if self.working_dir_epochs.last().is_some_and(|last| last.dir == dir) {
             return;
+        }
+        if self.working_dir_epochs.is_empty() {
+            self.working_dir_epochs.reserve_exact(1);
         }
         self.working_dir_epochs.push(WorkingDirEpoch {
             dir: dir.to_string(),

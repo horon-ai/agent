@@ -14,7 +14,7 @@ impl Session {
             bail!("session migration ownership conflict: {block}");
         }
         if !force
-            && !self.persist_state.snapshot_exists
+            && !self.event_state.persist_state.snapshot_exists
             && !self.messages.iter().any(super::is_visible_conversation_message)
             && !self.saved
             && self.custom_title.is_none()
@@ -32,7 +32,7 @@ impl Session {
         }
         if self.event_state.bound_id.as_deref().is_some_and(|id| id != self.id) {
             self.messages = self.history_messages()?;
-            self.event_state = Default::default();
+            *self.event_state = Default::default();
             self.reset_persist_state(false);
         }
         let paths = self
@@ -105,10 +105,10 @@ impl Session {
         let incremental = !identity_changed
             && !self.event_state.reset_requested
             && !retried
-            && self.persist_state.messages_mode != super::PersistVectorMode::Full
-            && self.messages.len() >= self.persist_state.messages_len
+            && self.event_state.persist_state.messages_mode != super::PersistVectorMode::Full
+            && self.messages.len() >= self.event_state.persist_state.messages_len
             && !compaction_changed;
-        let desired = if self.persist_state.transcript_stripped || incremental {
+        let desired = if self.event_state.persist_state.transcript_stripped || incremental {
             None
         } else {
             Some(self.history_messages()?)
@@ -121,7 +121,7 @@ impl Session {
         // so that alone is published and the event commit is skipped.
         if incremental
             && head.is_some()
-            && self.messages.len() == self.persist_state.messages_len
+            && self.messages.len() == self.event_state.persist_state.messages_len
             && self.event_state.metadata.as_deref().is_some_and(|committed| {
                 let mut unchanged = metadata.clone();
                 unchanged.updated_at = committed.updated_at;
@@ -191,8 +191,8 @@ impl Session {
             )?;
         }
         let mut tools = self.event_state.tools.clone();
-        if incremental && !self.persist_state.transcript_stripped {
-            for message in &self.messages[self.persist_state.messages_len..] {
+        if incremental && !self.event_state.persist_state.transcript_stripped {
+            for message in &self.messages[self.event_state.persist_state.messages_len..] {
                 tools.append(message)?;
                 push(
                     store::KnownEventKind::MessageAppended,
@@ -301,7 +301,7 @@ impl Session {
         self.flush_events(&paths, &id, pace)?;
         self.event_state.paths = Some(paths.clone());
         self.event_state.bound_id = Some(self.id.clone());
-        if !self.persist_state.transcript_stripped {
+        if !self.event_state.persist_state.transcript_stripped {
             self.event_state.record_compaction(self.compaction.as_ref())?;
         }
         self.event_state.auxiliary_digest = Some(auxiliary_digest);

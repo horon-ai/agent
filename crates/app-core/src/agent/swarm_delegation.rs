@@ -88,8 +88,8 @@ pub(super) fn section(agent: &Agent, tools: &[ToolDefinition], toolbox: bool) ->
 
     let provider_effort = agent.provider.reasoning_effort();
     let active_effort = agent
-        .turn_effort_override
-        .as_deref()
+        .cold()
+        .and_then(|c| c.turn_effort_override.as_deref())
         .or(provider_effort.as_deref())
         .or(agent.session.reasoning_effort.as_deref());
     if active_effort.is_some_and(crate::prompt::is_swarm_effort) {

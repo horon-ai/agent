@@ -46,7 +46,7 @@ impl Agent {
             Some(0) => Err(self.stop_child_at_limit(events, "Swarm child model request limit reached")),
             Some(1) if budget.request_notice => {
                 const NOTICE: &str = "This is your last model request in this swarm child. Return your findings now.";
-                Self::merge_system_reminder(&mut self.current_turn_system_reminder, NOTICE);
+                self.merge_current_turn_reminder(NOTICE);
                 if events
                     .send(ServerEvent::StatusDetail {
                         detail: NOTICE.to_string(),

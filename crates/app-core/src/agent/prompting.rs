@@ -43,7 +43,7 @@ impl Agent {
             })
             .collect();
         serde_json::json!({
-            "skills": skills, "endorsed": endorsed, "active_skill": self.active_skill,
+            "skills": skills, "endorsed": endorsed, "active_skill": self.cold().and_then(|c| c.active_skill.as_deref()),
             "unusable": crate::unusable_files::for_session(
                 crate::unusable_files::Kind::Skill,
                 self.working_dir().map(std::path::Path::new),
@@ -425,7 +425,7 @@ impl Agent {
         // A skill whose file is unreadable drops out of this request's active
         // section instead of failing the whole prompt: the transcript keeps
         // going and one log line names the skill and error.
-        let skill_prompt = self.active_skill.as_ref().and_then(|name| {
+        let skill_prompt = self.cold().and_then(|c| c.active_skill.as_deref()).and_then(|name| {
             let skills = skills_snapshot.get_or_insert_with(|| self.skills_snapshot_for(package_text.as_deref()));
             let skill = skills.get(name)?;
             match skill.get_prompt() {

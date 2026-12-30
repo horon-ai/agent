@@ -502,7 +502,7 @@ impl Session {
         if let Some(source) = self.event_state.fork_source.as_deref() {
             value.insert("fork_provenance".into(), source.clone());
         }
-        if !self.persist_state.transcript_stripped {
+        if !self.event_state.persist_state.transcript_stripped {
             if !self.event_state.auxiliary_stripped {
                 value.insert("env_snapshots".into(), json!(self.env_snapshots));
                 value.insert("memory_injections".into(), json!(self.memory_injections));
@@ -511,7 +511,7 @@ impl Session {
             }
             value.insert("compaction".into(), json!(self.compaction));
         }
-        if !self.persist_state.transcript_stripped
+        if !self.event_state.persist_state.transcript_stripped
             && !self.event_state.auxiliary_stripped
             && !self.pruned_tool_results.is_empty()
         {

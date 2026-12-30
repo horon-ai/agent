@@ -801,25 +801,24 @@ impl CompactionManager {
                 summary_text: summary.text.clone(),
                 openai_encrypted_content: summary.openai_encrypted_content.clone(),
                 native_window: summary.native_window.clone(),
-                native_route: summary
-                    .native_route
-                    .as_ref()
-                    .map(|route| crate::session::StoredNativeRoute {
+                native_route: summary.native_route.as_ref().map(|route| {
+                    Box::new(crate::session::StoredNativeRoute {
                         provider: route.provider.clone(),
                         model: route.model.clone(),
                         route: route.route.clone(),
-                    }),
+                    })
+                }),
                 covers_up_to_turn: summary.covers_up_to_turn,
                 original_turn_count: summary.original_turn_count,
                 compacted_count: self.compacted_count,
-                structured: Some(crate::session::StoredSummaryMetadata {
+                structured: Some(Box::new(crate::session::StoredSummaryMetadata {
                     input_tokens: self.active_summary_usage.0,
                     output_tokens: self.active_summary_usage.1,
                     restoration: self.active_restoration.as_deref().cloned(),
                     lossy_emergency: self.active_lossy,
                     recovery_blocked: self.stored_recovery_blocked(),
                     handoff: self.active_handoff,
-                })
+                }))
                 .filter(|meta| {
                     meta.input_tokens.is_some()
                         || meta.output_tokens.is_some()
@@ -853,10 +852,10 @@ impl CompactionManager {
         }
         self.stored_recovery_blocked()
             .map(|recovery_blocked| crate::session::StoredCompactionState {
-                structured: Some(crate::session::StoredSummaryMetadata {
+                structured: Some(Box::new(crate::session::StoredSummaryMetadata {
                     recovery_blocked: Some(recovery_blocked),
                     ..Default::default()
-                }),
+                })),
                 ..Default::default()
             })
     }
@@ -2930,25 +2929,24 @@ pub async fn build_transfer_compaction_state(
         summary_text: result.summary_text,
         openai_encrypted_content: result.openai_encrypted_content,
         native_window: result.native_window,
-        native_route: result
-            .native_route
-            .as_ref()
-            .map(|route| crate::session::StoredNativeRoute {
+        native_route: result.native_route.as_ref().map(|route| {
+            Box::new(crate::session::StoredNativeRoute {
                 provider: route.provider.clone(),
                 model: route.model.clone(),
                 route: route.route.clone(),
-            }),
+            })
+        }),
         covers_up_to_turn: total_turns,
         original_turn_count: total_turns,
         compacted_count: 0,
-        structured: Some(crate::session::StoredSummaryMetadata {
+        structured: Some(Box::new(crate::session::StoredSummaryMetadata {
             input_tokens: result.input_tokens,
             output_tokens: result.output_tokens,
             restoration: result.restoration.as_ref().map(stored_restoration),
             lossy_emergency: false,
             recovery_blocked: None,
             handoff: false,
-        }),
+        })),
     }))
 }
 

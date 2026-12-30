@@ -140,7 +140,7 @@ fn prior_summary_state(compacted_count: usize) -> crate::session::StoredCompacti
         covers_up_to_turn: compacted_count,
         original_turn_count: compacted_count,
         compacted_count,
-        structured: Some(crate::session::StoredSummaryMetadata {
+        structured: Some(Box::new(crate::session::StoredSummaryMetadata {
             input_tokens: Some(1_000),
             output_tokens: Some(200),
             restoration: Some(crate::session::StoredRestorationManifest {
@@ -154,7 +154,7 @@ fn prior_summary_state(compacted_count: usize) -> crate::session::StoredCompacti
             lossy_emergency: false,
             recovery_blocked: None,
             handoff: false,
-        }),
+        })),
     }
 }
 

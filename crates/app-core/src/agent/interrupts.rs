@@ -455,12 +455,15 @@ impl Agent {
 
     /// Add a swarm alert to be injected into the next turn
     pub fn push_alert(&mut self, alert: String) {
-        self.pending_alerts.push(alert);
+        self.cold_mut().pending_alerts.push(alert);
     }
 
     /// Take all pending alerts (clears the queue)
     pub fn take_alerts(&mut self) -> Vec<String> {
-        std::mem::take(&mut self.pending_alerts)
+        match self.cold.as_deref_mut() {
+            Some(cold) => std::mem::take(&mut cold.pending_alerts),
+            None => Vec::new(),
+        }
     }
 
     /// Queue a soft interrupt message to be injected at the next safe point.
@@ -589,12 +592,14 @@ impl Agent {
 
     /// Get count of pending alerts
     pub fn pending_alert_count(&self) -> usize {
-        self.pending_alerts.len()
+        self.cold().map_or(0, |c| c.pending_alerts.len())
     }
 
     /// Get pending alerts (for debug visibility)
     pub fn pending_alerts_preview(&self) -> Vec<String> {
-        self.pending_alerts
+        self.cold()
+            .map(|c| c.pending_alerts.as_slice())
+            .unwrap_or(&[])
             .iter()
             .take(10)
             .map(|s| {
@@ -613,9 +618,9 @@ impl Agent {
             "provider": self.provider.name(),
             "model": self.provider.model(),
             "provider_session_id": self.provider_session_id,
-            "last_upstream_provider": self.last_upstream_provider,
-            "last_connection_type": self.last_connection_type,
-            "active_skill": self.active_skill,
+            "last_upstream_provider": self.cold().and_then(|c| c.last_upstream_provider.as_deref()),
+            "last_connection_type": self.cold().and_then(|c| c.last_connection_type.as_deref()),
+            "active_skill": self.cold().and_then(|c| c.active_skill.as_deref()),
             "allowed_tools": self.allowed_tools.as_deref(),
             "disabled_tools": &*self.disabled_tools,
             "session": {
@@ -654,7 +659,9 @@ impl Agent {
             .lock()
             .map(|queue| queue.iter().map(|msg| msg.content.len()).sum())
             .unwrap_or(0);
-        let pending_alert_text_bytes: usize = self.pending_alerts.iter().map(|alert| alert.len()).sum();
+        let pending_alert_text_bytes: usize = self
+            .cold()
+            .map_or(0, |c| c.pending_alerts.iter().map(|alert| alert.len()).sum());
 
         serde_json::json!({
             "process": process,
@@ -669,8 +676,8 @@ impl Agent {
                 "memory_enabled": self.memory_enabled(),
                 "allowed_tools_count": self.allowed_tools.as_ref().map(|tools| tools.len()),
                 "disabled_tools_count": self.disabled_tools.len(),
-                "tool_call_ids": self.tool_call_ids.len(),
-                "tool_result_ids": self.tool_result_ids.len(),
+                "tool_call_ids": self.cold().map_or(0, |c| c.tool_call_ids.len()),
+                "tool_result_ids": self.cold().map_or(0, |c| c.tool_result_ids.len()),
                 "last_usage": {
                     "input": self.last_usage.input_tokens,
                     "output": self.last_usage.output_tokens,

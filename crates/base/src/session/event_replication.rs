@@ -78,7 +78,7 @@ impl Session {
             store::StoreError::busy("save local changes before importing")
         );
         super::event_origin::validate_sources(&paths, &id)?;
-        if !self.persist_state.snapshot_exists {
+        if !self.event_state.persist_state.snapshot_exists {
             self.restore_local_runtime(&paths, &id)?;
             self.event_state.head = event_store::selected(&paths, &id)?;
             self.event_state.explicit_head = event_store::explicit_selection(&paths, &id)?;

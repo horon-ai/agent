@@ -28,15 +28,17 @@ pub(super) fn stored_compaction(
                 .flatten()
         }),
         native_window: payload.native_window.clone(),
-        native_route: (!payload.native_window.is_empty()).then(|| crate::session::StoredNativeRoute {
-            provider: payload.provider.clone(),
-            model: payload.model.clone(),
-            route: (!payload.route.is_empty()).then(|| payload.route.clone()),
+        native_route: (!payload.native_window.is_empty()).then(|| {
+            Box::new(crate::session::StoredNativeRoute {
+                provider: payload.provider.clone(),
+                model: payload.model.clone(),
+                route: (!payload.route.is_empty()).then(|| payload.route.clone()),
+            })
         }),
         covers_up_to_turn: covered_messages,
         original_turn_count: total_messages,
         compacted_count: covered_messages,
-        structured: Some(crate::session::StoredSummaryMetadata {
+        structured: Some(Box::new(crate::session::StoredSummaryMetadata {
             input_tokens: payload.input_tokens,
             output_tokens: payload.output_tokens,
             restoration: payload
@@ -57,7 +59,7 @@ pub(super) fn stored_compaction(
             lossy_emergency: payload.outcome == store::CompactionOutcome::LossyEmergency,
             recovery_blocked: None,
             handoff: payload.outcome == store::CompactionOutcome::Handoff,
-        })
+        }))
         .filter(|meta| {
             meta.input_tokens.is_some()
                 || meta.output_tokens.is_some()
@@ -116,7 +118,8 @@ impl Session {
         old: &store::Projection,
         origin: &store::OriginId,
     ) -> Result<Option<store::SealedEvent>> {
-        if self.persist_state.transcript_stripped || self.compaction.is_some() || old.compaction().is_none() {
+        if self.event_state.persist_state.transcript_stripped || self.compaction.is_some() || old.compaction().is_none()
+        {
             return Ok(None);
         }
         let (kind, parent, payload) = if let Some(last) = old.messages().last() {
