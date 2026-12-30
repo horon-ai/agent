@@ -88,17 +88,17 @@ impl Agent {
             .map_err(|e| e.to_string())?;
         self.note_transcript_mutation(crate::compaction::jobs::CancelReason::Rewind);
         super::rewind_summary::bump_rewind_generation(&self.session.id);
-        self.rewind_undo_snapshot = Some(RewindUndoSnapshot {
+        self.rewind_undo_snapshot = Some(Box::new(RewindUndoSnapshot {
             head_event_id,
             provider_session_id: self.provider_session_id.clone(),
             session_provider_session_id: self.session.provider_session_id.clone(),
             visible_message_count: message_count,
-        });
+        }));
         self.session.updated_at = Timestamp::now();
         self.resync_memory_after_head_change();
         self.provider_session_id = None;
         self.session.provider_session_id = None;
-        self.last_status_detail = None;
+        self.set_last_status_detail(None);
         self.cache_tracker.reset();
         self.kv_cache_monitor.reset();
         self.locked_tools = None;
@@ -127,7 +127,7 @@ impl Agent {
         super::rewind_summary::bump_rewind_generation(&self.session.id);
         self.provider_session_id = snapshot.provider_session_id;
         self.session.provider_session_id = snapshot.session_provider_session_id;
-        self.last_status_detail = None;
+        self.set_last_status_detail(None);
         self.session.updated_at = Timestamp::now();
         self.resync_memory_after_head_change();
         self.cache_tracker.reset();

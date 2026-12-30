@@ -188,8 +188,9 @@ v1, stored sessions). Reasons and sources: `PHILOSOPHY.md`.
 - User-installed packages are implemented (`packages/docs-site/reference/runtime/packages.mdx`). An
   extension declares a native executable or a Node.js script (`extension.toml`); a plugin bundles one
   `extension.toml` and declared resources (`plugin.toml`). Both use
-  `horon package install|list|verify|disable|remove` or
+  `horon package install|list|verify|invoke|disable|enable|remove` or
   `$HORON_HOME/packages/inbox/<id>/` (reconciled by a running daemon).
+  The CLI imports compatible pi sources with npm and esbuild at install time. Only QuickJS in a supervised Node child runs their bundled code at session time. The first command or listing can pin the catalog before the first turn.
   Installation is consent: `PackageStore` validates declarations and native
   targets or script entries, records the SHA-256 of `extension.toml`, applies a new catalog
   generation at the next turn boundary of an open session, and verifies that

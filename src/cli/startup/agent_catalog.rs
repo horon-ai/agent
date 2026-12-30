@@ -23,10 +23,11 @@ pub(super) fn run(args: &AgentsArgs, cwd: Option<&Path>) -> Result<()> {
         project: allow_project.then_some(project),
         home,
     };
-    execute(args, &roots, io::stdout().lock())
+    execute(args, &roots, cwd, io::stdout().lock())
 }
 
-fn execute(args: &AgentsArgs, roots: &Roots, mut out: impl Write) -> Result<()> {
+fn execute(args: &AgentsArgs, roots: &Roots, cwd: Option<&Path>, mut out: impl Write) -> Result<()> {
+    let resolve = |path: &std::path::PathBuf| cwd.map_or_else(|| path.clone(), |base| base.join(path));
     let Some(action) = &args.action else {
         return list(roots, args.json, &mut out);
     };
@@ -43,7 +44,7 @@ fn execute(args: &AgentsArgs, roots: &Roots, mut out: impl Write) -> Result<()> 
             effort,
             project,
         } => {
-            let prompt = prompt_text(prompt.as_deref(), prompt_file.as_deref())?
+            let prompt = prompt_text(prompt.as_deref(), prompt_file.as_ref().map(resolve).as_deref())?
                 .context("A subagent needs --prompt or --prompt-file")?;
             let draft = Draft {
                 name: name.trim().to_string(),
@@ -70,7 +71,7 @@ fn execute(args: &AgentsArgs, roots: &Roots, mut out: impl Write) -> Result<()> 
         } => {
             let changes = Changes {
                 description: description.clone(),
-                prompt: prompt_text(prompt.as_deref(), prompt_file.as_deref())?,
+                prompt: prompt_text(prompt.as_deref(), prompt_file.as_ref().map(resolve).as_deref())?,
                 tools: tools.as_deref().map(parse_tools),
                 model: model.as_deref().map(clearable),
                 effort: effort.as_deref().map(clearable),
@@ -400,7 +401,7 @@ mod tests {
                 bail!("not an agents command");
             };
             let mut out = Vec::new();
-            execute(&args, roots, &mut out)?;
+            execute(&args, roots, None, &mut out)?;
             Ok(String::from_utf8(out)?)
         }
     }

@@ -339,11 +339,22 @@ impl App {
         }
     }
 
-    /// Re-read the command files when a directory changed.
     /// Re-read the command directories when a file's stamp moved, reporting
     /// whether anything reached the screen.
     pub fn tick_commands(&mut self) -> bool {
         if !self.commands.tick() {
+            return false;
+        }
+        for warning in self.commands.take_warnings() {
+            self.warn(format!("commands: {warning}"));
+        }
+        true
+    }
+
+    /// Check the command directories immediately (used when an OS file watcher
+    /// reported a change), reporting whether anything reached the screen.
+    pub fn check_commands_now(&mut self) -> bool {
+        if !self.commands.check_now() {
             return false;
         }
         for warning in self.commands.take_warnings() {

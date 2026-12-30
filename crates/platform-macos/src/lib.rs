@@ -27,6 +27,7 @@ mod process_usage;
 mod resources;
 #[path = "../../platform-linux/src/signal.rs"]
 pub mod signal;
+pub mod spawn;
 pub mod term;
 mod timezone;
 mod tls;

@@ -123,8 +123,12 @@ impl Config {
         let managed = super::Managed::current();
         managed.keep("display.timezone", setting != managed.config.timezone_setting())?;
         let mut cfg = Self::load_for_update()?;
-        cfg.display.timezone = setting;
-        cfg.timezone = None;
+        // Keep comments attached to the shorthand. With both keys present,
+        // resetting to auto must not revive a previous fallback.
+        if cfg.timezone.is_none() || !cfg.display.timezone.is_auto() {
+            cfg.display.timezone = setting;
+        }
+        cfg.timezone = cfg.timezone.map(|_| setting);
         cfg.save()?;
         sync_process_timezone(&cfg);
         crate::logging::info(&format!("Saved timezone to config: {}", setting.as_str()));

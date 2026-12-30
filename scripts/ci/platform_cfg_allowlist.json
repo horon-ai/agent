@@ -248,6 +248,10 @@
       "count": 1,
       "reason": "test asserts unix ownership and mode bits of the published cache directory."
     },
+    "crates/tui/src/file_watch.rs": {
+      "count": 3,
+      "reason": "the client's OS-backed live-reload watcher: horon-tui reaches no platform crate, so one `inotify` module on Linux, one `kqueue` module on macOS, and one fallback stub elsewhere keep the idle frame loop from polling files every second."
+    },
     "crates/tui/src/terminal.rs": {
       "count": 3,
       "reason": "the client's signal teardown (#431): `SIGTERM`/`SIGHUP`/`SIGQUIT` handling is a POSIX feature with no Windows equivalent this client can install without a new Windows dependency, so one `#[cfg(unix)]` module and its `#[cfg(not(unix))]` stub are the whole surface."

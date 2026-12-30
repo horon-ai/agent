@@ -806,24 +806,35 @@ fn resolve_bash_start_dir(explicit: Option<&str>, ctx: &ToolContext, session_cwd
 /// The per-call temp file the child shell writes its final directory into.
 struct BashCwdCapture {
     path: PathBuf,
+    needs_cleanup: std::sync::atomic::AtomicBool,
 }
 
 impl BashCwdCapture {
     fn new() -> Self {
-        static COUNTER: AtomicU64 = AtomicU64::new(0);
+        static COUNTER: AtomicU64 = AtomicU64::new(1);
         let sequence = COUNTER.fetch_add(1, Ordering::Relaxed);
-        // One directory read every so often is enough to keep the temp dir from
-        // collecting leftovers without paying for it on every call.
-        if sequence.is_multiple_of(64) {
-            prune_stale_cwd_captures();
+        // One background directory sweep every so often keeps the temp dir from
+        // collecting leftovers without blocking any shell call.
+        if sequence.is_multiple_of(64)
+            && let Ok(handle) = tokio::runtime::Handle::try_current()
+        {
+            drop(handle.spawn_blocking(prune_stale_cwd_captures));
         }
         let path = std::env::temp_dir().join(format!("horon-agent-cwd-{}-{}.txt", std::process::id(), sequence));
-        Self { path }
+        Self {
+            path,
+            needs_cleanup: std::sync::atomic::AtomicBool::new(true),
+        }
     }
 
     fn finish(&self, session_id: &str) {
-        let Ok(reported) = std::fs::read_to_string(&self.path) else {
-            return;
+        let reported = match std::fs::read_to_string(&self.path) {
+            Ok(reported) => reported,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                self.needs_cleanup.store(false, Ordering::Relaxed);
+                return;
+            }
+            Err(_) => return,
         };
         let reported = PathBuf::from(reported.trim());
         if reported.is_dir() {
@@ -868,15 +879,25 @@ fn prune_stale_cwd_captures() {
 
 impl Drop for BashCwdCapture {
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.path);
+        if *self.needs_cleanup.get_mut() {
+            drop(std::fs::remove_file(&self.path));
+        }
     }
 }
 
 /// The suffix starts on its own line so a trailing comment, `&`, or heredoc in
 /// the caller's command cannot swallow it, and it re-raises that command's own
-/// status rather than its own. The shell's own errors are no output of the command.
-fn with_cwd_capture(command: &str) -> String {
-    format!("{command}\n__st=$?; pwd 2>/dev/null > \"$HORON_AGENT_CWD_FILE\"; exit $__st")
+/// status rather than its own. When `explicit_cwd` is false, skip writing the
+/// temp file unless `$PWD` actually moved so non-`cd` commands avoid extra file
+/// I/O in `$TMPDIR`.
+fn with_cwd_capture(command: &str, explicit_cwd: bool) -> String {
+    if explicit_cwd {
+        format!("{command}\n__st=$?; pwd 2>/dev/null > \"$HORON_AGENT_CWD_FILE\"; exit $__st")
+    } else {
+        format!(
+            "__horon_p=$PWD\n{command}\n__st=$?; if [ \"$PWD\" != \"${{__horon_p-}}\" ]; then pwd 2>/dev/null > \"$HORON_AGENT_CWD_FILE\"; fi; exit $__st"
+        )
+    }
 }
 
 fn client_terminal_env(session_id: &str, capture: Option<&BashCwdCapture>) -> Vec<(String, String)> {
@@ -927,37 +948,6 @@ fn exit_status_metadata(status: &std::process::ExitStatus) -> serde_json::Value 
 /// The signal that ended the shell itself, which then has no exit code.
 fn exit_signal_name(status: &std::process::ExitStatus) -> Option<String> {
     horon_agent_platform::signal::exit_signal(status).map(horon_agent_platform::signal::signal_name)
-}
-
-/// Owns a bridged process until it exits or the calling cell is dropped.
-struct ForegroundChild {
-    child: Option<tokio::process::Child>,
-    bridge_pid: Option<u32>,
-}
-
-impl ForegroundChild {
-    async fn wait(&mut self) -> std::io::Result<std::process::ExitStatus> {
-        let child = self
-            .child
-            .as_mut()
-            .ok_or_else(|| std::io::Error::other("foreground child already reaped"))?;
-        let status = child.wait().await?;
-        self.child = None;
-        Ok(status)
-    }
-}
-
-impl Drop for ForegroundChild {
-    fn drop(&mut self) {
-        if let Some(pid) = self.bridge_pid {
-            if horon_agent_platform::process::process_groups_supported() {
-                // The group can still have live children after its leader exits.
-                horon_agent_platform::process::kill_process_group(pid);
-            } else if let Some(child) = self.child.take() {
-                drop(tokio::task::spawn_blocking(move || super::eval::stop_child(child)));
-            }
-        }
-    }
 }
 
 /// Render a finished command's output for the transcript.
@@ -1351,7 +1341,7 @@ mod bash_pty;
 mod client_terminal;
 #[path = "bash_destructive_gate.rs"]
 mod destructive_gate;
-use bash_pty::{BoxedReader, BoxedWriter};
+use bash_pty::BoxedReader;
 use destructive_gate::destructive_command_refusal;
 pub use destructive_gate::validate_direct_bash_policy;
 
@@ -1438,8 +1428,9 @@ impl Tool for BashTool {
 
         // Shared-checkout guard: a history rewrite in the main checkout can
         // discard another session's uncommitted work. The rev-parse probes are
-        // synchronous, so they run off the async worker.
-        if crate::config::config().tools.git_guard {
+        // synchronous, so they run off the async worker — but only when a
+        // segment actually invokes `git`.
+        if crate::config::config().tools.git_guard && git_guard::has_git_invocation(&params.command) {
             let working_dir = ctx.working_dir.clone().unwrap_or_else(|| PathBuf::from("."));
             let command = params.command.clone();
             if let Ok(Some(refusal)) =
@@ -1497,6 +1488,10 @@ instead of silently writing nothing, and show a reviewable diff.";
 /// Detect shell commands that rewrite source files in place, where a missed
 /// match silently does nothing. The command still runs, the agent is nudged.
 fn file_edit_hint(command: &str) -> Option<&'static str> {
+    if !command.contains("sed") && !command.contains("perl") && !command.contains("python") && !command.contains("node")
+    {
+        return None;
+    }
     let compact: String = command.split_whitespace().collect::<Vec<_>>().join(" ");
     let sed_in_place = compact.split(['|', ';', '&']).any(|segment| {
         let mut words = segment.split_whitespace();
@@ -1551,7 +1546,7 @@ impl BashTool {
         let direnv = direnv::load(start_dir.as_deref(), ctx).await?;
         let cwd_capture = session_cwd.then(BashCwdCapture::new);
         let command_text = if cwd_capture.is_some() {
-            with_cwd_capture(&params.command)
+            with_cwd_capture(&params.command, params.cwd.is_some())
         } else {
             params.command.clone()
         };
@@ -1614,55 +1609,14 @@ impl BashTool {
             command.env("HORON_AGENT_CWD_FILE", capture.path());
         }
 
-        // A terminal already starts the child in its own session; every other
-        // child becomes a process-group leader so signals reach its whole tree.
-        if !has_terminal {
-            horon_agent_platform::process::detach_from_terminal(command.as_std_mut());
-        }
-
-        let (pty_handle, pipe_note) = match plan {
-            bash_pty::PtyPlan::Pipe { note } => {
-                command.stdout(Stdio::piped()).stderr(Stdio::piped());
-                // Never this process's own input: a server started from a terminal
-                // still has it open, and a command that reads would take the keys
-                // the user types into the client.
-                command.stdin(if has_stdin_channel {
-                    Stdio::piped()
-                } else {
-                    Stdio::null()
-                });
-                (None, note)
-            }
-            bash_pty::PtyPlan::Terminal(mut handle) => {
-                handle.configure(&mut command)?;
-                (Some(handle), None)
-            }
-        };
-
-        if let Some(ref dir) = start_dir {
-            command.current_dir(dir);
-        }
-        let mut child = (command.spawn())
-            .map_err(|error| anyhow::anyhow!("Cannot start the shell: {error}. Is `bash` installed and on `PATH`?"))?;
-        // The terminal descriptors were moved into `command` for the child; drop
-        // the parent's copies now so the master end reports end-of-file once the
-        // child exits instead of waiting on a slave the parent still holds.
-        drop(command);
-
-        let child_pid = child.id().unwrap_or(0);
-        let stdin_handle = match pty_handle.as_ref() {
-            Some(handle) if has_stdin_channel => Some(Box::new(handle.writer()?) as BoxedWriter),
-            Some(_) => None,
-            None => child.stdin.take().map(|stdin| Box::new(stdin) as BoxedWriter),
-        };
-        let (stdout_handle, stderr_handle) = match pty_handle.as_ref() {
-            Some(handle) => (Some(Box::new(handle.reader()?) as BoxedReader), None),
-            None => (
-                child.stdout.take().map(|stdout| Box::new(stdout) as BoxedReader),
-                child.stderr.take().map(|stderr| Box::new(stderr) as BoxedReader),
-            ),
-        };
-        drop(pty_handle);
+        let foreground_worker::SpawnedForeground {
+            mut child,
+            pid: child_pid,
+            stdin: stdin_handle,
+            stdout: stdout_handle,
+            stderr: stderr_handle,
+            pipe_note,
+        } = foreground_worker::spawn_foreground_child(command, plan, start_dir.as_deref(), has_stdin_channel, bridged)?;
 
         // Owned copies so the work can outlive this call if it is promoted to a
         // background task on timeout.
@@ -1692,10 +1646,6 @@ impl BashTool {
         // Arm the process-tree cleanup before the worker can be cancelled.
         let (mut process_group_guard, shutdown) = foreground_worker::prepare(ctx, child_pid, bridged);
         let cancel_on_shutdown = shutdown.is_some();
-        let mut child = ForegroundChild {
-            child: Some(child),
-            bridge_pid: bridged.then_some(child_pid),
-        };
         // Counted toward the session until the work task ends, including after
         // a timeout hands the still-running task to the background manager.
         let resource_ticket = (child_pid != 0).then(|| {

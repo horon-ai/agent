@@ -105,8 +105,8 @@ It supports daemon-hosted workers, `worktree` or `clone` isolation and
 `horon mcp` lists configured MCP servers and manages remote-server OAuth
 credentials (under `HORON_AGENT_HOSTING_MODE=shared-worker`, `horon mcp list`
 is refused with `HOSTED_POLICY` and exit `1`). External tools come in over MCP and
-user-installed packages (native executables and Node.js scripts
-exposed through `toolbox` in `core` sessions). Project-local MCP config
+user-installed packages (native executables, Node.js scripts, and QuickJS-isolated
+pi extensions exposed through `toolbox` in `core` sessions). Project-local MCP config
 (`.horon/mcp.json` > `.mcp.json` > `.claude/mcp.json`) is skipped until its digest is
 trusted (`--trust-workspace` records the decision); per-entry isolation skips unreadable
 entries, stdio failures append sanitized `LastWords` stderr diagnostics, dead transports

@@ -63,7 +63,9 @@ pub use horon_agent_session_types::{
     StoredMemoryInjection, StoredMessage, StoredNativeRoute, StoredRecoveryBlocked, StoredRestorationEntry,
     StoredRestorationManifest, StoredSummaryMetadata, StoredTokenUsage,
 };
-use journal::{PersistVectorMode, SessionJournalMeta, SessionPersistState};
+use journal::{
+    PersistVectorMode, ProviderMessagesCache, ProviderMessagesCacheKey, SessionJournalMeta, SessionPersistState,
+};
 pub use maintenance::prune_old_session_backups;
 pub use memory_profile::SessionMemoryProfileSnapshot;
 use memory_profile::{
@@ -112,42 +114,6 @@ fn is_visible_conversation_message(message: &StoredMessage) -> bool {
         && !is_scheduled_task_message(message)
 }
 
-/// Identity of the inputs the cached provider projection was built from.
-///
-/// The cache is a derived copy of `messages`, so it is only reusable while
-/// every input that shapes the projection still matches: the transcript
-/// revision (any append, rewrite, truncate or in-place revision), the message
-/// count, the route the request would be sent on, the image handling flags, and
-/// the compaction generation. A mismatch means the cached bytes are stale and
-/// the next read must rebuild.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-struct ProviderMessagesCacheKey {
-    revision: u64,
-    message_len: usize,
-    route_digest: u64,
-    compaction_generation: u64,
-    strip_images: bool,
-    image_budget: Option<usize>,
-}
-
-impl ProviderMessagesCacheKey {
-    /// Stable 64-bit fingerprint of every key component.
-    fn digest(&self) -> u64 {
-        let mut hash = 0xcbf2_9ce4_8422_2325u64;
-        let mut feed = |value: u64| {
-            hash ^= value;
-            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
-        };
-        feed(self.revision);
-        feed(self.message_len as u64);
-        feed(self.route_digest);
-        feed(self.compaction_generation);
-        feed(u64::from(self.strip_images));
-        feed(self.image_budget.map_or(u64::MAX, |budget| budget as u64));
-        hash
-    }
-}
-
 /// Fingerprint of the provider route a request would be sent on.
 fn provider_route_digest(model: Option<&str>, route_api_method: Option<&str>) -> u64 {
     let mut hash = 0xcbf2_9ce4_8422_2325u64;
@@ -188,7 +154,7 @@ pub struct Session {
     #[serde(default)]
     messages: Vec<StoredMessage>,
     #[serde(skip)]
-    event_state: event_store::EventState,
+    event_state: Box<event_store::EventState>,
     #[serde(default, flatten)]
     legacy_extensions: BTreeMap<String, serde_json::Value>,
     /// Full assembled system prompt replacement, including an intentionally empty prompt.
@@ -271,12 +237,6 @@ pub struct Session {
     /// to `working_dir` there.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub working_dir_epochs: Vec<horon_agent_session_store::WorkingDirEpoch>,
-    /// Reminder waiting for the next prompt, set when the client's additional
-    /// directories changed after the session context was captured. Host-local:
-    /// a reload re-derives it from the list the client sends with the new
-    /// attachment.
-    #[serde(skip)]
-    pending_additional_dirs_reminder: Option<String>,
     /// Memorable short name (e.g., "fox", "oak")
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub short_name: Option<String>,
@@ -294,7 +254,7 @@ pub struct Session {
     pub consult: bool,
     /// The tools a named role gave this child; every agent built for it keeps to them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub role_tools: Option<crate::session_scope::RoleTools>,
+    pub role_tools: Option<Box<crate::session_scope::RoleTools>>,
     /// The user turned memory off in this session.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub memory_off: bool,
@@ -347,35 +307,12 @@ pub struct Session {
     /// (`horon-agent cloud move` / `return`). Zero for sessions that never moved.
     #[serde(default)]
     pub migration_epoch: u64,
-    #[serde(skip)]
-    persist_state: SessionPersistState,
-    #[serde(skip)]
-    provider_messages_cache: Vec<Message>,
-    #[serde(skip)]
-    provider_messages_cache_len: usize,
-    #[serde(skip)]
-    provider_messages_cache_mode: PersistVectorMode,
-    /// Inputs the cached provider projection was built from.
-    #[serde(skip)]
-    provider_messages_cache_key: ProviderMessagesCacheKey,
-    /// Bumped by every transcript mutation that can change the projection.
-    #[serde(skip)]
-    provider_messages_revision: u64,
-    /// Compaction generation the current transcript state was produced under.
-    #[serde(skip)]
-    provider_messages_compaction_generation: u64,
-    /// How many times the provider projection had to be built from history.
-    /// Monotonic for the lifetime of the session; never reset by cache release.
-    #[serde(skip)]
-    provider_context_materializations: u64,
-    /// How many times a caller took an owned copy of the provider projection.
-    #[serde(skip)]
-    provider_context_clones: u64,
-    #[serde(skip)]
-    memory_profile_cache: SessionMemoryProfileCache,
-    #[serde(skip)]
-    memory_profile_dirty: bool,
 }
+
+// Keep `Box<Session>` and `Box<EventState>` inside macOS libmalloc's MALLOC_TINY
+// class (<= 1008 B) so idle sessions avoid 512-byte small-zone page fragmentation.
+const _: () = assert!(std::mem::size_of::<Session>() <= 1008);
+const _: () = assert!(std::mem::size_of::<event_store::EventState>() <= 1008);
 
 /// Max number of environment snapshots to retain per session
 const MAX_ENV_SNAPSHOTS: usize = 8;
@@ -448,10 +385,14 @@ impl Session {
         let message_stats = summarize_message_content(self.messages.iter().map(|message| &message.content));
 
         let session_message_json_bytes: usize = self.messages.iter().map(estimate_json_bytes).sum();
-        let provider_cache_stats =
-            summarize_message_content(self.provider_messages_cache.iter().map(|message| &message.content));
-        let provider_messages_cache_json_bytes: usize =
-            self.provider_messages_cache.iter().map(estimate_json_bytes).sum();
+        let cached_messages = self
+            .event_state
+            .provider_messages_cache
+            .as_deref()
+            .map(|c| c.messages.as_slice())
+            .unwrap_or(&[]);
+        let provider_cache_stats = summarize_message_content(cached_messages.iter().map(|message| &message.content));
+        let provider_messages_cache_json_bytes: usize = cached_messages.iter().map(estimate_json_bytes).sum();
         let env_snapshots_json_bytes: usize = self.env_snapshots.iter().map(estimate_json_bytes).sum();
         let memory_injections_json_bytes: usize = self.memory_injections.iter().map(estimate_json_bytes).sum();
         let replay_events_json_bytes: usize = self.replay_events.iter().map(estimate_json_bytes).sum();
@@ -507,12 +448,12 @@ impl Session {
                 "json_bytes": replay_events_json_bytes,
             },
             "provider_messages_cache": {
-                "count": self.provider_messages_cache.len(),
-                "source_len": self.provider_messages_cache_len,
-                "mode": persist_vector_mode_label(self.provider_messages_cache_mode),
+                "count": cached_messages.len(),
+                "source_len": self.event_state.provider_messages_cache.as_deref().map_or(0, |c| c.source_len),
+                "mode": persist_vector_mode_label(self.event_state.provider_messages_cache.as_deref().map_or(PersistVectorMode::Full, |c| c.mode)),
                 "key": self.provider_context_cache_key(),
-                "materializations": self.provider_context_materializations,
-                "clones": self.provider_context_clones,
+                "materializations": self.event_state.provider_context_materializations,
+                "clones": self.event_state.provider_context_clones,
                 "json_bytes": provider_messages_cache_json_bytes,
                 "memory": provider_cache_stats.to_json(),
             },
@@ -570,21 +511,19 @@ impl Session {
     }
 
     fn reset_persist_state(&mut self, snapshot_exists: bool) {
-        self.persist_state = SessionPersistState {
+        self.event_state.persist_state = SessionPersistState {
             snapshot_exists,
             messages_len: self.messages.len(),
             messages_mode: PersistVectorMode::Clean,
             env_snapshots_mode: PersistVectorMode::Clean,
             memory_injections_mode: PersistVectorMode::Clean,
             replay_events_mode: PersistVectorMode::Clean,
-            transcript_stripped: self.persist_state.transcript_stripped,
+            transcript_stripped: self.event_state.persist_state.transcript_stripped,
         };
     }
 
     fn reset_provider_messages_cache(&mut self) {
-        self.provider_messages_cache.clear();
-        self.provider_messages_cache_len = 0;
-        self.provider_messages_cache_mode = PersistVectorMode::Full;
+        self.event_state.provider_messages_cache = None;
     }
 
     /// Drop the derived provider-facing transcript once the current request has
@@ -595,19 +534,17 @@ impl Session {
     /// copies while waiting on the network. Tool results and reasoning payloads
     /// can make that duplicate tens of MiB per active session.
     pub fn release_provider_messages_cache(&mut self) {
-        self.provider_messages_cache = Vec::new();
-        self.provider_messages_cache_len = 0;
-        self.provider_messages_cache_mode = PersistVectorMode::Full;
+        self.event_state.provider_messages_cache = None;
     }
 
     fn mark_memory_profile_dirty(&mut self) {
-        self.memory_profile_dirty = true;
+        self.event_state.memory_profile_clean = false;
     }
 
-    fn rebuild_memory_profile_cache(&mut self) {
+    fn compute_memory_profile_cache(&self) -> SessionMemoryProfileCache {
         let message_stats = summarize_message_content(self.messages.iter().map(|message| &message.content));
 
-        self.memory_profile_cache = SessionMemoryProfileCache {
+        SessionMemoryProfileCache {
             messages_count: self.messages.len(),
             messages_json_bytes: self.messages.iter().map(estimate_json_bytes).sum(),
             message_stats,
@@ -617,81 +554,95 @@ impl Session {
             memory_injections_json_bytes: self.memory_injections.iter().map(estimate_json_bytes).sum(),
             replay_events_count: self.replay_events.len(),
             replay_events_json_bytes: self.replay_events.iter().map(estimate_json_bytes).sum(),
-        };
-        self.memory_profile_dirty = false;
-    }
-
-    fn ensure_memory_profile_cache(&mut self) {
-        if self.memory_profile_dirty {
-            self.rebuild_memory_profile_cache();
         }
     }
 
     pub fn memory_profile_snapshot(&mut self) -> SessionMemoryProfileSnapshot {
-        self.ensure_memory_profile_cache();
+        if !self.event_state.memory_profile_clean || self.event_state.memory_profile_cache.is_none() {
+            let rebuilt = self.compute_memory_profile_cache();
+            self.event_state.memory_profile_cache = Some(Box::new(rebuilt));
+            self.event_state.memory_profile_clean = true;
+        }
         let compaction_json_bytes = self.compaction.as_ref().map(estimate_json_bytes).unwrap_or(0);
-        let provider_cache_stats =
-            summarize_message_content(self.provider_messages_cache.iter().map(|message| &message.content));
+        let cached_messages = self
+            .event_state
+            .provider_messages_cache
+            .as_deref()
+            .map(|c| c.messages.as_slice())
+            .unwrap_or(&[]);
+        let provider_cache_stats = summarize_message_content(cached_messages.iter().map(|message| &message.content));
         let provider_cache_json_bytes = self.provider_projection_json_bytes();
+        let fallback;
+        let cache = match self.event_state.memory_profile_cache.as_deref() {
+            Some(cache) => cache,
+            None => {
+                fallback = self.compute_memory_profile_cache();
+                &fallback
+            }
+        };
 
         SessionMemoryProfileSnapshot {
-            message_count: self.memory_profile_cache.messages_count,
+            message_count: cache.messages_count,
             released_prefix_message_count: self.event_state.active_start,
             resident_tail_budget_bytes: RESIDENT_TAIL_BUDGET_BYTES,
-            provider_cache_message_count: self.provider_messages_cache.len(),
-            env_snapshot_count: self.memory_profile_cache.env_snapshots_count,
-            memory_injection_count: self.memory_profile_cache.memory_injections_count,
-            replay_event_count: self.memory_profile_cache.replay_events_count,
-            payload_text_bytes: self.memory_profile_cache.message_stats.payload_text_bytes(),
-            total_json_bytes: self.memory_profile_cache.messages_json_bytes
+            provider_cache_message_count: cached_messages.len(),
+            env_snapshot_count: cache.env_snapshots_count,
+            memory_injection_count: cache.memory_injections_count,
+            replay_event_count: cache.replay_events_count,
+            payload_text_bytes: cache.message_stats.payload_text_bytes(),
+            total_json_bytes: cache.messages_json_bytes
                 + provider_cache_json_bytes
-                + self.memory_profile_cache.env_snapshots_json_bytes
-                + self.memory_profile_cache.memory_injections_json_bytes
-                + self.memory_profile_cache.replay_events_json_bytes
+                + cache.env_snapshots_json_bytes
+                + cache.memory_injections_json_bytes
+                + cache.replay_events_json_bytes
                 + compaction_json_bytes,
             provider_cache_json_bytes,
-            canonical_tool_result_bytes: self.memory_profile_cache.message_stats.tool_result_bytes,
+            canonical_tool_result_bytes: cache.message_stats.tool_result_bytes,
             provider_cache_tool_result_bytes: provider_cache_stats.tool_result_bytes,
-            canonical_large_blob_bytes: self.memory_profile_cache.message_stats.large_block_bytes,
+            canonical_large_blob_bytes: cache.message_stats.large_block_bytes,
             provider_cache_large_blob_bytes: provider_cache_stats.large_block_bytes,
         }
     }
 
     fn mark_messages_append_dirty(&mut self) {
-        self.provider_messages_revision = self.provider_messages_revision.wrapping_add(1);
-        if self.persist_state.messages_mode != PersistVectorMode::Full {
-            self.persist_state.messages_mode = PersistVectorMode::Append;
+        self.event_state.provider_messages_revision = self.event_state.provider_messages_revision.wrapping_add(1);
+        if self.event_state.persist_state.messages_mode != PersistVectorMode::Full {
+            self.event_state.persist_state.messages_mode = PersistVectorMode::Append;
         }
-        if self.provider_messages_cache_mode != PersistVectorMode::Full {
-            self.provider_messages_cache_mode = PersistVectorMode::Append;
+        if let Some(cache) = self.event_state.provider_messages_cache.as_deref_mut()
+            && cache.mode != PersistVectorMode::Full
+        {
+            cache.mode = PersistVectorMode::Append;
         }
     }
 
     fn mark_messages_full_dirty(&mut self) {
-        self.provider_messages_revision = self.provider_messages_revision.wrapping_add(1);
-        self.persist_state.messages_mode = PersistVectorMode::Full;
-        self.provider_messages_cache_mode = PersistVectorMode::Full;
+        self.event_state.provider_messages_revision = self.event_state.provider_messages_revision.wrapping_add(1);
+        self.event_state.persist_state.messages_mode = PersistVectorMode::Full;
+        if let Some(cache) = self.event_state.provider_messages_cache.as_deref_mut() {
+            cache.mode = PersistVectorMode::Full;
+        }
     }
 
     fn mark_env_snapshots_append_dirty(&mut self) {
-        if self.persist_state.env_snapshots_mode != PersistVectorMode::Full {
-            self.persist_state.env_snapshots_mode = PersistVectorMode::Append;
+        if self.event_state.persist_state.env_snapshots_mode != PersistVectorMode::Full {
+            self.event_state.persist_state.env_snapshots_mode = PersistVectorMode::Append;
         }
     }
 
     fn mark_env_snapshots_full_dirty(&mut self) {
-        self.persist_state.env_snapshots_mode = PersistVectorMode::Full;
+        self.event_state.persist_state.env_snapshots_mode = PersistVectorMode::Full;
     }
 
     fn mark_memory_injections_append_dirty(&mut self) {
-        if self.persist_state.memory_injections_mode != PersistVectorMode::Full {
-            self.persist_state.memory_injections_mode = PersistVectorMode::Append;
+        if self.event_state.persist_state.memory_injections_mode != PersistVectorMode::Full {
+            self.event_state.persist_state.memory_injections_mode = PersistVectorMode::Append;
         }
     }
 
     fn mark_replay_events_append_dirty(&mut self) {
-        if self.persist_state.replay_events_mode != PersistVectorMode::Full {
-            self.persist_state.replay_events_mode = PersistVectorMode::Append;
+        if self.event_state.persist_state.replay_events_mode != PersistVectorMode::Full {
+            self.event_state.persist_state.replay_events_mode = PersistVectorMode::Append;
         }
     }
 
@@ -709,7 +660,7 @@ impl Session {
             created_at: now,
             updated_at: now,
             messages: Vec::new(),
-            event_state: event_store::EventState::default(),
+            event_state: Box::default(),
             legacy_extensions: BTreeMap::new(),
             system_prompt: None,
             model_usage_turn_id: None,
@@ -729,7 +680,6 @@ impl Session {
             autoreview_enabled: None,
             autojudge_enabled: None,
             working_dir: current_working_dir_string(),
-            pending_additional_dirs_reminder: None,
             short_name,
             status: SessionStatus::Active,
             last_pid: Some(std::process::id()),
@@ -753,17 +703,6 @@ impl Session {
             pruned_tool_results: BTreeMap::new(),
             stream_rule_ledger: BTreeMap::new(),
             migration_epoch: 0,
-            persist_state: SessionPersistState::default(),
-            provider_messages_cache: Vec::new(),
-            provider_messages_cache_len: 0,
-            provider_messages_cache_mode: PersistVectorMode::Full,
-            provider_messages_cache_key: ProviderMessagesCacheKey::default(),
-            provider_messages_revision: 0,
-            provider_messages_compaction_generation: 0,
-            provider_context_materializations: 0,
-            provider_context_clones: 0,
-            memory_profile_cache: SessionMemoryProfileCache::default(),
-            memory_profile_dirty: false,
         };
         session.reset_persist_state(false);
         session
@@ -789,7 +728,7 @@ impl Session {
             created_at: now,
             updated_at: now,
             messages: Vec::new(),
-            event_state: event_store::EventState::default(),
+            event_state: Box::default(),
             legacy_extensions: BTreeMap::new(),
             system_prompt: None,
             model_usage_turn_id: None,
@@ -809,7 +748,6 @@ impl Session {
             autoreview_enabled: None,
             autojudge_enabled: None,
             working_dir: current_working_dir_string(),
-            pending_additional_dirs_reminder: None,
             short_name: Some(short_name),
             status: SessionStatus::Active,
             last_pid: Some(std::process::id()),
@@ -833,17 +771,6 @@ impl Session {
             pruned_tool_results: BTreeMap::new(),
             stream_rule_ledger: BTreeMap::new(),
             migration_epoch: 0,
-            persist_state: SessionPersistState::default(),
-            provider_messages_cache: Vec::new(),
-            provider_messages_cache_len: 0,
-            provider_messages_cache_mode: PersistVectorMode::Full,
-            provider_messages_cache_key: ProviderMessagesCacheKey::default(),
-            provider_messages_revision: 0,
-            provider_messages_compaction_generation: 0,
-            provider_context_materializations: 0,
-            provider_context_clones: 0,
-            memory_profile_cache: SessionMemoryProfileCache::default(),
-            memory_profile_dirty: false,
         };
         session.reset_persist_state(false);
         session
@@ -913,8 +840,13 @@ impl Session {
 
     /// Record an environment snapshot for post-mortem debugging
     pub fn record_env_snapshot(&mut self, snapshot: EnvSnapshot) {
-        self.memory_profile_cache.env_snapshots_count += 1;
-        self.memory_profile_cache.env_snapshots_json_bytes += estimate_json_bytes(&snapshot);
+        if let Some(cache) = self.event_state.memory_profile_cache.as_deref_mut() {
+            cache.env_snapshots_count += 1;
+            cache.env_snapshots_json_bytes += estimate_json_bytes(&snapshot);
+        }
+        if self.env_snapshots.is_empty() {
+            self.env_snapshots.reserve_exact(1);
+        }
         self.env_snapshots.push(snapshot);
         if self.env_snapshots.len() > MAX_ENV_SNAPSHOTS {
             let excess = self.env_snapshots.len() - MAX_ENV_SNAPSHOTS;
@@ -952,7 +884,7 @@ impl Session {
         let recorded = (!directories.is_empty()).then(|| serde_json::json!(directories));
         self.set_extension(ADDITIONAL_DIRS_EXTENSION, recorded);
         if self.has_session_context_message() && !self.refresh_initial_session_context_message() {
-            self.pending_additional_dirs_reminder =
+            self.event_state.pending_additional_dirs_reminder =
                 Some(crate::prompt::additional_directories_line(&self.additional_dirs()));
         }
         true
@@ -963,7 +895,7 @@ impl Session {
     /// Taking is what makes it one-time: the next prompt carries it and no later
     /// prompt does.
     pub fn take_pending_additional_dirs_reminder(&mut self) -> Option<String> {
-        self.pending_additional_dirs_reminder.take()
+        self.event_state.pending_additional_dirs_reminder.take()
     }
 
     /// Whether this history was written by another agent and imported as text.
@@ -1253,6 +1185,8 @@ request in this new forked session, using the inherited conversation only as con
             self.messages.iter(),
             self.event_state
                 .prefix_usage
+                .as_deref()
+                .copied()
                 .unwrap_or(crate::protocol::TokenUsageTotals {
                     cache_prompt_tokens: Some(0),
                     ..Default::default()
@@ -1348,11 +1282,11 @@ request in this new forked session, using the inherited conversation only as con
     }
 
     pub fn append_stored_message(&mut self, message: StoredMessage) {
-        self.memory_profile_cache.messages_count += 1;
-        self.memory_profile_cache.messages_json_bytes += estimate_json_bytes(&message);
-        self.memory_profile_cache
-            .message_stats
-            .merge_from(&summarize_blocks(&message.content));
+        if let Some(cache) = self.event_state.memory_profile_cache.as_deref_mut() {
+            cache.messages_count += 1;
+            cache.messages_json_bytes += estimate_json_bytes(&message);
+            cache.message_stats.merge_from(&summarize_blocks(&message.content));
+        }
         self.adopt_prompt_title(&message);
         let adds_tool_image = message_has_tool_image(&message.content);
         self.messages.push(message);
@@ -1368,10 +1302,10 @@ request in this new forked session, using the inherited conversation only as con
     pub fn decay_old_tool_images(&mut self) -> usize {
         self.provider_messages();
         let mut contents: Vec<&mut Vec<ContentBlock>> = self
+            .event_state
             .provider_messages_cache
-            .iter_mut()
-            .map(|m| &mut m.content)
-            .collect();
+            .as_deref_mut()
+            .map_or_else(Vec::new, |c| c.messages.iter_mut().map(|m| &mut m.content).collect());
         let stripped = horon_agent_compaction_core::decay_old_tool_images_in_contents(&mut contents);
         if stripped > 0 {
             self.mark_memory_profile_dirty();
@@ -1466,10 +1400,10 @@ request in this new forked session, using the inherited conversation only as con
     pub fn strip_oversized_images(&mut self, target_total_chars: usize) -> usize {
         self.provider_messages();
         let mut contents: Vec<&mut Vec<ContentBlock>> = self
+            .event_state
             .provider_messages_cache
-            .iter_mut()
-            .map(|m| &mut m.content)
-            .collect();
+            .as_deref_mut()
+            .map_or_else(Vec::new, |c| c.messages.iter_mut().map(|m| &mut m.content).collect());
         self.event_state.image_budget = Some(target_total_chars);
         let stripped = horon_agent_compaction_core::strip_large_images_in_contents(&mut contents, target_total_chars);
         if stripped > 0 {
@@ -1556,8 +1490,10 @@ request in this new forked session, using the inherited conversation only as con
             before_message: Some(self.messages.len()),
             timestamp: Timestamp::now(),
         };
-        self.memory_profile_cache.memory_injections_count += 1;
-        self.memory_profile_cache.memory_injections_json_bytes += estimate_json_bytes(&injection);
+        if let Some(cache) = self.event_state.memory_profile_cache.as_deref_mut() {
+            cache.memory_injections_count += 1;
+            cache.memory_injections_json_bytes += estimate_json_bytes(&injection);
+        }
         self.memory_injections.push(injection);
         self.mark_memory_injections_append_dirty();
     }
@@ -1584,23 +1520,37 @@ request in this new forked session, using the inherited conversation only as con
                 content: content.into(),
             },
         };
-        self.memory_profile_cache.replay_events_count += 1;
-        self.memory_profile_cache.replay_events_json_bytes += estimate_json_bytes(&event);
+        if let Some(cache) = self.event_state.memory_profile_cache.as_deref_mut() {
+            cache.replay_events_count += 1;
+            cache.replay_events_json_bytes += estimate_json_bytes(&event);
+        }
         self.replay_events.push(event);
         self.mark_replay_events_append_dirty();
     }
 
     pub fn provider_messages(&mut self) -> &[Message] {
         let key = self.current_provider_messages_cache_key();
-        if self.provider_messages_cache_mode != PersistVectorMode::Clean || self.provider_messages_cache_key != key {
+        let valid = self
+            .event_state
+            .provider_messages_cache
+            .as_deref()
+            .is_some_and(|cache| cache.mode == PersistVectorMode::Clean && cache.key == key);
+        if !valid {
             self.release_provider_messages_cache();
-            self.provider_messages_cache = self.messages_for_provider_uncached();
-            self.provider_messages_cache_len = self.messages.len();
-            self.provider_messages_cache_key = key;
-            self.provider_messages_cache_mode = PersistVectorMode::Clean;
-            self.provider_context_materializations = self.provider_context_materializations.saturating_add(1);
+            let messages = self.messages_for_provider_uncached();
+            self.event_state.provider_messages_cache = Some(Box::new(ProviderMessagesCache {
+                messages,
+                source_len: self.messages.len(),
+                mode: PersistVectorMode::Clean,
+                key,
+            }));
+            self.event_state.provider_context_materializations =
+                self.event_state.provider_context_materializations.saturating_add(1);
         }
-        &self.provider_messages_cache
+        self.event_state
+            .provider_messages_cache
+            .as_deref()
+            .map_or(&[], |cache| cache.messages.as_slice())
     }
 
     /// Borrowed provider projection for callers that only read it.
@@ -1614,10 +1564,10 @@ request in this new forked session, using the inherited conversation only as con
     /// Inputs the cached provider projection is valid for.
     fn current_provider_messages_cache_key(&self) -> ProviderMessagesCacheKey {
         ProviderMessagesCacheKey {
-            revision: self.provider_messages_revision,
+            revision: self.event_state.provider_messages_revision,
             message_len: self.messages.len(),
             route_digest: provider_route_digest(self.model.as_deref(), self.route_api_method.as_deref()),
-            compaction_generation: self.provider_messages_compaction_generation,
+            compaction_generation: self.event_state.provider_messages_compaction_generation,
             strip_images: self.event_state.strip_images,
             image_budget: self.event_state.image_budget,
         }
@@ -1636,15 +1586,15 @@ request in this new forked session, using the inherited conversation only as con
     /// A new generation invalidates the cached projection: a summary applied
     /// under it changes what the provider must receive.
     pub fn set_compaction_generation(&mut self, generation: u64) {
-        if self.provider_messages_compaction_generation != generation {
-            self.provider_messages_compaction_generation = generation;
-            self.provider_messages_revision = self.provider_messages_revision.wrapping_add(1);
+        if self.event_state.provider_messages_compaction_generation != generation {
+            self.event_state.provider_messages_compaction_generation = generation;
+            self.event_state.provider_messages_revision = self.event_state.provider_messages_revision.wrapping_add(1);
         }
     }
 
     /// Compaction generation the cached projection was built under.
     pub fn compaction_generation(&self) -> u64 {
-        self.provider_messages_compaction_generation
+        self.event_state.provider_messages_compaction_generation
     }
 
     /// `(materializations, clones)` for the provider projection.
@@ -1653,7 +1603,10 @@ request in this new forked session, using the inherited conversation only as con
     /// clone is a caller taking an owned copy. A turn that needs no compaction
     /// should not clone at all.
     pub fn provider_context_stats(&self) -> (u64, u64) {
-        (self.provider_context_materializations, self.provider_context_clones)
+        (
+            self.event_state.provider_context_materializations,
+            self.event_state.provider_context_clones,
+        )
     }
 
     /// For every message the provider gets, a hash of it and all before it.
@@ -1687,7 +1640,7 @@ request in this new forked session, using the inherited conversation only as con
     }
 
     pub fn messages_for_provider(&mut self) -> Vec<Message> {
-        self.provider_context_clones = self.provider_context_clones.saturating_add(1);
+        self.event_state.provider_context_clones = self.event_state.provider_context_clones.saturating_add(1);
         let messages = self.provider_messages().to_vec();
         horon_agent_perf_counters::record_request_deep_copy(
             u64::try_from(self.provider_projection_json_bytes()).unwrap_or(u64::MAX),
@@ -1702,7 +1655,10 @@ request in this new forked session, using the inherited conversation only as con
     /// This serializes the projection to count it, so it is for a report and not
     /// for every request.
     pub fn provider_projection_json_bytes(&self) -> usize {
-        self.provider_messages_cache.iter().map(estimate_json_bytes).sum()
+        self.event_state
+            .provider_messages_cache
+            .as_deref()
+            .map_or(0, |cache| cache.messages.iter().map(estimate_json_bytes).sum())
     }
 
     /// Drop heavyweight transcript vectors after remote startup has rendered the
@@ -1715,10 +1671,11 @@ request in this new forked session, using the inherited conversation only as con
         self.env_snapshots.clear();
         self.memory_injections.clear();
         self.replay_events.clear();
-        self.rebuild_memory_profile_cache();
+        self.event_state.memory_profile_cache = None;
+        self.event_state.memory_profile_clean = false;
         self.reset_provider_messages_cache();
         self.reset_persist_state(true);
-        self.persist_state.transcript_stripped = true;
+        self.event_state.persist_state.transcript_stripped = true;
     }
 
     /// Remove all ToolUse content blocks from a specific message.

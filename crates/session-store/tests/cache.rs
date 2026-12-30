@@ -202,3 +202,43 @@ fn cache_symlink_collisions_never_overwrite_their_targets() {
         );
     }
 }
+
+#[test]
+fn repeated_appends_advance_cache_without_re_reading_original_log() {
+    let (paths, id) = fixture();
+    let probe = ReadProbe::default();
+    let mut writer = BlockingWriter::open(paths.clone(), id.clone()).unwrap();
+    writer.enable_cache(probe.clone());
+
+    let root = created(&id);
+    let m1 = appended(&root, "first turn");
+    let m2 = appended(&m1, "second turn");
+    let m3 = appended(&m2, "third turn");
+
+    writer.append(&root).unwrap();
+    writer.append(&m1).unwrap();
+    let reads_after_first = original_bytes(&probe, &paths, &id);
+    writer.append(&m2).unwrap();
+    writer.append(&m3).unwrap();
+    assert!(writer.cache_warning().is_none(), "{:?}", writer.cache_warning());
+    assert_eq!(
+        original_bytes(&probe, &paths, &id),
+        reads_after_first,
+        "subsequent appends must advance from the published checkpoint without re-reading events.jsonl"
+    );
+
+    let read_probe = ReadProbe::default();
+    let view = SessionCache::new(paths.clone(), read_probe.clone())
+        .recent(&id, None)
+        .unwrap();
+    assert_eq!(original_bytes(&read_probe, &paths, &id), 0);
+    let texts: Vec<&str> = view
+        .tail
+        .iter()
+        .filter_map(|msg| match msg.message.content.first() {
+            Some(ContentBlock::Text { text, .. }) => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(texts, ["first turn", "second turn", "third turn"]);
+}

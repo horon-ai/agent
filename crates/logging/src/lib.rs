@@ -197,6 +197,19 @@ fn evict_stale_task_contexts<K>(contexts: &mut HashMap<K, TaskLogContext>) {
     contexts.retain(|_, entry| entry.last_used > cutoff);
 }
 
+/// Remove the per-task log context for the current Tokio task, if any.
+pub fn clear_task_context() {
+    let Some(task_id) = tokio::task::try_id() else {
+        return;
+    };
+    let Some(store) = TASK_LOG_CONTEXTS.get() else {
+        return;
+    };
+    if let Ok(mut contexts) = store.lock() {
+        contexts.remove(&task_id);
+    }
+}
+
 fn task_context_snapshot() -> Option<LogContext> {
     let task_id = tokio::task::try_id()?;
     let store = TASK_LOG_CONTEXTS.get()?;

@@ -484,6 +484,7 @@ async fn handle_debug_graph_op(arg: &str, ctx: &DebugSwarmWriteContext<'_>) -> S
                 if let Some(item) = plan.items.iter_mut().find(|i| i.id == node_id) {
                     item.assigned_to = Some(actor.clone());
                     item.status = "running".to_string();
+                    super::idle_monitors::notify_swarm_task_activity();
                 }
                 let mut graph = to_task_graph(plan);
                 match dag::expand_node(&mut graph, &node_id, &actor, debug_specs(parsed.children)) {
@@ -510,6 +511,7 @@ async fn handle_debug_graph_op(arg: &str, ctx: &DebugSwarmWriteContext<'_>) -> S
                 if let Some(item) = plan.items.iter_mut().find(|i| i.id == node_id) {
                     item.assigned_to = Some(actor.clone());
                     item.status = "running".to_string();
+                    super::idle_monitors::notify_swarm_task_activity();
                 }
                 let mut graph = to_task_graph(plan);
                 match dag::complete_node(&mut graph, &node_id, &actor, artifact) {
@@ -532,6 +534,7 @@ async fn handle_debug_graph_op(arg: &str, ctx: &DebugSwarmWriteContext<'_>) -> S
                 if let Some(item) = plan.items.iter_mut().find(|i| i.id == gate_id) {
                     item.assigned_to = Some(actor.clone());
                     item.status = "running".to_string();
+                    super::idle_monitors::notify_swarm_task_activity();
                 }
                 let mut graph = to_task_graph(plan);
                 match dag::inject_from_gate(&mut graph, &gate_id, &actor, debug_specs(parsed.nodes)) {

@@ -31,6 +31,10 @@
 | Separate or resume sessions | `--isolated-profile <name>` (separate config, sessions, credentials and sockets), `--show-profile`, `--resume [<id>]`, `--continue` (latest session) |
 | Control startup and output | `--quiet`, `--trace`, `--no-update` |
 
+After argument parsing, `run --json` and `run --ndjson` report startup failures on stdout with `type` set to `error` and a `message`. Check the exit status too. Invalid command syntax exits `2` and prints usage on stderr. `-C <dir>` also sets the base directory for `agents create|edit --prompt-file`, `images --copy` and `tokens --file`.
+
+For tab completion, run `source <(horon completions bash)` in Bash, `source <(horon completions zsh)` after `compinit` in Zsh, or `horon completions fish | source` in Fish. The scripts also recognize `horon-agent`, `hrn` and command aliases such as `sessions`.
+
 On a terminal, `horon run`, `horon repl` and the session commands leave control sequences out of answers, tool output, titles and paths, so a file or a web page cannot change the window title, the clipboard or lines already printed. A pipe or a file gets every byte. When a command uses an unfamiliar flag or subcommand from another agent's CLI habits, Horon appends an `In horon this is: ...` hint to stderr (`src/cli/habits.rs`).
 
 ## Providers and models
@@ -67,7 +71,7 @@ On a terminal, `horon run`, `horon repl` and the session commands leave control 
 | `horon config show\|check [--json] \| get <key> \| set <key> <value>` | Effective configuration / validate `config.toml` (exit `1` on bad TOML, unknown keys or mode/access values, unknown default provider; emits `note` lines for no-effect settings and unstartable hook commands) / read one effective key or persist a writable key such as `language` or `memory.backend` |
 | `horon mcp list\|test\|login\|logout <server>` | MCP servers and remote OAuth (warns on unreadable or malformed `mcp.json`; [mcp.md](mcp.md)) |
 | `horon skills ...` | List skills with provenance, install from an approved source ([skills.md](skills.md)) |
-| `horon package install\|list\|verify\|disable\|remove` | Extension and plugin packages ([packages.md](packages.md)) |
+| `horon package install\|list\|verify\|invoke\|disable\|enable\|remove` | Extension and plugin packages ([packages.md](packages.md)) |
 | `horon memory list\|search\|export\|import\|stats` / `horon memory migrate` | Stored memories in the wiki store ([memory.md](memory.md)); inspect other backends with `/memory` inside a session |
 | `horon preview <read\|agentgrep\|web_search> <json>` | Run one read-only tool without a model |
 | `horon diagnostics <files...>` | Language-server diagnostics |

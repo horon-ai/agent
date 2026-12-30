@@ -21,8 +21,8 @@
 //! it still reports when either is wedged.
 
 use horon_agent_platform_api::ProcessMemoryFacts;
-use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Condvar, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 /// Default time without a beat before the process is considered stalled.
@@ -42,6 +42,9 @@ static PROCESS_START: OnceLock<Instant> = OnceLock::new();
 /// Number of in-flight units of work. A process that is simply waiting for
 /// user input is idle, not stalled, so stall reporting is gated on this.
 static BUSY: AtomicUsize = AtomicUsize::new(0);
+/// Wakes the watchdog monitor when work starts while the monitor is parked idle.
+static WORK_LOCK: Mutex<()> = Mutex::new(());
+static WORK_WAKE: Condvar = Condvar::new();
 /// Free-form detail about the current operation (e.g. the running tool). Kept
 /// separate from the interned phase because it is dynamic and low-frequency.
 static DETAIL: OnceLock<std::sync::Mutex<String>> = OnceLock::new();
@@ -58,8 +61,12 @@ pub struct WorkGuard(());
 
 impl WorkGuard {
     fn new(phase: &'static str) -> Self {
-        BUSY.fetch_add(1, Ordering::SeqCst);
+        let was_idle = BUSY.fetch_add(1, Ordering::SeqCst) == 0;
         beat(phase);
+        if was_idle {
+            let _guard = WORK_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+            WORK_WAKE.notify_all();
+        }
         Self(())
     }
 }
@@ -280,21 +287,46 @@ fn monitor_loop(stall: Duration, heartbeat: Duration) {
     let mut next_stall_report = stall;
 
     loop {
-        std::thread::sleep(POLL_INTERVAL);
-
-        let last_beat_ms = LAST_BEAT_MS.load(Ordering::Relaxed);
-        let since_beat = Duration::from_millis(now_ms().saturating_sub(last_beat_ms));
-        let resources = resource_snapshot();
-
-        // An idle client waiting for input is not stalled; only work that
-        // claimed to be in flight can hang.
+        // An idle process cannot stall: park until either work starts or the
+        // next liveness heartbeat is due instead of polling `/proc` / `libproc`
+        // every 5 seconds.
         if !is_busy() {
             if stall_reported_at.take().is_some() {
                 next_stall_report = stall;
             }
-            emit_heartbeat_if_due(&mut last_heartbeat, heartbeat, resources);
+            if !heartbeat.is_zero() {
+                let elapsed = last_heartbeat.elapsed();
+                if elapsed >= heartbeat {
+                    emit_heartbeat_if_due(&mut last_heartbeat, heartbeat, resource_snapshot());
+                    continue;
+                }
+                let remaining = heartbeat.saturating_sub(elapsed);
+                let guard = WORK_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+                drop(
+                    WORK_WAKE
+                        .wait_timeout_while(guard, remaining, |_| !is_busy())
+                        .unwrap_or_else(PoisonError::into_inner),
+                );
+            } else {
+                let guard = WORK_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+                drop(
+                    WORK_WAKE
+                        .wait_while(guard, |_| !is_busy())
+                        .unwrap_or_else(PoisonError::into_inner),
+                );
+            }
             continue;
         }
+
+        std::thread::sleep(POLL_INTERVAL);
+
+        if !is_busy() {
+            continue;
+        }
+
+        let last_beat_ms = LAST_BEAT_MS.load(Ordering::Relaxed);
+        let since_beat = Duration::from_millis(now_ms().saturating_sub(last_beat_ms));
+        let resources = resource_snapshot();
 
         if since_beat >= next_stall_report {
             let states = thread_states();

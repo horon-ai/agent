@@ -84,7 +84,7 @@ impl Agent {
     /// A restored session is already a real conversation, so it must never be
     /// bootstrapped again by `materialize_provisional_session`.
     pub(super) fn install_restored_session(&mut self, session: crate::session::Session) {
-        self.session = session;
+        *self.session = session;
         self.provisional_init_pending = false;
         // A restored session starts with no deferred commit of its own; a stale
         // barrier from an earlier restore must not survive the replacement.

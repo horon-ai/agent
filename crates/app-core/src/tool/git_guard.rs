@@ -16,6 +16,20 @@ use std::process::Command;
 
 const GIT_DIR_REFUSAL: &str = "git with --git-dir/--work-tree is blocked while [tools] git_guard is on: the guard cannot verify which checkout it changes.";
 
+/// Whether any shell segment invokes `git` (pure in-memory check, zero I/O).
+///
+/// Lets callers skip spawning a blocking worker thread for non-git commands
+/// while keeping quoted forms such as `g"i"t` covered identically to [`review`].
+pub(crate) fn has_git_invocation(command: &str) -> bool {
+    horon_agent_command_risk::split_segments(command).iter().any(|segment| {
+        segment
+            .iter()
+            .map(|token| token.text.as_str())
+            .find(|word| !word.is_empty())
+            .is_some_and(|program| basename(program) == "git")
+    })
+}
+
 /// Refuse a history-rewriting `git` segment when it targets a shared checkout.
 pub(crate) fn review(command: &str, cwd: &Path) -> Option<String> {
     for segment in horon_agent_command_risk::split_segments(command) {

@@ -140,7 +140,7 @@ fn validate_remote_url(name: &str, raw: &str) -> Result<(), String> {
 /// tools. Shared by every clone of that registry.
 #[derive(Default)]
 pub(crate) struct Overlay {
-    installed: Option<Installation>,
+    installed: Option<Box<Installation>>,
 }
 
 struct Installation {
@@ -254,13 +254,13 @@ impl Registry {
         {
             return;
         }
-        overlay.installed = Some(Installation {
+        overlay.installed = Some(Box::new(Installation {
             token,
             session_id: session_id.to_string(),
             connection_id: connection_id.to_string(),
             servers,
             tools: tools.into_iter().collect(),
-        });
+        }));
     }
 
     /// Withdraw installation `token`, and only that one.

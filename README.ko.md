@@ -142,7 +142,7 @@ horon run "summarize this repo"
 | `horon compact-text <FILE\|->` | UTF-8 텍스트 파일(또는 표준 입력, 48 KiB 이하)을 요약해 표준 출력에 내고 생략한 항목을 표준 오류에 나열한다. 원본은 고치지 않는다. `--max-tokens`로 요약 길이를 제한한다. |
 | `horon cloud doctor [--host <별칭>]` | 세션을 옮기기 전에 SSH 호스트에 접속할 수 있고 `cloud move`를 지원하는 horon-agent가 있는지 확인한다. 다음 조치와 함께 `ready`, `unreachable`, `incompatible` 중 한 줄을 표시하고 세션 데이터는 보내지 않으며 준비되지 않았으면 0이 아닌 코드로 종료한다. |
 | `horon changelog [VERSION] [--json]` | VERSION(기본값은 실행 중인 릴리스)의 공개된 릴리스 노트를 업데이트나 설치 없이 표시한다. 노트를 읽지 못하면 버전과 릴리스 페이지를 대신 표시한다. 노트의 제어 문자는 제거한다. |
-| `horon package install\|list\|verify\|disable\|remove` | 별도 자식 프로세스로 도는 사용자 설치 확장과 플러그인을 설치·나열·해시 검증·비활성화·제거한다([문서](https://agent.horon.ai/ko/reference/runtime/packages)). |
+| `horon package install\|list\|verify\|invoke\|disable\|enable\|remove` | 확장과 플러그인을 관리하고 호환되는 pi 스크립트를 설치하며 패키지 명령을 별도 자식 프로세스에서 실행한다([문서](https://agent.horon.ai/ko/reference/runtime/packages)). |
 | `horon memory migrate [--dry-run]` | 위키 이전 `memory/*.json` 파일을 사용자별 마크다운 위키로 가져오고, 기록한 페이지와 건너뛴 페이지를 보고한다. 멱등이며 JSON 원본은 수정하지 않는다([문서](https://agent.horon.ai/ko/reference/runtime/memory#json에서-마이그레이션)). |
 | `horon memory export <출력경로> [--scope ...]` | 저장된 기억 항목을 로컬 파일로 내보내고, 내보낸 필드의 자격 증명을 마스킹하며 소유자 전용 권한(`0o600`, `O_NOFOLLOW`)으로 저장한다([문서](https://agent.horon.ai/ko/reference/runtime/memory#기억-항목-내보내기)). |
 | `horon volume export\|import\|quiesce\|resume\|key\|delete-user\|deletion-status` | 사용자 볼륨 하나의 기억 페이지를 백업·복원하고, 볼륨을 스냅숏 전에 동결하거나 삭제한다. `export`는 기억 페이지와 메타데이터·manifest 파일을 tar로 쓰며 세션과 설정은 넣지 않고, `import`는 새 빈 홈에 검증해 풀고 인덱스를 다시 만들며, `quiesce`는 스냅숏 전에 체크포인트하고 쓰기를 막고 `resume`은 그 펜스를 풀며, `delete-user`는 영속 삭제 단계를 돌려 모든 단계가 끝난 뒤에만 `deleted`를 보고한다([문서](https://agent.horon.ai/ko/reference/runtime/memory#볼륨-내보내기-가져오기-삭제)). |
@@ -235,7 +235,7 @@ JetBrains와 다른 ACP 클라이언트도 같은 두 값을 받는다. 표준 �
 | 에이전트 간 메시지 | 기본으로 켜진 `irc` 메일박스 버스(`[tools] irc = false`로 끈다)로 한 데몬 안의 에이전트가 `send`, `wait`, `inbox`, `list`를 쓴다([문서](https://agent.horon.ai/ko/reference/runtime/irc)). |
 | 페르소나 | 검증된 TOML 파일로 에이전트에 다른 이름과 말투(어조, 길이, 한국어 높임 등급, 사용자 호칭)를 준다. `horon persona`, TUI의 `/persona`, `run --persona`로 다룬다. 페르소나는 산문만 바꾸고 도구, 권한, 안전 규칙은 바꾸지 않으며, 기본 `horon`은 프롬프트를 그대로 둔다([문서](https://agent.horon.ai/ko/reference/runtime/persona)). |
 | 네이티브 Tern 채팅 | Tern 안에서 `horon`이나 `horon-tui`를 실행하면 플러그인이나 Python 없이 네이티브 구조화 채팅이 자동으로 열리며, TUI와 ACP가 전체 `/` 명령 목록을 공유한다(`HORON_NO_TERN=1`이나 `tern plain horon`으로 터미널 모드 유지)([문서](https://agent.horon.ai/ko/reference/protocol/acp#tern의-하위-작업-표시)). |
-| 사용자 설치 패키지 | `horon package`로 네이티브 실행 파일과 Node.js 스크립트를 SHA-256 검증과 별도 자식 프로세스로 관리한다([문서](https://agent.horon.ai/ko/reference/runtime/packages)). |
+| 사용자 설치 패키지 | `horon package`로 네이티브 실행 파일, Node.js 스크립트, 호환 pi 확장(설치 시 번들링 후 감독 대상 Node 자식 안의 QuickJS에서 실행)을 SHA-256 검증과 별도 자식 프로세스로 관리한다([문서](https://agent.horon.ai/ko/reference/runtime/packages)). |
 | 다른 에이전트 규칙·설정 호환 | `.horon/rules`, `.agents/rules`, `RULES.md`(`rule://`)와 선택적 외부 규칙 파일(`[features] foreign_rules`), Claude/Codex 형식의 MCP 설정(`mcpServers`)을 함께 읽는다([문서](https://agent.horon.ai/ko/reference/runtime/prompt)). |
 | 앰비언트 일일 예산과 자동 리뷰 | 백그라운드 앰비언트 주기에 일일 토큰·실행 예산을 적용하고, 대화형 `/loop`·`/review`와 함께 자동 리뷰 패스를 지원한다([문서](https://agent.horon.ai/ko/reference/runtime/turns)). |
 | 재시작 유지 세션 상태와 분기 상속 | 세션 설정, 활성 모델·추론 강도, 추가 디렉터리, 분기 계보가 데몬 재시작 뒤에도 유지되며 세션을 분기할 때 이어진다([문서](https://agent.horon.ai/ko/reference/protocol/session-store)). |

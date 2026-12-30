@@ -33,7 +33,7 @@ use horon_agent_extension_types::control::{
     PackageControlOperation, PackageControlReceipt, PackageControlRequest, PackageControlScope, PackageControlState,
     PackageInboxSkip, PackageSummary,
 };
-use tokio::sync::{Mutex, OnceCell, watch};
+use tokio::sync::{Mutex, Notify, OnceCell, watch};
 
 use crate::packages::{
     InboxOutcome, InboxReport, InstallRequest, PackageRecord, PackageScope, PackageState, PackageStore,
@@ -47,9 +47,10 @@ use crate::protocol::{Request, ServerEvent};
 const WATCH_SLICE: Duration = Duration::from_millis(250);
 
 /// How long one wait blocks while the package area has no catalog and no inbox.
-/// Nothing can change until one of them is created, so the watcher idles instead
-/// of waking four times a second on a machine that never installed a package.
-const IDLE_SLICE: Duration = Duration::from_secs(2);
+/// Nothing can change until one of them is created (and any daemon package
+/// command wakes the watcher immediately), so an untouched area idles quietly
+/// without spawning blocking threads or holding extra descriptors.
+const IDLE_SLICE: Duration = Duration::from_secs(30);
 
 /// Ticks between full catalog re-reads that are not triggered by a metadata
 /// change. The regular path stays metadata-only; this covers a replacement that
@@ -104,6 +105,8 @@ pub(crate) struct PackageControl {
     /// watcher was spawned. Every later caller awaits the same cell, so a
     /// request that arrives mid-startup cannot mutate ahead of the inbox pass.
     startup: OnceCell<()>,
+    /// Wakes the idle watcher immediately after a daemon-driven package mutation.
+    wake: Notify,
 }
 
 #[derive(Default)]
@@ -136,6 +139,7 @@ impl PackageControl {
             serial: Mutex::new(()),
             remembered: StdMutex::new(Remembered::default()),
             startup: OnceCell::new(),
+            wake: Notify::new(),
         })
     }
 
@@ -212,6 +216,7 @@ impl PackageControl {
                 let published = self.publish().await.context(
                     "could not confirm the catalog generation after the operation; inspect the catalog before retrying",
                 )?;
+                self.wake.notify_one();
                 (outcome, published)
             }
         };
@@ -384,20 +389,26 @@ impl PackageControl {
         let mut ticks = 0u32;
         let mut failures = 0u32;
         loop {
-            // An untouched package area has nothing to watch: waiting on
-            // nonexistent paths every quarter second would only add wakeups.
-            let slice = match last.catalog.is_some() || last.inbox.is_some() {
-                true => WATCH_SLICE,
-                false => IDLE_SLICE,
-            };
-            let paths = vec![catalog_path.clone(), inbox.clone()];
-            let waited =
-                tokio::task::spawn_blocking(move || horon_agent_platform::watch::wait_for_any_change(&paths, slice))
-                    .await;
-            match waited {
-                Ok(Ok(())) => {}
-                Ok(Err(error)) => crate::logging::debug(&format!("package catalog watch could not wait: {error}")),
-                Err(error) => crate::logging::warn(&format!("the package catalog watch task failed: {error}")),
+            // An untouched package area has nothing to watch: avoid spawning a
+            // blocking watcher thread (which cannot attach inotify to missing
+            // paths anyway) and sleep asynchronously until IDLE_SLICE or a
+            // daemon mutation wakes us.
+            if last.catalog.is_some() || last.inbox.is_some() {
+                let paths = vec![catalog_path.clone(), inbox.clone()];
+                let waited = tokio::task::spawn_blocking(move || {
+                    horon_agent_platform::watch::wait_for_any_change(&paths, WATCH_SLICE)
+                })
+                .await;
+                match waited {
+                    Ok(Ok(())) => {}
+                    Ok(Err(error)) => crate::logging::debug(&format!("package catalog watch could not wait: {error}")),
+                    Err(error) => crate::logging::warn(&format!("the package catalog watch task failed: {error}")),
+                }
+            } else {
+                tokio::select! {
+                    () = tokio::time::sleep(IDLE_SLICE) => {}
+                    () = self.wake.notified() => {}
+                }
             }
             ticks = ticks.wrapping_add(1);
             let current = self.observe().await;

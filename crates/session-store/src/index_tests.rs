@@ -117,3 +117,22 @@ fn an_identity_in_another_spelling_stays_as_the_log_spelled_it() {
     assert_eq!(index.get(&spelled).expect("the row").event_id(), spelled);
     assert!(!index.contains(&id(CREATED)));
 }
+
+#[test]
+fn lookup_stays_consistent_after_growing_past_small_index() {
+    let mut index = Index::default();
+    let ids: Vec<EventId> = (1..=40)
+        .map(|n| id(&format!("00000000-0000-4000-8000-{n:012}")))
+        .collect();
+    for event_id in &ids {
+        index.insert((event_id, HASH), 64, true, None).expect("a row");
+    }
+    for pos in [0usize, 31, 32, 39] {
+        let found = index.find(&ids[pos]).expect("row must remain findable");
+        assert_eq!(found.event_id(), ids[pos]);
+        assert_eq!(found.reference().offset, (pos as u64) * 64);
+    }
+    let absent = id("00000000-0000-4000-8000-000000000099");
+    assert!(!index.contains(&absent));
+    assert!(index.find(&absent).is_none());
+}

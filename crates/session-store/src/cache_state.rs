@@ -10,8 +10,12 @@ pub(crate) struct WriterState {
     pub source: Option<Stamp>,
     pub index: Index,
     pub probe: ReadProbe,
-    /// The derived context of the newest committed event, when it is known.
-    pub context: Option<crate::context_cache::CachedContext>,
+    /// The derived context of the newest committed event, when it is hot in memory.
+    pub context: Option<Box<crate::context_cache::CachedContext>>,
+    /// Identity of the last `checkpoint.json` this writer published and evicted
+    /// from memory, so the next commit can reload it directly instead of
+    /// replaying the event log.
+    pub published_context: Option<(EventId, bool, Stamp)>,
     /// Whether `context` was built for an explicitly selected head.
     pub context_selected: bool,
     pub tools: crate::cache_tools::ToolHistory,
@@ -53,6 +57,7 @@ impl BlockingWriter {
             Err(error) => {
                 self.state.source = None;
                 self.state.context = None;
+                self.state.published_context = None;
                 self.state.warning = Some(error);
                 false
             }
@@ -251,6 +256,7 @@ impl BlockingWriter {
         };
         match published {
             Ok(catalog) => {
+                self.evict_published_context();
                 self.state.warning = match catalog {
                     crate::catalog::RowWrite::Written => None,
                     crate::catalog::RowWrite::Deferred => Some(crate::catalog::deferred_row()),
@@ -259,6 +265,7 @@ impl BlockingWriter {
             }
             Err(error) => {
                 self.state.context = None;
+                self.state.published_context = None;
                 self.state.warning = Some(error.clone());
                 Err(error)
             }
@@ -279,9 +286,57 @@ impl BlockingWriter {
         let rebuilt = cache.rebuild((&self.id, selected), scanned, &mut self.disk)?;
         self.state.index = rebuilt.index;
         self.state.tools = rebuilt.tools;
-        self.state.context = Some(rebuilt.context.clone());
+        self.state.context = Some(Box::new(rebuilt.context.clone()));
+        self.state.published_context = None;
         self.state.context_selected = selected.is_some();
         Ok((rebuilt.context, rebuilt.catalog))
+    }
+
+    /// Evict the resident `CachedContext` once `checkpoint.json` matches the
+    /// current `events.jsonl` on disk. The next commit reloads `checkpoint.json`
+    /// before advancing, avoiding ~10 KiB/session of idle message copies without
+    /// re-reading `events.jsonl` or rewriting `sparse-index.jsonl`.
+    fn evict_published_context(&mut self) {
+        if let Ok(path) = self.paths.events_log(&self.id)
+            && let Ok(Some(source)) = Stamp::optional(&path)
+            && let Some(context) = self.state.context.take()
+        {
+            self.state.published_context = Some((context.head, self.state.context_selected, source));
+        }
+    }
+
+    /// Reload a previously published and evicted `checkpoint.json` directly from
+    /// disk without consulting `ReadProbe` (original-log read accounting) or
+    /// replaying `events.jsonl`.
+    fn reload_published_context(&mut self, expected_parent: Option<&EventId>) -> Result<(), StoreError> {
+        if self.state.context.is_some() {
+            return Ok(());
+        }
+        let Some((head, selected, source)) = self.state.published_context.take() else {
+            return Ok(());
+        };
+        if expected_parent != Some(&head) {
+            return Ok(());
+        }
+        let dir = self.paths.session_dir(&self.id)?;
+        let bytes = match std::fs::read(dir.join("checkpoint.json")) {
+            Ok(bytes) => bytes,
+            Err(_) => return Ok(()),
+        };
+        let checkpoint: crate::checkpoint::Checkpoint = match crate::cache_io::decode(&bytes) {
+            Ok(checkpoint) => checkpoint,
+            Err(_) => return Ok(()),
+        };
+        if checkpoint.version == 2
+            && checkpoint.context.session_id == self.id
+            && checkpoint.context.head == head
+            && checkpoint.selected.is_some() == selected
+            && checkpoint.source == source
+        {
+            self.state.context = Some(Box::new(checkpoint.context));
+            self.state.context_selected = selected;
+        }
+        Ok(())
     }
 
     /// Publish the cached context without reading the log.
@@ -305,8 +360,9 @@ impl BlockingWriter {
     /// log has to be replayed.
     fn advance(&mut self, sealed: &SealedEvent) -> Result<bool, StoreError> {
         let event = sealed.envelope();
+        self.reload_published_context(event.parent_event_id.as_ref())?;
         let state = &mut self.state;
-        let Some(context) = state.context.as_mut() else {
+        let Some(context) = state.context.as_deref_mut() else {
             return Ok(false);
         };
         if context.head == event.event_id {
@@ -374,6 +430,7 @@ impl BlockingWriter {
             // then replays the log, which also reports what is wrong with it.
             if !matches!(self.advance(sealed), Ok(true)) {
                 self.state.context = None;
+                self.state.published_context = None;
             }
             return;
         }
@@ -387,6 +444,7 @@ impl BlockingWriter {
             Err(error) => {
                 self.state.warning = Some(error);
                 self.state.context = None;
+                self.state.published_context = None;
                 // A failure after dirty removal must still leave repair discoverable.
                 if let Err(error) = self.dirty() {
                     self.state.warning = Some(error);
@@ -397,14 +455,18 @@ impl BlockingWriter {
 
     fn publish_committed(&mut self, sealed: &SealedEvent) -> Result<crate::catalog::RowWrite, StoreError> {
         if !self.state.context_selected && self.advance(sealed)? {
-            return self.publish_context(None);
+            let written = self.publish_context(None)?;
+            self.evict_published_context();
+            return Ok(written);
         }
         let cache = crate::checkpoint::SessionCache::new(self.paths.clone(), self.state.probe.clone());
         let rebuilt = cache.rebuild((&self.id, None), None, &mut self.disk)?;
-        self.state.context = Some(rebuilt.context);
+        self.state.context = Some(Box::new(rebuilt.context));
+        self.state.published_context = None;
         self.state.context_selected = false;
         self.state.index = rebuilt.index;
         self.state.tools = rebuilt.tools;
+        self.evict_published_context();
         Ok(rebuilt.catalog)
     }
 }

@@ -14,6 +14,7 @@ mod power;
 mod process_usage;
 mod resources;
 pub mod signal;
+pub mod spawn;
 pub mod term;
 mod timezone;
 mod tls;
@@ -186,12 +187,20 @@ impl PlatformAdapter for Adapter {
     }
 
     fn atomic_symlink_swap(src: &Path, dst: &Path, temp: &Path) -> io::Result<()> {
-        // Not atomic, but the best Windows can do without `ReplaceFile` on a
-        // symlink.
-        // Best effort: both names may be absent, which is not an error.
+        // Hard-linking to the immutable version binary on the same NTFS volume
+        // avoids copying ~100 MB executables and triggering extra Defender scans
+        // while keeping callers' byte-identical view. Cross-volume targets fall
+        // back to copying.
         drop(std::fs::remove_file(temp));
+        if std::fs::hard_link(src, temp).is_err() {
+            std::fs::copy(src, temp)?;
+        }
         drop(std::fs::remove_file(dst));
-        std::fs::copy(src, dst).map(|_| ())
+        if let Err(error) = std::fs::rename(temp, dst) {
+            drop(std::fs::remove_file(temp));
+            return Err(error);
+        }
+        Ok(())
     }
 
     fn spawn_detached(cmd: &mut Command) -> io::Result<Child> {
@@ -481,7 +490,7 @@ impl PlatformAdapter for Adapter {
     fn shell_command(command: &str, _temp_dir: Option<&Path>) -> Command {
         use std::os::windows::process::CommandExt;
 
-        let mut cmd = Command::new("cmd.exe");
+        let mut cmd = Command::new(windows_comspec());
         cmd.args(["/D", "/S", "/C"]);
         // `arg` re-escapes the string for CommandLineToArgvW, which rewrites the
         // quotes a command such as `gh issue create --title "a b"` relies on;
@@ -491,7 +500,7 @@ impl PlatformAdapter for Adapter {
     }
 
     fn shell_command_escaped(command: &str, _temp_dir: Option<&Path>) -> Command {
-        let mut cmd = Command::new("cmd.exe");
+        let mut cmd = Command::new(windows_comspec());
         cmd.args(["/D", "/S", "/C"]).arg(command);
         cmd
     }
@@ -696,6 +705,12 @@ fn spawn_without_leaking_std_handles(cmd: &mut Command) -> io::Result<Child> {
     cmd.spawn()
 }
 
+fn windows_comspec() -> std::ffi::OsString {
+    std::env::var_os("COMSPEC")
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| std::ffi::OsString::from("cmd.exe"))
+}
+
 fn copy_dir_recursive(src: &Path, dst: &Path) -> io::Result<()> {
     std::fs::create_dir_all(dst)?;
     for entry in std::fs::read_dir(src)? {
@@ -893,5 +908,25 @@ mod tests {
 
         child.kill().ok();
         let _ = child.wait();
+    }
+
+    #[test]
+    fn atomic_symlink_swap_replaces_target_without_mutating_previous_source() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let v1 = dir.path().join("v1.exe");
+        let v2 = dir.path().join("v2.exe");
+        let dst = dir.path().join("horon-agent.exe");
+        let temp = dir.path().join(".horon-agent-swap.tmp");
+        std::fs::write(&v1, b"version-one").expect("write v1");
+        std::fs::write(&v2, b"version-two").expect("write v2");
+
+        Adapter::atomic_symlink_swap(&v1, &dst, &temp).expect("first swap");
+        assert_eq!(std::fs::read(&dst).expect("read dst v1"), b"version-one");
+        assert!(!temp.exists());
+
+        Adapter::atomic_symlink_swap(&v2, &dst, &temp).expect("second swap");
+        assert_eq!(std::fs::read(&dst).expect("read dst v2"), b"version-two");
+        assert_eq!(std::fs::read(&v1).expect("v1 preserved"), b"version-one");
+        assert!(!temp.exists());
     }
 }

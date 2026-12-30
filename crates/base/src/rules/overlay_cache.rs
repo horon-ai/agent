@@ -24,6 +24,7 @@ struct CacheKey {
     workspace: PathBuf,
     agent_home: Option<PathBuf>,
     omp_user: bool,
+    dirs_only: bool,
     restricted_paths: Vec<String>,
 }
 
@@ -91,32 +92,52 @@ fn stamp_if_file(path: &Path) -> Option<FileStamp> {
     }
 }
 
-fn key_for(working_dir: Option<&Path>, omp_user: bool) -> Option<CacheKey> {
-    let dir = match working_dir {
+fn key_for(working_dir: Option<&Path>, omp_user: bool, dirs_only: bool) -> Option<CacheKey> {
+    // Key on the caller-supplied paths directly instead of calling
+    // `canonicalize` on every tool call; every cache hit still validates each
+    // resolved source against live filesystem stamps.
+    let workspace = match working_dir {
         Some(dir) => dir.to_path_buf(),
         None => match std::env::current_dir() {
             Ok(dir) => dir,
             Err(_) => return None,
         },
     };
-    let workspace = dir.canonicalize().unwrap_or(dir);
     let agent_home = match crate::storage::horon_agent_dir() {
-        Ok(home) => Some(home.canonicalize().unwrap_or(home)),
-        Err(_) => None,
+        Ok(home) => Some(home),
+        Err(error) => {
+            crate::logging::debug(&format!("Rules: agent home unavailable for cache key: {error}"));
+            None
+        }
     };
     let restricted_paths = crate::config::config().tools.restricted_paths.clone();
     Some(CacheKey {
         workspace,
         agent_home,
         omp_user,
+        dirs_only,
         restricted_paths,
     })
 }
 
 /// Parsed rule candidates for `(working_dir, omp_user)` in precedence order.
 pub(super) fn candidates(working_dir: Option<&Path>, omp_user: bool) -> Arc<[ParsedRule]> {
-    let resolved = sources::resolve(working_dir, omp_user);
-    let Some(key) = key_for(working_dir, omp_user) else {
+    candidates_inner(working_dir, omp_user, false)
+}
+
+/// Parsed rule candidates from rule directories only (omitting sticky
+/// `RULES.md` files, which never carry path globs).
+pub(super) fn dir_candidates(working_dir: Option<&Path>, omp_user: bool) -> Arc<[ParsedRule]> {
+    candidates_inner(working_dir, omp_user, true)
+}
+
+fn candidates_inner(working_dir: Option<&Path>, omp_user: bool, dirs_only: bool) -> Arc<[ParsedRule]> {
+    let resolved = if dirs_only {
+        sources::resolve_dirs_only(working_dir, omp_user)
+    } else {
+        sources::resolve(working_dir, omp_user)
+    };
+    let Some(key) = key_for(working_dir, omp_user, dirs_only) else {
         return Arc::clone(&build(working_dir, resolved, &Reused::new()).candidates);
     };
 

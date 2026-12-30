@@ -148,14 +148,15 @@ impl MultiProvider {
             .active_openai_compatible_profile
             .read()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .clone();
+            .as_deref()
+            .map(str::to_owned);
         // Preserve absence in the key rather than conflating it with an empty profile.
         let mut compat_profiles: Vec<String> = self
             .openai_compatible_profiles
             .read()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .keys()
-            .cloned()
+            .iter()
+            .map(|(id, _)| id.to_string())
             .collect();
         compat_profiles.sort();
         let openai_runtime = self.openai_provider().map(|runtime| {

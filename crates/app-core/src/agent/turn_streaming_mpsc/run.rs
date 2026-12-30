@@ -25,7 +25,7 @@ impl Agent {
     ) -> Result<()> {
         // Loop detection is per turn, and a reminder this turn's guard set must
         // not reach the next turn.
-        self.loop_guard.reset();
+        self.loop_guard = None;
         self.begin_turn_state();
         // Register this turn's cancel signal for the whole turn, including the
         // outcome bookkeeping below: the guard resets the signal when it drops,
@@ -39,7 +39,7 @@ impl Agent {
         ));
         let deadline = self
             .swarm_budget
-            .as_mut()
+            .as_deref_mut()
             .and_then(super::swarm_budget::ChildBudget::deadline);
         let post_turn_events = event_tx.clone();
         let (outcome, expired_events) = if let Some(deadline) = deadline {
@@ -54,7 +54,7 @@ impl Agent {
                 .await;
             (outcome, None)
         };
-        self.current_turn_system_reminder = None;
+        self.clear_current_turn_reminder();
         match outcome {
             Ok(result) => {
                 let result = if let Some(events) = expired_events {

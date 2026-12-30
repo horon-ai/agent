@@ -152,17 +152,17 @@ impl Agent {
     }
 
     pub fn last_upstream_provider(&self) -> Option<String> {
-        self.last_upstream_provider
-            .clone()
+        self.cold()
+            .and_then(|c| c.last_upstream_provider.clone())
             .or_else(|| self.provider.preferred_provider())
     }
 
     pub fn last_connection_type(&self) -> Option<String> {
-        self.last_connection_type.clone()
+        self.cold().and_then(|c| c.last_connection_type.clone())
     }
 
     pub fn last_status_detail(&self) -> Option<String> {
-        self.last_status_detail.clone()
+        self.cold().and_then(|c| c.last_status_detail.clone())
     }
 
     pub fn provider_name(&self) -> String {
@@ -189,7 +189,7 @@ impl Agent {
     /// Unlike [`Self::provider_model`], this survives the per-turn restore of
     /// a model fallback, so it names the model that actually answered.
     pub fn last_serving_model(&self) -> Option<String> {
-        self.last_serving_model.clone()
+        self.cold().and_then(|c| c.last_serving_model.clone())
     }
 
     pub(super) fn provider_key_for_new_session(&self) -> Option<String> {

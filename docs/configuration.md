@@ -25,6 +25,8 @@ Ambient mode (`[ambient]` defaults: `enabled = false`, `min_interval_minutes = 5
 
 By default a cycle may spend as much as any other session. Two settings under `[ambient]` limit what the cycles and the agents they start use in 24 hours: `api_daily_budget` in tokens, cached ones included, and `daily_budget_usd` in USD at list price (a negative or non-finite value stops cycles immediately as an invalid daily budget). Once either is used up no model request is sent, a running cycle ends, and the next one waits until enough of the spending is a day old. The request that crosses the limit is still paid for. `daily_budget_usd` needs a model with a known price, so set `api_daily_budget` for a subscription or an unlisted model. Tasks you schedule in a conversation do not count. `horon ambient status` shows the spending under `last_24_hours`.
 
+For invalid TOML in `config.toml`, `managed.toml` or a run overlay, the diagnostic names the file and the line and column when available. It omits the source line because it may contain credentials.
+
 A `config.toml` that cannot be parsed stops every command that starts a session or a daemon, and names the error; `serve` itself starts on the defaults with a warning. A process that is already running keeps the settings from before the file broke. An access value nobody defined takes the restrictive choice: an unknown `approval_mode` asks like `all`, an unknown `secrets_mode` blocks, and an unknown tool profile becomes `core` (`acp` for `[acp] tool_profile`). `horon run --config <file>` refuses an unknown key or access value.
 
 A configuration change is picked up by the next session; a running session keeps its tool tiers until it ends.
@@ -64,7 +66,7 @@ Use `/settings` → **Memory** or `horon config set mnemopi.recall_limit 12` to 
 
 Use `horon --language ko --tz Asia/Seoul run "Summarize the changes"` for one launch. To save the defaults, run `horon config set language ko` and `horon config set timezone Asia/Seoul`. Check them with `horon config get language` and `horon config get timezone`.
 
-For each setting, a launch flag overrides the environment. In the file, an explicit `[display]` value wins. If it is absent or `auto`, Horon checks the top-level key before detecting the host setting. Avoid defining the same key in both places. Daemon slash commands (`/plan`, `/memory`, `/trim`, `/loop`, `/goal`, `/dirs`) reply in the session's active language. For a running terminal client, see [tui.md](tui.md). For session-only overrides, see [harness-api.md](harness-api.md).
+For each setting, a launch flag overrides the environment. In the file, an explicit `[display]` value wins. If it is absent or `auto`, Horon checks the top-level key before detecting the host setting. Avoid defining the same key in both places. `config set` preserves comments on existing top-level keys. Resetting a setting to `auto` also resets its top-level fallback. Daemon slash commands (`/plan`, `/memory`, `/trim`, `/loop`, `/goal`, `/dirs`) reply in the session's active language. For a running terminal client, see [tui.md](tui.md). For session-only overrides, see [harness-api.md](harness-api.md).
 
 ## Defaults that matter
 

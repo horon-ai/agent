@@ -149,13 +149,13 @@ impl Agent {
             covers_up_to_turn: offset + covered,
             original_turn_count: offset + active_len,
             compacted_count: covered,
-            structured: Some(crate::session::StoredSummaryMetadata {
+            structured: Some(Box::new(crate::session::StoredSummaryMetadata {
                 // A document is prose, so the paths it covered travel beside
                 // it exactly like a structured summary's manifest.
                 restoration: (!document.restoration.entries.is_empty()).then(|| document.restoration.to_stored()),
                 handoff: true,
                 ..Default::default()
-            }),
+            })),
             ..Default::default()
         };
 

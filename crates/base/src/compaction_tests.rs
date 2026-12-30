@@ -313,7 +313,7 @@ fn native_window_state(
         summary_text: String::new(),
         openai_encrypted_content: Some("enc_window".to_string()),
         native_window: window,
-        native_route: Some(route),
+        native_route: Some(Box::new(route)),
         covers_up_to_turn: compacted_count,
         original_turn_count: compacted_count,
         compacted_count,

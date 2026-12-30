@@ -33,6 +33,7 @@ const LIFECYCLE_TICK: Duration = Duration::from_secs(1);
 struct Activity {
     connected: AtomicUsize,
     idle_since: Mutex<Instant>,
+    zero_clients: tokio::sync::Notify,
 }
 
 impl Activity {
@@ -40,6 +41,7 @@ impl Activity {
         Self {
             connected: AtomicUsize::new(0),
             idle_since: Mutex::new(Instant::now()),
+            zero_clients: tokio::sync::Notify::new(),
         }
     }
 
@@ -76,12 +78,16 @@ impl ClientSlot {
 
 impl Drop for ClientSlot {
     fn drop(&mut self) {
-        self.0.connected.fetch_sub(1, Ordering::AcqRel);
+        let previous = self.0.connected.fetch_sub(1, Ordering::AcqRel);
         let mut since = match self.0.idle_since.lock() {
             Ok(since) => since,
             Err(poisoned) => poisoned.into_inner(),
         };
         *since = Instant::now();
+        drop(since);
+        if previous == 1 {
+            self.0.zero_clients.notify_one();
+        }
     }
 }
 
@@ -102,9 +108,30 @@ async fn watch_lifecycle(
 ) {
     let tick = LIFECYCLE_TICK.min(idle_exit);
     loop {
-        tokio::time::sleep(tick).await;
         if shutdown.is_closed() {
             return;
+        }
+        // Register the wakeup before reading `clients()` so the last client
+        // dropping between the check and the await cannot leave this task asleep.
+        let became_idle = activity.zero_clients.notified();
+        tokio::pin!(became_idle);
+        became_idle.as_mut().enable();
+        if activity.clients() > 0 {
+            tokio::select! {
+                () = &mut became_idle => continue,
+                () = shutdown.closed() => return,
+            }
+        }
+        let wait = if parent.is_some() {
+            tick
+        } else {
+            idle_exit
+                .saturating_sub(activity.idle_for())
+                .max(Duration::from_millis(1))
+        };
+        tokio::select! {
+            () = tokio::time::sleep(wait) => {}
+            () = shutdown.closed() => return,
         }
         if activity.clients() > 0 {
             continue;

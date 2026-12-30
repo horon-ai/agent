@@ -78,7 +78,7 @@ impl Session {
             store::StoreError::busy("save local changes before importing")
         );
         super::event_origin::validate_sources(&paths, &id)?;
-        if !self.persist_state.snapshot_exists {
+        if !self.event_state.persist_state.snapshot_exists {
             self.restore_local_runtime(&paths, &id)?;
             self.event_state.head = event_store::selected(&paths, &id)?;
             self.event_state.explicit_head = event_store::explicit_selection(&paths, &id)?;
@@ -292,7 +292,7 @@ impl Session {
         self.event_state.pending = vec![event];
         self.flush_events(&paths, &job.session_id, super::event_commit::Pace::Confirmed)?;
         self.compaction = Some(stored);
-        self.event_state.auxiliary = serde_json::json!({"compaction": self.compaction});
+        self.event_state.record_compaction(self.compaction.as_ref())?;
         self.event_state.auxiliary_digest = Some(store::sha256_hex(
             store::canonical_json(&self.auxiliary_value())?.as_bytes(),
         ));

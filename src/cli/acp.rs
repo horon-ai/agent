@@ -235,12 +235,30 @@ impl AcpRuntime {
         self.write_available_commands(session).await
     }
 
-    /// What `text` asks this adapter to run for a Tern session, if anything.
+    /// Keep the Tern catalog's precedence. Other clients may explicitly address
+    /// a pi command without opting in to Tern's full slash-command grammar.
     async fn tern_command(&self, session: &DaemonSession, text: &str) -> Option<tern::menu::TernCommand> {
-        if !self.is_tern_client() {
+        if self.is_tern_client()
+            && let Some(command) = tern::menu::resolve(text, &session.tern_state.lock().await.commands)
+        {
+            return Some(command);
+        }
+        let line = text.strip_prefix("/pi-")?;
+        let (name, arguments) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
+        let (id, command) = name.split_once(':')?;
+        if [id, command].iter().any(|s| {
+            s.is_empty()
+                || !s
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"-_".contains(&b))
+        }) {
             return None;
         }
-        tern::menu::resolve(text, &session.tern_state.lock().await.commands)
+        Some(tern::menu::TernCommand::Package {
+            package_id: format!("pi-{id}"),
+            command: command.to_owned(),
+            arguments: arguments.trim().to_owned(),
+        })
     }
 
     async fn run_session_command(&self, session: &DaemonSession, command: AcpSlashCommand) -> Result<String> {

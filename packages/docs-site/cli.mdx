@@ -36,6 +36,10 @@ TLS), and `--stdio` (Unix only) serves one connection on stdin/stdout for SSH
 clients. The global `--socket` selects the *internal daemon* socket, which is a
 different socket.
 
+After argument parsing, `run --json` and `run --ndjson` report startup failures on stdout with `type` set to `error` and a `message`. Check the exit status too. Invalid command syntax exits `2` and prints usage on stderr. `-C <dir>` also sets the base directory for `agents create|edit --prompt-file`, `images --copy` and `tokens --file`.
+
+For tab completion, run `source <(horon completions bash)` in Bash, `source <(horon completions zsh)` after `compinit` in Zsh, or `horon completions fish | source` in Fish. The scripts also recognize `horon-agent`, `hrn` and command aliases such as `sessions`.
+
 ## Global launch flags
 
 These flags apply across commands (including bare `horon`, `run`, `repl`, `serve`, `acp`, and `rpc`):
@@ -127,7 +131,7 @@ try again`. An id with nothing stored prints `no stored session`
 | `horon stats [--from YYYY-MM-DD] [--through YYYY-MM-DD] [--json]` | Report stored local token usage by UTC date, provider and model. Requests outside a conversation count too: summaries, titles, memory and judges. |
 | `horon tokens [TEXT \| --file PATH]` | Estimate tokens in UTF-8 text locally without calling a provider (`alias: toks`). |
 | `horon api-credentials issue\|rotate\|revoke\|list` | Manage bearer tokens accepted by `api-bridge --api-bind`. |
-| `horon package install\|list\|verify\|disable\|remove` | Install and manage user-installed extension and plugin packages (`verify` checks all published catalog records against recorded hashes and takes no `<id>`). |
+| `horon package install\|list\|verify\|invoke\|disable\|enable\|remove` | Install and manage user-installed extension and plugin packages (`verify` checks all published catalog records against recorded hashes and takes no `<id>`). |
 | `horon skills ...` | List skills with their provenance, or install one from an approved source. |
 | `horon mcp list` | Configured MCP servers and their local authentication state, without connecting (warns on unreadable or malformed `mcp.json`; refused under `HORON_AGENT_HOSTING_MODE=shared-worker` with `HOSTED_POLICY`, exit `1`). `test <server>`, `login <server>` and `logout <server>` manage one remote server's OAuth credentials; the bare `horon mcp` prints its usage because it needs a subcommand. |
 | `horon memory list\|search\|export\|import\|stats\|migrate [--dry-run]` | Wiki store only, regardless of the active session backend: list by scope and tag, search, export (masking recognizable credentials and writing `0o600` with `O_NOFOLLOW`), import a JSON file, print statistics, or migrate legacy memory files. |

@@ -14,7 +14,7 @@ impl Session {
             bail!("session migration ownership conflict: {block}");
         }
         if !force
-            && !self.persist_state.snapshot_exists
+            && !self.event_state.persist_state.snapshot_exists
             && !self.messages.iter().any(super::is_visible_conversation_message)
             && !self.saved
             && self.custom_title.is_none()
@@ -32,7 +32,7 @@ impl Session {
         }
         if self.event_state.bound_id.as_deref().is_some_and(|id| id != self.id) {
             self.messages = self.history_messages()?;
-            self.event_state = Default::default();
+            *self.event_state = Default::default();
             self.reset_persist_state(false);
         }
         let paths = self
@@ -92,12 +92,11 @@ impl Session {
             }
         }
         self.updated_at = Timestamp::now();
-        let compaction_changed =
-            self.event_state.auxiliary.get("compaction") != Some(&serde_json::to_value(&self.compaction)?);
+        let compaction_changed = self.event_state.compaction_changed(self.compaction.as_ref())?;
         let identity_changed = self
             .event_state
             .identity
-            .as_ref()
+            .as_deref()
             .is_some_and(|identity| identity != &self.route_identity());
         if identity_changed {
             operation.advance()?;
@@ -106,10 +105,10 @@ impl Session {
         let incremental = !identity_changed
             && !self.event_state.reset_requested
             && !retried
-            && self.persist_state.messages_mode != super::PersistVectorMode::Full
-            && self.messages.len() >= self.persist_state.messages_len
+            && self.event_state.persist_state.messages_mode != super::PersistVectorMode::Full
+            && self.messages.len() >= self.event_state.persist_state.messages_len
             && !compaction_changed;
-        let desired = if self.persist_state.transcript_stripped || incremental {
+        let desired = if self.event_state.persist_state.transcript_stripped || incremental {
             None
         } else {
             Some(self.history_messages()?)
@@ -122,7 +121,7 @@ impl Session {
         // so that alone is published and the event commit is skipped.
         if incremental
             && head.is_some()
-            && self.messages.len() == self.persist_state.messages_len
+            && self.messages.len() == self.event_state.persist_state.messages_len
             && self.event_state.metadata.as_deref().is_some_and(|committed| {
                 let mut unchanged = metadata.clone();
                 unchanged.updated_at = committed.updated_at;
@@ -146,7 +145,8 @@ impl Session {
             })?;
             // The writer took this job after every confirmation it still owed.
             self.event_state.unconfirmed = false;
-            self.event_state.local_binding = Some(super::event_wire::LocalRuntime::capture(self));
+            self.event_state.binding_on_disk = true;
+            self.event_state.local_binding = Some(Box::new(super::event_wire::LocalRuntime::capture(self)));
             self.reset_persist_state(true);
             return Ok(());
         }
@@ -191,8 +191,8 @@ impl Session {
             )?;
         }
         let mut tools = self.event_state.tools.clone();
-        if incremental && !self.persist_state.transcript_stripped {
-            for message in &self.messages[self.persist_state.messages_len..] {
+        if incremental && !self.event_state.persist_state.transcript_stripped {
+            for message in &self.messages[self.event_state.persist_state.messages_len..] {
                 tools.append(message)?;
                 push(
                     store::KnownEventKind::MessageAppended,
@@ -301,8 +301,8 @@ impl Session {
         self.flush_events(&paths, &id, pace)?;
         self.event_state.paths = Some(paths.clone());
         self.event_state.bound_id = Some(self.id.clone());
-        if !self.persist_state.transcript_stripped {
-            self.event_state.auxiliary = json!({"compaction":self.compaction});
+        if !self.event_state.persist_state.transcript_stripped {
+            self.event_state.record_compaction(self.compaction.as_ref())?;
         }
         self.event_state.auxiliary_digest = Some(auxiliary_digest);
         if !incremental {
@@ -310,14 +310,14 @@ impl Session {
         } else {
             self.event_state.tools = tools;
         }
-        self.event_state.identity = Some(self.route_identity());
+        self.event_state.identity = Some(Box::new(self.route_identity()));
         let metadata = Arc::new(metadata);
         self.event_state.source_metadata = Some(Arc::clone(&metadata));
         self.event_state.metadata = Some(metadata);
-        self.event_state.local_binding = Some(super::event_wire::LocalRuntime::capture(self));
+        self.event_state.local_binding = Some(Box::new(super::event_wire::LocalRuntime::capture(self)));
         self.event_state.reset_requested = false;
         self.reset_persist_state(true);
-        if let Err(error) = super::event_cache::publish(self) {
+        if let Err(error) = super::event_cache::publish_with_auxiliary(self, auxiliary) {
             crate::logging::warn(&format!("Session committed; auxiliary cache needs repair: {error}"));
         }
         Ok(())

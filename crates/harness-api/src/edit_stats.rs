@@ -83,12 +83,38 @@ pub fn has_session_edit_stats(dir: &Path, id: &str) -> bool {
     dir.join("edit-stats").join(format!("{id}.json")).exists()
 }
 
+/// Capture the pre-edit baseline for a session that does not yet have a
+/// sidecar counter, without creating files or flushing to disk.
+#[doc(hidden)]
+pub fn capture_session_edit_baseline(dir: &Path, id: &str) -> SessionEditStats {
+    if !valid_id(id) || stamp(dir, id).is_none() {
+        return SessionEditStats::default();
+    }
+    estimate_session_edit_stats(dir, id).unwrap_or(SessionEditStats {
+        approximate: true,
+        ..Default::default()
+    })
+}
+
 /// Persist a successful mutation immediately, before tool output truncation or
 /// transcript compaction. Caller supplies counts from complete before/after
 /// content. This does not make file mutation and accounting crash-atomic.
 /// The small counter is locked across threads/processes and atomically replaced.
 #[doc(hidden)]
 pub fn record_session_edit(dir: &Path, id: &str, delta: SessionEditStats) -> std::io::Result<()> {
+    record_session_edit_with_baseline(dir, id, None, delta)
+}
+
+/// Variant of [`record_session_edit`] that uses a pre-captured `baseline` when
+/// creating the sidecar for the first time, so callers can capture the prior
+/// transcript estimate synchronously and defer the disk write and flush.
+#[doc(hidden)]
+pub fn record_session_edit_with_baseline(
+    dir: &Path,
+    id: &str,
+    baseline: Option<SessionEditStats>,
+    delta: SessionEditStats,
+) -> std::io::Result<()> {
     if !valid_id(id) {
         return Err(std::io::ErrorKind::InvalidInput.into());
     }
@@ -115,6 +141,8 @@ pub fn record_session_edit(dir: &Path, id: &str, delta: SessionEditStats) -> std
     }
     let mut stats = if let Some(stats) = counted {
         stats
+    } else if let Some(base) = baseline {
+        base
     } else if stamp(dir, id).is_none() {
         SessionEditStats::default()
     } else {

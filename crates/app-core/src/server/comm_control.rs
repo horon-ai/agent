@@ -710,7 +710,7 @@ fn spawn_assigned_task_run(
             if let Some(plan) = plans.get_mut(&swarm_id)
                 && let Some(item) = plan.items.iter_mut().find(|item| item.id == task_id)
             {
-                item.status = "running".to_string();
+                super::idle_monitors::mark_item_running(item);
                 let progress = plan.task_progress.entry(task_id.clone()).or_default();
                 progress.assigned_session_id = Some(target_session.clone());
                 progress.assignment_summary = Some(truncate_detail(&assignment_text, 120));

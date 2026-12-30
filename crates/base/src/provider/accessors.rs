@@ -83,8 +83,8 @@ impl MultiProvider {
             .openai_compatible_profiles
             .read()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .values()
-            .cloned()
+            .iter()
+            .map(|(_, runtime)| Arc::clone(runtime))
             .collect();
         for provider in profiles {
             provider.clear_service_tier();

@@ -286,6 +286,7 @@ try {
 
     Invoke-Case 'uninstall_guards_purge_paths_and_process_scope' {
         $profile = New-IsolatedWindowsProfile 'uninstall-safety'
+        Assert-True (Test-HoronAgentSafePurgePath (Join-Path $profile.UserProfile '.horon')) 'default data directory should be supported'
         Assert-Equal $true (Test-HoronAgentSafePurgePath $profile.HoronAgentHome) 'dedicated horon-agent data directories should be purgeable'
         Assert-Equal $false (Test-HoronAgentSafePurgePath $profile.UserProfile) 'the user profile must never be accepted as a purge target'
         Assert-Equal $false (Test-HoronAgentSafePurgePath $profile.Root) 'a parent workspace must never be accepted as a purge target'
@@ -296,17 +297,45 @@ try {
         Assert-Equal $false (Test-HoronAgentManagedExecutablePath -ExecutablePath (Join-Path $profile.Root 'development\horon-agent.exe') -LauncherPath $profile.LauncherPath -BuildsDir $profile.BuildsDir) 'unrelated development binaries must not be terminated'
     }
 
+    Invoke-Case 'uninstall_keeps_a_user_client_wrapper' {
+        $profile = New-IsolatedWindowsProfile 'client-wrapper'
+        $version = Join-Path $profile.BuildsDir 'versions\1.2.3'
+        New-Item -ItemType Directory -Path $version, $profile.InstallDir -Force | Out-Null
+        $client = Join-Path $profile.InstallDir 'horon-tui.exe'
+        Set-Content -LiteralPath (Join-Path $version 'horon-tui.exe') -Value 'installed client'
+        Set-Content -LiteralPath $client -Value 'user wrapper' -NoNewline
+        $script:uninstallUserPath = 'C:\Keep'
+        Set-Content -LiteralPath $profile.LauncherPath -Value 'agent'
+        $aliasPath = Join-Path $profile.InstallDir 'hrn.exe'
+        Copy-Item -LiteralPath $profile.LauncherPath -Destination $aliasPath
+        $preview = Invoke-HoronAgentUninstall -InstallDir $profile.InstallDir -DryRun 6>&1 | Out-String
+        Assert-Contains $preview 'hrn.exe (alias)' 'preview must include managed aliases'
+        Assert-NotContains $preview 'horon-tui.exe' 'preview must omit user wrappers'
+        $exitCode = Invoke-HoronAgentUninstall -InstallDir $profile.InstallDir -Purge -Yes
+        Assert-PathMissing $profile.HoronAgentHome 'purge should remove the selected user data'
+        Assert-PathMissing $aliasPath 'uninstall should remove the listed alias'
+        Assert-Equal 0 $exitCode 'uninstall should preserve the wrapper without prompting'
+        Assert-Equal 'user wrapper' (Get-Content -LiteralPath $client -Raw) 'user client must be preserved'
+    }
+
     Invoke-Case 'uninstall_cleanup_removes_binaries_path_and_keeps_user_data' {
         $profile = New-IsolatedWindowsProfile 'uninstall-cleanup'
         New-Item -ItemType Directory -Path $profile.InstallDir -Force | Out-Null
         New-Item -ItemType Directory -Path (Join-Path $profile.BuildsDir 'stable') -Force | Out-Null
+        $downloadCacheDir = Join-Path $profile.LocalAppData 'horon-agent\cache\release'
+        New-Item -ItemType Directory -Path $downloadCacheDir -Force | Out-Null
         New-Item -ItemType Directory -Path $profile.HoronAgentHome -Force | Out-Null
         New-Item -ItemType Directory -Path $profile.HotkeyDir -Force | Out-Null
         New-Item -ItemType Directory -Path (Split-Path -Parent $profile.StartupShortcutPath) -Force | Out-Null
         Set-Content -Path $profile.LauncherPath -Value 'installed launcher' -NoNewline
+        $version = Join-Path $profile.BuildsDir 'versions\1.2.3'
+        New-Item -ItemType Directory -Path $version -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $version 'horon-tui.exe') -Value 'installed client'
+        Copy-Item -LiteralPath (Join-Path $version 'horon-tui.exe') -Destination $profile.InstallDir
         $oldLauncherPath = Join-Path $profile.InstallDir '.horon-agent-launcher-old-a1b2c3.exe'
         Set-Content -Path $oldLauncherPath -Value 'previous running launcher' -NoNewline
         Set-Content -Path (Join-Path $profile.BuildsDir 'stable\horon-agent.exe') -Value 'stable build' -NoNewline
+        Set-Content -Path (Join-Path $downloadCacheDir 'horon-agent-windows-x86_64.tar.gz') -Value 'cached archive' -NoNewline
         Set-Content -Path (Join-Path $profile.HoronAgentHome 'config.toml') -Value 'kept = true' -NoNewline
         Set-Content -Path (Join-Path $profile.HotkeyDir 'horon-agent-hotkey.ps1') -Value 'legacy listener' -NoNewline
         Set-Content -Path $profile.StartupShortcutPath -Value 'startup shortcut' -NoNewline
@@ -322,6 +351,7 @@ try {
         Assert-PathMissing $oldLauncherPath 'uninstall should remove renamed live-upgrade launchers'
         Assert-PathMissing $profile.InstallDir 'uninstall should remove the empty launcher directory'
         Assert-PathMissing $profile.BuildsDir 'uninstall should remove installed build binaries'
+        Assert-PathMissing $downloadCacheDir 'uninstall should remove downloaded release archive cache'
         Assert-PathMissing $profile.StartupShortcutPath 'uninstall should remove the launch-hotkey Startup shortcut'
         Assert-PathMissing (Join-Path $profile.HotkeyDir 'horon-agent-hotkey.ps1') 'uninstall should remove legacy launch-hotkey artifacts'
         Assert-PathExists (Join-Path $profile.HoronAgentHome 'config.toml') 'uninstall without -Purge should keep user data'

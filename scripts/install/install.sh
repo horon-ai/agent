@@ -8,25 +8,32 @@ tmpdir=""
 # Holds the pid of the one optional transfer that runs beside the required
 # download. It is the transfer process itself, so it can be stopped directly.
 background_fetch_pid=""
+# Holds the pid of a parallel archive listing check while extracting the
+# bootstrap executable on platforms that decompress without an intermediate tar.
+bootstrap_list_pid=""
 
 info() { printf '\033[1;34m%s\033[0m\n' "$*"; }
 warn() { printf 'warning: %s\n' "$*" >&2; }
 err()  { printf '\033[1;31merror: %s\033[0m\n' "$*" >&2; exit 1; }
 
 valid_release_tag() {
-  printf '%s' "$1" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+([+.-][[:alnum:].-]+)?$'
+  [[ "$1" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([+.-][[:alnum:].-]+)?$ ]]
 }
 
 sha256_file() {
   file="$1"
-  if command -v sha256sum >/dev/null 2>&1; then
-    sha256sum "$file" | awk '{print tolower($1)}'
-  elif command -v shasum >/dev/null 2>&1; then
-    shasum -a 256 "$file" | awk '{print tolower($1)}'
-  elif command -v openssl >/dev/null 2>&1; then
+  # macOS ships Perl shasum and native LibreSSL openssl; openssl uses hardware
+  # SHA-256 acceleration and is several times faster on release archives.
+  if [ "$OS" = "Darwin" ] && command -v openssl >/dev/null 2>&1; then
     openssl dgst -sha256 "$file" | awk '{print tolower($NF)}'
+  elif command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$file" | awk '{print tolower($1)}'
   elif command -v sha256 >/dev/null 2>&1; then
     sha256 -q "$file" | awk '{print tolower($1)}'
+  elif command -v openssl >/dev/null 2>&1; then
+    openssl dgst -sha256 "$file" | awk '{print tolower($NF)}'
+  elif command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "$file" | awk '{print tolower($1)}'
   else
     return 1
   fi
@@ -44,6 +51,11 @@ install_exit() {
     kill "$background_fetch_pid" 2>/dev/null
     wait "$background_fetch_pid" 2>/dev/null
     background_fetch_pid=""
+  fi
+  if [ -n "$bootstrap_list_pid" ]; then
+    kill "$bootstrap_list_pid" 2>/dev/null
+    wait "$bootstrap_list_pid" 2>/dev/null
+    bootstrap_list_pid=""
   fi
   [ -z "$tmpdir" ] || rm -rf "$tmpdir"
   exit "$status"
@@ -170,7 +182,7 @@ if [ -x "$launcher_path" ]; then
 fi
 
 if [ -n "$EXISTING" ]; then
-  if echo "$EXISTING" | grep -qF "$version"; then
+  if [[ "$EXISTING" == *"$version"* ]]; then
     info "horon-agent $VERSION is already installed — reinstalling"
   else
     info "Updating horon-agent ${EXISTING#horon-agent } → $VERSION"
@@ -198,7 +210,7 @@ fetch_release_asset() {
 manifest_digest() {
   digest=$(awk -v asset="$1" '$2 == asset || $2 == "*" asset { print tolower($1); exit }' \
     "$assets_dir/SHA256SUMS") || return 1
-  printf '%s' "$digest" | grep -Eq '^[0-9a-f]{64}$' || return 1
+  [[ "$digest" =~ ^[0-9a-f]{64}$ ]] || return 1
   printf '%s' "$digest"
 }
 
@@ -243,11 +255,11 @@ verify_asset_checksum() {
 # instead of copied a second time, and no entry is ever visible half-written.
 # Windows keeps its current path; install.ps1 is unchanged.
 
-# Read the owner and octal permissions from one stat of the same object.
+# Read the owner and octal permissions from one stat across one or more paths.
 cache_metadata() {
   case "$OS" in
-    Darwin|FreeBSD) stat -f '%u %Lp' "$1" 2>/dev/null ;;
-    *) stat -c '%u %a' "$1" 2>/dev/null ;;
+    Darwin|FreeBSD) stat -f '%u %Lp' "$@" 2>/dev/null || stat -c '%u %a' "$@" 2>/dev/null ;;
+    *) stat -c '%u %a' "$@" 2>/dev/null || stat -f '%u %Lp' "$@" 2>/dev/null ;;
   esac
 }
 
@@ -264,7 +276,8 @@ path_private() {
 # or one whose owner or mode cannot be read, is skipped rather than written to:
 # an uncertain environment then costs a download and never a new risk.
 prepare_asset_cache() {
-  local cache_root=${1%/} parent ancestor metadata mode owner directory
+  local cache_root=${1%/} parent ancestor ancestor_meta mode owner directory meta_count
+  local -a ancestors=()
   [[ $cache_root == /* && ${cache_root##*/} != . && ${cache_root##*/} != .. ]] || return 0
   parent=${cache_root%/*}
   [[ -d $parent && ! -L $parent ]] && path_private "$parent" || return 0
@@ -272,14 +285,22 @@ prepare_asset_cache() {
   cache_root="$parent/${cache_root##*/}"
   ancestor=${parent%/*}
   while [[ -n $ancestor ]]; do
-    metadata=$(cache_metadata "$ancestor") || return 0
-    owner=${metadata%% *}
-    mode=${metadata#* }
-    [[ $owner == "$EUID" || $owner == 0 ]] && [[ $mode =~ ^[0-7]{3,4}$ ]] || return 0
-    # A root-owned sticky temporary directory protects each private child from replacement.
-    (( (8#$mode & 0022) == 0 || (owner == 0 && (8#$mode & 01000) != 0) )) || return 0
+    ancestors+=("$ancestor")
     ancestor=${ancestor%/*}
   done
+  if [ "${#ancestors[@]}" -gt 0 ]; then
+    ancestor_meta=$(cache_metadata "${ancestors[@]}") || return 0
+    meta_count=0
+    while IFS=' ' read -r owner mode; do
+      [[ $owner == "$EUID" || $owner == 0 ]] && [[ $mode =~ ^[0-7]{3,4}$ ]] || return 0
+      # A root-owned sticky temporary directory protects each private child from replacement.
+      (( (8#$mode & 0022) == 0 || (owner == 0 && (8#$mode & 01000) != 0) )) || return 0
+      meta_count=$((meta_count + 1))
+    done <<EOF
+$ancestor_meta
+EOF
+    [ "$meta_count" -eq "${#ancestors[@]}" ] || return 0
+  fi
   for directory in "$cache_root" "$cache_root/horon-agent" "$cache_root/horon-agent/release"; do
     [[ ! -L $directory ]] || return 0
     if [[ ! -d $directory ]]; then
@@ -303,7 +324,19 @@ use_cached_asset() {
   path_private "$cache_entry" || return 1
   cache_copy="$assets_dir/.$1.cached"
   rm -f "$cache_copy"
-  if ! cp "$cache_entry" "$cache_copy" 2>/dev/null; then
+  # Copy-on-write clones (APFS `cp -c`, Linux `--reflink=auto`) still yield an
+  # independent inode isolated from subsequent edits to the cache entry.
+  if [ "$OS" = "Darwin" ]; then
+    cp -c "$cache_entry" "$cache_copy" 2>/dev/null || cp "$cache_entry" "$cache_copy" 2>/dev/null || {
+      rm -f "$cache_copy"
+      return 1
+    }
+  elif [ "$OS" = "Linux" ]; then
+    cp --reflink=auto "$cache_entry" "$cache_copy" 2>/dev/null || cp "$cache_entry" "$cache_copy" 2>/dev/null || {
+      rm -f "$cache_copy"
+      return 1
+    }
+  elif ! cp "$cache_entry" "$cache_copy" 2>/dev/null; then
     rm -f "$cache_copy"
     return 1
   fi
@@ -455,10 +488,11 @@ extract_bootstrap_members() {
   done
 }
 
-# Validate the complete listing before writing any bootstrap file. Only file
+# Validate the complete listing before running any bootstrap file. Only file
 # contents go into the private directory; tar never extracts an archive tree.
 extract_bootstrap_executable() {
   local archive="$1" image="" members member name
+  local speculative_member="" speculative_ok=false members_file="" list_status=0
   shift
   # The listing must come out of one readable input, and a name it does not
   # allow fails the install here, whichever input answered. A damaged image is
@@ -471,8 +505,33 @@ extract_bootstrap_executable() {
     fi
   fi
   if [ -z "$image" ]; then
-    members=$(tar -tzf "$archive" 2>/dev/null) \
-      || err "Downloaded agent archive is not a readable tar.gz file"
+    # On macOS and FreeBSD (which skip the intermediate tar image), overlap the
+    # full-archive listing check with streaming the single fixed executable name
+    # via stdout. No unexpected archive path is ever created, and the full
+    # member list is still validated before this function returns.
+    if [ "$OS" = "Darwin" ] || [ "$OS" = "FreeBSD" ]; then
+      speculative_member="${ARTIFACT}${EXE}"
+      members_file="$tmpdir/bootstrap.members"
+      tar -tzf "$archive" > "$members_file" 2>/dev/null &
+      bootstrap_list_pid=$!
+      if tar -xOf "$archive" "$speculative_member" > "$bootstrap_dir/$speculative_member" 2>/dev/null \
+        && [ -s "$bootstrap_dir/$speculative_member" ]; then
+        speculative_ok=true
+      else
+        rm -f -- "$bootstrap_dir/$speculative_member"
+      fi
+      wait "$bootstrap_list_pid" || list_status=$?
+      bootstrap_list_pid=""
+      if [ "$list_status" -ne 0 ]; then
+        rm -f -- "$bootstrap_dir/$speculative_member" "$members_file"
+        err "Downloaded agent archive is not a readable tar.gz file"
+      fi
+      members=$(cat "$members_file")
+      rm -f -- "$members_file"
+    else
+      members=$(tar -tzf "$archive" 2>/dev/null) \
+        || err "Downloaded agent archive is not a readable tar.gz file"
+    fi
   fi
   [ -n "$members" ] || err "Downloaded agent archive is empty"
   # Collect literal member arguments, including a leading ./ on older archives.
@@ -480,7 +539,10 @@ extract_bootstrap_executable() {
     name="${member#./}"
     [ -n "$name" ] || continue
     case "$name" in
-      */*|.|..) err "Downloaded agent archive contains an unexpected path: $member" ;;
+      */*|.|..)
+        [ -z "$speculative_member" ] || rm -f -- "$bootstrap_dir/$speculative_member"
+        err "Downloaded agent archive contains an unexpected path: $member"
+        ;;
     esac
     case "$name" in
       "$ARTIFACT"|"$ARTIFACT$EXE"|"$ARTIFACT.bin"|libssl.so*|libcrypto.so*)
@@ -492,6 +554,7 @@ extract_bootstrap_executable() {
         # and skipped rather than treated as an unexpected name.
         ;;
       *)
+        [ -z "$speculative_member" ] || rm -f -- "$bootstrap_dir/$speculative_member"
         err "Downloaded agent archive contains an unexpected member: $member"
         ;;
     esac
@@ -499,6 +562,12 @@ extract_bootstrap_executable() {
 $members
 EOF
   [ "$#" -gt 0 ] || err "Downloaded agent archive did not contain ${ARTIFACT}${EXE}"
+  if [ "$speculative_ok" = true ]; then
+    if [ "$#" -eq 1 ] && [ "$1" = "$speculative_member" ]; then
+      return 0
+    fi
+    rm -f -- "$bootstrap_dir/$speculative_member"
+  fi
   if [ -n "$image" ]; then
     if extract_bootstrap_members "$image" -xf "$@"; then
       rm -f -- "$image"
@@ -634,6 +703,20 @@ if [ -n "$download_mode" ] && [ "$downloaded_from_cache" = false ]; then
   verified_assets+=("$downloaded_asset")
 fi
 
+# Extract the verified agent bootstrap binary before settling any background
+# transfer so extraction overlaps with the remaining network transfer.
+source_binary=""
+bootstrap_bin=""
+if [ "$download_mode" = "tar" ]; then
+  prepare_bootstrap_executable
+  patch_termux_bootstrap
+elif [ "$download_mode" = "bin" ]; then
+  bootstrap_bin="$bootstrap_dir/$bin_name"
+  cp "$assets_dir/$downloaded_asset" "$bootstrap_bin"
+  chmod +x "$bootstrap_bin" 2>/dev/null || true
+  patch_termux_bootstrap
+fi
+
 # >>> horon-tui
 # Settle the client before the handoff, so the release executable only ever sees
 # a complete, verified archive. A transfer still running is waited on here, and
@@ -679,17 +762,7 @@ fi
 # version, channels, launcher and metadata with rollback. A failure before that
 # point leaves the previous installation, its settings and its metadata exactly
 # as they were.
-source_binary=""
-bootstrap_bin=""
-if [ "$download_mode" = "tar" ]; then
-  prepare_bootstrap_executable
-  patch_termux_bootstrap
-elif [ "$download_mode" = "bin" ]; then
-  bootstrap_bin="$bootstrap_dir/$bin_name"
-  cp "$assets_dir/$downloaded_asset" "$bootstrap_bin"
-  chmod +x "$bootstrap_bin" 2>/dev/null || true
-  patch_termux_bootstrap
-else
+if [ -z "$download_mode" ]; then
   info "No prebuilt asset found for $ARTIFACT in $VERSION; building from source..."
   command -v git >/dev/null 2>&1 || err "git is required to build from source"
   command -v cargo >/dev/null 2>&1 || err "cargo is required to build from source"
@@ -742,7 +815,8 @@ EOF
   # Aliases must go through the same wrapper so LD_PRELOAD is cleared for them too.
   for alias in horon hrn; do
     alias_path="$INSTALL_DIR/$alias"
-    if [ ! -e "$alias_path" ] || [ -L "$alias_path" ]; then
+    if { [ ! -e "$alias_path" ] && [ ! -L "$alias_path" ]; } ||
+       { [ -L "$alias_path" ] && [ "$(readlink "$alias_path")" = "$builds_dir/current/$bin_name" ]; }; then
       ln -sf "$launcher_path" "$alias_path"
     fi
   done
@@ -751,7 +825,8 @@ EOF
   # preload the same way and follows the current channel's client.
   tui_launcher_path="$INSTALL_DIR/horon-tui"
   if [ -e "$builds_dir/current/horon-tui" ] \
-    && { [ ! -e "$tui_launcher_path" ] || [ -L "$tui_launcher_path" ]; }; then
+    && { { [ ! -e "$tui_launcher_path" ] && [ ! -L "$tui_launcher_path" ]; } ||
+         { [ -L "$tui_launcher_path" ] && [ "$(readlink "$tui_launcher_path")" = "$builds_dir/current/horon-tui" ]; }; }; then
     rm -f "$tui_launcher_path"
     cat > "$tui_launcher_path" <<EOF
 #!/usr/bin/env bash

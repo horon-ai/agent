@@ -131,21 +131,40 @@ pub(super) struct SourcePath {
 
 /// The entries to read for `working_dir`, in precedence order.
 ///
+/// When `dirs_only` is true, sticky `RULES.md` entries (which always have
+/// `always_apply = true` and no globs) are omitted so glob-only lookups do not
+/// stat them.
+///
 /// An entry whose path cannot be named (no home directory, for example) drops
 /// only itself: the other sources still hold usable rules.
 pub(super) fn resolve(working_dir: Option<&Path>, omp_user: bool) -> Vec<SourcePath> {
-    let mut paths = Vec::new();
+    resolve_filtered(working_dir, omp_user, false)
+}
+
+pub(super) fn resolve_dirs_only(working_dir: Option<&Path>, omp_user: bool) -> Vec<SourcePath> {
+    resolve_filtered(working_dir, omp_user, true)
+}
+
+fn resolve_filtered(working_dir: Option<&Path>, omp_user: bool, dirs_only: bool) -> Vec<SourcePath> {
+    let agent_home = crate::storage::horon_agent_dir();
+    let mut paths = Vec::with_capacity(if dirs_only { 7 } else { 10 });
     for row in ROWS {
         if row.switch == Switch::OmpUser && !omp_user {
             continue;
         }
         for entry in row.entries {
+            if dirs_only && !matches!(entry.kind, EntryKind::Dir) {
+                continue;
+            }
             let resolved = match entry.base {
                 Base::Project => Ok(match working_dir {
                     Some(root) => root.join(entry.relative),
                     None => PathBuf::from(entry.relative),
                 }),
-                Base::AgentHome => crate::storage::horon_agent_dir().map(|home| home.join(entry.relative)),
+                Base::AgentHome => match &agent_home {
+                    Ok(home) => Ok(home.join(entry.relative)),
+                    Err(error) => Err(anyhow::anyhow!("{error}")),
+                },
                 Base::UserHome => crate::storage::user_home_path(entry.relative),
             };
             let label = match entry.base {

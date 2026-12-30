@@ -20,16 +20,26 @@ impl<'a> ProviderRegistry<'a> {
             .openai_compatible_profiles
             .read()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .get(profile_id)
-            .cloned()
+            .iter()
+            .find(|(id, _)| id.as_ref() == profile_id)
+            .map(|(_, runtime)| Arc::clone(runtime))
     }
 
     pub(super) fn install_compatible_profile(&self, profile_id: impl Into<String>, runtime: Arc<dyn Provider>) {
-        self.provider
+        let profile_id: Arc<str> = Arc::from(profile_id.into());
+        let mut profiles = self
+            .provider
             .openai_compatible_profiles
             .write()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .insert(profile_id.into(), runtime);
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some((_, existing)) = profiles.iter_mut().find(|(id, _)| *id == profile_id) {
+            *existing = runtime;
+        } else {
+            if profiles.is_empty() {
+                profiles.reserve_exact(1);
+            }
+            profiles.push((profile_id, runtime));
+        }
     }
 
     pub(super) fn active_compatible_profile_id(&self) -> Option<String> {
@@ -37,7 +47,8 @@ impl<'a> ProviderRegistry<'a> {
             .active_openai_compatible_profile
             .read()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .clone()
+            .as_deref()
+            .map(str::to_owned)
     }
 
     pub(super) fn set_active_compatible_profile(&self, profile_id: impl Into<String>) {
@@ -45,7 +56,7 @@ impl<'a> ProviderRegistry<'a> {
             .provider
             .active_openai_compatible_profile
             .write()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(profile_id.into());
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(Arc::from(profile_id.into()));
     }
 
     pub(super) fn active_compatible_profile(&self) -> Option<Arc<dyn Provider>> {

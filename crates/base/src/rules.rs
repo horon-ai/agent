@@ -247,6 +247,19 @@ fn log_disabled_omp_user_once(omp_user: bool) {
 
 /// Effective rules for `(working_dir, is_subagent)` in discovery precedence order.
 pub fn effective_for_session(working_dir: Option<&Path>, is_subagent: bool) -> Vec<Rule> {
+    effective_for_session_inner(working_dir, is_subagent, false)
+}
+
+/// Effective glob-scoped directory rules for `(working_dir, is_subagent)`.
+///
+/// Omits sticky `RULES.md` files (which are always `always_apply = true` and
+/// have no path globs), avoiding unnecessary stat calls on file read/write hot
+/// paths.
+pub fn effective_glob_rules_for_session(working_dir: Option<&Path>, is_subagent: bool) -> Vec<Rule> {
+    effective_for_session_inner(working_dir, is_subagent, true)
+}
+
+fn effective_for_session_inner(working_dir: Option<&Path>, is_subagent: bool, dirs_only: bool) -> Vec<Rule> {
     if filter::disabled() {
         return Vec::new();
     }
@@ -254,7 +267,11 @@ pub fn effective_for_session(working_dir: Option<&Path>, is_subagent: bool) -> V
     let omp_user = crate::config::config().rules.omp_user;
     log_disabled_omp_user_once(omp_user);
 
-    let candidates = overlay_cache::candidates(working_dir, omp_user);
+    let candidates = if dirs_only {
+        overlay_cache::dir_candidates(working_dir, omp_user)
+    } else {
+        overlay_cache::candidates(working_dir, omp_user)
+    };
     let role = if is_subagent { "sub" } else { "main" };
     let allow = filter::allow_list();
 

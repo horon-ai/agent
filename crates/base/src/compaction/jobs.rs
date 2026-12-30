@@ -432,7 +432,7 @@ pub struct JobReport {
 
 #[derive(Debug, Default)]
 pub struct SingleFlight {
-    current: Option<CompactionJob>,
+    current: Option<Box<CompactionJob>>,
     next_id: u64,
     last_applied: Option<u64>,
     cooldown: Cooldown,
@@ -475,13 +475,13 @@ impl SingleFlight {
         }
         self.next_id = self.next_id.saturating_add(1);
         let id = self.next_id;
-        self.current = Some(CompactionJob::start(id, identity, prefix, gate.trigger, now));
+        self.current = Some(Box::new(CompactionJob::start(id, identity, prefix, gate.trigger, now)));
         self.cooldown.mark(now);
         Ok(id)
     }
 
     pub fn current(&self) -> Option<&CompactionJob> {
-        self.current.as_ref()
+        self.current.as_deref()
     }
 
     pub fn is_running(&self) -> bool {
@@ -493,15 +493,15 @@ impl SingleFlight {
     }
 
     pub fn finish(&mut self, job_id: u64) -> Option<CompactionJob> {
-        if self.current.as_ref().is_some_and(|job| job.id == job_id) {
-            self.current.take()
+        if self.current.as_deref().is_some_and(|job| job.id == job_id) {
+            self.current.take().map(|job| *job)
         } else {
             None
         }
     }
 
     pub fn cancel(&mut self, reason: CancelReason) -> Option<CancelledJob> {
-        let job = self.current.take()?;
+        let job = *self.current.take()?;
         Some(CancelledJob { job, reason })
     }
 

@@ -46,11 +46,12 @@ impl OpenAiCompatibleProvider {
     /// only to the official OpenAI host, and the profile's `extra_body` is
     /// merged afterwards, so it still wins on every field.
     pub(super) fn apply_prompt_cache(&self, body: &mut Value, context: Option<&ProviderRequestContext>, model: &str) {
-        if !matches!(self.wire, WireProtocol::ChatCompletions | WireProtocol::Responses) {
+        let shared = &self.shared;
+        if !matches!(shared.wire, WireProtocol::ChatCompletions | WireProtocol::Responses) {
             return;
         }
-        let host = base_url_host(&self.base_url);
-        let key_enabled = self
+        let host = base_url_host(&shared.base_url);
+        let key_enabled = shared
             .prompt_cache_key
             .unwrap_or_else(|| host.as_deref().is_some_and(host_accepts_prompt_cache_key));
         if key_enabled && let Some(scope) = context.and_then(cache_scope) {
@@ -63,13 +64,17 @@ impl OpenAiCompatibleProvider {
             return;
         }
 
-        let options = self.prompt_cache_options.as_ref().and_then(|resolve| resolve(model));
-        let overridden = self
+        let options = shared.prompt_cache_options.as_ref().and_then(|resolve| resolve(model));
+        let overridden = shared
             .extra_body
             .as_ref()
             .and_then(|extra| extra.get(PROMPT_CACHE_OPTIONS_FIELD));
         if let Some(object) = body.as_object_mut() {
-            if let Some(retention) = self.prompt_cache_retention.as_ref().and_then(|resolve| resolve(model)) {
+            if let Some(retention) = shared
+                .prompt_cache_retention
+                .as_ref()
+                .and_then(|resolve| resolve(model))
+            {
                 object.insert(PROMPT_CACHE_RETENTION_FIELD.to_string(), Value::String(retention));
             }
             if overridden.is_none()
@@ -87,7 +92,7 @@ impl OpenAiCompatibleProvider {
             None => options.is_some_and(|options| options.mode == PromptCacheMode::Explicit),
         };
         if explicit {
-            match self.wire {
+            match shared.wire {
                 WireProtocol::ChatCompletions => mark_chat_prompt_cache_breakpoints(body),
                 WireProtocol::Responses => mark_responses_prompt_cache_breakpoints(body),
                 WireProtocol::AnthropicMessages | WireProtocol::GeminiGenerateContent => {}
@@ -100,13 +105,14 @@ impl OpenAiCompatibleProvider {
     /// A rejection only narrows what later requests send; it never widens a
     /// profile that asked for no caching.
     pub(super) fn anthropic_cache_policy(&self, model: &str) -> AnthropicCachePolicy {
-        let state = &self.anthropic_state;
-        if matches!(self.anthropic_cache_retention, AnthropicCacheRetention::Off)
+        let shared = &self.shared;
+        let state = &shared.anthropic_state;
+        if matches!(shared.anthropic_cache_retention, AnthropicCacheRetention::Off)
             || state.drop_breakpoints.load(Ordering::Acquire)
         {
             return AnthropicCachePolicy::default();
         }
-        let ttl = matches!(self.anthropic_cache_retention, AnthropicCacheRetention::Long)
+        let ttl = matches!(shared.anthropic_cache_retention, AnthropicCacheRetention::Long)
             && !state.drop_options.load(Ordering::Acquire)
             && supports_long_cache_retention(model);
         AnthropicCachePolicy {

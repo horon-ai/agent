@@ -36,6 +36,8 @@ on:
       - "crates/platform-windows/src/lib.rs"
       - "src/cli/packages.rs"
       - "src/cli/packages/**"
+      - "src/cli/args/packages.rs"
+      - "tests/pi-extensions.test.mjs"
       - "tests/fixtures/package-example/**"
       - "tests/package_end_to_end.rs"
       - "tests/package_end_to_end/**"
@@ -64,6 +66,8 @@ on:
       - "crates/platform-windows/src/lib.rs"
       - "src/cli/packages.rs"
       - "src/cli/packages/**"
+      - "src/cli/args/packages.rs"
+      - "tests/pi-extensions.test.mjs"
       - "tests/fixtures/package-example/**"
       - "tests/package_end_to_end.rs"
       - "tests/package_end_to_end/**"
@@ -192,6 +196,7 @@ jobs:
               "crates/extension-types/",
               "crates/platform",
               "src/cli/packages",
+              "tests/pi-extensions.test.mjs",
               "tests/fixtures/package-example/",
               "tests/package_end_to_end",
               "scripts/ci/package_compat.py",
@@ -345,6 +350,15 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'the agent binary and its test did not build' }
           & cargo build --locked -p horon-package-example
           if ($LASTEXITCODE -ne 0) { throw 'the example package did not build' }
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        if: matrix.target == 'x86_64-unknown-linux-gnu'
+        with:
+          node-version: '22'
+      - name: Exercise public pi extensions through the agent and ACP
+        if: matrix.target == 'x86_64-unknown-linux-gnu'
+        timeout-minutes: 6
+        run: node --test tests/pi-extensions.test.mjs
 
       - name: Point the test at the built example (Unix)
         if: runner.os != 'Windows'

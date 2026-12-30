@@ -120,7 +120,7 @@ pub async fn validate_direct_bash_policy(
         anyhow::bail!("Blocked: {}\n\nOriginal command: {}", interception.message, command);
     }
 
-    if cfg.tools.git_guard {
+    if cfg.tools.git_guard && crate::tool::git_guard::has_git_invocation(command) {
         let wd = cwd.to_path_buf();
         let cmd = command.to_string();
         if let Ok(Some(refusal)) = tokio::task::spawn_blocking(move || crate::tool::git_guard::review(&cmd, &wd)).await

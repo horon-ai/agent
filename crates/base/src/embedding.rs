@@ -22,6 +22,32 @@ const EMBEDDING_CACHE_CAPACITY: usize = 128;
 /// This is process-wide: all server sessions share one embedding model.
 static EMBEDDER_CACHE: OnceLock<Mutex<EmbedderCache>> = OnceLock::new();
 
+/// Wakes the server's idle-unload monitor when an embedder is loaded.
+static EMBEDDER_LOADED: OnceLock<tokio::sync::Notify> = OnceLock::new();
+
+fn embedder_loaded_notify() -> &'static tokio::sync::Notify {
+    EMBEDDER_LOADED.get_or_init(tokio::sync::Notify::new)
+}
+
+/// Whether this build includes local embeddings and needs the idle-unload monitor.
+pub fn idle_unload_supported() -> bool {
+    true
+}
+
+/// Park until an embedding model is resident in memory so the idle monitor
+/// costs zero wakeups while no model is loaded.
+pub async fn wait_for_load() {
+    loop {
+        let notified = embedder_loaded_notify().notified();
+        tokio::pin!(notified);
+        notified.as_mut().enable();
+        if embedder_cache().lock().is_ok_and(|cache| cache.embedder.is_some()) {
+            return;
+        }
+        notified.await;
+    }
+}
+
 /// Embedding vector type
 pub type EmbeddingVec = backend::EmbeddingVec;
 
@@ -147,6 +173,8 @@ pub fn get_embedder() -> Result<Arc<Embedder>> {
     let now = Instant::now();
     cache.loaded_at = Some(now);
     cache.last_used_at = Some(now);
+    drop(cache);
+    embedder_loaded_notify().notify_waiters();
 
     crate::logging::info("Embedding model loaded into memory");
     crate::runtime_memory_log::emit_event(

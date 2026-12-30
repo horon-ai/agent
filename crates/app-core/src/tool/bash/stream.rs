@@ -163,9 +163,12 @@ where
     // A trailing line with no newline still counts as output, and a command
     // that prints nothing for a while must not hold back what it already
     // printed, so the tick flushes the idle tail of the interval.
-    let mut interval = tokio::time::interval(OUTPUT_DELTA_INTERVAL);
+    // Start both timers one period out so short commands do not pay immediate
+    // t=0 wakeups on every stream.
+    let now = tokio::time::Instant::now();
+    let mut interval = tokio::time::interval_at(now + OUTPUT_DELTA_INTERVAL, OUTPUT_DELTA_INTERVAL);
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    let mut unfinished = tokio::time::interval(UNFINISHED_LINE_INTERVAL);
+    let mut unfinished = tokio::time::interval_at(now + UNFINISHED_LINE_INTERVAL, UNFINISHED_LINE_INTERVAL);
     unfinished.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         tokio::select! {

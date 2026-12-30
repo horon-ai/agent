@@ -12,11 +12,15 @@ use crate::packages::PackageKind;
 
 #[derive(Subcommand, Debug)]
 pub(crate) enum PackageCommand {
-    /// Install one package directory into the shared catalog
+    /// Install a Horon package, pi script or npm: package into the shared catalog
     Install {
-        /// Directory containing extension.toml or plugin.toml
-        #[arg(value_name = "DIR")]
+        /// Horon directory, pi .ts/.js file, or npm:name[@version]
+        #[arg(value_name = "SOURCE")]
         directory: PathBuf,
+
+        /// Discover pi entries in this directory (requires Node.js and npm)
+        #[arg(long)]
+        pi: bool,
 
         /// Scope the package to this canonical project root instead of the user
         #[arg(long, value_name = "DIR")]
@@ -36,6 +40,17 @@ pub(crate) enum PackageCommand {
 
     /// Check every published copy against its recorded hashes
     Verify,
+
+    /// Resume loading a disabled package from its installed copy
+    Enable { id: String },
+
+    /// Run a declared package command in a fresh session without a model call
+    Invoke {
+        /// Package and command, e.g. pi-event-bus:emit
+        name: String,
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        arguments: Vec<String>,
+    },
 
     /// Stop loading a package without removing its copy
     Disable {

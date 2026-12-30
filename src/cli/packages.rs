@@ -8,10 +8,11 @@
 //! install is one atomic rename, so a reader sees a complete generation, not a
 //! half-written one.
 //!
-//! Nothing here loads a provider profile, starts the daemon, checks for updates
-//! or runs a package executable.
+//! Management does not load a provider profile or start a daemon. Only invoke
+//! runs an installed command. Pi imports probe registrations inside QuickJS.
 
 mod daemon;
+mod pi;
 
 use std::path::{Path, PathBuf};
 
@@ -26,14 +27,49 @@ pub(crate) async fn run(action: PackageCommand) -> Result<()> {
     match action {
         PackageCommand::Install {
             directory,
+            pi,
             project,
             replace,
-        } => install(&store, directory, project, replace).await,
+        } => {
+            let prepared = pi::prepare(&directory, pi)?;
+            let source = prepared.as_ref().map_or(directory, |dir| dir.path().join("package"));
+            install(&store, source, project, replace).await
+        }
         PackageCommand::List { kind } => list(&store, kind.map(PackageKind::from)),
         PackageCommand::Verify => verify(&store),
+        PackageCommand::Invoke { name, arguments } => invoke(&name, arguments).await,
+        PackageCommand::Enable { id } => {
+            if daemon::apply(PackageControlOperation::Enable { id: id.clone() })
+                .await?
+                .is_none()
+            {
+                store.enable(&id)?;
+            }
+            println!("Enabled {id}.");
+            Ok(())
+        }
         PackageCommand::Disable { id } => disable(&store, &id).await,
         PackageCommand::Remove { id } => remove(&store, &id).await,
     }
+}
+
+async fn invoke(name: &str, arguments: Vec<String>) -> Result<()> {
+    let (id, command) = name
+        .trim_start_matches('/')
+        .split_once(':')
+        .context("expected package-id:command")?;
+    crate::server::hosted_tenant::enforce_at_startup()?;
+    let cwd = std::env::current_dir()?;
+    let provider = super::provider_init::offline_provider();
+    let registry = crate::tool::Registry::new_with_working_dir(provider.clone(), Some(&cwd)).await;
+    let mut agent = crate::agent::Agent::for_memory_only_run_in(provider, registry, cwd.to_str());
+    let mut args = vec![id.to_owned(), command.to_owned()];
+    args.extend(arguments);
+    let result = crate::server::package_commands::run(&mut agent, &args).await;
+    agent.mark_closed();
+    let (_, text) = result?;
+    println!("{text}");
+    Ok(())
 }
 
 async fn install(store: &PackageStore, directory: PathBuf, project: Option<PathBuf>, replace: bool) -> Result<()> {
@@ -122,7 +158,11 @@ fn describe(record: &PackageRecord) -> String {
         kind_label(record.kind),
         state_label(record.state),
         scope_label(&record.scope),
-        record.source
+        if record.id.starts_with("pi-") && record.name.starts_with("pi: ") {
+            &record.name
+        } else {
+            &record.source
+        }
     )
 }
 

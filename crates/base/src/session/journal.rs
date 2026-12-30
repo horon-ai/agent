@@ -86,3 +86,42 @@ pub(super) struct SessionPersistState {
     /// the stub would replace it with nothing. Survives `reset_persist_state`.
     pub(super) transcript_stripped: bool,
 }
+
+/// Identity of the inputs the cached provider projection was built from.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(super) struct ProviderMessagesCacheKey {
+    pub(super) revision: u64,
+    pub(super) message_len: usize,
+    pub(super) route_digest: u64,
+    pub(super) compaction_generation: u64,
+    pub(super) strip_images: bool,
+    pub(super) image_budget: Option<usize>,
+}
+
+impl ProviderMessagesCacheKey {
+    /// Stable 64-bit fingerprint of every key component.
+    pub(super) fn digest(&self) -> u64 {
+        let mut hash = 0xcbf2_9ce4_8422_2325u64;
+        let mut feed = |value: u64| {
+            hash ^= value;
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        };
+        feed(self.revision);
+        feed(self.message_len as u64);
+        feed(self.route_digest);
+        feed(self.compaction_generation);
+        feed(u64::from(self.strip_images));
+        feed(self.image_budget.map_or(u64::MAX, |budget| budget as u64));
+        hash
+    }
+}
+
+/// Cached provider-facing transcript projection, boxed lazily on first use so
+/// idle sessions allocate zero cache state.
+#[derive(Debug, Clone, Default)]
+pub(super) struct ProviderMessagesCache {
+    pub(super) messages: Vec<crate::message::Message>,
+    pub(super) source_len: usize,
+    pub(super) mode: PersistVectorMode,
+    pub(super) key: ProviderMessagesCacheKey,
+}

@@ -78,6 +78,26 @@ impl ResourceState {
         true
     }
 
+    /// How long until the next reading will be owed, or `None` when no reading
+    /// needs a timer while the client sits idle.
+    pub fn next_poll_in(&self, session: Option<&str>, shown: bool, turn: bool, now: Instant) -> Option<Duration> {
+        let same_session = self.session.as_deref() == session;
+        if session.is_none() || !shown || (same_session && self.unsupported) {
+            return None;
+        }
+        if !same_session {
+            return Some(Duration::ZERO);
+        }
+        if !turn && self.text.is_empty() && self.asked.is_some() {
+            return None;
+        }
+        let Some(asked) = self.asked else {
+            return Some(Duration::ZERO);
+        };
+        let wait_window = if self.waiting { REPLY_TIMEOUT } else { POLL_INTERVAL };
+        Some(wait_window.saturating_sub(now.saturating_duration_since(asked)))
+    }
+
     /// Take one reading for `session`; `None` means the daemon refused the
     /// command. Returns whether the segment changed.
     pub fn answered(&mut self, session: &str, processes: Option<&[ToolProcessUsage]>) -> bool {

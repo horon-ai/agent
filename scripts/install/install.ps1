@@ -150,9 +150,29 @@ function Get-HoronAgentSha256FromManifest {
     return $null
 }
 
+function Get-HoronAgentFileSha256([string]$FilePath) {
+    $stream = $null
+    $sha = $null
+    try {
+        $stream = New-Object -TypeName System.IO.FileStream -ArgumentList @(
+            $FilePath,
+            [System.IO.FileMode]::Open,
+            [System.IO.FileAccess]::Read,
+            [System.IO.FileShare]::Read,
+            1048576
+        )
+        $sha = [System.Security.Cryptography.SHA256]::Create()
+        $hashBytes = $sha.ComputeHash($stream)
+        return ([System.BitConverter]::ToString($hashBytes).Replace('-', '').ToLowerInvariant())
+    } finally {
+        if ($null -ne $sha) { $sha.Dispose() }
+        if ($null -ne $stream) { $stream.Dispose() }
+    }
+}
+
 function Assert-HoronAgentFileChecksum([string]$FilePath, [string]$ExpectedSha256, [string]$AssetName) {
     try {
-        $actual = (Get-FileHash -LiteralPath $FilePath -Algorithm SHA256).Hash.ToLowerInvariant()
+        $actual = Get-HoronAgentFileSha256 -FilePath $FilePath
     } catch {
         Write-Err "Could not calculate SHA256 for ${AssetName}: $_"
     }
@@ -175,6 +195,284 @@ function Invoke-HoronAgentDownload {
     # Keep the preference inside the function when the installer is piped into iex.
     $ProgressPreference = 'SilentlyContinue'
     $null = Invoke-WebRequest -UseBasicParsing -Uri $Uri -OutFile $OutFile
+}
+
+function Format-HoronAgentProcessArgument([string]$Value) {
+    $escaped = $Value -replace '(\\*)"', '$1$1\"'
+    $escaped = $escaped -replace '(\\+)$', '$1$1'
+    return ('"' + $escaped + '"')
+}
+
+function Find-HoronAgentCurlPath {
+    if ($env:HORON_AGENT_DISABLE_CURL -eq "1") {
+        return $null
+    }
+
+    if ($env:SystemRoot) {
+        $systemCurl = Join-Path $env:SystemRoot "System32\curl.exe"
+        if (Test-Path -LiteralPath $systemCurl -PathType Leaf) {
+            return $systemCurl
+        }
+    }
+
+    return $null
+}
+
+function Start-HoronAgentCurlDownload {
+    param(
+        [Parameter(Mandatory = $true)][string]$CurlPath,
+        [Parameter(Mandatory = $true)][string]$Uri,
+        [Parameter(Mandatory = $true)][string]$OutFile
+    )
+
+    $start = New-Object System.Diagnostics.ProcessStartInfo
+    $start.FileName = $CurlPath
+    $start.Arguments = ('-fsSL --retry 2 --connect-timeout 10 -o ' + (Format-HoronAgentProcessArgument $OutFile) + ' ' + (Format-HoronAgentProcessArgument $Uri))
+    $start.UseShellExecute = $false
+    $start.CreateNoWindow = $true
+    $start.RedirectStandardOutput = $true
+    $start.RedirectStandardError = $true
+
+    $process = New-Object System.Diagnostics.Process
+    $process.StartInfo = $start
+    try {
+        if (-not $process.Start()) {
+            $process.Dispose()
+            throw "Could not start curl.exe"
+        }
+        $stdoutTask = $process.StandardOutput.ReadToEndAsync()
+        $stderrTask = $process.StandardError.ReadToEndAsync()
+        return [pscustomobject]@{
+            Process = $process
+            StdoutTask = $stdoutTask
+            StderrTask = $stderrTask
+            OutFile = $OutFile
+            Uri = $Uri
+        }
+    } catch {
+        $process.Dispose()
+        throw
+    }
+}
+
+function Wait-HoronAgentCurlDownload {
+    param(
+        [Parameter(Mandatory = $true)]$Handle,
+        [int]$TimeoutSeconds = 300
+    )
+
+    $process = $Handle.Process
+    try {
+        if (-not $process.WaitForExit($TimeoutSeconds * 1000)) {
+            try { $process.Kill() } catch {}
+            try { $process.WaitForExit() } catch {}
+            Remove-Item -LiteralPath $Handle.OutFile -Force -ErrorAction SilentlyContinue
+            return [pscustomobject]@{
+                Success = $false
+                ExitCode = $null
+                Error = "download timed out after ${TimeoutSeconds}s"
+            }
+        }
+        $process.WaitForExit()
+        $stderr = ""
+        try { $stderr = $Handle.StderrTask.GetAwaiter().GetResult().Trim() } catch {}
+        try { [void]$Handle.StdoutTask.GetAwaiter().GetResult() } catch {}
+        $exitCode = $process.ExitCode
+        if ($exitCode -ne 0) {
+            Remove-Item -LiteralPath $Handle.OutFile -Force -ErrorAction SilentlyContinue
+            return [pscustomobject]@{
+                Success = $false
+                ExitCode = $exitCode
+                Error = if ($stderr) { $stderr } else { "curl exited with code $exitCode" }
+            }
+        }
+        return [pscustomobject]@{
+            Success = $true
+            ExitCode = 0
+            Error = $null
+        }
+    } finally {
+        $process.Dispose()
+    }
+}
+
+function Stop-HoronAgentBackgroundDownload {
+    param($Handle)
+    if ($null -eq $Handle -or $null -eq $Handle.Process) {
+        return
+    }
+    try {
+        if (-not $Handle.Process.HasExited) {
+            $Handle.Process.Kill()
+            [void]$Handle.Process.WaitForExit(5000)
+        }
+    } catch {
+    } finally {
+        try { $Handle.Process.Dispose() } catch {}
+    }
+}
+
+function Invoke-HoronAgentFastDownload {
+    param(
+        [Parameter(Mandatory = $true)][string]$Uri,
+        [Parameter(Mandatory = $true)][string]$OutFile
+    )
+
+    $curlPath = Find-HoronAgentCurlPath
+    if ($curlPath) {
+        $handle = Start-HoronAgentCurlDownload -CurlPath $curlPath -Uri $Uri -OutFile $OutFile
+        $result = Wait-HoronAgentCurlDownload -Handle $handle
+        if (-not $result.Success) {
+            throw "Failed to download ${Uri}: $($result.Error)"
+        }
+        return
+    }
+
+    Invoke-HoronAgentDownload -Uri $Uri -OutFile $OutFile
+}
+
+function Resolve-HoronAgentManifestCandidates {
+    param(
+        [Parameter(Mandatory = $true)][string]$ManifestText,
+        [Parameter(Mandatory = $true)][string]$Artifact
+    )
+
+    $candidates = @()
+    foreach ($candidate in @(
+        @{ Name = "$Artifact.tar.gz"; Mode = "tar" },
+        @{ Name = "$Artifact.exe"; Mode = "bin" }
+    )) {
+        $sha = Get-HoronAgentSha256FromManifest -ManifestText $ManifestText -AssetName $candidate.Name
+        if ($sha) {
+            $candidates += [pscustomobject]@{
+                Name = $candidate.Name
+                Mode = $candidate.Mode
+                Sha256 = $sha
+            }
+        }
+    }
+    return $candidates
+}
+
+function Test-HoronAgentReparsePoint([string]$Path) {
+    if (-not $Path -or -not (Test-Path -LiteralPath $Path)) {
+        return $false
+    }
+    try {
+        $item = Get-Item -LiteralPath $Path -Force -ErrorAction Stop
+        return [bool]($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint)
+    } catch {
+        return $true
+    }
+}
+
+function Get-HoronAgentAssetCacheDir {
+    if ($env:HORON_AGENT_NO_DOWNLOAD_CACHE -eq "1") {
+        return $null
+    }
+
+    $localAppData = Get-HoronAgentLocalAppDataDir
+    if (-not $localAppData) {
+        return $null
+    }
+
+    if (-not (Test-Path -LiteralPath $localAppData -PathType Container) -or (Test-HoronAgentReparsePoint $localAppData)) {
+        return $null
+    }
+
+    $dir = $localAppData
+    foreach ($segment in @("horon-agent", "cache", "release")) {
+        $dir = Join-Path $dir $segment
+        if (Test-Path -LiteralPath $dir) {
+            if (-not (Test-Path -LiteralPath $dir -PathType Container) -or (Test-HoronAgentReparsePoint $dir)) {
+                return $null
+            }
+        } else {
+            try {
+                New-Item -ItemType Directory -Path $dir -Force -ErrorAction Stop | Out-Null
+            } catch {
+                return $null
+            }
+            if (Test-HoronAgentReparsePoint $dir) {
+                return $null
+            }
+        }
+    }
+    return $dir
+}
+
+function Use-HoronAgentCachedAsset {
+    param(
+        [AllowNull()][AllowEmptyString()][string]$CacheDir,
+        [Parameter(Mandatory = $true)][string]$AssetName,
+        [Parameter(Mandatory = $true)][string]$ExpectedSha256,
+        [Parameter(Mandatory = $true)][string]$AssetsDir
+    )
+
+    if (-not $CacheDir -or -not $ExpectedSha256) {
+        return $false
+    }
+
+    $cacheEntry = Join-Path $CacheDir $AssetName
+    if (-not (Test-Path -LiteralPath $cacheEntry -PathType Leaf) -or (Test-HoronAgentReparsePoint $cacheEntry)) {
+        return $false
+    }
+
+    # Copy the cached bytes into the private temporary asset directory and hash
+    # that isolated copy against the manifest fetched in this run.
+    $cacheCopy = Join-Path $AssetsDir (".$AssetName.cached")
+    try {
+        [System.IO.File]::Copy($cacheEntry, $cacheCopy, $true)
+        $actual = Get-HoronAgentFileSha256 -FilePath $cacheCopy
+        if ($actual -ne $ExpectedSha256) {
+            Remove-Item -LiteralPath $cacheCopy -Force -ErrorAction SilentlyContinue
+            return $false
+        }
+        $destPath = Join-Path $AssetsDir $AssetName
+        Move-Item -LiteralPath $cacheCopy -Destination $destPath -Force
+        return $true
+    } catch {
+        Remove-Item -LiteralPath $cacheCopy -Force -ErrorAction SilentlyContinue
+        return $false
+    }
+}
+
+function Publish-HoronAgentCachedAsset {
+    param(
+        [AllowNull()][AllowEmptyString()][string]$CacheDir,
+        [Parameter(Mandatory = $true)][string]$AssetName,
+        [Parameter(Mandatory = $true)][string]$AssetsDir
+    )
+
+    if (-not $CacheDir) {
+        return
+    }
+    if (-not (Test-Path -LiteralPath $CacheDir -PathType Container) -or (Test-HoronAgentReparsePoint $CacheDir)) {
+        return
+    }
+
+    $source = Join-Path $AssetsDir $AssetName
+    if (-not (Test-Path -LiteralPath $source -PathType Leaf) -or (Test-HoronAgentReparsePoint $source)) {
+        return
+    }
+
+    $entry = Join-Path $CacheDir $AssetName
+    if (Test-Path -LiteralPath $entry) {
+        if (Test-Path -LiteralPath $entry -PathType Container) {
+            return
+        }
+        if (Test-HoronAgentReparsePoint $entry) {
+            try { [System.IO.File]::Delete($entry) } catch { return }
+        }
+    }
+
+    $tempEntry = Join-Path $CacheDir (".$AssetName.$([guid]::NewGuid().ToString('N')).tmp")
+    try {
+        Move-Item -LiteralPath $source -Destination $tempEntry -Force
+        Move-Item -LiteralPath $tempEntry -Destination $entry -Force
+    } catch {
+        Remove-Item -LiteralPath $tempEntry -Force -ErrorAction SilentlyContinue
+    }
 }
 
 function Get-HoronAgentLocalAppDataDir {
@@ -319,7 +617,7 @@ namespace HoronAgent {
     }
 
     $result = [UIntPtr]::Zero
-    [HoronAgent.EnvironmentBroadcast]::SendMessageTimeout([IntPtr]0xffff, 0x001A, [UIntPtr]::Zero, "Environment", 0x0002, 5000, [ref]$result) | Out-Null
+    [HoronAgent.EnvironmentBroadcast]::SendMessageTimeout([IntPtr]0xffff, 0x001A, [UIntPtr]::Zero, "Environment", 0x0002, 1000, [ref]$result) | Out-Null
     return $true
 }
 
@@ -772,9 +1070,11 @@ function Get-HoronAgentWindowsArtifact {
 function Expand-HoronAgentBootstrap([string]$Archive, [string]$Member, [string]$Destination) {
     # Stream only the fixed executable member. Never extract archive paths to disk.
     $start = New-Object System.Diagnostics.ProcessStartInfo
-    $start.FileName = "tar"
-    $start.Arguments = '-xzOf "' + $Archive.Replace('"', '\"') + '" "' + $Member + '"'
+    $systemTar = if ($env:SystemRoot) { Join-Path $env:SystemRoot "System32\tar.exe" } else { $null }
+    $start.FileName = if ($systemTar -and (Test-Path -LiteralPath $systemTar -PathType Leaf)) { $systemTar } else { "tar" }
+    $start.Arguments = '-xzOf ' + (Format-HoronAgentProcessArgument $Archive) + ' ' + (Format-HoronAgentProcessArgument $Member)
     $start.UseShellExecute = $false
+    $start.CreateNoWindow = $true
     $start.RedirectStandardOutput = $true
     $start.RedirectStandardError = $true
     $process = New-Object System.Diagnostics.Process
@@ -782,7 +1082,7 @@ function Expand-HoronAgentBootstrap([string]$Archive, [string]$Member, [string]$
     $output = [System.IO.File]::Create($Destination)
     try {
         if (-not $process.Start()) { Write-Err "Could not start archive reader" }
-        $copy = $process.StandardOutput.BaseStream.CopyToAsync($output)
+        $copy = $process.StandardOutput.BaseStream.CopyToAsync($output, 1048576)
         $errors = $process.StandardError.ReadToEndAsync()
         if (-not $process.WaitForExit(60000)) {
             $process.Kill()
@@ -851,6 +1151,7 @@ Write-Info "  launcher: $LauncherPath"
 $TempDir = Join-Path $env:TEMP "horon-agent-install-$(Get-Random)"
 New-Item -ItemType Directory -Path $TempDir -Force | Out-Null
 
+$tuiDownloadHandle = $null
 try {
 $AssetsDir = Join-Path $TempDir "assets"
 New-Item -ItemType Directory -Path $AssetsDir | Out-Null
@@ -864,79 +1165,145 @@ if ($ReleaseAssetsDir) {
     }
     Copy-Item -LiteralPath $source -Destination $checksumPath
 } else {
-    Invoke-HoronAgentDownload -Uri "$DownloadBase/$checksumName" -OutFile $checksumPath
+    Invoke-HoronAgentFastDownload -Uri "$DownloadBase/$checksumName" -OutFile $checksumPath
 }
 $Checksums = [System.IO.File]::ReadAllText($checksumPath)
+$AssetCacheDir = if ($ReleaseAssetsDir -or $ResolvedArtifactExePath -or $ResolvedArtifactTgzPath) { $null } else { Get-HoronAgentAssetCacheDir }
 $DownloadMode = ""
-$DownloadPath = Join-Path $TempDir "horon-agent.download"
-
-if ($ResolvedArtifactExePath) {
-    Write-Info "Using local artifact exe: $ResolvedArtifactExePath"
-    Copy-Item -Path $ResolvedArtifactExePath -Destination $DownloadPath -Force
-    $DownloadMode = "bin"
-} elseif ($ResolvedArtifactTgzPath) {
-    Write-Info "Using local artifact archive: $ResolvedArtifactTgzPath"
-    Copy-Item -Path $ResolvedArtifactTgzPath -Destination $DownloadPath -Force
-    $DownloadMode = "tar"
-} else {
-    foreach ($candidate in @(
-        @{ Name = "$Artifact.exe"; Mode = "bin" },
-        @{ Name = "$Artifact.tar.gz"; Mode = "tar" }
-    )) {
-        try {
-            Write-Info "Downloading $($candidate.Name) from $DownloadBase..."
-            Invoke-HoronAgentDownload -Uri "$DownloadBase/$($candidate.Name)" -OutFile $DownloadPath
-            $DownloadMode = $candidate.Mode
-            break
-        } catch {}
-    }
-}
-
-if ($DownloadMode) {
-    $downloadedAssetName = if ($DownloadMode -eq "bin") { "$Artifact.exe" } else { "$Artifact.tar.gz" }
-    $expectedSha256 = Get-HoronAgentSha256FromManifest -ManifestText $Checksums -AssetName $downloadedAssetName
-    if (-not $expectedSha256) { Write-Err "SHA256SUMS must list $downloadedAssetName exactly once" }
-    Assert-HoronAgentFileChecksum -FilePath $DownloadPath -ExpectedSha256 $expectedSha256 -AssetName $downloadedAssetName | Out-Null
-    Copy-Item -LiteralPath $DownloadPath -Destination (Join-Path $AssetsDir $downloadedAssetName)
-}
+$downloadedAssetName = ""
+$agentAssetPath = ""
+$agentFromCache = $false
+$verifiedDownloadedAssets = @()
 
 # The interactive client ships as its own archive beside the agent. It is
 # optional: a release that predates it, or a platform that does not publish it,
-# installs the headless agent alone. The release executable stages whatever
-# verified archives it finds in the assets directory, so the TUI is only
-# downloaded and checked here, never run.
+# installs the headless agent alone. When downloading remotely, start its
+# transfer right after SHA256SUMS so it overlaps with the agent download and
+# bootstrap extraction instead of adding a serial round trip afterwards.
+$tuiArtifact = $Artifact -replace '^horon-agent-', 'horon-tui-'
+$tuiArchive = "$tuiArtifact.tar.gz"
+$tuiPath = Join-Path $AssetsDir $tuiArchive
+$tuiExpected = Get-HoronAgentSha256FromManifest -ManifestText $Checksums -AssetName $tuiArchive
+$tuiState = "unpublished"
+$tuiDownloadError = $null
+
+$manifestCandidates = @()
+if (-not $ResolvedArtifactExePath -and -not $ResolvedArtifactTgzPath) {
+    $manifestCandidates = @(Resolve-HoronAgentManifestCandidates -ManifestText $Checksums -Artifact $Artifact)
+    if (-not $ReleaseAssetsDir -and $manifestCandidates.Count -gt 0 -and $tuiExpected) {
+        if (Use-HoronAgentCachedAsset -CacheDir $AssetCacheDir -AssetName $tuiArchive -ExpectedSha256 $tuiExpected -AssetsDir $AssetsDir) {
+            $tuiState = "cached"
+        } else {
+            $curlPath = Find-HoronAgentCurlPath
+            if ($curlPath) {
+                try {
+                    $tuiDownloadHandle = Start-HoronAgentCurlDownload -CurlPath $curlPath -Uri "$DownloadBase/$tuiArchive" -OutFile $tuiPath
+                    $tuiState = "pending"
+                } catch {
+                    $tuiDownloadError = $_.Exception.Message
+                    $tuiState = "unavailable"
+                }
+            } else {
+                $tuiState = "serial"
+            }
+        }
+    }
+}
+
+if ($ResolvedArtifactExePath) {
+    Write-Info "Using local artifact exe: $ResolvedArtifactExePath"
+    $downloadedAssetName = "$Artifact.exe"
+    $agentAssetPath = Join-Path $AssetsDir $downloadedAssetName
+    Copy-Item -LiteralPath $ResolvedArtifactExePath -Destination $agentAssetPath -Force
+    $DownloadMode = "bin"
+} elseif ($ResolvedArtifactTgzPath) {
+    Write-Info "Using local artifact archive: $ResolvedArtifactTgzPath"
+    $downloadedAssetName = "$Artifact.tar.gz"
+    $agentAssetPath = Join-Path $AssetsDir $downloadedAssetName
+    Copy-Item -LiteralPath $ResolvedArtifactTgzPath -Destination $agentAssetPath -Force
+    $DownloadMode = "tar"
+} else {
+    foreach ($candidate in $manifestCandidates) {
+        if (Use-HoronAgentCachedAsset -CacheDir $AssetCacheDir -AssetName $candidate.Name -ExpectedSha256 $candidate.Sha256 -AssetsDir $AssetsDir) {
+            $downloadedAssetName = $candidate.Name
+            $agentAssetPath = Join-Path $AssetsDir $downloadedAssetName
+            $DownloadMode = $candidate.Mode
+            $agentFromCache = $true
+            Write-Info "Using cached, SHA256 verified: $downloadedAssetName"
+            break
+        }
+        $targetPath = Join-Path $AssetsDir $candidate.Name
+        try {
+            Write-Info "Downloading $($candidate.Name) from $DownloadBase..."
+            Invoke-HoronAgentFastDownload -Uri "$DownloadBase/$($candidate.Name)" -OutFile $targetPath
+            $downloadedAssetName = $candidate.Name
+            $agentAssetPath = $targetPath
+            $DownloadMode = $candidate.Mode
+            break
+        } catch {
+            Remove-Item -LiteralPath $targetPath -Force -ErrorAction SilentlyContinue
+        }
+    }
+}
+
+if ($DownloadMode -and -not $agentFromCache) {
+    $expectedSha256 = Get-HoronAgentSha256FromManifest -ManifestText $Checksums -AssetName $downloadedAssetName
+    if (-not $expectedSha256) { Write-Err "SHA256SUMS must list $downloadedAssetName exactly once" }
+    Assert-HoronAgentFileChecksum -FilePath $agentAssetPath -ExpectedSha256 $expectedSha256 -AssetName $downloadedAssetName | Out-Null
+    if (-not $ResolvedArtifactExePath -and -not $ResolvedArtifactTgzPath) {
+        $verifiedDownloadedAssets += $downloadedAssetName
+    }
+}
+
+$DestBin = Join-Path $TempDir "horon-agent.exe"
+$SourceBinary = $null
+
+if ($DownloadMode -eq "tar") {
+    Write-Info "Extracting..."
+    Expand-HoronAgentBootstrap -Archive $agentAssetPath -Member "$Artifact.exe" -Destination $DestBin
+} elseif ($DownloadMode -eq "bin") {
+    Copy-Item -LiteralPath $agentAssetPath -Destination $DestBin -Force
+}
+
 if ($DownloadMode) {
-    $tuiArtifact = $Artifact -replace '^horon-agent-', 'horon-tui-'
-    $tuiArchive = "$tuiArtifact.tar.gz"
-    $tuiPath = Join-Path $AssetsDir $tuiArchive
-    $tuiDownloaded = $false
-    $tuiDownloadError = $null
     if ($ReleaseAssetsDir) {
         $tuiSource = Join-Path $ReleaseAssetsDir $tuiArchive
         if (Test-Path -LiteralPath $tuiSource -PathType Leaf) {
             Copy-Item -LiteralPath $tuiSource -Destination $tuiPath
-            $tuiDownloaded = $true
+            $tuiState = "downloaded"
         } else {
             $tuiDownloadError = "not present in $ReleaseAssetsDir"
+            $tuiState = "unavailable"
         }
-    } else {
+    } elseif ($tuiState -eq "pending" -and $null -ne $tuiDownloadHandle) {
+        $tuiWaitResult = Wait-HoronAgentCurlDownload -Handle $tuiDownloadHandle
+        $tuiDownloadHandle = $null
+        if ($tuiWaitResult.Success) {
+            $tuiState = "downloaded"
+        } else {
+            $tuiDownloadError = $tuiWaitResult.Error
+            $tuiState = "unavailable"
+        }
+    } elseif ($tuiState -eq "serial") {
         try {
             Invoke-HoronAgentDownload -Uri "$DownloadBase/$tuiArchive" -OutFile $tuiPath
-            $tuiDownloaded = $true
+            $tuiState = "downloaded"
         } catch {
             $tuiDownloadError = $_.Exception.Message
+            $tuiState = "unavailable"
         }
     }
 
-    $tuiChecksumFailed = $false
-    if ($tuiDownloaded) {
-        $tuiExpected = Get-HoronAgentSha256FromManifest -ManifestText $Checksums -AssetName $tuiArchive
+    if ($tuiState -eq "cached") {
+        Write-Info "Using cached, SHA256 verified: $tuiArchive"
+    } elseif ($tuiState -eq "downloaded") {
+        $tuiChecksumFailed = $false
         if (-not $tuiExpected) {
             $tuiChecksumFailed = $true
             Write-Warn "skipped the interactive client: SHA256SUMS does not list $tuiArchive"
         } else {
             try {
-                $tuiActual = (Get-FileHash -LiteralPath $tuiPath -Algorithm SHA256).Hash.ToLowerInvariant()
+                $tuiActual = Get-HoronAgentFileSha256 -FilePath $tuiPath
             } catch {
                 $tuiActual = $null
             }
@@ -948,26 +1315,25 @@ if ($DownloadMode) {
                 Write-Warn "skipped the interactive client: SHA256 verification failed for $tuiArchive (expected $tuiExpected, got $tuiActual)"
             } else {
                 Write-Info "Verified SHA256: $tuiArchive"
+                if (-not $ReleaseAssetsDir) {
+                    $verifiedDownloadedAssets += $tuiArchive
+                }
             }
         }
-    }
-
-    if (-not $tuiDownloaded) {
-        Write-Info "the interactive client $tuiArchive is not available ($tuiDownloadError); installing the headless agent alone"
-    } elseif ($tuiChecksumFailed) {
+        if ($tuiChecksumFailed) {
+            Remove-Item -LiteralPath $tuiPath -Force -ErrorAction SilentlyContinue
+        }
+    } else {
         Remove-Item -LiteralPath $tuiPath -Force -ErrorAction SilentlyContinue
+        $tuiReason = if ($tuiDownloadError) { $tuiDownloadError } else { "not listed in SHA256SUMS" }
+        Write-Info "the interactive client $tuiArchive is not available ($tuiReason); installing the headless agent alone"
     }
-}
-
-$DestBin = Join-Path $TempDir "horon-agent.exe"
-$SourceBinary = $null
-
-if ($DownloadMode -eq "tar") {
-    Write-Info "Extracting..."
-    Expand-HoronAgentBootstrap -Archive $DownloadPath -Member "$Artifact.exe" -Destination $DestBin
-} elseif ($DownloadMode -eq "bin") {
-    Move-Item -Path $DownloadPath -Destination $DestBin -Force
 } else {
+    if ($null -ne $tuiDownloadHandle) {
+        Stop-HoronAgentBackgroundDownload -Handle $tuiDownloadHandle
+        $tuiDownloadHandle = $null
+    }
+    Remove-Item -LiteralPath $tuiPath -Force -ErrorAction SilentlyContinue
     if (-not $BuildFromSource) {
         $releaseUrl = "https://github.com/$Repo/releases/tag/$Version"
         Write-Err "No prebuilt $Artifact asset was found in $Version. Check $releaseUrl or rerun the downloaded script with -BuildFromSource. The installer will not start a long source build automatically."
@@ -1021,7 +1387,12 @@ if ($DownloadMode -eq "tar") {
     $SourceBinary = $DestBin
 }
 
-Assert-HoronAgentBinaryCandidate -BinaryPath $DestBin -ExpectedVersion $Version | Out-Null
+# Local artifacts and source builds run a quick pre-staging --version check.
+# Verified remote releases skip the redundant probe because install-release
+# re-verifies SHA256 and checks --version on the staged binary itself.
+if ($ResolvedArtifactExePath -or $ResolvedArtifactTgzPath -or $SourceBinary) {
+    Assert-HoronAgentBinaryCandidate -BinaryPath $DestBin -ExpectedVersion $Version | Out-Null
+}
 
 $oldHome = $env:HORON_HOME
 $oldInstallDir = $env:HORON_AGENT_INSTALL_DIR
@@ -1039,7 +1410,16 @@ try {
     $env:HORON_HOME = $oldHome
     $env:HORON_AGENT_INSTALL_DIR = $oldInstallDir
 }
+
+# Only completed installs may publish their verified downloads into the cache.
+foreach ($verifiedAsset in $verifiedDownloadedAssets) {
+    Publish-HoronAgentCachedAsset -CacheDir $AssetCacheDir -AssetName $verifiedAsset -AssetsDir $AssetsDir
+}
 } finally {
+    if ($null -ne $tuiDownloadHandle) {
+        Stop-HoronAgentBackgroundDownload -Handle $tuiDownloadHandle
+        $tuiDownloadHandle = $null
+    }
     Get-Item -LiteralPath $TempDir -ErrorAction SilentlyContinue |
         Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
 }

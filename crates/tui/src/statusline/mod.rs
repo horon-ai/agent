@@ -485,6 +485,14 @@ pub fn local_minute() -> (u32, u32) {
     (u32::from(now.hour()), u32::from(now.minute()))
 }
 
+/// How long until the local minute shown by [`SegmentId::Time`] rolls over.
+pub fn until_next_minute() -> std::time::Duration {
+    let now = local_now();
+    let secs = u64::from(59u8.saturating_sub(now.second()));
+    let nanos = 1_000_000_000u32.saturating_sub(now.nanosecond());
+    std::time::Duration::new(secs, nanos).max(std::time::Duration::from_millis(1))
+}
+
 /// One visible segment: its id, its text, its display width and its colour.
 #[derive(Debug, Clone)]
 struct Entry {

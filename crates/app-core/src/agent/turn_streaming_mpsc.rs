@@ -63,7 +63,7 @@ impl Agent {
             super::stream_rules::user_turn_index(&self.session),
         );
         self.reset_a2ui_turn();
-        self.last_guardrail_notice = None;
+        self.set_last_guardrail_notice(None);
         let mut recovered_partial_prefix = String::new();
         let mut replay_prefix = None;
 
@@ -168,7 +168,7 @@ impl Agent {
             let window_at_request_start = provider.context_window();
             let credential_at_request_start = provider.active_resolved_credential();
             let resume_session_id = self.provider_session_id.clone();
-            self.last_status_detail = None;
+            self.set_last_status_detail(None);
             let kv_request = prepared.kv_cache_event(self);
             self.begin_kv_cache_monitor_request(&kv_request, &model_at_request_start);
             let _ = event_tx.send(kv_request);
@@ -835,7 +835,7 @@ impl Agent {
                         }
                     }
                     StreamEvent::ConnectionType { connection } => {
-                        self.last_connection_type = Some(connection.clone());
+                        self.cold_mut().last_connection_type = Some(connection.clone());
                         let _ = event_tx.send(ServerEvent::ConnectionType { connection });
                     }
                     StreamEvent::ConnectionPhase { phase } => {
@@ -844,7 +844,7 @@ impl Agent {
                         });
                     }
                     StreamEvent::StatusDetail { detail } => {
-                        self.last_status_detail = Some(detail.clone());
+                        self.set_last_status_detail(Some(detail.clone()));
                         let _ = event_tx.send(ServerEvent::StatusDetail { detail });
                     }
                     StreamEvent::RetryRollback { attempt, max } => {
@@ -1005,7 +1005,7 @@ impl Agent {
                         }
                     }
                     StreamEvent::UpstreamProvider { provider } => {
-                        self.last_upstream_provider = Some(provider.clone());
+                        self.cold_mut().last_upstream_provider = Some(provider.clone());
                         let _ = event_tx.send(ServerEvent::UpstreamProvider { provider });
                     }
                     StreamEvent::Error {
@@ -1219,7 +1219,7 @@ impl Agent {
             // and the model can correct itself on the following round.
             for hit in stream_rule_state.passive_text_hits(&text_content) {
                 let reminder = super::stream_rules::text_passive_reminder(&hit);
-                Self::merge_system_reminder(&mut self.current_turn_system_reminder, &reminder);
+                self.merge_current_turn_reminder(&reminder);
             }
             stream_rule_state.flush_ledger(&mut self.session.stream_rule_ledger);
 

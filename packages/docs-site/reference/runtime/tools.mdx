@@ -832,7 +832,7 @@ Extraction stores memories one session at a time and never merges across session
 
 ## Package tools
 
-An installed extension or plugin can declare tools backed by a native executable or a Node.js script in its `extension.toml`. Installing the package is the consent to run its child process with the user's OS permissions, so no second prompt is added. Each call still goes through the ordinary tool path (`crates/app-core/src/tool/package_tool.rs`).
+An installed extension or plugin can declare tools backed by a native executable, a Node.js script, or a QuickJS-isolated pi extension in its `extension.toml`. Installing the package is the consent to run its child process with the user's OS permissions, so no second prompt is added. Each call still goes through the ordinary tool path (`crates/app-core/src/tool/package_tool.rs`).
 
 | Question | Answer |
 | --- | --- |

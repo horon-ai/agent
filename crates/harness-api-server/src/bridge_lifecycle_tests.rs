@@ -243,3 +243,34 @@ async fn non_hello_first_frame_returns_invalid_request_not_unsupported_version()
     .await
     .expect("handshake error test timed out");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn bridge_stays_open_while_connected_and_exits_after_last_client_leaves() {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        let api_socket = socket_path("idle-exit");
+        let legacy_socket = api_socket.with_file_name("legacy.sock");
+        let idle_exit = Duration::from_millis(120);
+        let bridge = tokio::spawn(run_bridge_with_lifecycle(
+            api_socket.clone(),
+            legacy_socket,
+            writer::WRITE_STALL_DEADLINE,
+            idle_exit,
+            None,
+        ));
+        let client = connect_when_listening(&api_socket).await;
+
+        // While a client remains connected well past `idle_exit`, the bridge stays live.
+        tokio::time::sleep(Duration::from_millis(260)).await;
+        assert!(
+            !bridge.is_finished(),
+            "bridge must stay alive while a client is connected"
+        );
+
+        // Once the last client disconnects, the watchdog wakes and exits after `idle_exit`.
+        drop(client);
+        let result = bridge.await.expect("bridge task panicked");
+        result.expect("bridge exited cleanly after idle timeout");
+    })
+    .await
+    .expect("bridge idle exit test timed out");
+}

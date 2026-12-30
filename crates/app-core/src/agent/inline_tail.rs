@@ -37,13 +37,18 @@ const MAX_SUMMARY_CHARS: usize = 60;
 /// tool markers) plus the live in-progress assistant text.
 #[derive(Debug, Default)]
 pub(crate) struct InlineTailBuffer {
+    inner: Option<Box<InlineTailBufferInner>>,
+}
+
+#[derive(Debug, Default)]
+struct InlineTailBufferInner {
     /// Finished activity lines, oldest first, capped to [`MAX_LINES`].
     committed: VecDeque<String>,
     /// In-progress assistant text for the current stream (replaced wholesale
     /// on every delta, committed at message end, discarded on rollback).
     live: String,
     /// Whether the last committed line is an in-flight tool marker that
-    /// [`Self::finish_tool`] should update in place.
+    /// [`InlineTailBuffer::finish_tool`] should update in place.
     pending_tool_marker: bool,
     /// Shows this worker to the editor that watches its parent.
     child_feed: Option<Arc<Mutex<ChildFeed>>>,
@@ -53,7 +58,12 @@ impl Agent {
     /// Run the turn, letting the feed of a watched swarm worker see its events
     /// before they go on to `event_tx`.
     pub(super) async fn run_watched_turn(&mut self, event_tx: mpsc::UnboundedSender<ServerEvent>) -> Result<()> {
-        let Some(feed) = self.inline_tail.child_feed.clone() else {
+        let Some(feed) = self
+            .inline_tail
+            .inner
+            .as_deref()
+            .and_then(|inner| inner.child_feed.clone())
+        else {
             return self.run_turn_streaming_mpsc(event_tx).await;
         };
         let feed = || feed.lock().unwrap_or_else(PoisonError::into_inner);
@@ -92,29 +102,47 @@ impl Agent {
 
     /// Show this swarm worker, started by `parent`, to the editor watching it.
     pub(crate) fn set_child_feed(&mut self, feed: Option<ChildFeed>) {
-        self.inline_tail.child_feed = feed.map(|feed| Arc::new(Mutex::new(feed)));
+        match feed {
+            Some(feed) => {
+                self.inline_tail.inner.get_or_insert_with(Box::default).child_feed = Some(Arc::new(Mutex::new(feed)));
+            }
+            None => {
+                if let Some(inner) = self.inline_tail.inner.as_deref_mut() {
+                    inner.child_feed = None;
+                }
+            }
+        }
     }
 }
 
 impl InlineTailBuffer {
     /// Replace the live streaming text with the accumulated `text` so far.
     pub(crate) fn set_live(&mut self, text: &str) {
-        self.live.clear();
-        self.live.push_str(text);
+        if text.is_empty() && self.inner.is_none() {
+            return;
+        }
+        let inner = self.inner.get_or_insert_with(Box::default);
+        inner.live.clear();
+        inner.live.push_str(text);
     }
 
     /// Commit the live text into the rolling buffer (end of a message) and
     /// clear it. Empty/whitespace-only live text is discarded.
     pub(crate) fn commit_live(&mut self) {
-        let live = std::mem::take(&mut self.live);
+        let Some(inner) = self.inner.as_deref_mut() else {
+            return;
+        };
+        let live = std::mem::take(&mut inner.live);
         for line in live.lines().filter(|l| !l.trim().is_empty()) {
-            self.push_committed(line.to_string());
+            inner.push_committed(line.to_string());
         }
     }
 
     /// Discard the live text (mid-stream retry rollback replays from the top).
     pub(crate) fn clear_live(&mut self) {
-        self.live.clear();
+        if let Some(inner) = self.inner.as_deref_mut() {
+            inner.live.clear();
+        }
     }
 
     /// Record a tool execution starting. Any live text is committed first so
@@ -127,19 +155,23 @@ impl InlineTailBuffer {
         } else {
             format!("⚙ {name} · {summary}")
         };
-        self.push_committed(marker);
-        self.pending_tool_marker = true;
+        let inner = self.inner.get_or_insert_with(Box::default);
+        inner.push_committed(marker);
+        inner.pending_tool_marker = true;
     }
 
     /// Record the in-flight tool finishing, updating its marker in place with
     /// a duration (and error flag). If the marker was already evicted by
     /// buffer pressure, this is a no-op.
     pub(crate) fn finish_tool(&mut self, elapsed_secs: f64, is_error: bool) {
-        if !self.pending_tool_marker {
+        let Some(inner) = self.inner.as_deref_mut() else {
+            return;
+        };
+        if !inner.pending_tool_marker {
             return;
         }
-        self.pending_tool_marker = false;
-        if let Some(last) = self.committed.back_mut() {
+        inner.pending_tool_marker = false;
+        if let Some(last) = inner.committed.back_mut() {
             let status = if is_error { " ✗" } else { "" };
             last.push_str(&format!(" ({}){status}", humanize_secs(elapsed_secs)));
         }
@@ -148,8 +180,11 @@ impl InlineTailBuffer {
     /// Render the tail for the bus: committed lines then live lines, bounded
     /// to the last [`MAX_LINES`] lines / [`MAX_CHARS`] chars.
     pub(crate) fn render(&self) -> String {
-        let live_lines = self.live.lines().filter(|l| !l.trim().is_empty()).collect::<Vec<_>>();
-        let mut lines: Vec<&str> = self.committed.iter().map(String::as_str).chain(live_lines).collect();
+        let Some(inner) = self.inner.as_deref() else {
+            return String::new();
+        };
+        let live_lines = inner.live.lines().filter(|l| !l.trim().is_empty()).collect::<Vec<_>>();
+        let mut lines: Vec<&str> = inner.committed.iter().map(String::as_str).chain(live_lines).collect();
         if lines.len() > MAX_LINES {
             lines.drain(..lines.len() - MAX_LINES);
         }
@@ -160,7 +195,9 @@ impl InlineTailBuffer {
         }
         tail
     }
+}
 
+impl InlineTailBufferInner {
     fn push_committed(&mut self, line: String) {
         // A new committed line supersedes any pending in-place marker update
         // ordering (finish_tool only touches the true last line).

@@ -41,7 +41,7 @@ impl Agent {
         continues_turn: bool,
         display_role: Option<crate::session::StoredDisplayRole>,
     ) {
-        self.turn_effort_override = None;
+        self.set_turn_effort_override(None);
         let Some(keyword) = self.armed_effort_keyword.take() else {
             return;
         };
@@ -80,7 +80,7 @@ impl Agent {
         {
             return;
         }
-        self.turn_effort_override = Some(target.to_string());
+        self.set_turn_effort_override(Some(target.to_string()));
     }
 }
 

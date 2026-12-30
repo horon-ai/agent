@@ -402,6 +402,7 @@ impl Session {
     /// alone, because the journal already answers the same value after a crash.
     pub fn note_journal_binding(&mut self, binding: Binding) {
         self.event_state.confirmed_binding = Some(Box::new(binding));
+        self.event_state.binding_on_disk = false;
     }
 
     /// Say that a run row stating `binding` is being written while the next save
@@ -409,6 +410,7 @@ impl Session {
     /// with a flush of its own if it did not.
     pub fn expect_journal_binding(&mut self, binding: Binding, landing: RowLanding) {
         self.event_state.expected_row = Some(Box::new((binding, landing)));
+        self.event_state.binding_on_disk = false;
     }
 
     /// The binding a run row for this session should carry.
@@ -497,10 +499,10 @@ impl Session {
 
     pub(super) fn auxiliary_value(&self) -> Value {
         let mut value = serde_json::Map::new();
-        if let Some(source) = &self.event_state.fork_source {
+        if let Some(source) = self.event_state.fork_source.as_deref() {
             value.insert("fork_provenance".into(), source.clone());
         }
-        if !self.persist_state.transcript_stripped {
+        if !self.event_state.persist_state.transcript_stripped {
             if !self.event_state.auxiliary_stripped {
                 value.insert("env_snapshots".into(), json!(self.env_snapshots));
                 value.insert("memory_injections".into(), json!(self.memory_injections));
@@ -509,7 +511,7 @@ impl Session {
             }
             value.insert("compaction".into(), json!(self.compaction));
         }
-        if !self.persist_state.transcript_stripped
+        if !self.event_state.persist_state.transcript_stripped
             && !self.event_state.auxiliary_stripped
             && !self.pruned_tool_results.is_empty()
         {

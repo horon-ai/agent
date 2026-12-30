@@ -73,8 +73,11 @@ fn main() -> ExitCode {
 fn measurement() -> Option<String> {
     let (_sender, receiver) = mpsc::channel();
     let mut app = App::new("scroll bench".to_string(), receiver);
-    // Draw a deterministic status line even when a pair straddles a minute.
-    app.statusline.right.retain(|segment| *segment != SegmentId::Time);
+    // Draw a deterministic status line even when a pair straddles a minute or
+    // crosses a tenth-of-a-second tick on the live turn timer.
+    for side in [&mut app.statusline.left, &mut app.statusline.right] {
+        side.retain(|segment| !matches!(segment, SegmentId::Time | SegmentId::Elapsed));
+    }
     let tool_output_bytes = fill(&mut app);
     let items = app.transcript.items().len();
 

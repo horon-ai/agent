@@ -110,9 +110,12 @@ impl Agent {
 
         let mut verdicts = Vec::with_capacity(calls.len());
         for call in calls {
-            let verdict = self.loop_guard.record_and_decide(&call.name, &call.input);
+            let guard = self
+                .loop_guard
+                .get_or_insert_with(|| Box::new(loop_guard::LoopGuard::new()));
+            let verdict = guard.record_and_decide(&call.name, &call.input);
             if let LoopGuardVerdict::Warn(message) = &verdict {
-                Self::merge_system_reminder(&mut self.current_turn_system_reminder, message);
+                self.merge_current_turn_reminder(message);
             }
             verdicts.push(verdict);
         }
@@ -379,7 +382,7 @@ impl Agent {
     /// The reminder text this turn's request carries, bounded no matter which
     /// writer last set the slot.
     pub(super) fn bounded_turn_reminder(&self) -> Option<String> {
-        let entry = self.current_turn_system_reminder.as_deref()?;
+        let entry = self.cold().and_then(|c| c.current_turn_system_reminder.as_deref())?;
         if entry.trim().is_empty() {
             return None;
         }
@@ -427,7 +430,7 @@ impl Agent {
         // outcome alone cannot name it. This is the one place that observes it.
         self.observe_stop_cause(StopProvenance::LoopGuard);
         // `horon run` reads this to report an unfinished turn and exit 1.
-        self.last_guardrail_notice = Some(notice.to_string());
+        self.set_last_guardrail_notice(Some(notice.to_string()));
         self.add_message_with_display_role(
             Role::Assistant,
             vec![ContentBlock::Text {
@@ -443,7 +446,7 @@ impl Agent {
         // turn's guard set must not leak into the next one. The streaming entry
         // point cleared the reminder before this change; the non-streaming one
         // never did, which leaked a warn message across turns.
-        self.loop_guard.reset();
+        self.loop_guard = None;
         self.begin_turn_state();
         // A new run begins only here, where new external input starts executing.
         // Provider retries, failover switches, and automatic continuations stay
@@ -458,7 +461,7 @@ impl Agent {
         let outcome = AssertUnwindSafe(self.run_turn_inner(print_output, in_flight.as_mut()))
             .catch_unwind()
             .await;
-        self.current_turn_system_reminder = None;
+        self.clear_current_turn_reminder();
         match outcome {
             Ok(result) => {
                 let apply = result.is_ok() && !self.is_graceful_shutdown();
@@ -532,7 +535,7 @@ impl Agent {
             super::stream_rules::user_turn_index(&self.session),
         );
         self.reset_a2ui_turn();
-        self.last_guardrail_notice = None;
+        self.set_last_guardrail_notice(None);
         let mut recovered_partial_prefix = String::new();
         let mut replay_prefix = None;
         let mut recovered_usage = None;
@@ -1040,7 +1043,7 @@ impl Agent {
                         if trace {
                             eprintln!("[trace] connection_type={}", connection);
                         }
-                        self.last_connection_type = Some(connection);
+                        self.cold_mut().last_connection_type = Some(connection);
                     }
                     StreamEvent::ConnectionPhase { phase } => {
                         if trace {
@@ -1051,7 +1054,7 @@ impl Agent {
                         if trace {
                             eprintln!("[trace] status_detail={}", detail);
                         }
-                        self.last_status_detail = Some(detail);
+                        self.set_last_status_detail(Some(detail));
                     }
                     StreamEvent::RetryRollback { attempt, max } => {
                         // Transient transport fault mid-stream; the provider is
@@ -1128,7 +1131,7 @@ impl Agent {
                         if trace {
                             eprintln!("[trace] upstream_provider={}", provider);
                         }
-                        self.last_upstream_provider = Some(provider);
+                        self.cold_mut().last_upstream_provider = Some(provider);
                     }
                     StreamEvent::OpenAIReasoning {
                         id,
@@ -1485,7 +1488,7 @@ impl Agent {
                     visible_text_is_empty && recovered_partial_prefix.trim().is_empty(),
                     !reasoning_content.trim().is_empty(),
                 ) {
-                    self.last_guardrail_notice = Some(notice.clone());
+                    self.set_last_guardrail_notice(Some(notice.clone()));
                     logging::warn(&format!(
                         "{}: turn ended with no visible output (stop_reason={:?})",
                         Self::empty_turn_log_event(stop_reason.as_deref()),
