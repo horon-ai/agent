@@ -994,8 +994,8 @@ jobs:
             -- tui_handoff --nocapture
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent \
-            --timeout 600 --min-passed 3 \
-            -- cli::tern_handoff::tests:: --nocapture
+            --timeout 600 --min-passed 8 \
+            -- cli::tern_handoff:: --nocapture
 
       - name: Run CLI args cohort
         shell: bash
