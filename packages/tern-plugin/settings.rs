@@ -14,6 +14,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+#[path = "launch_args.rs"]
+pub(crate) mod launch_args;
+
 const MAX_SETTINGS_BYTES: u64 = 1024 * 1024;
 const RELOAD_TIMEOUT: Duration = Duration::from_millis(350);
 const IMMEDIATE_FAILURE_WINDOW: Duration = Duration::from_secs(2);
@@ -631,20 +634,17 @@ pub(crate) fn prepend_dir_to_path(dir: &Path, existing_path: Option<&OsStr>) -> 
     Some(joined)
 }
 
-/// Run `tern acp horon <extra_args>` in the current terminal.
-///
-/// Returns `Some(exit_code)` once Tern takes over the chat session, or `None`
-/// when Tern cannot start or rejects `acp` immediately before opening TSP
-/// (for example Tern < 0.7.0), allowing a clean fallback to `horon-tui`.
-pub(crate) fn run_tern_acp(
+fn build_tern_acp_command(
     tern_exe: &Path,
     extra_args: &[OsString],
     cwd: Option<&Path>,
     prepend_path_dir: Option<&Path>,
-) -> Option<i32> {
+    env_vars: &[(String, OsString)],
+) -> Command {
     let mut command = Command::new(tern_exe);
     command.args(["acp", "horon"]).args(extra_args);
     command.env_remove("HORON_TERN_CHAT");
+    command.env_remove(launch_args::ACP_LAUNCH_ENV);
     if let Some(dir) = cwd {
         command.current_dir(dir);
     }
@@ -653,6 +653,28 @@ pub(crate) fn run_tern_acp(
     {
         command.env("PATH", joined);
     }
+    for (key, value) in env_vars {
+        command.env(key, value);
+    }
+    command
+}
+
+/// Run `tern acp horon <extra_args>` in the current terminal with explicit
+/// environment overrides.
+///
+/// Clears any stale inherited `HORON_TERN_CHAT` and
+/// `HORON_AGENT_ACP_LAUNCH_JSON` before applying `env_vars`. Returns
+/// `Some(exit_code)` once Tern takes over the chat session, or `None` when
+/// Tern cannot start or rejects `acp` immediately before opening TSP (for
+/// example Tern < 0.7.0), allowing a clean fallback to `horon-tui`.
+pub(crate) fn run_tern_acp_with_env(
+    tern_exe: &Path,
+    extra_args: &[OsString],
+    cwd: Option<&Path>,
+    prepend_path_dir: Option<&Path>,
+    env_vars: &[(String, OsString)],
+) -> Option<i32> {
+    let mut command = build_tern_acp_command(tern_exe, extra_args, cwd, prepend_path_dir, env_vars);
     let started = Instant::now();
     let mut child = match command.spawn() {
         Ok(child) => child,
@@ -673,5 +695,70 @@ pub(crate) fn run_tern_acp(
         Some(1) if elapsed < IMMEDIATE_FAILURE_WINDOW => None,
         Some(code) => Some(code),
         None => Some(1),
+    }
+}
+
+/// Run `tern acp horon <extra_args>` in the current terminal.
+///
+/// Returns `Some(exit_code)` once Tern takes over the chat session, or `None`
+/// when Tern cannot start or rejects `acp` immediately before opening TSP
+/// (for example Tern < 0.7.0), allowing a clean fallback to `horon-tui`.
+pub(crate) fn run_tern_acp(
+    tern_exe: &Path,
+    extra_args: &[OsString],
+    cwd: Option<&Path>,
+    prepend_path_dir: Option<&Path>,
+) -> Option<i32> {
+    run_tern_acp_with_env(tern_exe, extra_args, cwd, prepend_path_dir, &[])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn run_tern_acp_command_clears_stale_launch_env_and_applies_overrides() {
+        let base = build_tern_acp_command(
+            Path::new("/usr/local/bin/tern"),
+            &[OsString::from("--model"), OsString::from("gpt-5")],
+            Some(Path::new("/tmp/workspace")),
+            None,
+            &[],
+        );
+        let base_args: Vec<&OsStr> = base.get_args().collect();
+        assert_eq!(
+            base_args,
+            vec![
+                OsStr::new("acp"),
+                OsStr::new("horon"),
+                OsStr::new("--model"),
+                OsStr::new("gpt-5"),
+            ]
+        );
+        assert_eq!(base.get_current_dir(), Some(Path::new("/tmp/workspace")));
+        let base_envs: Vec<(&OsStr, Option<&OsStr>)> = base.get_envs().collect();
+        assert!(base_envs.contains(&(OsStr::new("HORON_TERN_CHAT"), None)));
+        assert!(base_envs.contains(&(OsStr::new(launch_args::ACP_LAUNCH_ENV), None)));
+
+        let overrides = vec![
+            (launch_args::SOCKET_ENV.to_owned(), OsString::from("/tmp/h.sock")),
+            (
+                launch_args::ACP_LAUNCH_ENV.to_owned(),
+                OsString::from(r#"{"model_preset":"astra-high"}"#),
+            ),
+        ];
+        let with_env = build_tern_acp_command(Path::new("/usr/local/bin/tern"), &[], None, None, &overrides);
+        let with_envs: Vec<(&OsStr, Option<&OsStr>)> = with_env.get_envs().collect();
+        assert!(with_envs.contains(&(OsStr::new("HORON_TERN_CHAT"), None)));
+        assert!(with_envs.contains(&(OsStr::new(launch_args::SOCKET_ENV), Some(OsStr::new("/tmp/h.sock")))));
+        assert!(with_envs.contains(&(
+            OsStr::new(launch_args::ACP_LAUNCH_ENV),
+            Some(OsStr::new(r#"{"model_preset":"astra-high"}"#)),
+        )));
+
+        assert_eq!(
+            run_tern_acp_with_env(Path::new("/nonexistent/horon-test-tern-binary"), &[], None, None, &[],),
+            None
+        );
     }
 }
