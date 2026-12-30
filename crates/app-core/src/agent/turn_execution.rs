@@ -737,13 +737,14 @@ impl Agent {
             .as_ref()
             .and_then(|c| c.enabled.as_ref())
             .map(|names| names.iter().cloned().collect());
-        let allowed = enabled.as_ref().or(self.allowed_tools.as_ref());
+        let allowed = enabled.as_ref().or(self.allowed_tools.as_deref());
+        let empty = HashSet::new();
         let disabled = if enabled.is_none() {
-            self.disabled_tools.clone()
+            self.disabled_tools.as_ref()
         } else {
-            HashSet::new()
+            &empty
         };
-        let mut tools = self.registry.definitions_filtered(allowed, &disabled).await;
+        let mut tools = self.registry.definitions_filtered(allowed, disabled).await;
         self.include_negotiated_a2ui_tool_def(&mut tools).await;
         self.apply_builtin_load_tiers(&mut tools);
         if apply_mcp_exposure {
@@ -863,7 +864,7 @@ impl Agent {
         let listed_mcp_surface = self.mcp_surface_listed();
         let tools = self
             .registry
-            .definitions_filtered(self.allowed_tools.as_ref(), &self.disabled_tools)
+            .definitions_filtered(self.allowed_tools.as_deref(), &self.disabled_tools)
             .await;
         tools
             .into_iter()
@@ -1130,7 +1131,7 @@ impl Agent {
     /// locked snapshot. Used to detect the async MCP-registration race (#206).
     async fn registry_has_new_mcp_tools(&self, locked: &[ToolDefinition]) -> bool {
         let registry_names = self.registry.tool_names().await;
-        let allowed = self.allowed_tools.as_ref();
+        let allowed = self.allowed_tools.as_deref();
         registry_names.iter().any(|name| {
             name.starts_with("mcp__")
                 && allowed
@@ -1182,7 +1183,7 @@ impl Agent {
             .as_ref()
             .and_then(|c| c.enabled.as_ref())
             .map(|names| names.iter().cloned().collect());
-        let allowed = enabled.as_ref().or(self.allowed_tools.as_ref());
+        let allowed = enabled.as_ref().or(self.allowed_tools.as_deref());
         let sdk_disabled: HashSet<String> = sdk
             .as_ref()
             .map(|c| c.disabled.iter().cloned().collect())
@@ -1358,7 +1359,7 @@ impl Agent {
         if sdk_enabled {
             return Ok(());
         }
-        if let Some(allowed) = self.allowed_tools.as_ref()
+        if let Some(allowed) = self.allowed_tools.as_deref()
             && !self.registry.tool_is_allowed(allowed, name)
         {
             return Err(self.registry.not_allowed_error(allowed, &self.disabled_tools, name));
@@ -1486,6 +1487,7 @@ impl Agent {
             self.persistent_runtime,
             &self.soft_interrupt_queue,
         );
+        crate::tool::bind_session_compaction(&self.session.id, &self.registry.compaction());
         // A restored session resolves its MCP fixed surface from the registry and
         // configuration it is attached to now, so the previous decision does not
         // carry over. A conversation reset keeps it: the session and its tool

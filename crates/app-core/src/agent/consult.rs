@@ -8,9 +8,11 @@
 
 use super::Agent;
 use super::memory_runtime::MemoryToolPolicyBaseline;
+use super::shared_tools;
 use crate::config::{IRC_TOOL, LoadMode, ToolLoadTiers};
 use crate::session::Session;
 use std::collections::HashSet;
+use std::sync::Arc;
 
 impl Agent {
     /// Mark this session as a read-only consult child.
@@ -48,14 +50,14 @@ impl Agent {
             selection.disabled_tools,
             Self::default_core_profile(tools),
         );
-        self.memory_tool_policy = MemoryToolPolicyBaseline::new(
-            &surface.allowed_tools,
-            &surface.disabled_tools,
-            surface.default_core_profile,
-        );
-        self.allowed_tools = surface.allowed_tools;
-        self.disabled_tools = surface.disabled_tools;
-        self.load_tiers = surface.load_tiers;
+        let allowed_tools = shared_tools::share_optional_string_set(surface.allowed_tools);
+        let disabled_tools = shared_tools::share_string_set(surface.disabled_tools);
+        let load_tiers = shared_tools::share_load_tiers(surface.load_tiers);
+        self.memory_tool_policy =
+            MemoryToolPolicyBaseline::new(&allowed_tools, &disabled_tools, surface.default_core_profile);
+        self.allowed_tools = allowed_tools;
+        self.disabled_tools = disabled_tools;
+        self.load_tiers = load_tiers;
     }
 }
 
@@ -176,11 +178,14 @@ fn is_limited(session: &Session) -> bool {
 /// that build registered is the one no client overlay may replace.
 pub(crate) fn register(
     session: &Session,
-    allowed_tools: &Option<HashSet<String>>,
-    disabled_tools: &HashSet<String>,
+    allowed_tools: &Option<Arc<HashSet<String>>>,
+    disabled_tools: &Arc<HashSet<String>>,
 ) -> crate::tool::SessionToolPolicyRegistration {
-    let registration =
-        crate::tool::register_session_tool_policy(&session.id, allowed_tools.clone(), disabled_tools.clone());
+    let registration = crate::tool::register_session_tool_policy_shared(
+        &session.id,
+        allowed_tools.as_ref().map(Arc::clone),
+        Arc::clone(disabled_tools),
+    );
     if is_limited(session) {
         crate::tool::mark_session_consult_policy(&session.id);
     }
@@ -192,10 +197,10 @@ pub(crate) fn register(
     registration
 }
 
-pub(crate) fn register_runtime_options(session: &Session, tiers: &crate::config::ToolLoadTiers) {
-    crate::tool::register_session_runtime_options(
+pub(crate) fn register_runtime_options(session: &Session, tiers: &Arc<crate::config::ToolLoadTiers>) {
+    crate::tool::register_session_runtime_options_shared(
         &session.id,
-        tiers.clone(),
+        Arc::clone(tiers),
         session.is_memory_only(),
         &session.additional_dirs(),
     );

@@ -719,7 +719,8 @@ pub fn build_system_prompt_split_with_capabilities(
         memory_prompt,
         working_dir,
         capabilities,
-        &agents_md,
+        agents_md.0.as_deref(),
+        &agents_md.1,
         &StaticPromptSources::load(working_dir),
     )
 }
@@ -744,7 +745,8 @@ pub fn build_system_prompt_split_with_agents_md(
         memory_prompt,
         working_dir,
         PromptCapabilities::current(),
-        &agents_md,
+        agents_md.0.as_deref(),
+        &agents_md.1,
         &StaticPromptSources::load(working_dir),
     )
 }
@@ -767,6 +769,28 @@ pub fn build_system_prompt_split_with_snapshot(
     agents_md: &(Option<String>, ContextInfo),
     sources: &StaticPromptSources,
 ) -> (SplitSystemPrompt, ContextInfo) {
+    build_system_prompt_split_with_borrowed_snapshot(
+        skill_prompt,
+        skills_section,
+        memory_prompt,
+        working_dir,
+        agents_md.0.as_deref(),
+        &agents_md.1,
+        sources,
+    )
+}
+
+/// Like [`build_system_prompt_split_with_snapshot`], accepting a borrowed
+/// `AGENTS.md` snapshot so callers can store shared `Arc<str>` text.
+pub fn build_system_prompt_split_with_borrowed_snapshot(
+    skill_prompt: Option<&str>,
+    skills_section: Option<&str>,
+    memory_prompt: Option<&str>,
+    working_dir: Option<&Path>,
+    agents_md: Option<&str>,
+    agents_md_info: &ContextInfo,
+    sources: &StaticPromptSources,
+) -> (SplitSystemPrompt, ContextInfo) {
     build_system_prompt_split_with_capabilities_and_agents_md(
         skill_prompt,
         skills_section,
@@ -774,6 +798,7 @@ pub fn build_system_prompt_split_with_snapshot(
         working_dir,
         PromptCapabilities::current(),
         agents_md,
+        agents_md_info,
         sources,
     )
 }
@@ -785,19 +810,23 @@ fn push_static_section(static_part: &mut String, section: &str) {
     static_part.push_str(section);
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "internal split-prompt builder carries each pre-loaded section separately"
+)]
 fn build_system_prompt_split_with_capabilities_and_agents_md(
     skill_prompt: Option<&str>,
     skills_section: Option<&str>,
     memory_prompt: Option<&str>,
     working_dir: Option<&Path>,
     capabilities: PromptCapabilities,
-    agents_md: &(Option<String>, ContextInfo),
+    md_content: Option<&str>,
+    md_info: &ContextInfo,
     sources: &StaticPromptSources,
 ) -> (SplitSystemPrompt, ContextInfo) {
-    let (md_content, md_info) = agents_md;
     let captured_len = [
         sources.persona_section.as_deref(),
-        md_content.as_deref(),
+        md_content,
         sources.rules.0.as_deref(),
         sources.overlay.0.as_deref(),
         sources.preferred_tools.0.as_deref(),

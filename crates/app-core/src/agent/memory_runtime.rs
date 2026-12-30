@@ -25,8 +25,8 @@ const WIKI_MEMORY_TOOL: &str = "memory";
 /// untouched.
 #[derive(Debug, Clone, Default)]
 pub(super) struct MemoryToolPolicyBaseline {
-    allowed: Option<HashSet<String>>,
-    disabled: HashSet<String>,
+    allowed: Option<Arc<HashSet<String>>>,
+    disabled: Arc<HashSet<String>>,
     /// The untouched default `core` surface. Its backend tools join the open
     /// surface the way `irc` and `checkpoint` do; an explicit allow-list, an
     /// editor/SDK profile, and a narrowed child list are intersected instead
@@ -36,13 +36,13 @@ pub(super) struct MemoryToolPolicyBaseline {
 
 impl MemoryToolPolicyBaseline {
     pub(super) fn new(
-        allowed: &Option<HashSet<String>>,
-        disabled: &HashSet<String>,
+        allowed: &Option<Arc<HashSet<String>>>,
+        disabled: &Arc<HashSet<String>>,
         join_default_surface: bool,
     ) -> Self {
         Self {
-            allowed: allowed.clone(),
-            disabled: disabled.clone(),
+            allowed: allowed.as_ref().map(Arc::clone),
+            disabled: Arc::clone(disabled),
             join_default_surface,
         }
     }
@@ -52,50 +52,95 @@ impl MemoryToolPolicyBaseline {
         &self,
         backend: MemoryBackendKind,
         autolearn_enabled: bool,
-        allowed: &mut Option<HashSet<String>>,
-        disabled: &mut HashSet<String>,
-        load_tiers: &mut crate::config::ToolLoadTiers,
+        allowed: &mut Option<Arc<HashSet<String>>>,
+        disabled: &mut Arc<HashSet<String>>,
+        load_tiers: &mut Arc<crate::config::ToolLoadTiers>,
     ) {
         let supported = backend.agent_tools(autolearn_enabled);
+        let mut allowed_changed = false;
+        let mut disabled_changed = false;
+        let mut tiers_changed = false;
         self.apply_name(
             WIKI_MEMORY_TOOL,
             backend == MemoryBackendKind::Wiki,
             false,
             allowed,
             disabled,
+            &mut allowed_changed,
+            &mut disabled_changed,
         );
         for name in PLUGGABLE_MEMORY_TOOLS {
-            self.apply_name(name, supported.contains(&name), true, allowed, disabled);
+            self.apply_name(
+                name,
+                supported.contains(&name),
+                true,
+                allowed,
+                disabled,
+                &mut allowed_changed,
+                &mut disabled_changed,
+            );
         }
         for &name in supported {
-            if tool_is_callable(name, allowed, disabled) {
-                load_tiers.force_essential(name);
+            if tool_is_callable(name, allowed.as_deref(), disabled)
+                && load_tiers.explicit_tier(name) != Some(crate::config::LoadMode::Essential)
+            {
+                Arc::make_mut(load_tiers).force_essential(name);
+                tiers_changed = true;
             }
+        }
+        if allowed_changed && let Some(set) = allowed.take() {
+            *allowed = Some(super::shared_tools::share_string_set(Arc::unwrap_or_clone(set)));
+        }
+        if disabled_changed {
+            let owned = Arc::unwrap_or_clone(std::mem::take(disabled));
+            *disabled = super::shared_tools::share_string_set(owned);
+        }
+        if tiers_changed {
+            let owned = Arc::unwrap_or_clone(Arc::clone(load_tiers));
+            *load_tiers = super::shared_tools::share_load_tiers(owned);
         }
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "tracks change flags so unchanged Arc snapshots stay shared without cloning"
+    )]
     fn apply_name(
         &self,
         name: &str,
         supported: bool,
         joins_default_surface: bool,
-        allowed: &mut Option<HashSet<String>>,
-        disabled: &mut HashSet<String>,
+        allowed: &mut Option<Arc<HashSet<String>>>,
+        disabled: &mut Arc<HashSet<String>>,
+        allowed_changed: &mut bool,
+        disabled_changed: &mut bool,
     ) {
         let caller_denies = self.disabled.contains(name);
         let caller_allows = self.allowed.as_ref().is_none_or(|set| set.contains(name));
         let permitted =
             supported && !caller_denies && (caller_allows || (joins_default_surface && self.join_default_surface));
         if permitted {
-            if let Some(set) = allowed.as_mut() {
-                set.insert(name.to_string());
+            if let Some(set) = allowed.as_mut()
+                && !set.contains(name)
+            {
+                Arc::make_mut(set).insert(name.to_string());
+                *allowed_changed = true;
             }
-            disabled.remove(name);
+            if disabled.contains(name) {
+                Arc::make_mut(disabled).remove(name);
+                *disabled_changed = true;
+            }
         } else {
-            if let Some(set) = allowed.as_mut() {
-                set.remove(name);
+            if let Some(set) = allowed.as_mut()
+                && set.contains(name)
+            {
+                Arc::make_mut(set).remove(name);
+                *allowed_changed = true;
             }
-            disabled.insert(name.to_string());
+            if !disabled.contains(name) {
+                Arc::make_mut(disabled).insert(name.to_string());
+                *disabled_changed = true;
+            }
         }
     }
 }
@@ -150,8 +195,8 @@ pub(super) fn resolved_memory_enabled(session: &crate::session::Session, config:
                 .is_some_and(|kind| kind != MemoryBackendKind::Off))
 }
 
-fn tool_is_callable(name: &str, allowed: &Option<HashSet<String>>, disabled: &HashSet<String>) -> bool {
-    !disabled.contains(name) && allowed.as_ref().is_none_or(|set| set.contains(name))
+fn tool_is_callable(name: &str, allowed: Option<&HashSet<String>>, disabled: &HashSet<String>) -> bool {
+    !disabled.contains(name) && allowed.is_none_or(|set| set.contains(name))
 }
 
 impl Agent {
@@ -460,6 +505,7 @@ impl Agent {
             self.persistent_runtime,
             &self.soft_interrupt_queue,
         );
+        crate::tool::bind_session_compaction(&self.session.id, &self.registry.compaction());
         self.locked_tools = None;
         backend
     }

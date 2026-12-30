@@ -12,7 +12,8 @@ use super::*;
 impl Agent {
     pub(super) fn refresh_agents_md_snapshot(&mut self) {
         let working_dir = self.session.working_dir.as_deref().map(std::path::Path::new);
-        self.agents_md_snapshot = crate::prompt::load_agents_md_files_from_dir(working_dir);
+        let (text, info) = crate::prompt::load_agents_md_files_from_dir(working_dir);
+        self.agents_md_snapshot = (text.map(shared_tools::share_str), info);
         self.refresh_static_prompt_sources();
         self.refresh_prompt_skills_snapshot();
     }
@@ -26,8 +27,9 @@ impl Agent {
         self.persona_generation = crate::persona_session::generation();
         let (persona, mode) = crate::persona_session::resolve_for_session(&self.session.id, working_dir);
         crate::persona_session::record_applied(&self.session.id, working_dir, &persona);
-        self.static_prompt_sources =
-            crate::prompt::StaticPromptSources::load_with_persona(working_dir, is_subagent, &persona, mode);
+        self.static_prompt_sources = shared_tools::share_static_prompt_sources(
+            crate::prompt::StaticPromptSources::load_with_persona(working_dir, is_subagent, &persona, mode),
+        );
         self.applied_persona_key = crate::persona_session::applied_key(&persona, mode);
     }
 
@@ -51,7 +53,9 @@ impl Agent {
         if key == self.applied_persona_key {
             return;
         }
-        self.static_prompt_sources.apply_persona(&persona, mode);
+        let mut updated = (*self.static_prompt_sources).clone();
+        updated.apply_persona(&persona, mode);
+        self.static_prompt_sources = shared_tools::share_static_prompt_sources(updated);
         self.applied_persona_key = key;
     }
 
@@ -63,10 +67,13 @@ impl Agent {
         horon_agent_base::rules::register_session_role(&self.session.id, is_subagent);
         if is_subagent {
             let working_dir = self.session.working_dir.as_deref().map(std::path::Path::new);
-            self.static_prompt_sources.reload_rules(working_dir, true);
+            let mut updated = (*self.static_prompt_sources).clone();
+            updated.reload_rules(working_dir, true);
+            self.static_prompt_sources = shared_tools::share_static_prompt_sources(updated);
         }
         self.prompt_skills_snapshot = self.current_prompt_skill_infos();
-        self.prompt_skills_section = crate::prompt::build_available_skills_section(&self.prompt_skills_snapshot);
+        self.prompt_skills_section =
+            crate::prompt::build_available_skills_section(&self.prompt_skills_snapshot).map(shared_tools::share_str);
         self.refresh_subagent_roster();
         self.announced_skills = self
             .prompt_skills_snapshot
@@ -83,7 +90,7 @@ impl Agent {
             None
         } else {
             let working_dir = self.session.working_dir.as_deref().map(std::path::Path::new);
-            super::prompting::swarm_delegation::custom_roster(working_dir)
+            super::prompting::swarm_delegation::custom_roster(working_dir).map(shared_tools::share_str)
         };
     }
 
@@ -235,7 +242,7 @@ impl Agent {
     /// section and a warning: guessing here would seed the cached prefix with a
     /// list the session never resolved, and staying silent would hide a missing
     /// call site.
-    pub(crate) fn listed_tools_section(&self) -> Option<String> {
+    pub(crate) fn listed_tools_section(&self) -> Option<Arc<str>> {
         let slot = self
             .listed_tools_index
             .lock()
@@ -328,13 +335,13 @@ pub(crate) fn compute_eager_tools_signature(tools: &[ToolDefinition]) -> EagerTo
 /// rows when they were stored.
 pub(crate) struct ListedToolsIndex {
     pub(super) names_mcp_surface: bool,
-    pub(super) section: Option<String>,
+    pub(super) section: Option<Arc<str>>,
 }
 
 impl ListedToolsIndex {
     pub(super) fn new(rows: Vec<(String, String)>) -> Self {
         let names_mcp_surface = rows.iter().any(|(name, _)| name == "mcp_search");
-        let section = crate::prompt::build_additional_tools_section(&rows);
+        let section = crate::prompt::build_additional_tools_section(&rows).map(shared_tools::share_str);
         Self {
             names_mcp_surface,
             section,

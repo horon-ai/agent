@@ -200,6 +200,7 @@ impl BlockingWriter {
         self.state.replace(&report, (&self.paths, &self.id))?;
         self.state.source = crate::cache_io::Stamp::optional(&self.paths.events_log(&self.id)?)?;
         self.state.context = None;
+        self.state.published_context = None;
         Ok(Some(report))
     }
 

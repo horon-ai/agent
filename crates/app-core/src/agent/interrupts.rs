@@ -616,8 +616,8 @@ impl Agent {
             "last_upstream_provider": self.last_upstream_provider,
             "last_connection_type": self.last_connection_type,
             "active_skill": self.active_skill,
-            "allowed_tools": self.allowed_tools,
-            "disabled_tools": self.disabled_tools,
+            "allowed_tools": self.allowed_tools.as_deref(),
+            "disabled_tools": &*self.disabled_tools,
             "session": {
                 "id": self.session.id,
                 "model": self.session.model,

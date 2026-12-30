@@ -25,7 +25,7 @@ pub struct CacheTracker {
     /// History of prefix hashes for debugging
     hash_history: VecDeque<u64>,
     /// Whether append-only was violated on the last request
-    last_violation: Option<CacheViolation>,
+    last_violation: Option<Box<CacheViolation>>,
 }
 
 /// Information about a cache violation
@@ -134,7 +134,7 @@ impl CacheTracker {
             if self.hash_history.len() > MAX_HISTORY {
                 self.hash_history.pop_front();
             }
-            self.last_violation = Some(violation.clone());
+            self.last_violation = Some(Box::new(violation.clone()));
             return Some(violation);
         }
 
@@ -164,7 +164,7 @@ impl CacheTracker {
             if self.hash_history.len() > MAX_HISTORY {
                 self.hash_history.pop_front();
             }
-            self.last_violation = Some(violation.clone());
+            self.last_violation = Some(Box::new(violation.clone()));
             return Some(violation);
         }
 

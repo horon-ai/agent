@@ -6,18 +6,48 @@ use super::{
 use horon_agent_compaction_core::{
     align_cutoff_to_turn_start, estimate_compaction_tokens_from_parts, is_user_intent, tail_budget_tokens,
 };
+use std::sync::{Arc, Mutex, PoisonError};
+
+pub(super) fn shared_compaction_config(config: &crate::config::Config) -> Arc<crate::config::CompactionConfig> {
+    static CACHED: Mutex<Option<(usize, Arc<crate::config::CompactionConfig>)>> = Mutex::new(None);
+    let ptr = config as *const crate::config::Config as usize;
+    let mut cached = CACHED.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some((cached_ptr, existing)) = cached.as_ref()
+        && *cached_ptr == ptr
+    {
+        return Arc::clone(existing);
+    }
+    let arc = Arc::new(config.compaction.clone());
+    *cached = Some((ptr, Arc::clone(&arc)));
+    arc
+}
 
 impl CompactionManager {
     pub(super) fn refresh_context_cap(&mut self) {
         let config = crate::config::config();
-        self.compaction_config.max_context_tokens = config.compaction.max_context_tokens;
-        self.compaction_config.reserve_tokens = config.compaction.reserve_tokens;
-        self.compaction_config.threshold_tokens = config.compaction.threshold_tokens;
-        self.compaction_config.threshold_percent = config.compaction.threshold_percent;
-        self.compaction_config.recent_tokens = config.compaction.recent_tokens;
-        self.compaction_config.summary_max_tokens = config.compaction.summary_max_tokens;
+        let cfg = &self.compaction_config;
+        let unchanged = cfg.max_context_tokens == config.compaction.max_context_tokens
+            && cfg.reserve_tokens == config.compaction.reserve_tokens
+            && cfg.threshold_tokens == config.compaction.threshold_tokens
+            && cfg.threshold_percent == config.compaction.threshold_percent
+            && cfg.recent_tokens == config.compaction.recent_tokens
+            && cfg.summary_max_tokens == config.compaction.summary_max_tokens
+            && cfg.method_order == config.compaction.method_order;
+        if !unchanged {
+            if cfg.mode == config.compaction.mode {
+                self.compaction_config = shared_compaction_config(config);
+            } else {
+                let target = Arc::make_mut(&mut self.compaction_config);
+                target.max_context_tokens = config.compaction.max_context_tokens;
+                target.reserve_tokens = config.compaction.reserve_tokens;
+                target.threshold_tokens = config.compaction.threshold_tokens;
+                target.threshold_percent = config.compaction.threshold_percent;
+                target.recent_tokens = config.compaction.recent_tokens;
+                target.summary_max_tokens = config.compaction.summary_max_tokens;
+                target.method_order = config.compaction.method_order.clone();
+            }
+        }
         self.background_enabled = config.compaction.background;
-        self.compaction_config.method_order = config.compaction.method_order.clone();
         self.strategy = self.compaction_config.resolved_strategy(&config.provider);
         self.token_budget = Self::capped_budget(&self.compaction_config, self.model_token_budget);
 
@@ -37,7 +67,7 @@ impl CompactionManager {
             }
             Err(error) => {
                 self.context_budget = None;
-                self.context_budget_error = Some(error);
+                self.context_budget_error = Some(Box::new(error));
             }
         }
     }
@@ -64,7 +94,7 @@ impl CompactionManager {
 
     /// Why the current window cannot hold a compaction budget, if it cannot.
     pub fn context_budget_error(&self) -> Option<ContextBudgetError> {
-        self.context_budget_error
+        self.context_budget_error.as_deref().copied()
     }
 
     /// Token count at which compaction triggers. 0 when the window cannot hold
@@ -109,7 +139,7 @@ impl CompactionManager {
         let Some(observed) = self.observed_input_tokens else {
             return base;
         };
-        let estimate = self.context_estimate(self.active_summary.as_ref(), active);
+        let estimate = self.context_estimate(self.active_summary.as_deref(), active);
         if estimate == 0 {
             return base;
         }

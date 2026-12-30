@@ -148,10 +148,14 @@ fn position(index: usize) -> Result<u32, StoreError> {
     u32::try_from(index).map_err(|_| corrupt("index length overflow"))
 }
 
+/// Small indexes fit in a single cache line scan and avoid a per-session
+/// HashMap allocation until a session grows past 32 events.
+const BY_ID_HASH_THRESHOLD: usize = 32;
+
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Index {
     rows: Vec<Location>,
-    /// The first row of each identity.
+    /// The first row of each identity, populated lazily once `rows.len() > BY_ID_HASH_THRESHOLD`.
     by_id: HashMap<Key, u32>,
     /// The file as this index last wrote it, and how many rows it carries. Those
     /// rows have not changed since.
@@ -180,7 +184,11 @@ impl Index {
     fn with_capacity(rows: usize) -> Self {
         Self {
             rows: Vec::with_capacity(rows),
-            by_id: HashMap::with_capacity(rows),
+            by_id: if rows > BY_ID_HASH_THRESHOLD {
+                HashMap::with_capacity(rows)
+            } else {
+                HashMap::new()
+            },
             written: None,
         }
     }
@@ -220,7 +228,15 @@ impl Index {
             message,
         };
         let ordinal = position(self.rows.len())?;
-        self.by_id.entry(id).or_insert(ordinal);
+        if !self.by_id.is_empty() {
+            self.by_id.entry(id).or_insert(ordinal);
+        } else if self.rows.len() >= BY_ID_HASH_THRESHOLD {
+            self.by_id.reserve(self.rows.len() + 1);
+            for (idx, existing) in self.rows.iter().enumerate() {
+                self.by_id.entry(existing.id.clone()).or_insert(idx as u32);
+            }
+            self.by_id.entry(id).or_insert(ordinal);
+        }
         self.rows.push(row);
         Ok(())
     }
@@ -320,19 +336,24 @@ impl Index {
         Ok(index)
     }
 
+    fn position_of_key(&self, key: &Key) -> Option<usize> {
+        if !self.by_id.is_empty() {
+            return self.by_id.get(key).map(|&row| row as usize);
+        }
+        self.rows.iter().position(|row| &row.id == key)
+    }
+
     fn position(&self, id: &EventId) -> Result<usize, StoreError> {
-        self.by_id
-            .get(&Key::of(id))
-            .map(|&row| row as usize)
+        self.position_of_key(&Key::of(id))
             .ok_or_else(|| corrupt("indexed event absent"))
     }
 
     pub fn find(&self, id: &EventId) -> Option<&Location> {
-        self.rows.get(*self.by_id.get(&Key::of(id))? as usize)
+        self.rows.get(self.position_of_key(&Key::of(id))?)
     }
 
     pub fn contains(&self, id: &EventId) -> bool {
-        self.by_id.contains_key(&Key::of(id))
+        self.position_of_key(&Key::of(id)).is_some()
     }
 
     pub fn get(&self, id: &EventId) -> Result<&Location, StoreError> {

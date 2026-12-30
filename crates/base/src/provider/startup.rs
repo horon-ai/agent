@@ -343,6 +343,59 @@ impl MultiProvider {
         *self.active.read().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
+    pub(super) fn fork_inner(&self) -> Arc<dyn Provider> {
+        let current_model = self.model();
+        let active = self.active_provider();
+
+        // Nothing can create a built-in OpenAI runtime, so the slot is empty in
+        // production. Preserve whatever it holds (tests inject a stub) by
+        // forking the provider instead of rebuilding it.
+        let openai = self.openai_provider().map(|provider| provider.fork());
+
+        // Fork already-built OpenAI-compatible profiles instead of rebuilding
+        // them from config, so sibling sessions share immutable profile
+        // metadata and the converted `WireToolsCache`.
+        let compatible_profiles: HashMap<String, Arc<dyn Provider>> = self
+            .openai_compatible_profiles
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .iter()
+            .map(|(id, runtime)| (id.clone(), runtime.fork()))
+            .collect();
+        let active_compatible = self
+            .active_openai_compatible_profile
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
+        let already_routed = active_compatible
+            .as_deref()
+            .is_some_and(|id| compatible_profiles.contains_key(id));
+
+        let provider = Self {
+            openai: RwLock::new(openai),
+            openai_compatible_profiles: RwLock::new(compatible_profiles),
+            active_openai_compatible_profile: RwLock::new(active_compatible),
+            active: RwLock::new(active),
+            startup_notices: RwLock::new(Vec::new()),
+            initial_provider: self.initial_provider,
+            catalog_scope: self.catalog_scope,
+            routes_memo: Mutex::new(None),
+            post_auth_refreshes_pending: Arc::clone(&self.post_auth_refreshes_pending),
+        };
+
+        provider.spawn_openai_catalog_refresh_if_needed();
+        if !already_routed {
+            let switch_request = self.fork_model_switch_request(active, &current_model);
+            if let Err(error) = provider.set_model(&switch_request) {
+                crate::logging::warn(&format!(
+                    "Failed to restore model '{}' on forked provider: {error}",
+                    switch_request
+                ));
+            }
+        }
+        Arc::new(provider)
+    }
+
     pub(super) fn fork_for_new_session_inner(&self) -> Arc<dyn Provider> {
         let mut provider = Self::new_fast();
         provider.catalog_scope = self.catalog_scope;

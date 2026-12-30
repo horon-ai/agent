@@ -140,8 +140,13 @@ pub(super) async fn run_debug_message_with_timeout(
 ) -> Result<String> {
     let msg = msg.to_string();
     let mut handle = tokio::spawn(async move {
-        let mut agent = agent.lock().await;
-        agent.run_once_capture(&msg).await
+        let result = {
+            let mut agent = agent.lock().await;
+            agent.run_once_capture(&msg).await
+        };
+        crate::logging::clear_task_context();
+        super::heap_release::after_turn();
+        result
     });
 
     tokio::select! {
@@ -189,9 +194,12 @@ pub(super) async fn execute_debug_command(
         if let Some(timeout_secs) = debug_message_timeout_secs() {
             return run_debug_message_with_timeout(agent, msg, timeout_secs).await;
         }
-        let mut agent = agent.lock().await;
-        let output = agent.run_once_capture(msg).await?;
-        return Ok(output);
+        let result = {
+            let mut agent = agent.lock().await;
+            agent.run_once_capture(msg).await
+        };
+        super::heap_release::after_turn();
+        return result;
     }
 
     if trimmed.starts_with("queue_interrupt:") {

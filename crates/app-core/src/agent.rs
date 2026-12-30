@@ -280,8 +280,8 @@ pub struct Agent {
     skills: Arc<SkillRegistry>,
     session: Session,
     active_skill: Option<String>,
-    allowed_tools: Option<HashSet<String>>,
-    disabled_tools: HashSet<String>,
+    allowed_tools: Option<Arc<HashSet<String>>>,
+    disabled_tools: Arc<HashSet<String>>,
     /// The caller's own tool policy, before the active memory backend adjusted
     /// the memory tool names. Every backend switch recomputes from this, so a
     /// restricted list is never widened and switching back to `wiki` restores
@@ -304,7 +304,7 @@ pub struct Agent {
     /// fixed for the session: a config reload or a late registration cannot
     /// move a tool between the eager and deferred sets and bust the provider
     /// prompt cache.
-    load_tiers: crate::config::ToolLoadTiers,
+    load_tiers: Arc<crate::config::ToolLoadTiers>,
     /// The `# Additional tools` system-prompt index, frozen for the session.
     ///
     /// It is a projection of the session-frozen tiers and the built-in registry,
@@ -355,7 +355,7 @@ pub struct Agent {
     loop_guard: loop_guard::LoopGuard,
     /// Shared state for turn progress, exit and recovery counters.
     turn_state: TurnState,
-    swarm_budget: Option<swarm_budget::ChildBudget>,
+    swarm_budget: Option<Box<swarm_budget::ChildBudget>>,
     /// Tool call ids observed in the current session transcript.
     tool_call_ids: HashSet<String>,
     /// Tool result ids observed in the current session transcript.
@@ -407,10 +407,10 @@ pub struct Agent {
     announced_mcp_scan_index: usize,
     /// AGENTS.md is session bootstrap input. Keep the captured text stable so
     /// tool writes do not mutate the provider's cacheable prefix mid-session.
-    agents_md_snapshot: (Option<String>, crate::prompt::ContextInfo),
+    agents_md_snapshot: (Option<Arc<str>>, crate::prompt::ContextInfo),
     /// Base prompt, overlay and preferred-tools text, captured with AGENTS.md
     /// for the same reason and refreshed at the same session boundaries.
-    static_prompt_sources: crate::prompt::StaticPromptSources,
+    static_prompt_sources: Arc<crate::prompt::StaticPromptSources>,
     /// The persona generation this agent last resolved at, and a key of the
     /// persona its static prompt carries (`crate::persona_session`).
     persona_generation: u64,
@@ -422,10 +422,10 @@ pub struct Agent {
     prompt_skills_snapshot: Vec<crate::prompt::SkillInfo>,
     /// That list rendered once as the system-prompt section, so a request
     /// copies the captured text instead of rendering it again.
-    prompt_skills_section: Option<String>,
+    prompt_skills_section: Option<Arc<str>>,
     /// The custom subagent roles named in the delegation guidance, captured
     /// with the skills list at session boundaries for the same reason.
-    subagent_roster: Option<String>,
+    subagent_roster: Option<Arc<str>>,
     /// Skill names already described to the model, either in the frozen
     /// system-prompt list or by a late-skill transcript announcement.
     announced_skills: HashSet<String>,
@@ -436,7 +436,7 @@ pub struct Agent {
     /// True when this session runs inside ACP or RPC protocol mode (memory defaults to `off`).
     is_protocol_mode: bool,
     /// One-step undo snapshot captured before the most recent rewind.
-    rewind_undo_snapshot: Option<RewindUndoSnapshot>,
+    rewind_undo_snapshot: Option<Box<RewindUndoSnapshot>>,
     /// Channel for tools to request stdin input from the user
     stdin_request_tx: Option<tokio::sync::mpsc::UnboundedSender<crate::tool::StdinInputRequest>>,
     /// Canonical reducer-backed view of runtime provider/model selection.
@@ -459,7 +459,7 @@ pub struct Agent {
     /// Every external entry point refuses to start while this is set, so an
     /// attachment can deliver already-saved History first without letting a
     /// turn or tool run ahead of the commit the resumed state depends on.
-    pending_resume: Option<resume_commit::PendingResumeCommit>,
+    pending_resume: Option<Box<resume_commit::PendingResumeCommit>>,
     /// Automatic failover attempt budget for the current run chain.
     /// Persisted separately from the session journal so a restart cannot refund attempts.
     failover_budget: failover_budget::FailoverBudgetState,
@@ -495,9 +495,9 @@ pub struct Agent {
     /// Non-persisted advisor override for this agent (`--advisor` or isolated workers); `None` defers to `session.advisor` and `[advisor] enabled`.
     advisor_enabled: Option<bool>,
     /// Client-negotiated A2UI session capabilities; `None` until enabled for the session.
-    a2ui_capabilities: Option<horon_agent_tool_types::a2ui::A2uiSessionCapabilities>,
+    a2ui_capabilities: Option<Box<horon_agent_tool_types::a2ui::A2uiSessionCapabilities>>,
     /// Per-turn A2UI streaming and deferred block emission state.
-    a2ui_turn: a2ui::TurnA2uiState,
+    a2ui_turn: Option<Box<a2ui::TurnA2uiState>>,
     /// Guardrail or empty-response notice recorded on the latest turn.
     last_guardrail_notice: Option<String>,
 }
@@ -545,7 +545,7 @@ impl Agent {
         let consult::ToolSurface {
             allowed_tools,
             disabled_tools,
-            mut load_tiers,
+            load_tiers,
             default_core_profile,
         } = consult::tool_surface(&session, allowed_tools, disabled_tools, default_core_profile);
         let tool_config = &crate::config::config().tools;
@@ -586,8 +586,9 @@ impl Agent {
                 dir.as_deref(),
             );
         }
-        let mut allowed_tools = allowed_tools;
-        let mut disabled_tools = disabled_tools;
+        let mut allowed_tools = shared_tools::share_optional_string_set(allowed_tools);
+        let mut disabled_tools = shared_tools::share_string_set(disabled_tools);
+        let mut load_tiers = shared_tools::share_load_tiers(load_tiers);
         // The caller's list is captured before the backend adjusts it: the
         // backend's tools join only the untouched default `core` surface, and a
         // later switch recomputes from this snapshot instead of widening it.
@@ -601,21 +602,24 @@ impl Agent {
             &mut load_tiers,
         );
         let working_dir = session.working_dir.as_deref().map(std::path::Path::new);
-        let agents_md_snapshot = crate::prompt::load_agents_md_files_from_dir(working_dir);
+        let (agents_md_text, agents_md_info) = crate::prompt::load_agents_md_files_from_dir(working_dir);
+        let agents_md_snapshot = (agents_md_text.map(shared_tools::share_str), agents_md_info);
         // Read before resolving, so a change landing in between is picked up
         // at the first turn start instead of being missed.
         let persona_generation = crate::persona_session::generation();
         let (persona, persona_mode) = crate::persona_session::resolve_for_session(&session.id, working_dir);
         crate::persona_session::record_applied(&session.id, working_dir, &persona);
-        let static_prompt_sources =
-            crate::prompt::StaticPromptSources::load_with_persona(working_dir, false, &persona, persona_mode);
+        let static_prompt_sources = shared_tools::share_static_prompt_sources(
+            crate::prompt::StaticPromptSources::load_with_persona(working_dir, false, &persona, persona_mode),
+        );
         let initial_provider_model = provider.model();
         let registration = consult::register(&session, &allowed_tools, &disabled_tools);
         let soft_interrupt_queue = SoftInterruptQueue::new();
         crate::tool::bind_task_parent(&session, &provider, false, &soft_interrupt_queue);
+        crate::tool::bind_session_compaction(&session.id, &registry.compaction());
         let secret_vault_registration = crate::secrets::register_session_vault(&session.id);
         // Dispatch reads the same frozen tier snapshot as the tool list.
-        crate::tool::register_session_load_tiers(&session.id, load_tiers.clone());
+        crate::tool::register_session_load_tiers_shared(&session.id, Arc::clone(&load_tiers));
         crate::tool::register_session_additional_dirs(&session.id, &session.additional_dirs());
         let mut agent = Self {
             provider,
@@ -692,7 +696,7 @@ impl Agent {
             advisor_blocker_turn: None,
             advisor_enabled: None,
             a2ui_capabilities: None,
-            a2ui_turn: a2ui::TurnA2uiState::default(),
+            a2ui_turn: None,
             last_guardrail_notice: None,
         };
         agent.restore_failover_budget();
@@ -885,7 +889,7 @@ impl Agent {
         let budget = parent_id.as_ref().and_then(|_| swarm_budget::ChildBudget::configured());
         let mut agent =
             Self::new_with_initial_ownership(provider, registry, working_dir, parent_id, true, role_tools, true);
-        agent.swarm_budget = budget;
+        agent.swarm_budget = budget.map(Box::new);
         agent
     }
 

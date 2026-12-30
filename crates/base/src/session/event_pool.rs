@@ -281,7 +281,7 @@ struct SessionWriter {
     _lease: WriterSlotLease,
 }
 
-type Sessions = HashMap<u64, SessionWriter>;
+type Sessions = HashMap<u64, Box<SessionWriter>>;
 
 /// Run `job` on its session's writer, closing only that session if it panics.
 fn run_job(sessions: &mut Sessions, session: u64, job: Job) {
@@ -408,7 +408,7 @@ impl Worker {
                         // The writer lives as long as its session, so its probe must
                         // not keep a receipt per read and write: that list only grows.
                         writer.enable_cache(store::ReadProbe::unrecorded());
-                        sessions.insert(session, SessionWriter { writer, _lease: lease });
+                        sessions.insert(session, Box::new(SessionWriter { writer, _lease: lease }));
                         if let Err(error) = ready.send(Ok(())) {
                             // The opener went away before it could take the writer;
                             // drop the entry so the session directory is not locked

@@ -31,178 +31,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
 /// The one credential-pattern table, shared with `redact_secrets`.
-pub(crate) mod rules {
-    use super::*;
-
-    /// Whole-match token shapes, paired with the label their placeholders carry.
-    pub(crate) const DIRECT: &[(&str, &str)] = &[
-        ("anthropic", r"sk-ant-(?:api\d{2}|(?:oat|ort)01)-[A-Za-z0-9_-]{20,}"),
-        ("openrouter", r"sk-or-v1-[A-Za-z0-9_-]{20,}"),
-        // The plain form has no hyphens, or names such as `sk-loading-…` would match.
-        (
-            "openai",
-            r"(?-u:\b)sk-(?:(?:proj|svcacct|admin)-[A-Za-z0-9_-]{20,}|[A-Za-z0-9]{32,})",
-        ),
-        ("github", r"gh[pousr]_[A-Za-z0-9]{20,}"),
-        ("github_pat", r"github_pat_[A-Za-z0-9_]{20,}"),
-        ("google_oauth", r"ya29\.[A-Za-z0-9._-]{20,}"),
-        ("google_api", r"AIza[0-9A-Za-z_-]{20,}"),
-        ("gitlab", r"(?-u:\b)glpat-[A-Za-z0-9_-]{20,}"),
-        ("npm", r"(?-u:\b)npm_[A-Za-z0-9]{36}(?-u:\b)"),
-        ("huggingface", r"(?-u:\b)hf_[A-Za-z0-9]{30,}"),
-        ("stripe", r"(?-u:\b)(?:[sr]k_live|whsec)_[A-Za-z0-9]{20,}"),
-        (
-            "slack",
-            r"xox[abeprs]-[A-Za-z0-9.-]{10,}|(?-u:\b)xapp-[A-Za-z0-9-]{20,}",
-        ),
-        ("aws", r"(?-u:\b)A(?:KI|SI)A[0-9A-Z]{16}(?-u:\b)"),
-        ("bearer", r"(?i)Bearer\s+[A-Za-z0-9._~+/=-]{20,}"),
-        ("jwt", r"eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}"),
-        (
-            "private_key",
-            r"(?s)-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----.*?-----END (?:[A-Z]+ )?PRIVATE KEY-----",
-        ),
-    ];
-
-    /// `KEY=VALUE` shapes: group 1 is the key prefix, group 2 the credential.
-    pub(crate) const ASSIGNMENT: &[&str] = &[
-        // The password in an address; one that a variable fills in is none.
-        r#"([A-Za-z][A-Za-z0-9+.-]*://[^\s:/?#@'"`\[\]]*:)([^\s/?#@'"`\[\]$<{%*][^\s/?#@'"`\[\]]*)@"#,
-        r"(?m)^\s*(OPENROUTER_API_KEY\s*=\s*)([^\r\n]+)",
-        r"(?m)^\s*(CONIFER_API_KEY\s*=\s*)([^\r\n]+)",
-        r"(?m)^\s*(OPENCODE_API_KEY\s*=\s*)([^\r\n]+)",
-        r"(?m)^\s*(OPENCODE_GO_API_KEY\s*=\s*)([^\r\n]+)",
-        r"(?m)^\s*(ZHIPU_API_KEY\s*=\s*)([^\r\n]+)",
-        r"(?m)^\s*(ZAI_API_KEY\s*=\s*)([^\r\n]+)",
-        r"(?m)^\s*(302AI_API_KEY\s*=\s*)([^\r\n]+)",
-        r"(?m)^\s*(BASETEN_API_KEY\s*=\s*)([^\r\n]+)",
-        r"(?m)^\s*(CORTECS_API_KEY\s*=\s*)([^\r\n]+)",
-        r"(?m)^\s*(DEEPSEEK_API_KEY\s*=\s*)([^\r\n]+)",
-        r"(?m)^\s*(FIRMWARE_API_KEY\s*=\s*)([^\r\n]+)",
-        r"(?m)^\s*(HF_TOKEN\s*=\s*)([^\r\n]+)",
-        r"(?m)^\s*(MOONSHOT_API_KEY\s*=\s*)([^\r\n]+)",
-        r"(?m)^\s*(NEBIUS_API_KEY\s*=\s*)([^\r\n]+)",
-        r"(?m)^\s*(SCALEWAY_API_KEY\s*=\s*)([^\r\n]+)",
-        r"(?m)^\s*(STACKIT_API_KEY\s*=\s*)([^\r\n]+)",
-        r"(?m)^\s*(GROQ_API_KEY\s*=\s*)([^\r\n]+)",
-        r"(?m)^\s*(MISTRAL_API_KEY\s*=\s*)([^\r\n]+)",
-        r"(?m)^\s*(PERPLEXITY_API_KEY\s*=\s*)([^\r\n]+)",
-        r"(?m)^\s*(TOGETHER_API_KEY\s*=\s*)([^\r\n]+)",
-        r"(?m)^\s*(DEEPINFRA_API_KEY\s*=\s*)([^\r\n]+)",
-        r"(?m)^\s*(XAI_API_KEY\s*=\s*)([^\r\n]+)",
-        r"(?m)^\s*(LMSTUDIO_API_KEY\s*=\s*)([^\r\n]+)",
-        r"(?m)^\s*(OLLAMA_API_KEY\s*=\s*)([^\r\n]+)",
-        r"(?m)^\s*(CHUTES_API_KEY\s*=\s*)([^\r\n]+)",
-        r"(?m)^\s*(CEREBRAS_API_KEY\s*=\s*)([^\r\n]+)",
-        r"(?m)^\s*(BELVEDIR_API_KEY\s*=\s*)([^\r\n]+)",
-        r"(?m)^\s*(OPENAI_COMPAT_API_KEY\s*=\s*)([^\r\n]+)",
-        r"(?m)^\s*(ANTHROPIC_API_KEY\s*=\s*)([^\r\n]+)",
-        r"(?m)^\s*(OPENAI_API_KEY\s*=\s*)([^\r\n]+)",
-        r"(?m)^\s*(AZURE_OPENAI_API_KEY\s*=\s*)([^\r\n]+)",
-        r"(?m)^\s*(CURSOR_API_KEY\s*=\s*)([^\r\n]+)",
-        r"(?m)^\s*(GITHUB_TOKEN\s*=\s*)([^\r\n]+)",
-        r"(?im)^\s*((?:export\s+)?(?:[A-Z][A-Z0-9_]*)?(?:API_KEY|TOKEN|SECRET|PASSWORD|COOKIE)\s*=\s*)([^\r\n]+)",
-        r"(?im)^\s*(AUTHORIZATION\s*[:=]\s*)([^\r\n]+)",
-        r#"(?i)(?:^|[^A-Za-z0-9_])((?:[A-Za-z0-9_-]*[-_])?(?:api[-_]?key|token|secret|password|passwd|cookie)\s*=\s*")([^"\r\n]+)""#,
-        r#"(?i)(?:^|[^A-Za-z0-9_])((?:[A-Za-z0-9_-]*[-_])?(?:api[-_]?key|token|secret|password|passwd|cookie)\s*=\s*')([^'\r\n]+)'"#,
-        r#"(?i)(?:^|[^A-Za-z0-9_])((?:[A-Za-z0-9_-]*[-_])?(?:api[-_]?key|token|secret|password|passwd|cookie)\s*=\s*)([^\s"'`,;)&#}>\r\n]+)"#,
-        r#"(?i)("[A-Za-z0-9_.-]*(?:api_?key|api-?key|token|secret|password|passwd|authorization|cookie)"\s*:\s*")((?:[^"\r\n\\]|\\.)+)""#,
-        r#"(?i)(\\"[A-Za-z0-9_.-]*(?:api_?key|api-?key|token|secret|password|passwd|authorization|cookie)\\"\s*:\s*\\")((?:[^"\\\r\n]|\\[^"])+)\\""#,
-    ];
-
-    /// Key names [`ASSIGNMENT`] already covers, so a runtime key name is not
-    /// compiled twice.
-    pub(crate) const STATIC_ASSIGNMENT_KEYS: &[&str] = &[
-        "OPENROUTER_API_KEY",
-        "CONIFER_API_KEY",
-        "OPENCODE_API_KEY",
-        "OPENCODE_GO_API_KEY",
-        "ZHIPU_API_KEY",
-        "ZAI_API_KEY",
-        "302AI_API_KEY",
-        "BASETEN_API_KEY",
-        "CORTECS_API_KEY",
-        "DEEPSEEK_API_KEY",
-        "FIRMWARE_API_KEY",
-        "HF_TOKEN",
-        "MOONSHOT_API_KEY",
-        "NEBIUS_API_KEY",
-        "SCALEWAY_API_KEY",
-        "STACKIT_API_KEY",
-        "GROQ_API_KEY",
-        "MISTRAL_API_KEY",
-        "PERPLEXITY_API_KEY",
-        "TOGETHER_API_KEY",
-        "DEEPINFRA_API_KEY",
-        "XAI_API_KEY",
-        "LMSTUDIO_API_KEY",
-        "OLLAMA_API_KEY",
-        "CHUTES_API_KEY",
-        "CEREBRAS_API_KEY",
-        "BELVEDIR_API_KEY",
-        "OPENAI_COMPAT_API_KEY",
-        "ANTHROPIC_API_KEY",
-        "OPENAI_API_KEY",
-        "AZURE_OPENAI_API_KEY",
-        "CURSOR_API_KEY",
-        "GITHUB_TOKEN",
-    ];
-
-    pub(crate) fn direct_regexes() -> &'static [(&'static str, Regex)] {
-        static COMPILED: OnceLock<Vec<(&'static str, Regex)>> = OnceLock::new();
-        COMPILED.get_or_init(|| {
-            DIRECT
-                .iter()
-                .filter_map(|(label, pattern)| Regex::new(pattern).ok().map(|regex| (*label, regex)))
-                .collect()
-        })
-    }
-
-    pub(crate) fn assignment_regexes() -> &'static [Regex] {
-        static COMPILED: OnceLock<Vec<Regex>> = OnceLock::new();
-        COMPILED.get_or_init(|| {
-            ASSIGNMENT
-                .iter()
-                .filter_map(|pattern| Regex::new(pattern).ok())
-                .collect()
-        })
-    }
-
-    /// Assignment shapes for the API key names configured at runtime.
-    pub(crate) fn custom_assignment_regexes() -> Vec<(String, Regex)> {
-        let mut compiled = Vec::new();
-        let mut seen: std::collections::HashSet<String> =
-            STATIC_ASSIGNMENT_KEYS.iter().map(|key| (*key).to_string()).collect();
-        for source in [
-            "HORON_AGENT_OPENROUTER_API_KEY_NAME",
-            "HORON_AGENT_OPENAI_COMPAT_API_KEY_NAME",
-        ] {
-            let Some(key_name) = std::env::var(source)
-                .ok()
-                .map(|value| value.trim().to_string())
-                .filter(|value| !value.is_empty())
-            else {
-                continue;
-            };
-            if !key_name
-                .chars()
-                .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
-            {
-                crate::logging::warn(&format!("ignoring invalid custom secret key name from {source}"));
-                continue;
-            }
-            if !seen.insert(key_name.clone()) {
-                continue;
-            }
-            let pattern = format!(r"(?m)^\s*({}\s*=\s*)([^\r\n]+)", regex::escape(&key_name));
-            if let Ok(regex) = Regex::new(&pattern) {
-                crate::logging::debug(&format!("adding custom secret pattern for key={key_name}"));
-                compiled.push((key_name, regex));
-            }
-        }
-        compiled
-    }
-}
+pub(crate) mod rules;
 
 const DIRECT_PREFIXES: &[&str] = &[
     "ghp_", "gho_", "ghu_", "ghs_", "ghr_", "glpat-", "npm_", "hf_", "k_live_", "whsec_", "xapp-",
@@ -351,6 +180,69 @@ fn placeholder_base(key: &[u8; 32], secret: &str) -> String {
     out
 }
 
+/// Process-wide immutable snapshot of environment credentials so sibling
+/// sessions do not duplicate two HashMaps of identical env secrets each.
+struct EnvSeed {
+    fingerprint: u64,
+    forward: HashMap<String, String>,
+    reverse: HashMap<String, String>,
+}
+
+fn env_seed_snapshot() -> Option<Arc<EnvSeed>> {
+    use std::hash::{Hash, Hasher};
+
+    static CACHED: Mutex<Option<Arc<EnvSeed>>> = Mutex::new(None);
+
+    let mut pairs: Vec<(String, String)> = Vec::new();
+    for (name, value) in std::env::vars_os() {
+        let (Some(name), Some(value)) = (name.to_str(), value.to_str()) else {
+            continue;
+        };
+        if value.chars().count() < 8 || !ENV_SECRET_NAME.is_match(name) {
+            continue;
+        }
+        pairs.push((name.to_string(), value.to_string()));
+    }
+    if pairs.is_empty() {
+        return None;
+    }
+    pairs.sort_unstable();
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    for (name, value) in &pairs {
+        name.hash(&mut hasher);
+        0u8.hash(&mut hasher);
+        value.hash(&mut hasher);
+        1u8.hash(&mut hasher);
+    }
+    let fingerprint = hasher.finish();
+
+    let mut cached = CACHED.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(existing) = cached.as_ref()
+        && existing.fingerprint == fingerprint
+    {
+        return Some(Arc::clone(existing));
+    }
+
+    let key = placeholder_key();
+    let mut forward = HashMap::with_capacity(pairs.len());
+    let mut reverse = HashMap::with_capacity(pairs.len());
+    for (_, value) in pairs {
+        if forward.contains_key(&value) {
+            continue;
+        }
+        let placeholder = format!("«SECRET:env:{}»", placeholder_base(key, &value));
+        forward.insert(value.clone(), placeholder.clone());
+        reverse.insert(placeholder, value);
+    }
+    let seed = Arc::new(EnvSeed {
+        fingerprint,
+        forward,
+        reverse,
+    });
+    *cached = Some(Arc::clone(&seed));
+    Some(seed)
+}
+
 /// Real credential → placeholder, plus the reverse, for one session.
 ///
 /// The mapping lives only in process memory. `Debug` prints counts instead of
@@ -358,6 +250,7 @@ fn placeholder_base(key: &[u8; 32], secret: &str) -> String {
 /// vault itself.
 #[derive(Default, Clone)]
 pub struct SecretVault {
+    env_seed: Option<Arc<EnvSeed>>,
     forward: HashMap<String, String>,
     reverse: HashMap<String, String>,
 }
@@ -365,7 +258,7 @@ pub struct SecretVault {
 impl std::fmt::Debug for SecretVault {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("SecretVault")
-            .field("entries", &self.forward.len())
+            .field("entries", &self.len())
             .finish_non_exhaustive()
     }
 }
@@ -376,31 +269,36 @@ impl SecretVault {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.forward.is_empty()
+        self.forward.is_empty() && self.env_seed.as_ref().is_none_or(|seed| seed.forward.is_empty())
     }
 
     pub fn len(&self) -> usize {
-        self.forward.len()
+        let Some(seed) = self.env_seed.as_ref() else {
+            return self.forward.len();
+        };
+        let extra = self
+            .forward
+            .keys()
+            .filter(|secret| !seed.forward.contains_key(*secret))
+            .count();
+        seed.forward.len() + extra
     }
 
     pub fn clear(&mut self) {
+        self.env_seed = None;
         self.forward.clear();
         self.reverse.clear();
+    }
+
+    fn has_reverse(&self) -> bool {
+        !self.reverse.is_empty() || self.env_seed.as_ref().is_some_and(|seed| !seed.reverse.is_empty())
     }
 
     /// Map every credential this process inherited from its environment, so a
     /// resumed transcript's placeholders for those values restore after a
     /// restart even before any tool output re-detects them.
     fn preseed_env(&mut self) {
-        for (name, value) in std::env::vars_os() {
-            let (Some(name), Some(value)) = (name.to_str(), value.to_str()) else {
-                continue;
-            };
-            if value.chars().count() < 8 || !ENV_SECRET_NAME.is_match(name) {
-                continue;
-            }
-            self.placeholder_for(value, "env");
-        }
+        self.env_seed = env_seed_snapshot();
     }
 
     /// The same real value always yields the same placeholder, so a repeated
@@ -408,6 +306,9 @@ impl SecretVault {
     /// (holding the same key file) renders the same placeholder again.
     fn placeholder_for(&mut self, secret: &str, label: &str) -> String {
         if let Some(existing) = self.forward.get(secret) {
+            return existing.clone();
+        }
+        if let Some(existing) = self.env_seed.as_ref().and_then(|seed| seed.forward.get(secret)) {
             return existing.clone();
         }
         let label = sanitize_label(label);
@@ -471,7 +372,7 @@ pub fn obfuscate(text: &str, vault: &mut SecretVault, extra: &[Regex]) -> String
 pub fn restore(text: &str, vault: &SecretVault) -> String {
     // Every placeholder carries the marker (`placeholder_for` is the only
     // writer of `reverse`), so text without it holds none of them.
-    if vault.reverse.is_empty() || !is_placeholder(text) {
+    if !vault.has_reverse() || !is_placeholder(text) {
         return text.to_string();
     }
     restore_in_order(text, &restore_order(vault)).unwrap_or_else(|| text.to_string())
@@ -485,6 +386,13 @@ fn restore_order(vault: &SecretVault) -> Vec<(&str, &str)> {
         .iter()
         .map(|(placeholder, secret)| (placeholder.as_str(), secret.as_str()))
         .collect();
+    if let Some(seed) = vault.env_seed.as_ref() {
+        for (placeholder, secret) in &seed.reverse {
+            if !vault.reverse.contains_key(placeholder) {
+                entries.push((placeholder.as_str(), secret.as_str()));
+            }
+        }
+    }
     entries.sort_by(|left, right| right.0.len().cmp(&left.0.len()).then_with(|| left.0.cmp(right.0)));
     entries
 }
@@ -761,7 +669,7 @@ fn obfuscate_value(value: &mut Value, vault: &mut SecretVault, extra: &[Regex]) 
 }
 
 fn restore_value(value: &mut Value, vault: &SecretVault) {
-    if vault.reverse.is_empty() {
+    if !vault.has_reverse() {
         return;
     }
     restore_strings(value, vault, &mut None);
@@ -1157,6 +1065,47 @@ mod tests {
         match previous {
             Some(value) => crate::env::set_var("HORON_HOME", value),
             None => crate::env::remove_var("HORON_HOME"),
+        }
+    }
+
+    #[test]
+    fn preseeded_vaults_isolate_session_secrets_and_clear() {
+        let _env_lock = crate::storage::lock_test_env();
+        let var_name = "HORON_TEST_SHARED_PRESEED_TOKEN";
+        let env_secret = "ghp_SHAREDPRESEEDENVTOKEN1234567890";
+        let previous = std::env::var_os(var_name);
+        crate::env::set_var(var_name, env_secret);
+
+        let mut vault_a = SecretVault::new();
+        let mut vault_b = SecretVault::new();
+        vault_a.preseed_env();
+        vault_b.preseed_env();
+
+        let env_placeholder_a = obfuscate(env_secret, &mut vault_a, &[]);
+        let env_placeholder_b = obfuscate(env_secret, &mut vault_b, &[]);
+        assert_eq!(env_placeholder_a, env_placeholder_b);
+        assert_eq!(restore(&env_placeholder_a, &vault_b), env_secret);
+
+        let session_secret = "sk-proj-sessiononlysecretabcdefghijklmno";
+        let session_placeholder = obfuscate(session_secret, &mut vault_a, &[]);
+        assert_eq!(restore(&session_placeholder, &vault_a), session_secret);
+        assert_eq!(
+            restore(&session_placeholder, &vault_b),
+            session_placeholder,
+            "session secrets must not leak across sibling vaults"
+        );
+
+        vault_a.clear();
+        assert!(vault_a.is_empty());
+        assert_eq!(
+            restore(&env_placeholder_b, &vault_b),
+            env_secret,
+            "clearing one vault must keep shared env placeholders usable in siblings"
+        );
+
+        match previous {
+            Some(value) => crate::env::set_var(var_name, value),
+            None => crate::env::remove_var(var_name),
         }
     }
 }

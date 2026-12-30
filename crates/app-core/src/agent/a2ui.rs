@@ -228,10 +228,10 @@ impl Agent {
     /// Enable, update, or disable A2UI response capability for this session.
     /// No-op when unchanged so unnegotiated sessions never touch their locked tool cache.
     pub async fn set_a2ui_capabilities(&mut self, capabilities: Option<A2uiSessionCapabilities>) {
-        if self.a2ui_capabilities == capabilities {
+        if self.a2ui_capabilities.as_deref() == capabilities.as_ref() {
             return;
         }
-        self.a2ui_capabilities = capabilities.clone();
+        self.a2ui_capabilities = capabilities.clone().map(Box::new);
         self._tool_policy_registration.set_a2ui_negotiated(false);
         self.registry.set_a2ui_capabilities(capabilities).await;
         self._tool_policy_registration
@@ -254,16 +254,19 @@ impl Agent {
     }
 
     pub(super) fn reset_a2ui_turn(&mut self) {
-        self.a2ui_turn = TurnA2uiState::default();
+        self.a2ui_turn = None;
     }
 
     pub(super) fn reset_a2ui_stream_attempt(&mut self) {
-        self.a2ui_turn.incremental.clear();
+        if let Some(turn) = self.a2ui_turn.as_deref_mut() {
+            turn.incremental.clear();
+        }
     }
 
     pub(super) fn register_a2ui_stream_tool(&mut self, call_id: &str, name: &str) {
         if name == A2UI_TOOL && self.a2ui_capabilities.is_some() {
             self.a2ui_turn
+                .get_or_insert_with(|| Box::new(TurnA2uiState::default()))
                 .incremental
                 .insert(call_id.to_string(), IncrementalA2uiStreamer::new());
         }
@@ -278,10 +281,14 @@ impl Agent {
         let Some(call_id) = call_id else {
             return;
         };
-        let Some(caps) = self.a2ui_capabilities.as_ref() else {
+        let Some(caps) = self.a2ui_capabilities.as_deref() else {
             return;
         };
-        let Some(streamer) = self.a2ui_turn.incremental.get_mut(call_id) else {
+        let Some(streamer) = self
+            .a2ui_turn
+            .as_deref_mut()
+            .and_then(|turn| turn.incremental.get_mut(call_id))
+        else {
             return;
         };
         let ready = streamer.push_delta(delta, caps);
@@ -315,8 +322,8 @@ impl Agent {
     ) {
         let streamed_count = self
             .a2ui_turn
-            .incremental
-            .remove(call_id)
+            .as_deref_mut()
+            .and_then(|turn| turn.incremental.remove(call_id))
             .map_or(0usize, |s| s.emitted_count as usize);
         if tool_name != A2UI_TOOL {
             return;
@@ -355,27 +362,35 @@ impl Agent {
             }
         }
 
-        self.a2ui_turn.round.push(A2uiEmission {
-            envelopes,
-            fallback_text,
-            final_response,
-        });
+        self.a2ui_turn
+            .get_or_insert_with(|| Box::new(TurnA2uiState::default()))
+            .round
+            .push(A2uiEmission {
+                envelopes,
+                fallback_text,
+                final_response,
+            });
     }
 
     pub(super) fn note_a2ui_round_failure(&mut self) {
-        self.a2ui_turn.any_round_error = true;
+        if let Some(turn) = self.a2ui_turn.as_deref_mut() {
+            turn.any_round_error = true;
+        }
     }
 
     pub(super) fn finalize_a2ui_round(&mut self) -> Result<bool> {
-        self.a2ui_turn.incremental.clear();
-        let any_error = std::mem::take(&mut self.a2ui_turn.any_round_error);
-        let round = std::mem::take(&mut self.a2ui_turn.round);
+        let Some(turn) = self.a2ui_turn.as_deref_mut() else {
+            return Ok(false);
+        };
+        turn.incremental.clear();
+        let any_error = std::mem::take(&mut turn.any_round_error);
+        let round = std::mem::take(&mut turn.round);
         if round.is_empty() {
             return Ok(false);
         }
         let wants_finish =
             round.iter().any(|e| e.final_response) && !any_error && self.soft_interrupt_queue.pending_len() == 0;
-        self.a2ui_turn.deferred.extend(round);
+        turn.deferred.extend(round);
         if !wants_finish {
             return Ok(false);
         }
@@ -383,7 +398,7 @@ impl Agent {
     }
 
     pub(super) fn flush_deferred_a2ui_blocks(&mut self) -> Result<()> {
-        if self.a2ui_turn.deferred.is_empty() {
+        if self.a2ui_turn.as_deref().is_none_or(|turn| turn.deferred.is_empty()) {
             return Ok(());
         }
         self.commit_a2ui_response(false)?;
@@ -391,7 +406,10 @@ impl Agent {
     }
 
     fn commit_a2ui_response(&mut self, finish_turn: bool) -> Result<bool> {
-        let emissions = std::mem::take(&mut self.a2ui_turn.deferred);
+        let Some(turn) = self.a2ui_turn.as_deref_mut() else {
+            return Ok(false);
+        };
+        let emissions = std::mem::take(&mut turn.deferred);
         if emissions.is_empty() {
             return Ok(false);
         }

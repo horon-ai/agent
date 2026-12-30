@@ -915,6 +915,9 @@ impl Session {
     pub fn record_env_snapshot(&mut self, snapshot: EnvSnapshot) {
         self.memory_profile_cache.env_snapshots_count += 1;
         self.memory_profile_cache.env_snapshots_json_bytes += estimate_json_bytes(&snapshot);
+        if self.env_snapshots.is_empty() {
+            self.env_snapshots.reserve_exact(1);
+        }
         self.env_snapshots.push(snapshot);
         if self.env_snapshots.len() > MAX_ENV_SNAPSHOTS {
             let excess = self.env_snapshots.len() - MAX_ENV_SNAPSHOTS;
@@ -1253,6 +1256,8 @@ request in this new forked session, using the inherited conversation only as con
             self.messages.iter(),
             self.event_state
                 .prefix_usage
+                .as_deref()
+                .copied()
                 .unwrap_or(crate::protocol::TokenUsageTotals {
                     cache_prompt_tokens: Some(0),
                     ..Default::default()

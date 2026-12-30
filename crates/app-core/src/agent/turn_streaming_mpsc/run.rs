@@ -39,7 +39,7 @@ impl Agent {
         ));
         let deadline = self
             .swarm_budget
-            .as_mut()
+            .as_deref_mut()
             .and_then(super::swarm_budget::ChildBudget::deadline);
         let post_turn_events = event_tx.clone();
         let (outcome, expired_events) = if let Some(deadline) = deadline {

@@ -1815,10 +1815,8 @@ No extra text.\n\nRequest:\n{message}"
     }
     integration_prompt.push_str("\nNow complete the task.\n");
 
-    let final_output = {
-        let mut agent = agent.lock().await;
-        agent.run_once_capture(&integration_prompt).await?
-    };
+    let final_output = agent.lock().await.run_once_capture(&integration_prompt).await?;
+    super::heap_release::after_turn();
 
     log_swarm_lifecycle(
         "message_done",

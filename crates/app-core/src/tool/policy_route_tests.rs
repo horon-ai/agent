@@ -530,7 +530,11 @@ async fn disallowed_mcp_servers_and_role_limits_hold_across_hyphens_management_p
     );
 
     role_session.consult = false;
-    let _role_reg = crate::agent::consult::register(&role_session, &surface.allowed_tools, &surface.disabled_tools);
+    let _role_reg = crate::agent::consult::register(
+        &role_session,
+        &surface.allowed_tools.clone().map(Arc::new),
+        &Arc::new(surface.disabled_tools.clone()),
+    );
     let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
     let sdk_err = sdk::configure(
         &role_session.id,

@@ -499,7 +499,7 @@ impl Session {
 
     pub(super) fn auxiliary_value(&self) -> Value {
         let mut value = serde_json::Map::new();
-        if let Some(source) = &self.event_state.fork_source {
+        if let Some(source) = self.event_state.fork_source.as_deref() {
             value.insert("fork_provenance".into(), source.clone());
         }
         if !self.persist_state.transcript_stripped {

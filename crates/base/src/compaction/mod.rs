@@ -146,7 +146,7 @@ pub struct CompactionManager {
     compacted_count: usize,
 
     /// Active summary (if we've compacted before)
-    active_summary: Option<Summary>,
+    active_summary: Option<Box<Summary>>,
 
     /// Rolling char estimate for the active (non-compacted) message suffix.
     ///
@@ -164,7 +164,7 @@ pub struct CompactionManager {
     pending_cancel: Option<tokio::sync::oneshot::Sender<()>>,
 
     /// Identity and captured prefix of the job behind `pending_task`.
-    pending_job: Option<jobs::CompactionJob>,
+    pending_job: Option<Box<jobs::CompactionJob>>,
 
     /// Monotonic compaction generation. Bumped when the captured prefix can no
     /// longer be trusted (rewind/clear/revision/import/model change) and after
@@ -176,7 +176,7 @@ pub struct CompactionManager {
     job_slot: jobs::SingleFlight,
 
     /// Last job disposition, consumed by callers and tests.
-    last_job_report: Option<jobs::JobReport>,
+    last_job_report: Option<Box<jobs::JobReport>>,
 
     /// `[compaction] background`: proactive and idle jobs. Reactive and manual
     /// compaction stay available when this is off.
@@ -241,13 +241,13 @@ pub struct CompactionManager {
     projection_truncated: bool,
 
     /// Last compaction event (if any)
-    last_compaction: Option<CompactionEvent>,
+    last_compaction: Option<Box<CompactionEvent>>,
 
     /// Provider usage of the request that produced `active_summary`.
     active_summary_usage: (Option<u64>, Option<u64>),
 
     /// Bounded restoration manifest captured with `active_summary`.
-    active_restoration: Option<crate::session::StoredRestorationManifest>,
+    active_restoration: Option<Box<crate::session::StoredRestorationManifest>>,
 
     /// True when `active_summary` came from the deterministic fallback or an
     /// emergency hard compact instead of a provider summary. A resumed session
@@ -260,17 +260,17 @@ pub struct CompactionManager {
 
     /// Durable refusal of automatic context recovery for one exact source,
     /// provider, model and settings identity.
-    recovery_blocked: Option<recovery::RecoveryBlocked>,
+    recovery_blocked: Option<Box<recovery::RecoveryBlocked>>,
 
     /// Last recovery decision, consumed by callers that surface it.
-    last_recovery: Option<recovery::RecoveryOutcome>,
+    last_recovery: Option<Box<recovery::RecoveryOutcome>>,
 
     // ── Mode & strategy ────────────────────────────────────────────────────
     /// Active compaction mode (set from config at construction)
     mode: crate::config::CompactionMode,
 
     /// Config snapshot for mode-specific parameters
-    compaction_config: crate::config::CompactionConfig,
+    compaction_config: Arc<crate::config::CompactionConfig>,
 
     // ── Ownership & context budget (D6) ────────────────────────────────────
     /// Which engine owns compaction. `structured` runs horon's summarizer; the
@@ -290,7 +290,7 @@ pub struct CompactionManager {
 
     /// Why the current window cannot hold a budget, if it cannot. While this is
     /// set, no compaction plan can be made and no provider call is issued.
-    context_budget_error: Option<ContextBudgetError>,
+    context_budget_error: Option<Box<ContextBudgetError>>,
 
     // ── Proactive mode state ───────────────────────────────────────────────
     /// Rolling window of observed token counts, one entry per turn snapshot.
@@ -318,9 +318,10 @@ pub struct CompactionManager {
 
 impl CompactionManager {
     pub fn new() -> Self {
-        let cfg = crate::config::config().compaction.clone();
+        let config = crate::config::config();
+        let cfg = budget::shared_compaction_config(config);
         let mode = cfg.mode.clone();
-        let strategy = cfg.resolved_strategy(&crate::config::config().provider);
+        let strategy = cfg.resolved_strategy(&config.provider);
         let mut manager = Self {
             compacted_count: 0,
             active_summary: None,
@@ -360,7 +361,7 @@ impl CompactionManager {
             configured_strategy: strategy,
             context_budget: None,
             context_budget_error: None,
-            token_history: VecDeque::with_capacity(TOKEN_HISTORY_WINDOW + 1),
+            token_history: VecDeque::new(),
             turns_since_last_compact: 0,
             embedding_history: VecDeque::new(),
             semantic_embed_cache: HashMap::new(),
@@ -399,13 +400,13 @@ impl CompactionManager {
         }
         let cancelled = self.pending_job.take();
         if let Some(job) = self.job_slot.cancel(reason) {
-            self.last_job_report = Some(jobs::JobReport {
+            self.last_job_report = Some(Box::new(jobs::JobReport {
                 job_id: job.job.id,
                 trigger: job.job.trigger,
                 generation: job.job.identity.generation,
                 outcome: jobs::JobOutcomeKind::Cancelled(reason),
                 covered: job.job.prefix.covered,
-            });
+            }));
         }
         self.pending_cutoff = 0;
         self.pending_trigger = None;
@@ -562,7 +563,7 @@ impl CompactionManager {
 
     /// Take the last job disposition (applied, discarded, cancelled, failed).
     pub fn take_job_report(&mut self) -> Option<jobs::JobReport> {
-        self.last_job_report.take()
+        self.last_job_report.take().map(|report| *report)
     }
 
     /// Whether a background (proactive/idle) job may start now, and why not.
@@ -740,38 +741,42 @@ impl CompactionManager {
             0
         };
         self.active_chars.reset_pending(total_messages > self.compacted_count);
-        self.active_summary = has_summary.then(|| Summary {
-            text: state.summary_text.clone(),
-            openai_encrypted_content: state.openai_encrypted_content.clone(),
-            native_window: state.native_window.clone(),
-            native_route: state.native_route.as_ref().map(|route| NativeRouteBinding {
-                provider: route.provider.clone(),
-                model: route.model.clone(),
-                route: route.route.clone(),
-            }),
-            covers_up_to_turn: state.covers_up_to_turn,
-            original_turn_count: state.original_turn_count,
+        self.active_summary = has_summary.then(|| {
+            Box::new(Summary {
+                text: state.summary_text.clone(),
+                openai_encrypted_content: state.openai_encrypted_content.clone(),
+                native_window: state.native_window.clone(),
+                native_route: state.native_route.as_ref().map(|route| NativeRouteBinding {
+                    provider: route.provider.clone(),
+                    model: route.model.clone(),
+                    route: route.route.clone(),
+                }),
+                covers_up_to_turn: state.covers_up_to_turn,
+                original_turn_count: state.original_turn_count,
+            })
         });
         let structured = state.structured.as_ref();
         self.active_summary_usage = (
             structured.and_then(|meta| meta.input_tokens),
             structured.and_then(|meta| meta.output_tokens),
         );
-        self.active_restoration = structured.and_then(|meta| meta.restoration.clone());
+        self.active_restoration = structured.and_then(|meta| meta.restoration.clone()).map(Box::new);
         self.active_lossy = structured.is_some_and(|meta| meta.lossy_emergency);
         self.active_handoff = structured.is_some_and(|meta| meta.handoff);
         self.recovery_blocked = structured
             .and_then(|meta| meta.recovery_blocked.clone())
-            .map(|blocked| recovery::RecoveryBlocked {
-                fingerprint: recovery::RecoveryFingerprint {
-                    source_digest: blocked.source_digest,
-                    provider: blocked.provider,
-                    model: blocked.model,
-                    settings_digest: blocked.settings_digest,
-                },
-                reason: recovery::RecoveryBlockReason::parse(&blocked.reason)
-                    .unwrap_or(recovery::RecoveryBlockReason::NoPriorSummary),
-                detail: blocked.detail.unwrap_or_default(),
+            .map(|blocked| {
+                Box::new(recovery::RecoveryBlocked {
+                    fingerprint: recovery::RecoveryFingerprint {
+                        source_digest: blocked.source_digest,
+                        provider: blocked.provider,
+                        model: blocked.model,
+                        settings_digest: blocked.settings_digest,
+                    },
+                    reason: recovery::RecoveryBlockReason::parse(&blocked.reason)
+                        .unwrap_or(recovery::RecoveryBlockReason::NoPriorSummary),
+                    detail: blocked.detail.unwrap_or_default(),
+                })
             });
         // A restored refusal carries the route it was recorded under. Adopting it
         // keeps the fingerprint comparable before the next job observes a route.
@@ -833,7 +838,7 @@ impl CompactionManager {
                 structured: Some(crate::session::StoredSummaryMetadata {
                     input_tokens: self.active_summary_usage.0,
                     output_tokens: self.active_summary_usage.1,
-                    restoration: self.active_restoration.clone(),
+                    restoration: self.active_restoration.as_deref().cloned(),
                     lossy_emergency: self.active_lossy,
                     recovery_blocked: self.stored_recovery_blocked(),
                     handoff: self.active_handoff,
@@ -887,17 +892,17 @@ impl CompactionManager {
 
     /// The restoration manifest captured with the active summary, if any.
     pub fn active_restoration(&self) -> Option<&crate::session::StoredRestorationManifest> {
-        self.active_restoration.as_ref()
+        self.active_restoration.as_deref()
     }
 
     /// The refusal that currently suppresses automatic recovery, if any.
     pub fn recovery_blocked(&self) -> Option<&recovery::RecoveryBlocked> {
-        self.recovery_blocked.as_ref()
+        self.recovery_blocked.as_deref()
     }
 
     /// Take the last recovery decision (applied, blocked, or refused).
     pub fn take_recovery_outcome(&mut self) -> Option<recovery::RecoveryOutcome> {
-        self.last_recovery.take()
+        self.last_recovery.take().map(|outcome| *outcome)
     }
 
     /// Offset at which the provider projection starts. Everything before it is
@@ -970,11 +975,11 @@ impl CompactionManager {
     ) -> recovery::RecoveryOutcome {
         let active = self.active_messages(all_messages);
         let fingerprint = self.recovery_fingerprint(all_messages);
-        if let Some(blocked) = &self.recovery_blocked
+        if let Some(blocked) = self.recovery_blocked.as_deref()
             && blocked.fingerprint == fingerprint
         {
             let outcome = recovery::RecoveryOutcome::Refused(blocked.clone());
-            self.last_recovery = Some(outcome.clone());
+            self.last_recovery = Some(Box::new(outcome.clone()));
             return outcome;
         }
 
@@ -994,9 +999,9 @@ impl CompactionManager {
                     reason,
                     detail,
                 };
-                self.recovery_blocked = Some(blocked.clone());
+                self.recovery_blocked = Some(Box::new(blocked.clone()));
                 let outcome = recovery::RecoveryOutcome::Blocked(blocked);
-                self.last_recovery = Some(outcome.clone());
+                self.last_recovery = Some(Box::new(outcome.clone()));
                 return outcome;
             }
         };
@@ -1017,9 +1022,9 @@ impl CompactionManager {
             .saturating_add(plan.keep_from)
             .min(all_messages.len());
         self.active_chars.set_exact(tail_chars);
-        self.active_summary = Some(summary);
+        self.active_summary = Some(Box::new(summary));
         self.active_summary_usage = (None, None);
-        self.active_restoration = Some(stored_restoration(&plan.restoration));
+        self.active_restoration = Some(Box::new(stored_restoration(&plan.restoration)));
         self.active_lossy = true;
         self.active_handoff = false;
         self.recovery_blocked = None;
@@ -1029,7 +1034,7 @@ impl CompactionManager {
         self.turns_since_last_compact = 0;
 
         let post_tokens = self.effective_token_count_with(all_messages) as u64;
-        self.last_compaction = Some(CompactionEvent {
+        self.last_compaction = Some(Box::new(CompactionEvent {
             trigger: "lossy_emergency".to_string(),
             pre_tokens: Some(pre_tokens),
             post_tokens: Some(post_tokens),
@@ -1039,7 +1044,7 @@ impl CompactionManager {
             messages_compacted: Some(plan.keep_from),
             summary_chars: self.active_summary.as_ref().map(|summary| summary.text.len()),
             active_messages: Some(self.active_messages_count()),
-        });
+        }));
 
         let report = recovery::LossyEmergencyReport {
             covered_messages: plan.keep_from,
@@ -1058,7 +1063,7 @@ impl CompactionManager {
             report.restoration_entries
         ));
         let outcome = recovery::RecoveryOutcome::Applied(report);
-        self.last_recovery = Some(outcome.clone());
+        self.last_recovery = Some(Box::new(outcome.clone()));
         outcome
     }
 
@@ -1471,12 +1476,12 @@ impl CompactionManager {
 
     /// Get current token estimate using the caller's message list
     pub fn token_estimate_with(&self, all_messages: &[Message]) -> usize {
-        self.context_estimate(self.active_summary.as_ref(), self.active_messages(all_messages))
+        self.context_estimate(self.active_summary.as_deref(), self.active_messages(all_messages))
     }
 
     /// Get current token estimate (backward compat — uses 0 messages, only summary + observed)
     pub fn token_estimate(&self) -> usize {
-        self.context_estimate(self.active_summary.as_ref(), &[])
+        self.context_estimate(self.active_summary.as_deref(), &[])
     }
 
     /// Store provider-reported input token usage for compaction decisions.
@@ -1592,7 +1597,7 @@ impl CompactionManager {
         if !self.should_compact_with(all_messages) {
             return;
         }
-        if let Some(error) = self.context_budget_error {
+        if let Some(error) = self.context_budget_error.as_deref() {
             crate::logging::error(&format!("[compaction] {error} — no compaction plan can be made"));
             return;
         }
@@ -1620,7 +1625,7 @@ impl CompactionManager {
         // The tail travels with the job so shrinking can leave the excluded
         // range in place instead of guessing what followed the cutoff.
         let msg_count = cutoff;
-        let existing_summary = self.active_summary.clone();
+        let existing_summary = self.active_summary.as_deref().cloned();
         let mode_label = self.mode_trigger_label().to_string();
         let limits = self.summary_limits(provider.context_window());
         let estimated_tokens = self.effective_token_count_with(all_messages);
@@ -1712,7 +1717,7 @@ impl CompactionManager {
         let chain = self.method_chain().without_exhausted(&self.method_failures);
         let msg_count = cutoff;
         let label = trigger.as_str().to_string();
-        self.pending_job = Some(job);
+        self.pending_job = Some(Box::new(job));
         self.pending_cancel = Some(cancel_tx);
         self.pending_cutoff = cutoff;
         self.pending_trigger = Some(label.clone());
@@ -1778,7 +1783,7 @@ impl CompactionManager {
             return false;
         }
         let limits = self.summary_limits(provider.context_window());
-        let existing_summary = self.active_summary.clone();
+        let existing_summary = self.active_summary.as_deref().cloned();
         match self.start_job(
             all_messages,
             active,
@@ -1822,7 +1827,7 @@ impl CompactionManager {
         // A window that cannot hold a budget has no valid trigger point. Report
         // it and return before any provider call is made: compacting against an
         // impossible threshold would either never fire or fire on every turn.
-        if let Some(error) = self.context_budget_error {
+        if let Some(error) = self.context_budget_error.as_deref() {
             crate::logging::error(&format!(
                 "[compaction] {error} — skipping compaction until the context window can hold a budget"
             ));
@@ -1974,7 +1979,7 @@ impl CompactionManager {
                 self.strategy.as_str()
             ));
         }
-        if let Some(error) = self.context_budget_error {
+        if let Some(error) = self.context_budget_error.as_deref() {
             return Err(error.to_string());
         }
 
@@ -2002,7 +2007,7 @@ impl CompactionManager {
         }
 
         let msg_count = cutoff;
-        let existing_summary = self.active_summary.clone();
+        let existing_summary = self.active_summary.as_deref().cloned();
         let limits = self.summary_limits(provider.context_window());
 
         self.start_job(
@@ -2082,13 +2087,13 @@ impl CompactionManager {
                 jobs::BREAKER_THRESHOLD
             ));
         }
-        self.last_job_report = Some(jobs::JobReport {
+        self.last_job_report = Some(Box::new(jobs::JobReport {
             job_id: job.id,
             trigger: job.trigger,
             generation: job.identity.generation,
             outcome: kind,
             covered: job.prefix.covered,
-        });
+        }));
         self.pending_cancel = None;
         self.pending_cutoff = 0;
         self.pending_trigger = None;
@@ -2112,13 +2117,13 @@ impl CompactionManager {
                 jobs::BREAKER_THRESHOLD
             ));
         }
-        self.last_job_report = Some(jobs::JobReport {
+        self.last_job_report = Some(Box::new(jobs::JobReport {
             job_id: job.id,
             trigger: job.trigger,
             generation: job.identity.generation,
             outcome: jobs::JobOutcomeKind::Discarded(reason),
             covered: job.prefix.covered,
-        });
+        }));
         self.pending_job = None;
         self.pending_cancel = None;
         self.pending_cutoff = 0;
@@ -2133,7 +2138,7 @@ impl CompactionManager {
     fn apply_compaction_result(&mut self, result: CompactionResult, trigger: String, all_messages: &[Message]) -> bool {
         self.log_compaction_state("apply_start", &trigger, all_messages);
         let now = tokio::time::Instant::now();
-        let Some(job) = self.pending_job.clone() else {
+        let Some(job) = self.pending_job.as_deref().cloned() else {
             crate::logging::warn(&format!(
                 "[compaction/job] discarding result for job {} — no job owns the slot",
                 result.job_id
@@ -2224,9 +2229,9 @@ impl CompactionManager {
                 .saturating_sub(compacted_chars),
         );
 
-        self.active_summary = Some(summary);
+        self.active_summary = Some(Box::new(summary));
         self.active_summary_usage = (result.input_tokens, result.output_tokens);
-        self.active_restoration = result.restoration.as_ref().map(stored_restoration);
+        self.active_restoration = result.restoration.as_ref().map(stored_restoration).map(Box::new);
         self.active_lossy = false;
         self.active_handoff = result.handoff;
         self.recovery_blocked = None;
@@ -2234,7 +2239,7 @@ impl CompactionManager {
         self.observed_input_tokens = None;
         self.observed_estimate_tokens = None;
         let post_tokens = self.effective_token_count_with(all_messages) as u64;
-        self.last_compaction = Some(CompactionEvent {
+        self.last_compaction = Some(Box::new(CompactionEvent {
             trigger: trigger.clone(),
             pre_tokens: Some(pre_tokens),
             post_tokens: Some(post_tokens),
@@ -2244,7 +2249,7 @@ impl CompactionManager {
             messages_compacted: Some(applied_cutoff),
             summary_chars: self.active_summary.as_ref().map(|summary| summary.text.len()),
             active_messages: Some(self.active_messages_count()),
-        });
+        }));
         crate::logging::info(&format!(
             "[TIMING] compaction_complete: trigger={}, duration={}ms, pre_tokens={}, post_tokens={}, tokens_saved={}, messages_compacted={}, summary_chars={}, active_messages={}",
             self.last_compaction
@@ -2280,13 +2285,13 @@ impl CompactionManager {
         self.job_slot.finish(job.id);
         self.job_slot.record_success();
         self.method_failures.reset();
-        self.last_job_report = Some(jobs::JobReport {
+        self.last_job_report = Some(Box::new(jobs::JobReport {
             job_id: job.id,
             trigger: job.trigger,
             generation: job.identity.generation,
             outcome: jobs::JobOutcomeKind::Applied,
             covered: applied_cutoff,
-        });
+        }));
         self.pending_job = None;
         self.pending_cancel = None;
         self.pending_cutoff = 0;
@@ -2305,7 +2310,7 @@ impl CompactionManager {
 
     /// Take the last compaction event (if any)
     pub fn take_compaction_event(&mut self) -> Option<CompactionEvent> {
-        self.last_compaction.take()
+        self.last_compaction.take().map(|event| *event)
     }
 
     /// Get messages for API call (with summary if compacted).
@@ -2391,7 +2396,9 @@ impl CompactionManager {
     /// Change the active compaction mode for this session at runtime.
     pub fn set_mode(&mut self, mode: crate::config::CompactionMode) {
         self.mode = mode.clone();
-        self.compaction_config.mode = mode;
+        if self.compaction_config.mode != mode {
+            Arc::make_mut(&mut self.compaction_config).mode = mode;
+        }
     }
 
     fn mode_trigger_label(&self) -> &'static str {
@@ -2406,7 +2413,7 @@ impl CompactionManager {
     /// Get the character count of the active summary (0 if none)
     pub fn summary_chars(&self) -> usize {
         self.active_summary
-            .as_ref()
+            .as_deref()
             .map(summary_payload_char_count)
             .unwrap_or(0)
     }
@@ -2561,14 +2568,14 @@ impl CompactionManager {
         self.compacted_count = self.compacted_count.saturating_add(cutoff).min(all_messages.len());
         self.active_chars
             .set_exact(active[cutoff..].iter().map(message_char_count).sum());
-        self.active_summary = Some(summary);
+        self.active_summary = Some(Box::new(summary));
         self.active_summary_usage = (None, None);
         self.active_lossy = true;
         self.active_handoff = false;
         self.observed_input_tokens = None;
         self.observed_estimate_tokens = None;
         let post_tokens = self.effective_token_count_with(all_messages) as u64;
-        self.last_compaction = Some(CompactionEvent {
+        self.last_compaction = Some(Box::new(CompactionEvent {
             trigger: "hard_compact".to_string(),
             pre_tokens: Some(pre_tokens),
             post_tokens: Some(post_tokens),
@@ -2578,7 +2585,7 @@ impl CompactionManager {
             messages_compacted: Some(dropped_count),
             summary_chars: self.active_summary.as_ref().map(|summary| summary.text.len()),
             active_messages: Some(self.active_messages_count()),
-        });
+        }));
         self.log_compaction_outcome(CompactionOutcomeLog {
             trigger: "hard_compact",
             pre_tokens,

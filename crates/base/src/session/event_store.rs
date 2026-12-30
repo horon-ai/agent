@@ -111,7 +111,7 @@ pub(super) struct EventState {
     pub source_hash: Option<String>,
     /// What `source_hash` was computed from, so an unchanged log is not read
     /// again and an appended one costs only its new bytes.
-    pub log: Option<LogView>,
+    pub log: Option<Box<LogView>>,
     /// This store's origin identity, which never changes once it exists.
     pub origin: Option<store::OriginId>,
     pub active_start: usize,
@@ -125,17 +125,17 @@ pub(super) struct EventState {
     pub auxiliary_stripped: bool,
     pub tools: super::event_tools::ToolChain,
     pub explicit_head: bool,
-    pub prefix_usage: Option<crate::protocol::TokenUsageTotals>,
+    pub prefix_usage: Option<Box<crate::protocol::TokenUsageTotals>>,
     pub prefix_visible: usize,
     pub compaction_executable: bool,
-    pub identity: Option<super::event_compaction::RouteIdentity>,
-    pub fork_source: Option<serde_json::Value>,
-    pub external_source: Option<(PathBuf, String)>,
+    pub identity: Option<Box<super::event_compaction::RouteIdentity>>,
+    pub fork_source: Option<Box<serde_json::Value>>,
+    pub external_source: Option<Box<(PathBuf, String)>>,
     /// What this session saved last, and what the store's own projection states.
     /// They are one value unless a local execution binding differs.
     pub metadata: Option<Arc<store::SessionMetadata>>,
     pub source_metadata: Option<Arc<store::SessionMetadata>>,
-    pub local_binding: Option<super::event_wire::LocalRuntime>,
+    pub local_binding: Option<Box<super::event_wire::LocalRuntime>>,
     /// Whether `local-runtime.json` on disk was already confirmed to state
     /// `local_binding` at the newest known rev, so unchanged commits can skip
     /// re-reading and re-parsing the mirror file.
@@ -455,7 +455,7 @@ impl Session {
             None => false,
         };
         if !known {
-            self.event_state.log = read_log(paths, id)?;
+            self.event_state.log = read_log(paths, id)?.map(Box::new);
         }
         Ok(self.event_state.log.as_ref().map(|log| log.digest.hex()))
     }
@@ -617,7 +617,7 @@ impl Session {
                 .and_then(Path::file_name)
                 .is_some_and(|name| name == "sessions");
             if !canonical_name || !sessions_parent {
-                session.event_state.external_source = Some((path.canonicalize()?, store::sha256_hex(&bytes)));
+                session.event_state.external_source = Some(Box::new((path.canonicalize()?, store::sha256_hex(&bytes))));
                 session.status = super::SessionStatus::Closed;
                 session.last_pid = None;
                 session.refresh_agent_model_overrides()?;

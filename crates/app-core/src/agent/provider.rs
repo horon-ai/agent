@@ -280,14 +280,16 @@ impl Agent {
         if name.is_empty() {
             return;
         }
-        self.load_tiers.force_essential(name);
+        Arc::make_mut(&mut self.load_tiers).force_essential(name);
         if let Some(allowed) = self.allowed_tools.as_mut() {
-            allowed.insert(name.to_string());
+            Arc::make_mut(allowed).insert(name.to_string());
         }
-        self.disabled_tools.remove(name);
+        if self.disabled_tools.contains(name) {
+            Arc::make_mut(&mut self.disabled_tools).remove(name);
+        }
         // The dispatcher reads the policy's frozen tier snapshot, so it has to
         // see the same eager entry the definition list now uses.
-        crate::tool::register_session_load_tiers(&self.session.id, self.load_tiers.clone());
+        crate::tool::register_session_load_tiers_shared(&self.session.id, Arc::clone(&self.load_tiers));
         crate::tool::allow_session_tool(&self.session.id, name);
     }
 
@@ -308,11 +310,11 @@ impl Agent {
             if allowed.is_empty() {
                 return;
             }
-            allowed.insert(name.to_string());
+            Arc::make_mut(allowed).insert(name.to_string());
         }
         if explicit.is_none() {
-            self.load_tiers.force_essential(name);
-            crate::tool::register_session_load_tiers(&self.session.id, self.load_tiers.clone());
+            Arc::make_mut(&mut self.load_tiers).force_essential(name);
+            crate::tool::register_session_load_tiers_shared(&self.session.id, Arc::clone(&self.load_tiers));
         }
         crate::tool::session_policy::allow_session_ambient_tool(&self.session.id, name);
     }
@@ -329,7 +331,7 @@ impl Agent {
             return;
         }
         if let Some(allowed) = self.allowed_tools.as_mut() {
-            allowed.insert(name.to_string());
+            Arc::make_mut(allowed).insert(name.to_string());
         }
         crate::tool::allow_session_tool(&self.session.id, name);
     }

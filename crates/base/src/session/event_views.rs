@@ -19,9 +19,9 @@ impl Session {
         self.replace_messages(parent.history_messages()?);
         crate::spawn_context::copy(&parent.id, &self.id)?;
         self.parent_id = Some(parent.id.clone());
-        self.event_state.fork_source = Some(serde_json::json!({
+        self.event_state.fork_source = Some(Box::new(serde_json::json!({
             "source_session_id":parent.id,"source_head_event_id":parent.selected_event_head()
-        }));
+        })));
         Ok(())
     }
 
@@ -51,9 +51,9 @@ impl Session {
         self.replace_messages(history);
         crate::spawn_context::copy(&parent.id, &self.id)?;
         self.parent_id = Some(parent.id.clone());
-        self.event_state.fork_source = Some(serde_json::json!({
+        self.event_state.fork_source = Some(Box::new(serde_json::json!({
             "source_session_id":parent.id,"source_head_event_id":parent.selected_event_head()
-        }));
+        })));
         Ok(kept)
     }
 
@@ -110,7 +110,7 @@ impl Session {
         if !self.persist_state.transcript_stripped {
             self.messages = projection.active_messages().iter().map(|m| m.message.clone()).collect();
             self.event_state.active_start = projection.messages().len() - self.messages.len();
-            self.event_state.prefix_usage = Some(super::aggregate_usage(
+            self.event_state.prefix_usage = Some(Box::new(super::aggregate_usage(
                 projection
                     .messages()
                     .iter()
@@ -120,7 +120,7 @@ impl Session {
                     cache_prompt_tokens: Some(0),
                     ..Default::default()
                 },
-            ));
+            )));
             self.event_state.prefix_visible = projection
                 .messages()
                 .iter()

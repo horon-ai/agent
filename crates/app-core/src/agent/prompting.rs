@@ -447,12 +447,13 @@ impl Agent {
 
         let working_dir = self.session.working_dir.as_ref().map(std::path::PathBuf::from);
 
-        let (mut split, _context_info) = crate::prompt::build_system_prompt_split_with_snapshot(
+        let (mut split, _context_info) = crate::prompt::build_system_prompt_split_with_borrowed_snapshot(
             skill_prompt.as_deref(),
             skills_section.as_deref(),
             memory_prompt,
             working_dir.as_deref(),
-            &self.agents_md_snapshot,
+            self.agents_md_snapshot.0.as_deref(),
+            &self.agents_md_snapshot.1,
             &self.static_prompt_sources,
         );
         // Package rules come after every captured section: a labelled, capped,

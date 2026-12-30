@@ -35,7 +35,7 @@ impl Session {
             .clone();
         let explicit_head = self.event_state.explicit_head;
         let cached_head = explicit_head.then(|| selected.clone());
-        let external_source = self.event_state.external_source.clone();
+        let external_source = self.event_state.external_source.as_deref().cloned();
         let runtime = super::event_wire::LocalRuntime::capture(self);
         let expected_row = self.event_state.expected_row.take();
         // Only the log may be ahead of its confirmation. A commit that also moves
@@ -186,12 +186,12 @@ impl Session {
         }
         self.event_state.head = self.event_state.pending.last().map(|e| e.envelope().event_id.clone());
         let known = log.as_ref().map(|log| log.digest.hex());
-        self.event_state.log = log;
+        self.event_state.log = log.map(Box::new);
         self.event_state.source_hash = match known {
             Some(hash) => Some(hash),
             None => self.current_source(paths, id)?,
         };
-        self.event_state.pending.clear();
+        self.event_state.pending = Vec::new();
         Ok(())
     }
 }
