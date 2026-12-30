@@ -21,7 +21,7 @@ impl Agent {
     pub(super) fn refresh_agents_md_snapshot(&mut self) {
         let working_dir = self.session.working_dir.as_deref().map(std::path::Path::new);
         let (text, info) = crate::prompt::load_agents_md_files_from_dir(working_dir);
-        self.agents_md_snapshot = (text.map(shared_tools::share_str), Box::new(info));
+        self.agents_md_snapshot = shared_tools::share_agents_md_snapshot((text.map(shared_tools::share_str), info));
         self.refresh_static_prompt_sources();
         self.refresh_prompt_skills_snapshot();
     }

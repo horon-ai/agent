@@ -286,7 +286,7 @@ pub struct Agent {
     /// the memory tool names. Every backend switch recomputes from this, so a
     /// restricted list is never widened and switching back to `wiki` restores
     /// the `memory` tool.
-    memory_tool_policy: Box<memory_runtime::MemoryToolPolicyBaseline>,
+    memory_tool_policy: Arc<memory_runtime::MemoryToolPolicyBaseline>,
     /// The first fresh user turn after a backend or project change carries no
     /// previous-turn reference into the backend, so an extraction prompt or its
     /// replay journal cannot cite the old store's conversation.
@@ -366,7 +366,7 @@ pub struct Agent {
     announced_mcp_scan_index: usize,
     /// AGENTS.md is session bootstrap input. Keep the captured text stable so
     /// tool writes do not mutate the provider's cacheable prefix mid-session.
-    agents_md_snapshot: (Option<Arc<str>>, Box<crate::prompt::ContextInfo>),
+    agents_md_snapshot: Arc<(Option<Arc<str>>, crate::prompt::ContextInfo)>,
     /// Base prompt, overlay and preferred-tools text, captured with AGENTS.md
     /// for the same reason and refreshed at the same session boundaries.
     static_prompt_sources: Arc<crate::prompt::StaticPromptSources>,
@@ -532,8 +532,11 @@ impl Agent {
         // The caller's list is captured before the backend adjusts it: the
         // backend's tools join only the untouched default `core` surface, and a
         // later switch recomputes from this snapshot instead of widening it.
-        let memory_tool_policy =
-            memory_runtime::MemoryToolPolicyBaseline::new(&allowed_tools, &disabled_tools, default_core_profile);
+        let memory_tool_policy = shared_tools::share_memory_tool_policy(memory_runtime::MemoryToolPolicyBaseline::new(
+            &allowed_tools,
+            &disabled_tools,
+            default_core_profile,
+        ));
         memory_tool_policy.apply(
             initial_backend,
             memory_cfg.autolearn.enabled,
@@ -543,7 +546,8 @@ impl Agent {
         );
         let working_dir = session.working_dir.as_deref().map(std::path::Path::new);
         let (agents_md_text, agents_md_info) = crate::prompt::load_agents_md_files_from_dir(working_dir);
-        let agents_md_snapshot = (agents_md_text.map(shared_tools::share_str), Box::new(agents_md_info));
+        let agents_md_snapshot =
+            shared_tools::share_agents_md_snapshot((agents_md_text.map(shared_tools::share_str), agents_md_info));
         // Read before resolving, so a change landing in between is picked up
         // at the first turn start instead of being missed.
         let persona_generation = crate::persona_session::generation();
@@ -599,7 +603,7 @@ impl Agent {
             subagent_roster: None,
             announced_skills_scan_index: 0,
             memory_enabled: initial_memory_enabled,
-            memory_tool_policy: Box::new(memory_tool_policy),
+            memory_tool_policy,
             suppress_previous_memory_context: false,
             is_protocol_mode,
             rewind_undo_snapshot: None,

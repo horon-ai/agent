@@ -460,7 +460,7 @@ pub fn build_additional_tools_section(rows: &[(String, String)]) -> Option<Strin
 }
 
 /// Information about what's loaded in the context window
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ContextInfo {
     // === Static (System Prompt) ===
     /// Base system prompt size (chars)

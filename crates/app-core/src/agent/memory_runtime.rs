@@ -23,7 +23,7 @@ const WIKI_MEMORY_TOOL: &str = "memory";
 /// entry always wins over a backend that supports the tool. Tools installed
 /// later in the session (a child's `yield`) are outside these names and stay
 /// untouched.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) struct MemoryToolPolicyBaseline {
     allowed: Option<Arc<HashSet<String>>>,
     disabled: Arc<HashSet<String>>,

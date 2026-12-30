@@ -1189,6 +1189,7 @@ impl Server {
     ) -> (ServerRuntime, tokio::task::JoinHandle<()>, tokio::task::JoinHandle<()>) {
         self.spawn_registry_prewarm();
         let registry_info = self.build_registry_info();
+        crate::process_memory::release_retained_heap("server_started");
 
         let runtime = self.runtime();
         let main_handle = runtime.spawn_main_accept_loop(main_listener);

@@ -8,16 +8,21 @@
 //! still in use before keeping a fresh allocation.
 
 use super::ToolDefinition;
+use super::memory_runtime::MemoryToolPolicyBaseline;
 use crate::config::ToolLoadTiers;
-use crate::prompt::StaticPromptSources;
+use crate::prompt::{ContextInfo, StaticPromptSources};
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex, PoisonError, Weak};
+
+type AgentsMdSnapshot = (Option<Arc<str>>, ContextInfo);
 
 static IN_USE: Mutex<Vec<Weak<[ToolDefinition]>>> = Mutex::new(Vec::new());
 static IN_USE_STRING_SETS: Mutex<Vec<Weak<HashSet<String>>>> = Mutex::new(Vec::new());
 static IN_USE_LOAD_TIERS: Mutex<Vec<Weak<ToolLoadTiers>>> = Mutex::new(Vec::new());
 static IN_USE_STRINGS: Mutex<Vec<Weak<str>>> = Mutex::new(Vec::new());
 static IN_USE_PROMPT_SOURCES: Mutex<Vec<Weak<StaticPromptSources>>> = Mutex::new(Vec::new());
+static IN_USE_AGENTS_MD: Mutex<Vec<Weak<AgentsMdSnapshot>>> = Mutex::new(Vec::new());
+static IN_USE_MEMORY_TOOL_POLICY: Mutex<Vec<Weak<MemoryToolPolicyBaseline>>> = Mutex::new(Vec::new());
 
 /// The list equal to `tools` that another session holds, or `tools` itself.
 pub(super) fn share(tools: Vec<ToolDefinition>) -> Arc<[ToolDefinition]> {
@@ -76,4 +81,14 @@ pub(crate) fn share_str(text: String) -> Arc<str> {
 /// The static prompt sources equal to `sources` that another session holds, or `sources` itself.
 pub(crate) fn share_static_prompt_sources(sources: StaticPromptSources) -> Arc<StaticPromptSources> {
     share_sized(&IN_USE_PROMPT_SOURCES, sources)
+}
+
+/// The AGENTS.md snapshot equal to `snapshot` that another session holds, or `snapshot` itself.
+pub(super) fn share_agents_md_snapshot(snapshot: AgentsMdSnapshot) -> Arc<AgentsMdSnapshot> {
+    share_sized(&IN_USE_AGENTS_MD, snapshot)
+}
+
+/// The memory tool policy baseline equal to `policy` that another session holds, or `policy` itself.
+pub(super) fn share_memory_tool_policy(policy: MemoryToolPolicyBaseline) -> Arc<MemoryToolPolicyBaseline> {
+    share_sized(&IN_USE_MEMORY_TOOL_POLICY, policy)
 }

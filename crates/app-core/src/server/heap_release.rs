@@ -69,18 +69,34 @@ pub(super) fn after_turn() {
     };
     tokio::spawn(async move {
         let started = Instant::now();
-        loop {
+        let observed = loop {
             let observed = ACTIVITY_GENERATION.load(Ordering::Acquire);
             tokio::time::sleep(QUIET).await;
             let quiet = !crate::turn_cancel_registry::any_active_turn()
                 && ACTIVITY_GENERATION.load(Ordering::Acquire) == observed;
             if quiet || started.elapsed() >= LONGEST_WAIT {
-                break;
+                break observed;
             }
+        };
+        // Hold `schedule` until the release completes so concurrent bursts never
+        // stack multiple threads, and run on a short-lived thread rather than
+        // `tokio::task::spawn_blocking` so Tokio does not keep idle blocking
+        // pool threads and their stacks/handles alive for 10 seconds afterward.
+        let handle = tokio::runtime::Handle::current();
+        let spawned = std::thread::Builder::new()
+            .name("heap-release".to_string())
+            .stack_size(256 * 1024)
+            .spawn(move || {
+                crate::process_memory::release_retained_heap("server_turn_completed");
+                drop(schedule);
+                if ACTIVITY_GENERATION.load(Ordering::Acquire) != observed {
+                    let _enter = handle.enter();
+                    after_turn();
+                }
+            });
+        if let Err(error) = spawned {
+            crate::logging::warn(&format!("heap-release thread did not start: {error}"));
+            crate::process_memory::release_retained_heap("server_turn_completed");
         }
-        // Cleared first, so activity arriving during the release gets its own.
-        drop(schedule);
-        // The allocator walks its whole heap, which must not occupy a worker.
-        tokio::task::spawn_blocking(|| crate::process_memory::release_retained_heap("server_turn_completed"));
     });
 }
