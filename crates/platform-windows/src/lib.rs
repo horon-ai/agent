@@ -335,13 +335,6 @@ impl PlatformAdapter for Adapter {
         // put in a job here, so nothing else changes its lifetime.
     }
 
-    fn detach_from_terminal(command: &mut Command) {
-        // Piped shell/eval children have no terminal on Windows; hiding the
-        // console window avoids allocating a hidden conhost.exe per invocation
-        // and prevents flashing console windows under GUI/daemon hosts.
-        Self::hide_console_window(command);
-    }
-
     fn fd_diagnostic_snapshot() -> String {
         // There is no `/proc` to read another process's descriptor table from.
         format!("pid={} fd snapshot unsupported on this platform", std::process::id())
