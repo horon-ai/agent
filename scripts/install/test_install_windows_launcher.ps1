@@ -106,6 +106,56 @@ try {
     $armManifest = "$digest  nested/path/horon-agent-windows-aarch64.exe"
     Assert-Equal $digest (Get-HoronAgentSha256FromManifest -ManifestText $armManifest -AssetName 'horon-agent-windows-aarch64.exe') 'checksum parser should match the Windows ARM64 release asset'
 
+    Write-Host 'test_manifest_candidate_selection_prefers_archive_without_404'
+    $tgzSha = 'a' * 64
+    $exeSha = 'b' * 64
+    $bothManifest = "$exeSha  horon-agent-windows-x86_64.exe`n$tgzSha  horon-agent-windows-x86_64.tar.gz"
+    $bothCandidates = @(Resolve-HoronAgentManifestCandidates -ManifestText $bothManifest -Artifact 'horon-agent-windows-x86_64')
+    Assert-Equal 2 $bothCandidates.Count 'manifest with both archive and exe should list both candidates'
+    Assert-Equal 'horon-agent-windows-x86_64.tar.gz' $bothCandidates[0].Name 'archive candidate should be preferred ahead of raw exe'
+    Assert-Equal 'tar' $bothCandidates[0].Mode 'archive candidate should use tar mode'
+    Assert-Equal 'horon-agent-windows-x86_64.exe' $bothCandidates[1].Name 'raw exe should remain as fallback candidate'
+    $tgzOnlyCandidates = @(Resolve-HoronAgentManifestCandidates -ManifestText "$tgzSha  horon-agent-windows-x86_64.tar.gz" -Artifact 'horon-agent-windows-x86_64')
+    Assert-Equal 1 $tgzOnlyCandidates.Count 'archive-only manifest should not schedule a raw exe request'
+    Assert-Equal 'horon-agent-windows-x86_64.tar.gz' $tgzOnlyCandidates[0].Name 'archive-only manifest should select the tar.gz asset'
+    $missingCandidates = @(Resolve-HoronAgentManifestCandidates -ManifestText "$tgzSha  horon-agent-linux-x86_64.tar.gz" -Artifact 'horon-agent-windows-x86_64')
+    Assert-Equal 0 $missingCandidates.Count 'manifest without Windows assets should return zero candidates'
+
+    Write-Host 'test_verified_download_cache_reuse_and_corruption_rejection'
+    $originalNoCache = $env:HORON_AGENT_NO_DOWNLOAD_CACHE
+    try {
+        $env:HORON_AGENT_NO_DOWNLOAD_CACHE = '1'
+        Assert-Equal $null (Get-HoronAgentAssetCacheDir) 'HORON_AGENT_NO_DOWNLOAD_CACHE=1 should disable the release cache'
+        $env:HORON_AGENT_NO_DOWNLOAD_CACHE = $null
+        New-Item -ItemType Directory -Path $env:LOCALAPPDATA -Force | Out-Null
+        $cacheDir = Get-HoronAgentAssetCacheDir
+        Assert-Equal (Join-Path $env:LOCALAPPDATA 'horon-agent\cache\release') $cacheDir 'default release cache should live under LOCALAPPDATA\horon-agent\cache\release'
+
+        $stageA = Join-Path $testRoot 'cache-stage-a'
+        $stageB = Join-Path $testRoot 'cache-stage-b'
+        $stageC = Join-Path $testRoot 'cache-stage-c'
+        foreach ($d in @($stageA, $stageB, $stageC)) { New-Item -ItemType Directory -Path $d -Force | Out-Null }
+        $assetName = 'horon-agent-windows-x86_64.tar.gz'
+        $stagedAsset = Join-Path $stageA $assetName
+        Set-Content -LiteralPath $stagedAsset -Value 'verified-release-archive-bytes' -NoNewline
+        $expectedHash = Get-HoronAgentFileSha256 -FilePath $stagedAsset
+
+        Publish-HoronAgentCachedAsset -CacheDir $cacheDir -AssetName $assetName -AssetsDir $stageA
+        Assert-True (Test-Path -LiteralPath (Join-Path $cacheDir $assetName) -PathType Leaf) 'published asset should exist in the per-user release cache'
+
+        Assert-Equal $true (Use-HoronAgentCachedAsset -CacheDir $cacheDir -AssetName $assetName -ExpectedSha256 $expectedHash -AssetsDir $stageB) 'matching manifest digest should reuse the cached asset'
+        Assert-Equal 'verified-release-archive-bytes' (Get-Content -LiteralPath (Join-Path $stageB $assetName) -Raw) 'reused cache asset should match the verified bytes'
+
+        Assert-Equal $false (Use-HoronAgentCachedAsset -CacheDir $cacheDir -AssetName $assetName -ExpectedSha256 ('0' * 64) -AssetsDir $stageC) 'stale manifest digest must reject the cached asset'
+        Assert-Equal $false (Test-Path -LiteralPath (Join-Path $stageC $assetName)) 'rejected cache asset must not be staged into assets dir'
+
+        Set-Content -LiteralPath (Join-Path $cacheDir $assetName) -Value 'corrupted-cache-bytes' -NoNewline
+        Assert-Equal $false (Use-HoronAgentCachedAsset -CacheDir $cacheDir -AssetName $assetName -ExpectedSha256 $expectedHash -AssetsDir $stageC) 'corrupted cache entry must be rejected before staging'
+        Assert-Equal $false (Test-Path -LiteralPath (Join-Path $stageC $assetName)) 'corrupted cache entry must leave no staged asset behind'
+    } finally {
+        if ($null -eq $originalNoCache) { Remove-Item Env:HORON_AGENT_NO_DOWNLOAD_CACHE -ErrorAction SilentlyContinue } else { $env:HORON_AGENT_NO_DOWNLOAD_CACHE = $originalNoCache }
+    }
+
     Write-Host 'test_temp_cleanup_tolerates_windows_short_paths'
     $installText = Get-Content -LiteralPath $installScript -Raw
     Assert-True ($installText -match '(?m)^\s*Get-Item -LiteralPath \$TempDir -ErrorAction SilentlyContinue \|\r?\n\s*Remove-Item -Recurse -Force -ErrorAction SilentlyContinue\s*$') 'temporary cleanup should resolve the item before removal so Windows 8.3 TEMP paths are tolerated'

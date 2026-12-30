@@ -280,6 +280,17 @@ if (-not $InstallDir) { $InstallDir = Get-DefaultHoronAgentInstallDir }
 $localHoronAgentRoot = Join-Path (Get-HoronAgentLocalAppDataDir) "horon-agent"
 $launcherPath = Join-Path $InstallDir "horon-agent.exe"
 $buildsDir = Join-Path $localHoronAgentRoot "builds"
+$downloadCacheDir = Join-Path $localHoronAgentRoot "cache\release"
+$downloadCacheParent = Join-Path $localHoronAgentRoot "cache"
+$downloadCachePresent = $false
+if (Test-Path -LiteralPath $downloadCacheDir -PathType Container) {
+    try {
+        $cacheItem = Get-Item -LiteralPath $downloadCacheDir -Force -ErrorAction Stop
+        $downloadCachePresent = -not [bool]($cacheItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint)
+    } catch {
+        $downloadCachePresent = $false
+    }
+}
 $userDataDir = if ($env:HORON_HOME) {
     $env:HORON_HOME
 } elseif ($env:USERPROFILE) {
@@ -307,6 +318,7 @@ $tuiLauncherPath = Join-Path $InstallDir "horon-tui.exe"
 if (Test-Path -LiteralPath $tuiLauncherPath) { $targets += "$tuiLauncherPath (interactive client)" }
 foreach ($path in $launcherBackupPaths) { $targets += "$path (previous live-upgrade launcher)" }
 if (Test-Path -LiteralPath $buildsDir) { $targets += "$buildsDir (installed binaries)" }
+if ($downloadCachePresent) { $targets += "$downloadCacheDir (downloaded archives)" }
 if (Test-Path -LiteralPath $startupShortcutPath) { $targets += "$startupShortcutPath (launch-hotkey startup shortcut)" }
 foreach ($path in $hotkeyArtifactPaths) {
     if (Test-Path -LiteralPath $path) { $targets += "$path (launch-hotkey artifact)" }
@@ -411,9 +423,22 @@ if ($Purge) {
             Write-Info "Removed $path"
         }
     }
-} elseif (Test-Path -LiteralPath $buildsDir) {
-    Remove-Item -LiteralPath $buildsDir -Recurse -Force
-    Write-Info "Removed $buildsDir"
+} else {
+    if (Test-Path -LiteralPath $buildsDir) {
+        Remove-Item -LiteralPath $buildsDir -Recurse -Force
+        Write-Info "Removed $buildsDir"
+    }
+    if ($downloadCachePresent) {
+        Remove-Item -LiteralPath $downloadCacheDir -Recurse -Force
+        Write-Info "Removed $downloadCacheDir"
+        if (Test-Path -LiteralPath $downloadCacheParent -PathType Container) {
+            try {
+                if (@(Get-ChildItem -LiteralPath $downloadCacheParent -Force -ErrorAction SilentlyContinue).Count -eq 0) {
+                    Remove-Item -LiteralPath $downloadCacheParent -Force -ErrorAction SilentlyContinue
+                }
+            } catch {}
+        }
+    }
 }
 
 $pathUpdate = Remove-HoronAgentUserPath -InstallDir $InstallDir
