@@ -14,6 +14,8 @@ use std::path::{Path, PathBuf};
 
 #[cfg(test)]
 mod idle_tests;
+#[cfg(test)]
+mod launch_tests;
 mod live;
 pub(super) mod menu;
 pub(super) mod run;
