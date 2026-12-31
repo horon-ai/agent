@@ -21,6 +21,7 @@ mod auth;
 mod client_router;
 mod connection;
 mod elicitation;
+mod launch;
 mod lifecycle;
 mod mapper;
 mod modes;
@@ -441,10 +442,20 @@ pub(crate) async fn run_acp_command(
     model: Option<String>,
     provider_profile: Option<String>,
     explicit_tool_profile: bool,
+    model_preset: Option<String>,
 ) -> Result<()> {
     crate::server::hosted_tenant::enforce_at_startup()?;
     crate::env::set_var("HORON_AGENT_NON_INTERACTIVE", "1");
     crate::env::set_var("HORON_AGENT_PROTOCOL_MODE", "acp");
+    let daemon_already_running = dispatch::server_is_running().await;
+    let launch = launch::AcpLaunchOverrides::take_from_env_and_cli(
+        model_preset,
+        &provider_choice,
+        provider_profile.as_deref(),
+        daemon_already_running,
+    );
+    let explicit_tool_profile = explicit_tool_profile || launch.tool_profile.is_some();
+    let pending_launch = launch.into_session_plan();
     let config = crate::config::config();
     let acp_config = config.acp.clone();
     let tern_fallback_profile = match std::env::var("HORON_AGENT_TOOL_PROFILE") {
@@ -473,6 +484,7 @@ pub(crate) async fn run_acp_command(
         Box::new(tokio::io::stdout()),
     );
     runtime.deferred_tool_profile = deferred_tool_profile;
+    runtime.pending_launch = Arc::new(Mutex::new(pending_launch));
     // The kill switch: with `[acp] protocol_v2 = false` (or
     // HORON_AGENT_ACP_PROTOCOL_V2=0) every client is answered exactly as v1.
     runtime.lock_connection().protocol_v2 = acp_config.protocol_v2;

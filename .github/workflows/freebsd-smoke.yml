@@ -110,8 +110,9 @@ jobs:
           # The guest image is 1 GB, a tenth of the repository's cache quota,
           # and this job runs once a week.
           disable-cache: "true"
-          # Give the build VM enough room: aws-lc-sys + tract pull in heavy C/Rust.
-          mem: 6144
+          # Give the build VM enough room: parallel rustc on horon-agent-app-core
+          # and horon-agent exceeded 6144 MiB on ubuntu-24.04 (16 GiB host).
+          mem: 10240
           cpu: 4
           # Install the toolchain horon-agent needs. The project is OpenSSL-free
           # (rustls + aws-lc-rs), so we only need a C/C++ toolchain, cmake, perl
@@ -120,7 +121,7 @@ jobs:
           # asset, which v0.1.14 wrote as a GNU sparse archive.
           prepare: |
             pkg install -y rust cmake gmake pkgconf bash git perl5 gtar
-          # CARGO_BUILD_JOBS keeps memory in check; aws-lc-sys is memory hungry.
+          # CARGO_BUILD_JOBS=2 keeps peak concurrent rustc memory well under 10 GiB.
           run: |
             set -e
             echo "::group::Toolchain versions"
@@ -144,7 +145,7 @@ jobs:
 
             export CARGO_TERM_COLOR=always
             export CARGO_INCREMENTAL=0
-            export CARGO_BUILD_JOBS=3
+            export CARGO_BUILD_JOBS=2
 
             if [ "${{ inputs.release }}" = "true" ]; then
               PROFILE_FLAG="--release"

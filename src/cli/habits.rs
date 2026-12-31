@@ -7,19 +7,64 @@ use clap::{CommandFactory, Parser};
 
 use super::args::Args;
 
+/// True when any flag token before `--` (outside `--prompt`'s value) passes an
+/// empty `=` value such as `--cwd=` or `--model-preset=`. Clap parses several
+/// of those as `Ok(Args)` with an empty string that fails later in startup;
+/// catching them here routes interactive Tern launches through the tolerant raw
+/// handoff parser instead.
+pub(super) fn has_empty_equals_interactive_arg(raw_args: &[OsString]) -> bool {
+    let mut iter = raw_args.iter();
+    while let Some(arg) = iter.next() {
+        let Some(text) = arg.to_str() else {
+            continue;
+        };
+        if text == "--" {
+            return false;
+        }
+        if text == "--prompt" {
+            iter.next();
+            continue;
+        }
+        if let Some((flag, value)) = text.split_once('=')
+            && flag.starts_with('-')
+            && value.is_empty()
+        {
+            return true;
+        }
+    }
+    false
+}
+
 /// Parse the command line. A usage error that looks like another agent's way of
 /// saying something ends with the way horon says it.
 pub(super) fn parse_args() -> Args {
     let argv: Vec<OsString> = std::env::args_os().collect();
-    Args::try_parse_from(&argv).unwrap_or_else(|error| {
-        let Some(instead) = instead_of(&error, &argv) else {
-            error.exit();
-        };
-        if error.print().is_ok() {
-            eprintln!("\nIn horon this is: {instead}");
+    let raw_args = argv.get(1..).unwrap_or(&[]);
+    match Args::try_parse_from(&argv) {
+        Ok(args) => {
+            if args.command.is_none()
+                && has_empty_equals_interactive_arg(raw_args)
+                && let Some(code) = super::tern_handoff::maybe_handoff_raw(raw_args)
+            {
+                std::process::exit(code);
+            }
+            args
         }
-        std::process::exit(error.exit_code());
-    })
+        Err(error) => {
+            if !matches!(error.kind(), ErrorKind::DisplayHelp | ErrorKind::DisplayVersion)
+                && let Some(code) = super::tern_handoff::maybe_handoff_raw(raw_args)
+            {
+                std::process::exit(code);
+            }
+            let Some(instead) = instead_of(&error, &argv) else {
+                error.exit();
+            };
+            if error.print().is_ok() {
+                eprintln!("\nIn horon this is: {instead}");
+            }
+            std::process::exit(error.exit_code());
+        }
+    }
 }
 
 fn instead_of(error: &clap::Error, argv: &[OsString]) -> Option<String> {
@@ -131,6 +176,34 @@ mod tests {
             &["config", "exec"],
         ] {
             assert_eq!(said(no_hint), None, "{no_hint:?}");
+        }
+    }
+
+    #[test]
+    fn empty_equals_interactive_arg_detects_empty_flag_values_before_double_dash() {
+        let check = |args: &[&str]| {
+            let raw: Vec<OsString> = args.iter().map(OsString::from).collect();
+            has_empty_equals_interactive_arg(&raw)
+        };
+        for empty in [
+            &["--cwd="][..],
+            &["--add-dir="],
+            &["--isolated-profile="],
+            &["--remote-working-dir="],
+            &["--model="],
+            &["--model-preset="],
+            &["--plan", "--cwd="],
+        ] {
+            assert!(check(empty), "expected empty-equals detection for {empty:?}");
+        }
+        for non_empty in [
+            &["--model-preset=astra-high"][..],
+            &["--goal=a=b="],
+            &["--", "--cwd="],
+            &["--prompt", "--cwd="],
+            &["FOO="],
+        ] {
+            assert!(!check(non_empty), "expected false for {non_empty:?}");
         }
     }
 }

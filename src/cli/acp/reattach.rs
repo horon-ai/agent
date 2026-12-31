@@ -16,12 +16,24 @@ impl AcpRuntime {
     /// adapter: a daemon that was already running knows neither. Returns the
     /// session's History after a switch.
     pub(super) async fn select_launch_model(&self, session: &DaemonSession) -> Result<Option<Box<SessionHistory>>> {
-        let spec = crate::cli::launch_overrides::session_model_spec(
+        self.select_launch_model_for(
+            session,
             &self.provider_choice,
             self.model.as_deref(),
             self.provider_profile.as_deref(),
-            || Ok(None),
-        )?;
+        )
+        .await
+    }
+
+    pub(super) async fn select_launch_model_for(
+        &self,
+        session: &DaemonSession,
+        provider_choice: &ProviderChoice,
+        model: Option<&str>,
+        provider_profile: Option<&str>,
+    ) -> Result<Option<Box<SessionHistory>>> {
+        let spec =
+            crate::cli::launch_overrides::session_model_spec(provider_choice, model, provider_profile, || Ok(None))?;
         let Some(spec) = spec else {
             return Ok(None);
         };
@@ -67,8 +79,8 @@ impl AcpRuntime {
         } else {
             AttachMode::V1 { replay: false }
         };
-        let Attached { session, v2 } = self
-            .attach_existing_session(session_id.to_string(), setup, mode)
+        let (Attached { session, v2 }, _) = self
+            .attach_existing_session(session_id.to_string(), setup, mode, None)
             .await?;
         let approval = *ended.mode.lock().await;
         if approval != AcpMode::Default {

@@ -25,7 +25,7 @@ pub(super) const MCP_REMOTE_TRANSPORTS: McpTransports = McpTransports { http: tr
 /// wait on a model turn, so a missing reply means the daemon does not serve
 /// the request and the session continues without it. A reply that arrives is
 /// `Ack`, `Done` or `Error` (`wait_for_accepted`), never only `Done`.
-const DAEMON_CONFIG_REPLY_BOUND: Duration = Duration::from_secs(30);
+pub(super) const DAEMON_CONFIG_REPLY_BOUND: Duration = Duration::from_secs(30);
 
 /// The safety bound on one attach attempt's wait for the daemon to name the
 /// session (its `History`) or refuse it.
@@ -426,30 +426,35 @@ impl AcpRuntime {
         }
     }
 
+    async fn register_session(&self, session: DaemonSession, start_v2: bool) -> Arc<DaemonSession> {
+        let session_id = session.session_id.clone();
+        let session = Arc::new(session);
+        self.sessions.lock().await.insert(session_id, Arc::clone(&session));
+        if start_v2 {
+            self.start_v2_stream(&session);
+        }
+        session
+    }
+
     pub(super) async fn handle_session_new(&self, message: IncomingRequest) -> Result<()> {
         let id = message.id;
         let setup = match session_setup_from_params(&message.params) {
             Ok(setup) => setup,
             Err(err) => return self.write_error_value(id, JSONRPC_INVALID_PARAMS, err).await,
         };
-        match self.create_new_session(setup).await {
-            Ok(session) => {
-                let session_id = session.session_id.clone();
-                let state = session.ui_state.lock().await.clone();
-                let mode = *session.mode.lock().await;
-                let session = Arc::new(session);
-                self.sessions
-                    .lock()
-                    .await
-                    .insert(session_id.clone(), Arc::clone(&session));
-                self.start_v2_stream(&session);
-                let mut result = json!({ "sessionId": session_id });
-                insert_session_configuration(&mut result, &state, mode);
-                self.write_result(id, result).await?;
-                self.announce_commands(&session).await
-            }
-            Err(error) => self.write_rpc_error(id, error).await,
-        }
+        let launch_plan = self.take_pending_launch().await;
+        let (session, notices) = match self.create_new_session(setup, launch_plan).await {
+            Ok(created) => created,
+            Err(error) => return self.write_rpc_error(id, error).await,
+        };
+        let session = self.register_session(session, true).await;
+        let state = session.ui_state.lock().await.clone();
+        let mode = *session.mode.lock().await;
+        let mut result = json!({ "sessionId": session.session_id });
+        insert_session_configuration(&mut result, &state, mode);
+        self.write_result(id, result).await?;
+        self.announce_commands(&session).await?;
+        self.emit_startup_notices(&session.session_id, notices).await
     }
 
     /// IS-12 and IS-13: `session/new` on v2. `mcpServers` is optional and each
@@ -462,21 +467,16 @@ impl AcpRuntime {
             Ok(setup) => setup,
             Err(error) => return self.write_rpc_error(id, error).await,
         };
-        match self.create_new_session(setup).await {
-            Ok(session) => {
-                let session_id = session.session_id.clone();
-                let session = Arc::new(session);
-                self.sessions
-                    .lock()
-                    .await
-                    .insert(session_id.clone(), Arc::clone(&session));
-                self.start_v2_stream(&session);
-                let mut result = json!({ "sessionId": session_id });
-                self.insert_setup_v2(&mut result, &session).await;
-                self.write_result(id, result).await
-            }
-            Err(error) => self.write_rpc_error(id, error).await,
-        }
+        let launch_plan = self.take_pending_launch().await;
+        let (session, notices) = match self.create_new_session(setup, launch_plan).await {
+            Ok(created) => created,
+            Err(error) => return self.write_rpc_error(id, error).await,
+        };
+        let session = self.register_session(session, true).await;
+        let mut result = json!({ "sessionId": session.session_id });
+        self.insert_setup_v2(&mut result, &session).await;
+        self.write_result(id, result).await?;
+        self.emit_startup_notices(&session.session_id, notices).await
     }
 
     /// IS-5, IS-6 and IS-13: `session/resume` on v2. A bad `replayFrom` is
@@ -497,31 +497,28 @@ impl AcpRuntime {
             Ok(replay) => replay,
             Err(error) => return self.write_rpc_error(id, error).await,
         };
+        let launch_plan = self.take_pending_launch().await;
         let cwd = setup.cwd.clone();
-        let active = self.held_session(&session_id).await;
-        let (session, attached) = match active {
+        let (session, attached, notices) = match self.held_session(&session_id).await {
             Some(session) => match self.refresh_active_session(&session, setup, false).await {
-                Ok((messages, images)) => (
-                    session,
-                    V2Attach {
+                Ok((messages, images)) => {
+                    let notices = self.apply_resumed_launch(&session, launch_plan).await;
+                    let attached = V2Attach {
                         messages,
                         images,
                         ..V2Attach::default()
-                    },
-                ),
+                    };
+                    (session, attached, notices)
+                }
                 Err(error) => return self.write_rpc_error(id, error).await,
             },
             None => match self
-                .attach_existing_session(session_id.clone(), setup, AttachMode::V2)
+                .attach_existing_session(session_id.clone(), setup, AttachMode::V2, launch_plan)
                 .await
             {
-                Ok(Attached { session, v2 }) => {
-                    let session = Arc::new(session);
-                    self.sessions
-                        .lock()
-                        .await
-                        .insert(session_id.clone(), Arc::clone(&session));
-                    (session, v2.unwrap_or_default())
+                Ok((Attached { session, v2 }, notices)) => {
+                    let session = self.register_session(session, false).await;
+                    (session, v2.unwrap_or_default(), notices)
                 }
                 Err(error) => return self.write_rpc_error(id, error).await,
             },
@@ -547,7 +544,8 @@ impl AcpRuntime {
         self.synchronize_resumed(&session, resumed).await;
         let mut result = json!({});
         self.insert_setup_v2(&mut result, &session).await;
-        self.write_result(id, result).await
+        self.write_result(id, result).await?;
+        self.emit_startup_notices(&session_id, notices).await
     }
 
     /// Hand the resume's updates to the session's stream, which writes them in
@@ -623,25 +621,22 @@ impl AcpRuntime {
         Ok((session, history))
     }
 
-    async fn create_new_session(&self, setup: SessionSetup) -> std::result::Result<DaemonSession, RpcError> {
+    async fn create_new_session(
+        &self,
+        setup: SessionSetup,
+        launch_plan: Option<launch::SessionLaunchPlan>,
+    ) -> std::result::Result<(DaemonSession, Vec<launch::StartupNotice>), RpcError> {
         // The daemon would accept the path and every tool would then fail in it.
         if matches!(setup.cwd.metadata(), Err(error) if error.kind() == std::io::ErrorKind::NotFound) {
             let message = format!("cwd does not exist: {}", setup.cwd.display());
             return Err(RpcError::new(JSONRPC_INVALID_PARAMS, message));
         }
         let subscribe = self.subscribe_for_session(1, &setup, None);
-        let (mut session, mut created) = self
+        let (mut session, created) = self
             .subscribe_new_session(&subscribe)
             .await
             .map_err(|err| internal("Failed to create HoronAgent session", &err))?;
-        match self.select_launch_model(&session).await {
-            Ok(selected) => created = selected.unwrap_or(created),
-            // No model at all is the editor's cue to authenticate.
-            Err(_) if !model_is_usable(created.provider_model.as_deref(), &created.available_models) => {
-                return Err(RpcError::auth_required());
-            }
-            Err(err) => return Err(internal("Failed to select the model horon acp was started with", &err)),
-        }
+        let (created, notices) = self.apply_new_session_launch(&session, created, launch_plan).await?;
         let SessionHistory {
             session_id,
             provider_name,
@@ -684,7 +679,7 @@ impl AcpRuntime {
         }
         self.prepare_v2_session(&session);
         self.install_session_bridge(&session);
-        Ok(session)
+        Ok((session, notices))
     }
 
     pub(super) fn record_readiness(&self, provider_model: Option<&str>, available_models: &[String]) -> bool {
@@ -705,26 +700,26 @@ impl AcpRuntime {
             Ok(setup) => setup,
             Err(err) => return self.write_error_value(id, JSONRPC_INVALID_PARAMS, err).await,
         };
+        let launch_plan = self.take_pending_launch().await;
 
-        let active = self.held_session(&session_id).await;
-        let session = match active {
+        let (session, notices) = match self.held_session(&session_id).await {
             Some(session) => match self.refresh_active_session(&session, setup, replay_history).await {
-                Ok(_) => session,
+                Ok(_) => {
+                    let notices = self.apply_resumed_launch(&session, launch_plan).await;
+                    (session, notices)
+                }
                 Err(error) => return self.write_rpc_error(id, error).await,
             },
             None => match self
-                .attach_existing_session(session_id.clone(), setup, AttachMode::V1 { replay: replay_history })
+                .attach_existing_session(
+                    session_id.clone(),
+                    setup,
+                    AttachMode::V1 { replay: replay_history },
+                    launch_plan,
+                )
                 .await
             {
-                Ok(Attached { session, .. }) => {
-                    let session = Arc::new(session);
-                    self.sessions
-                        .lock()
-                        .await
-                        .insert(session_id.clone(), Arc::clone(&session));
-                    self.start_v2_stream(&session);
-                    session
-                }
+                Ok((Attached { session, .. }, notices)) => (self.register_session(session, true).await, notices),
                 Err(error) => return self.write_rpc_error(id, error).await,
             },
         };
@@ -733,7 +728,8 @@ impl AcpRuntime {
         let mut result = json!({});
         insert_session_configuration(&mut result, &state, mode);
         self.write_result(id, result).await?;
-        self.announce_commands(&session).await
+        self.announce_commands(&session).await?;
+        self.emit_startup_notices(&session.session_id, notices).await
     }
 
     /// `session/load` or `session/resume` of a session already active on this
@@ -787,10 +783,11 @@ impl AcpRuntime {
         target_session_id: String,
         setup: SessionSetup,
         mode: AttachMode,
-    ) -> std::result::Result<Attached, RpcError> {
-        match self.attach_once(&target_session_id, &setup, mode).await {
-            Ok(session) => Ok(session),
-            Err(AttachFailure::Fatal(error)) => Err(error),
+        launch_plan: Option<launch::SessionLaunchPlan>,
+    ) -> std::result::Result<(Attached, Vec<launch::StartupNotice>), RpcError> {
+        let attached = match self.attach_once(&target_session_id, &setup, mode).await {
+            Ok(session) => session,
+            Err(AttachFailure::Fatal(error)) => return Err(error),
             Err(AttachFailure::Busy { error, delay }) => {
                 // Nothing reached the client yet, and the holder the daemon
                 // named lets the writer go on its own: one more connection
@@ -804,9 +801,11 @@ impl AcpRuntime {
                 }
                 self.attach_once(&target_session_id, &setup, mode)
                     .await
-                    .map_err(AttachFailure::into_error)
+                    .map_err(AttachFailure::into_error)?
             }
-        }
+        };
+        let notices = self.apply_resumed_launch(&attached.session, launch_plan).await;
+        Ok((attached, notices))
     }
 
     /// One attach attempt. It ends at the daemon's answer: the target's

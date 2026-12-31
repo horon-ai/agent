@@ -925,7 +925,7 @@ fn saved_sessions_filters_by_cwd_archive_and_current_newest_first() {
     assert_eq!(archived_ids, vec!["arch"]);
 }
 
-async fn answer_session_command_refresh(
+pub(super) async fn answer_session_command_refresh(
     daemon: &mut crate::cli::acp::tests::connection_core::FakeDaemon,
     skills: serde_json::Value,
     personas: serde_json::Value,

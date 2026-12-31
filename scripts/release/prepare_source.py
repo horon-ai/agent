@@ -90,6 +90,17 @@ def tag_fits_version(tag, version):
     return major == cargo[0] and minor == cargo[1] + 1 and patch == 0
 
 
+def check_promotion(candidate):
+    """Check a prospective merge or tag before freezing the release commit."""
+    commit = git("rev-parse", "--verify", "--end-of-options", f"{candidate}^{{commit}}")
+    dev = git("rev-parse", "--verify", "refs/remotes/origin/dev^{commit}")
+    missing = git("rev-list", "--max-count=5", f"{commit}..{dev}")
+    if missing:
+        raise SystemExit(f"Release candidate {commit} is missing commits from origin/dev ({dev}):\n"
+                         f"{missing}\nMerge dev into main and verify CI before tagging.")
+    print(f"Release candidate {commit} includes origin/dev {dev}")
+
+
 def prepare(tag, workflow_sha):
     if parse_release_tag(tag) is None:
         raise ValueError("Release tag must be vMAJOR.MINOR.PATCH[-PRERELEASE]")
@@ -144,9 +155,14 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("tag")
     parser.add_argument("workflow_sha", nargs="?")
-    parser.add_argument("--check-public-state", action="store_true")
+    checks = parser.add_mutually_exclusive_group()
+    checks.add_argument("--check-public-state", action="store_true")
+    checks.add_argument("--check-promotion", action="store_true",
+                        help="verify that the candidate commit includes the fetched origin/dev tip")
     args = parser.parse_args()
-    if args.check_public_state:
+    if args.check_promotion:
+        check_promotion(args.tag)
+    elif args.check_public_state:
         check_public_state(args.tag)
     elif args.workflow_sha is None:
         parser.error("workflow_sha is required to prepare release source")

@@ -7,6 +7,7 @@ use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+#[allow(dead_code)] // Shared with `horon-agent`; not every helper is called by `horon-tui`.
 #[path = "settings.rs"]
 mod settings;
 
@@ -103,80 +104,24 @@ fn sibling_command_dir(current_exe: Option<&Path>, registered_cmd: &str) -> Opti
     candidate.is_file().then(|| dir.to_path_buf())
 }
 
-/// Parse eligible `horon-tui` flags into `(optional cwd, tern acp horon args)`.
-/// Supports both `--flag value` and `--flag=value` forms; returns `None` if any
-/// unsupported flag or malformed value is encountered so `horon-tui` handles it.
-fn parse_tui_args<I>(args: I) -> Option<(Option<PathBuf>, Vec<OsString>)>
+/// Parse `horon-tui` launch arguments into a `tern acp horon` launch plan.
+/// Returns `None` only on explicit bypass flags (`--help`, `-h`, `--version`,
+/// `-V`, `--gallery`, `--gallery=*`) so `horon-tui` handles them directly.
+fn parse_tui_args<I>(args: I) -> Option<settings::launch_args::TernLaunchPlan>
 where
     I: IntoIterator<Item = OsString>,
 {
-    let mut iter = args.into_iter();
-    let mut cwd: Option<PathBuf> = None;
-    let mut extra: Vec<OsString> = Vec::new();
-    let mut has_session_selector = false;
-
-    while let Some(arg) = iter.next() {
-        let text = arg.to_str()?;
-        if let Some((flag, value)) = text.split_once('=') {
-            if value.is_empty() {
-                return None;
-            }
-            match flag {
-                "--cwd" => cwd = Some(PathBuf::from(value)),
-                "--add-dir" => {
-                    extra.push(OsString::from("--add-dir"));
-                    extra.push(OsString::from(value));
-                }
-                "--session" if !has_session_selector => {
-                    has_session_selector = true;
-                    extra.push(OsString::from("--resume"));
-                    extra.push(OsString::from(value));
-                }
-                _ => return None,
-            }
-            continue;
-        }
-        match text {
-            "--cwd" => {
-                let value = iter.next()?;
-                if value.is_empty() {
-                    return None;
-                }
-                cwd = Some(PathBuf::from(value));
-            }
-            "--add-dir" => {
-                let value = iter.next()?;
-                if value.is_empty() {
-                    return None;
-                }
-                extra.push(OsString::from("--add-dir"));
-                extra.push(value);
-            }
-            "--resume" if !has_session_selector => {
-                has_session_selector = true;
-                extra.push(OsString::from("--sessions"));
-            }
-            "--session" if !has_session_selector => {
-                let value = iter.next()?;
-                if value.is_empty() {
-                    return None;
-                }
-                has_session_selector = true;
-                extra.push(OsString::from("--resume"));
-                extra.push(value);
-            }
-            _ => return None,
-        }
+    match settings::launch_args::parse_launch_args(args, settings::launch_args::LaunchMode::Tui, |_| None) {
+        settings::launch_args::ParseOutcome::Handoff(plan) => Some(*plan),
+        settings::launch_args::ParseOutcome::Bypass => None,
     }
-
-    Some((cwd, extra))
 }
 
 pub(crate) fn chat() -> Option<i32> {
     if !settings::should_handoff_for_process() {
         return None;
     }
-    let (cwd, extra_args) = parse_tui_args(env::args_os().skip(1))?;
+    let plan = parse_tui_args(env::args_os().skip(1))?;
     let tern_exe = settings::resolve_tern_binary_from_env()?;
     let config_dir = tern_config_dir()?;
     if settings::is_opted_out_in_settings(&config_dir) {
@@ -199,8 +144,15 @@ pub(crate) fn chat() -> Option<i32> {
     }
 
     let prepend_dir = sibling_command_dir(current_exe.as_deref(), registered_cmd);
+    let env_overrides = plan.env_overrides();
 
-    settings::run_tern_acp(&tern_exe, &extra_args, cwd.as_deref(), prepend_dir.as_deref())
+    settings::run_tern_acp_with_env(
+        &tern_exe,
+        &plan.tern_args,
+        plan.cwd.as_deref(),
+        prepend_dir.as_deref(),
+        &env_overrides,
+    )
 }
 
 #[cfg(test)]
@@ -282,23 +234,37 @@ mod tests {
         ));
     }
 
+    fn parse_tui(args: &[&str]) -> Option<settings::launch_args::TernLaunchPlan> {
+        parse_tui_args(args.iter().map(OsString::from))
+    }
+
+    fn launch_json_from(plan: &settings::launch_args::TernLaunchPlan) -> Value {
+        let overrides = plan.env_overrides();
+        let (_, raw) = overrides
+            .iter()
+            .find(|(key, _)| key == settings::launch_args::ACP_LAUNCH_ENV)
+            .expect("expected HORON_AGENT_ACP_LAUNCH_JSON override");
+        serde_json::from_str(raw.to_str().expect("utf-8 launch JSON")).expect("valid launch JSON")
+    }
+
     #[test]
-    fn tui_arg_parser_translates_both_split_and_equals_forms_and_rejects_unknown() {
-        let parsed = parse_tui_args(
-            [
-                "--cwd=/tmp/proj",
-                "--add-dir=/tmp/extra",
-                "--add-dir",
-                "/tmp/more",
-                "--session=sess-1",
-            ]
-            .into_iter()
-            .map(OsString::from),
-        )
-        .expect("eligible args must parse");
-        assert_eq!(parsed.0, Some(PathBuf::from("/tmp/proj")));
+    fn tui_args_standalone_and_core_tern_flags_translate_without_launch_payload() {
+        let standalone = parse_tui(&[]).expect("standalone launch must hand off");
+        assert_eq!(standalone.cwd, None);
+        assert!(standalone.tern_args.is_empty());
+        assert!(standalone.env_overrides().is_empty());
+
+        let parsed = parse_tui(&[
+            "--cwd=/tmp/proj",
+            "--add-dir=/tmp/extra",
+            "--add-dir",
+            "/tmp/more",
+            "--session=sess-1",
+        ])
+        .expect("core flags must hand off");
+        assert_eq!(parsed.cwd, Some(PathBuf::from("/tmp/proj")));
         assert_eq!(
-            parsed.1,
+            parsed.tern_args,
             vec![
                 OsString::from("--add-dir"),
                 OsString::from("/tmp/extra"),
@@ -308,13 +274,274 @@ mod tests {
                 OsString::from("sess-1"),
             ]
         );
+        assert!(parsed.env_overrides().is_empty());
 
-        let resume = parse_tui_args(["--resume"].into_iter().map(OsString::from)).expect("bare resume");
-        assert_eq!(resume.1, vec![OsString::from("--sessions")]);
+        let split_session = parse_tui(&["--cwd", "/tmp/other", "--session", "sess-2"]).expect("split session");
+        assert_eq!(split_session.cwd, Some(PathBuf::from("/tmp/other")));
+        assert_eq!(
+            split_session.tern_args,
+            vec![OsString::from("--resume"), OsString::from("sess-2")]
+        );
+        assert!(split_session.env_overrides().is_empty());
 
-        assert!(parse_tui_args(["--cwd="].into_iter().map(OsString::from)).is_none());
-        assert!(parse_tui_args(["--plan"].into_iter().map(OsString::from)).is_none());
-        assert!(parse_tui_args(["--resume", "--session=s1"].into_iter().map(OsString::from)).is_none());
+        let bare_resume = parse_tui(&["--resume"]).expect("bare resume");
+        assert_eq!(bare_resume.tern_args, vec![OsString::from("--sessions")]);
+        assert!(bare_resume.env_overrides().is_empty());
+
+        let resume_split = parse_tui(&["--resume", "sess-3"]).expect("resume with split id");
+        assert_eq!(
+            resume_split.tern_args,
+            vec![OsString::from("--resume"), OsString::from("sess-3")]
+        );
+
+        let resume_eq = parse_tui(&["--resume=sess-4"]).expect("resume with equals id");
+        assert_eq!(
+            resume_eq.tern_args,
+            vec![OsString::from("--resume"), OsString::from("sess-4")]
+        );
+    }
+
+    #[test]
+    fn tui_args_model_preset_and_session_flags_populate_acp_launch_env() {
+        for argv in [
+            &["--model-preset", "astra-high"][..],
+            &["--model-preset=astra-high"][..],
+        ] {
+            let plan = parse_tui(argv).expect("model-preset must hand off");
+            assert_eq!(plan.cwd, None);
+            assert!(plan.tern_args.is_empty());
+            assert_eq!(plan.payload.model_preset.as_deref(), Some("astra-high"));
+            assert_eq!(launch_json_from(&plan), json!({"model_preset": "astra-high"}));
+        }
+
+        let session_plan = parse_tui(&[
+            "--plan",
+            "--goal",
+            "ship release",
+            "--goal-budget=25000",
+            "--language",
+            "ko",
+            "--tz",
+            "Asia/Seoul",
+            "--socket=/tmp/horon.sock",
+            "-m",
+            "gpt-5",
+            "--thinking=high",
+            "--mode",
+            "auto",
+            "--prompt",
+            "start now",
+        ])
+        .expect("supported session flags must hand off");
+        assert_eq!(
+            session_plan.tern_args,
+            vec![
+                OsString::from("--model"),
+                OsString::from("gpt-5"),
+                OsString::from("--effort"),
+                OsString::from("high"),
+                OsString::from("--mode"),
+                OsString::from("auto"),
+                OsString::from("--prompt"),
+                OsString::from("start now"),
+            ]
+        );
+        let overrides = session_plan.env_overrides();
+        assert!(overrides.contains(&(
+            settings::launch_args::SOCKET_ENV.to_owned(),
+            OsString::from("/tmp/horon.sock"),
+        )));
+        assert_eq!(
+            launch_json_from(&session_plan),
+            json!({
+                "model": "gpt-5",
+                "plan": true,
+                "goal": "ship release",
+                "goal_budget": 25000,
+                "language": "ko",
+                "timezone": "Asia/Seoul",
+            })
+        );
+
+        let long_forms =
+            parse_tui(&["--timezone=UTC", "--model=claude-sonnet", "--effort", "medium"]).expect("long flag forms");
+        assert_eq!(
+            long_forms.tern_args,
+            vec![
+                OsString::from("--model"),
+                OsString::from("claude-sonnet"),
+                OsString::from("--effort"),
+                OsString::from("medium"),
+            ]
+        );
+        assert_eq!(
+            launch_json_from(&long_forms),
+            json!({
+                "model": "claude-sonnet",
+                "timezone": "UTC",
+            })
+        );
+    }
+
+    #[test]
+    fn tui_args_positional_prompts_and_double_dash_preserve_prompt_text() {
+        let after_plan = parse_tui(&["--plan", "audit src"]).expect("bool flag + positional prompt");
+        assert_eq!(
+            after_plan.tern_args,
+            vec![OsString::from("--prompt"), OsString::from("audit src")]
+        );
+        assert_eq!(launch_json_from(&after_plan), json!({"plan": true}));
+
+        let after_tui_bool = parse_tui(&["--hide-thinking", "check"]).expect("tui bool flag + positional prompt");
+        assert_eq!(
+            after_tui_bool.tern_args,
+            vec![OsString::from("--prompt"), OsString::from("check")]
+        );
+        assert_eq!(
+            launch_json_from(&after_tui_bool),
+            json!({"unforwarded": ["--hide-thinking (TUI-only display option)"]})
+        );
+
+        let after_double_dash =
+            parse_tui(&["--", "--help", "--gallery", "fix bug"]).expect("double dash ends option parsing");
+        assert_eq!(
+            after_double_dash.tern_args,
+            vec![OsString::from("--prompt"), OsString::from("--help --gallery fix bug")]
+        );
+        assert!(after_double_dash.env_overrides().is_empty());
+    }
+
+    #[test]
+    fn tui_args_unforwarded_tui_unknown_missing_and_conflicting_flags_still_hand_off() {
+        let tui_only = parse_tui(&[
+            "--hide-thinking",
+            "--no-title",
+            "--motion",
+            "reduced",
+            "--config=/tmp/tui.toml",
+            "--spinner-interval",
+            "80",
+            "--max-fps=30",
+            "--remote-working-dir",
+            "/srv/work",
+            "--isolated-profile",
+            "sandbox",
+        ])
+        .expect("tui-only and cli-only flags must hand off");
+        assert!(tui_only.tern_args.is_empty());
+        assert_eq!(tui_only.isolated_profile, None);
+        assert_eq!(
+            tui_only.payload.unforwarded,
+            vec![
+                "--hide-thinking (TUI-only display option)",
+                "--no-title (TUI-only display option)",
+                "--motion reduced (TUI-only display option)",
+                "--config /tmp/tui.toml (TUI-only display option)",
+                "--spinner-interval 80 (TUI-only display option)",
+                "--max-fps 30 (TUI-only display option)",
+                "--remote-working-dir /srv/work (not applicable in Tern ACP chat)",
+                "--isolated-profile sandbox (only supported via horon CLI)",
+            ]
+        );
+        assert_eq!(
+            launch_json_from(&tui_only),
+            json!({
+                "unforwarded": [
+                    "--hide-thinking (TUI-only display option)",
+                    "--no-title (TUI-only display option)",
+                    "--motion reduced (TUI-only display option)",
+                    "--config /tmp/tui.toml (TUI-only display option)",
+                    "--spinner-interval 80 (TUI-only display option)",
+                    "--max-fps 30 (TUI-only display option)",
+                    "--remote-working-dir /srv/work (not applicable in Tern ACP chat)",
+                    "--isolated-profile sandbox (only supported via horon CLI)",
+                ]
+            })
+        );
+
+        let unknown = parse_tui(&["--foo", "--foo=bar", "--foo", "val", "-x"]).expect("unknown flags must hand off");
+        assert!(unknown.tern_args.is_empty());
+        assert_eq!(
+            unknown.payload.unforwarded,
+            vec!["--foo", "--foo=bar", "--foo val", "-x"]
+        );
+        assert_eq!(
+            launch_json_from(&unknown),
+            json!({"unforwarded": ["--foo", "--foo=bar", "--foo val", "-x"]})
+        );
+
+        let missing = parse_tui(&[
+            "--model-preset=",
+            "--cwd=",
+            "--add-dir",
+            "--plan",
+            "--session",
+            "--session=",
+            "--model=",
+            "--model-preset",
+        ])
+        .expect("missing/empty values must hand off and keep parsing");
+        assert_eq!(missing.cwd, None);
+        assert!(missing.tern_args.is_empty());
+        assert!(missing.payload.plan);
+        assert_eq!(missing.payload.model_preset, None);
+        assert_eq!(missing.payload.model, None);
+        assert_eq!(
+            missing.payload.unforwarded,
+            vec![
+                "--model-preset= (empty value)",
+                "--cwd= (empty value)",
+                "--add-dir (missing value)",
+                "--session (missing value)",
+                "--session= (empty value)",
+                "--model= (empty value)",
+                "--model-preset (missing value)",
+            ]
+        );
+        assert_eq!(
+            launch_json_from(&missing),
+            json!({
+                "plan": true,
+                "unforwarded": [
+                    "--model-preset= (empty value)",
+                    "--cwd= (empty value)",
+                    "--add-dir (missing value)",
+                    "--session (missing value)",
+                    "--session= (empty value)",
+                    "--model= (empty value)",
+                    "--model-preset (missing value)",
+                ]
+            })
+        );
+
+        let resume_conflict = parse_tui(&["--resume", "--session=s1"]).expect("resume + session must hand off");
+        assert_eq!(resume_conflict.tern_args, vec![OsString::from("--sessions")]);
+        assert_eq!(
+            resume_conflict.payload.unforwarded,
+            vec!["--session=s1 (conflicting session selector)"]
+        );
+
+        let continue_conflict = parse_tui(&["--continue", "--resume"]).expect("continue + resume must hand off");
+        assert_eq!(continue_conflict.tern_args, vec![OsString::from("--continue")]);
+        assert_eq!(
+            continue_conflict.payload.unforwarded,
+            vec!["--resume (conflicting session selector)"]
+        );
+    }
+
+    #[test]
+    fn tui_args_bypass_only_on_explicit_help_version_and_gallery() {
+        for argv in [
+            &["--help"][..],
+            &["-h"][..],
+            &["--version"][..],
+            &["-V"][..],
+            &["--gallery"][..],
+            &["--gallery=welcome"][..],
+            &["--model-preset", "astra-high", "--help"][..],
+        ] {
+            assert_eq!(parse_tui(argv), None, "expected bypass for {argv:?}");
+        }
     }
 
     #[test]
