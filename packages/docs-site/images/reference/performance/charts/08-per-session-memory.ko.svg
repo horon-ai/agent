@@ -17,28 +17,28 @@
 <text x="798.0" y="392.0" font-size="11" fill="#59636e" text-anchor="middle" font-weight="normal">400</text>
 <text x="192.2" y="155.5" font-size="12.5" fill="#1f2328" text-anchor="end" font-weight="bold">horon</text>
 <rect x="202.2" y="142.0" width="2.0" height="18" rx="3" fill="#0b84de"/>
-<text x="212.2" y="155.5" font-size="12" fill="#1f2328" text-anchor="start" font-weight="bold">0.17</text>
+<text x="212.2" y="155.5" font-size="12" fill="#1f2328" text-anchor="start" font-weight="bold">0.10</text>
 <text x="192.2" y="185.5" font-size="12.5" fill="#1f2328" text-anchor="end" font-weight="normal">jcode</text>
 <rect x="202.2" y="172.0" width="2.0" height="18" rx="3" fill="#d3d9e1"/>
-<text x="212.2" y="185.5" font-size="12" fill="#59636e" text-anchor="start" font-weight="normal">0.15 (0.89×)</text>
+<text x="212.2" y="185.5" font-size="12" fill="#59636e" text-anchor="start" font-weight="normal">0.15 (1.57×)</text>
 <text x="192.2" y="215.5" font-size="12.5" fill="#1f2328" text-anchor="end" font-weight="normal">Claude Code</text>
-<rect x="202.2" y="202.0" width="205.8" height="18" rx="3" fill="#d3d9e1"/>
-<text x="416.1" y="215.5" font-size="12" fill="#59636e" text-anchor="start" font-weight="normal">138 (802.7×)</text>
+<rect x="202.2" y="202.0" width="204.8" height="18" rx="3" fill="#d3d9e1"/>
+<text x="415.0" y="215.5" font-size="12" fill="#59636e" text-anchor="start" font-weight="normal">137 (1425.5×)</text>
 <text x="192.2" y="245.5" font-size="12.5" fill="#1f2328" text-anchor="end" font-weight="normal">Codex CLI</text>
-<rect x="202.2" y="232.0" width="242.3" height="18" rx="3" fill="#d3d9e1"/>
-<text x="452.5" y="245.5" font-size="12" fill="#59636e" text-anchor="start" font-weight="normal">163 (945.0×)</text>
+<rect x="202.2" y="232.0" width="240.1" height="18" rx="3" fill="#d3d9e1"/>
+<text x="450.4" y="245.5" font-size="12" fill="#59636e" text-anchor="start" font-weight="normal">161 (1671.6×)</text>
 <text x="192.2" y="275.5" font-size="12.5" fill="#1f2328" text-anchor="end" font-weight="normal">OpenCode</text>
-<rect x="202.2" y="262.0" width="8.8" height="18" rx="3" fill="#d3d9e1"/>
-<text x="219.1" y="275.5" font-size="12" fill="#59636e" text-anchor="start" font-weight="normal">5.94 (34.5×)</text>
+<rect x="202.2" y="262.0" width="15.5" height="18" rx="3" fill="#d3d9e1"/>
+<text x="225.8" y="275.5" font-size="12" fill="#59636e" text-anchor="start" font-weight="normal">10.4 (108.2×)</text>
 <text x="192.2" y="305.5" font-size="12.5" fill="#1f2328" text-anchor="end" font-weight="normal">pi</text>
-<rect x="202.2" y="292.0" width="198.8" height="18" rx="3" fill="#d3d9e1"/>
-<text x="409.0" y="305.5" font-size="12" fill="#59636e" text-anchor="start" font-weight="normal">133 (775.4×)</text>
+<rect x="202.2" y="292.0" width="200.0" height="18" rx="3" fill="#d3d9e1"/>
+<text x="410.2" y="305.5" font-size="12" fill="#59636e" text-anchor="start" font-weight="normal">134 (1392.0×)</text>
 <text x="192.2" y="335.5" font-size="12.5" fill="#1f2328" text-anchor="end" font-weight="normal">oh-my-pi (omp)</text>
-<rect x="202.2" y="322.0" width="529.0" height="18" rx="3" fill="#d3d9e1"/>
-<text x="739.2" y="335.5" font-size="12" fill="#59636e" text-anchor="start" font-weight="normal">355 (2063.2×)</text>
+<rect x="202.2" y="322.0" width="530.3" height="18" rx="3" fill="#d3d9e1"/>
+<text x="740.6" y="335.5" font-size="12" fill="#59636e" text-anchor="start" font-weight="normal">356 (3691.7×)</text>
 <text x="192.2" y="365.5" font-size="12.5" fill="#1f2328" text-anchor="end" font-weight="normal">oh-my-openagent (omo)</text>
-<rect x="202.2" y="352.0" width="533.5" height="18" rx="3" fill="#d3d9e1"/>
-<text x="743.8" y="365.5" font-size="12" fill="#59636e" text-anchor="start" font-weight="normal">358 (2081.1×)</text>
+<rect x="202.2" y="352.0" width="533.1" height="18" rx="3" fill="#d3d9e1"/>
+<text x="743.4" y="365.5" font-size="12" fill="#59636e" text-anchor="start" font-weight="normal">358 (3711.2×)</text>
 <rect x="32" y="406.0" width="5" height="22" rx="1" fill="#0b84de"/>
 <text x="46.0" y="424.0" font-size="18" fill="#1f2328" text-anchor="start" font-weight="bold">macOS</text>
 <line x1="202.2" y1="446.0" x2="202.2" y2="686.0" stroke="#eaeef2"/>
@@ -53,28 +53,28 @@
 <text x="798.0" y="702.0" font-size="11" fill="#59636e" text-anchor="middle" font-weight="normal">400</text>
 <text x="192.2" y="465.5" font-size="12.5" fill="#1f2328" text-anchor="end" font-weight="bold">horon</text>
 <rect x="202.2" y="452.0" width="2.0" height="18" rx="3" fill="#0b84de"/>
-<text x="212.2" y="465.5" font-size="12" fill="#1f2328" text-anchor="start" font-weight="bold">0.20</text>
+<text x="212.2" y="465.5" font-size="12" fill="#1f2328" text-anchor="start" font-weight="bold">0.16</text>
 <text x="192.2" y="495.5" font-size="12.5" fill="#1f2328" text-anchor="end" font-weight="normal">jcode</text>
 <rect x="202.2" y="482.0" width="2.0" height="18" rx="3" fill="#d3d9e1"/>
-<text x="212.2" y="495.5" font-size="12" fill="#59636e" text-anchor="start" font-weight="normal">0.17 (0.87×)</text>
+<text x="212.2" y="495.5" font-size="12" fill="#59636e" text-anchor="start" font-weight="normal">0.16 (1.01×)</text>
 <text x="192.2" y="525.5" font-size="12.5" fill="#1f2328" text-anchor="end" font-weight="normal">Claude Code</text>
 <rect x="202.2" y="512.0" width="197.2" height="18" rx="3" fill="#d3d9e1"/>
-<text x="407.5" y="525.5" font-size="12" fill="#59636e" text-anchor="start" font-weight="normal">132 (671.9×)</text>
+<text x="407.4" y="525.5" font-size="12" fill="#59636e" text-anchor="start" font-weight="normal">132 (851.7×)</text>
 <text x="192.2" y="555.5" font-size="12.5" fill="#1f2328" text-anchor="end" font-weight="normal">Codex CLI</text>
-<rect x="202.2" y="542.0" width="168.7" height="18" rx="3" fill="#d3d9e1"/>
-<text x="378.9" y="555.5" font-size="12" fill="#59636e" text-anchor="start" font-weight="normal">113 (574.5×)</text>
+<rect x="202.2" y="542.0" width="166.3" height="18" rx="3" fill="#d3d9e1"/>
+<text x="376.6" y="555.5" font-size="12" fill="#59636e" text-anchor="start" font-weight="normal">112 (718.4×)</text>
 <text x="192.2" y="585.5" font-size="12.5" fill="#1f2328" text-anchor="end" font-weight="normal">OpenCode</text>
-<rect x="202.2" y="572.0" width="10.8" height="18" rx="3" fill="#d3d9e1"/>
-<text x="221.0" y="585.5" font-size="12" fill="#59636e" text-anchor="start" font-weight="normal">7.24 (36.7×)</text>
+<rect x="202.2" y="572.0" width="19.2" height="18" rx="3" fill="#d3d9e1"/>
+<text x="229.5" y="585.5" font-size="12" fill="#59636e" text-anchor="start" font-weight="normal">12.9 (83.0×)</text>
 <text x="192.2" y="615.5" font-size="12.5" fill="#1f2328" text-anchor="end" font-weight="normal">pi</text>
-<rect x="202.2" y="602.0" width="228.0" height="18" rx="3" fill="#d3d9e1"/>
-<text x="438.2" y="615.5" font-size="12" fill="#59636e" text-anchor="start" font-weight="normal">153 (776.5×)</text>
+<rect x="202.2" y="602.0" width="228.1" height="18" rx="3" fill="#d3d9e1"/>
+<text x="438.3" y="615.5" font-size="12" fill="#59636e" text-anchor="start" font-weight="normal">153 (985.1×)</text>
 <text x="192.2" y="645.5" font-size="12.5" fill="#1f2328" text-anchor="end" font-weight="normal">oh-my-pi (omp)</text>
-<rect x="202.2" y="632.0" width="432.8" height="18" rx="3" fill="#d3d9e1"/>
-<text x="643.1" y="645.5" font-size="12" fill="#59636e" text-anchor="start" font-weight="normal">291 (1474.2×)</text>
+<rect x="202.2" y="632.0" width="425.7" height="18" rx="3" fill="#d3d9e1"/>
+<text x="635.9" y="645.5" font-size="12" fill="#59636e" text-anchor="start" font-weight="normal">286 (1838.6×)</text>
 <text x="192.2" y="675.5" font-size="12.5" fill="#1f2328" text-anchor="end" font-weight="normal">oh-my-openagent (omo)</text>
-<rect x="202.2" y="662.0" width="566.0" height="18" rx="3" fill="#d3d9e1"/>
-<text x="776.3" y="675.5" font-size="12" fill="#59636e" text-anchor="start" font-weight="normal">380 (1928.1×)</text>
+<rect x="202.2" y="662.0" width="539.3" height="18" rx="3" fill="#d3d9e1"/>
+<text x="749.5" y="675.5" font-size="12" fill="#59636e" text-anchor="start" font-weight="normal">362 (2329.3×)</text>
 <rect x="32" y="716.0" width="5" height="22" rx="1" fill="#0b84de"/>
 <text x="46.0" y="734.0" font-size="18" fill="#1f2328" text-anchor="start" font-weight="bold">Windows</text>
 <line x1="202.2" y1="756.0" x2="202.2" y2="996.0" stroke="#eaeef2"/>
@@ -91,28 +91,28 @@
 <text x="798.0" y="1012.0" font-size="11" fill="#59636e" text-anchor="middle" font-weight="normal">500</text>
 <text x="192.2" y="775.5" font-size="12.5" fill="#1f2328" text-anchor="end" font-weight="bold">horon</text>
 <rect x="202.2" y="762.0" width="2.0" height="18" rx="3" fill="#0b84de"/>
-<text x="212.2" y="775.5" font-size="12" fill="#1f2328" text-anchor="start" font-weight="bold">0.13</text>
+<text x="212.2" y="775.5" font-size="12" fill="#1f2328" text-anchor="start" font-weight="bold">0.07</text>
 <text x="192.2" y="805.5" font-size="12.5" fill="#1f2328" text-anchor="end" font-weight="normal">jcode</text>
 <rect x="202.2" y="792.0" width="2.0" height="18" rx="3" fill="#d3d9e1"/>
-<text x="212.2" y="805.5" font-size="12" fill="#59636e" text-anchor="start" font-weight="normal">0.13 (1.03×)</text>
+<text x="212.2" y="805.5" font-size="12" fill="#59636e" text-anchor="start" font-weight="normal">0.09 (1.19×)</text>
 <text x="192.2" y="835.5" font-size="12.5" fill="#1f2328" text-anchor="end" font-weight="normal">Claude Code</text>
 <rect x="202.2" y="822.0" width="146.2" height="18" rx="3" fill="#d3d9e1"/>
-<text x="356.4" y="835.5" font-size="12" fill="#59636e" text-anchor="start" font-weight="normal">123 (976.5×)</text>
+<text x="356.4" y="835.5" font-size="12" fill="#59636e" text-anchor="start" font-weight="normal">123 (1696.2×)</text>
 <text x="192.2" y="865.5" font-size="12.5" fill="#1f2328" text-anchor="end" font-weight="normal">Codex CLI</text>
-<rect x="202.2" y="852.0" width="143.3" height="18" rx="3" fill="#d3d9e1"/>
-<text x="353.5" y="865.5" font-size="12" fill="#59636e" text-anchor="start" font-weight="normal">120 (956.9×)</text>
+<rect x="202.2" y="852.0" width="139.5" height="18" rx="3" fill="#d3d9e1"/>
+<text x="349.8" y="865.5" font-size="12" fill="#59636e" text-anchor="start" font-weight="normal">117 (1619.2×)</text>
 <text x="192.2" y="895.5" font-size="12.5" fill="#1f2328" text-anchor="end" font-weight="normal">OpenCode</text>
-<rect x="202.2" y="882.0" width="8.3" height="18" rx="3" fill="#d3d9e1"/>
-<text x="218.6" y="895.5" font-size="12" fill="#59636e" text-anchor="start" font-weight="normal">6.99 (55.7×)</text>
+<rect x="202.2" y="882.0" width="5.9" height="18" rx="3" fill="#d3d9e1"/>
+<text x="216.1" y="895.5" font-size="12" fill="#59636e" text-anchor="start" font-weight="normal">4.94 (68.4×)</text>
 <text x="192.2" y="925.5" font-size="12.5" fill="#1f2328" text-anchor="end" font-weight="normal">pi</text>
-<rect x="202.2" y="912.0" width="120.5" height="18" rx="3" fill="#d3d9e1"/>
-<text x="330.7" y="925.5" font-size="12" fill="#59636e" text-anchor="start" font-weight="normal">101 (804.6×)</text>
+<rect x="202.2" y="912.0" width="120.1" height="18" rx="3" fill="#d3d9e1"/>
+<text x="330.4" y="925.5" font-size="12" fill="#59636e" text-anchor="start" font-weight="normal">101 (1393.9×)</text>
 <text x="192.2" y="955.5" font-size="12.5" fill="#1f2328" text-anchor="end" font-weight="normal">oh-my-pi (omp)</text>
-<rect x="202.2" y="942.0" width="402.7" height="18" rx="3" fill="#d3d9e1"/>
-<text x="612.9" y="955.5" font-size="12" fill="#59636e" text-anchor="start" font-weight="normal">338 (2689.7×)</text>
+<rect x="202.2" y="942.0" width="408.4" height="18" rx="3" fill="#d3d9e1"/>
+<text x="618.7" y="955.5" font-size="12" fill="#59636e" text-anchor="start" font-weight="normal">343 (4739.9×)</text>
 <text x="192.2" y="985.5" font-size="12.5" fill="#1f2328" text-anchor="end" font-weight="normal">oh-my-openagent (omo)</text>
-<rect x="202.2" y="972.0" width="534.6" height="18" rx="3" fill="#d3d9e1"/>
-<text x="744.9" y="985.5" font-size="12" fill="#59636e" text-anchor="start" font-weight="normal">449 (3570.9×)</text>
-<text x="32.0" y="1032.0" font-size="12" fill="#59636e" text-anchor="start" font-weight="normal">출처: horon-ai/agent dd147a2 · 측정 2026-12-29 10:59 UTC · 실행 52501788111</text>
+<rect x="202.2" y="972.0" width="555.2" height="18" rx="3" fill="#d3d9e1"/>
+<text x="765.4" y="985.5" font-size="12" fill="#59636e" text-anchor="start" font-weight="normal">466 (6442.9×)</text>
+<text x="32.0" y="1032.0" font-size="12" fill="#59636e" text-anchor="start" font-weight="normal">출처: horon-ai/agent 0aa3e02 · 측정 2026-12-31 03:02 UTC · 실행 52887218068</text>
 <text x="32.0" y="1050.0" font-size="12" fill="#59636e" text-anchor="start" font-weight="normal">OS마다 다른 GitHub 호스티드 러너와 모의 모델로 쟀습니다. 같은 OS 안에서만 비교하고 OS끼리는 비교하지 않습니다.</text>
 </svg>
