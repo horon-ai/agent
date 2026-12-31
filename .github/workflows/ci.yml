@@ -112,6 +112,12 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
         run: python3 scripts/ci/classify_changes.py --workflow ci.yml --base "$BASE_SHA" --head "$HEAD_SHA"
+
+      # A verified release PR can have docs-only lanes. Keep standalone
+      # documentation refreshes independent of unreleased changes on dev.
+      - name: Require the current dev tip in the release merge
+        if: github.base_ref == 'main' && (github.head_ref == 'dev' || steps.classify.outputs.code == 'true')
+        run: python3 scripts/release/prepare_source.py --check-promotion "$GITHUB_SHA"
   quality:
     name: Quality Guardrails
     needs: changes
@@ -2907,7 +2913,9 @@ jobs:
           export HORON_HOME
           chmod 700 "$HORON_HOME"
           trap 'rm -rf "$HORON_HOME"' EXIT
-          cargo test --locked --target ${{ matrix.target }} -p horon-package-example --test extension_layouts -- --nocapture 2>&1 \
+          # Avoid forking while the other layout still has an executable open
+          # for writing (ETXTBSY on Linux). Both layouts must still pass.
+          cargo test --locked --target ${{ matrix.target }} -p horon-package-example --test extension_layouts -- --test-threads=1 --nocapture 2>&1 \
             | tee "$RUNNER_TEMP/package-example.log"
           grep -Eq 'test result: ok\. 2 passed' "$RUNNER_TEMP/package-example.log"
 
