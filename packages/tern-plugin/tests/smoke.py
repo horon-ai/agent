@@ -166,6 +166,9 @@ id = "test-b"
 [model_presets.astra-high]
 model = "test-b"
 effort = "high"
+[model_presets.astra-xhigh]
+model = "test-b"
+effort = "xhigh"
 [acp]
 profile = "standard"
 tool_profile = "acp"
@@ -291,24 +294,24 @@ def smoke(root, env, server):
                 return None
             return text, tree_raw, effort_titles
 
-        # Check 1: horon --model-preset astra-high opens native Tern ACP chat with preset model and effort.
-        send('horon --model-preset astra-high')
+        # Check 1: the space-separated preset must open native chat and apply both options.
+        send('horon --model-preset astra-xhigh')
         check1_surface, _, check1_efforts = until(
-            lambda: surface_with_config(model='test-b', effort='high'),
-            'horon --model-preset astra-high native ACP chat with test-b and high',
+            lambda: surface_with_config(model='test-b', effort='xhigh'),
+            'horon --model-preset astra-xhigh native ACP chat with test-b and xhigh',
         )
-        print(f'check1[horon --model-preset astra-high] model=test-b effort={check1_efforts!r} surface={check1_surface.strip()!r}', flush=True)
+        print(f'check1[horon --model-preset astra-xhigh] model=test-b effort={check1_efforts!r} surface={check1_surface.strip()!r}', flush=True)
         send('/modelpreset list')
         def check1_preset_probe():
             text = capture()
             if '/modelpreset list' not in text:
                 return None
             after = text.split('/modelpreset list', 1)[1]
-            return after if 'astra-high' in after else None
+            return after if 'astra-xhigh' in after else None
 
         check1_preset = until(
             check1_preset_probe,
-            '/modelpreset list response showing active astra-high',
+            '/modelpreset list response showing active astra-xhigh',
         )
         print('check1[/modelpreset list] response:', check1_preset.strip(), flush=True)
         send('preset-test')

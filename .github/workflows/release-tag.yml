@@ -110,6 +110,7 @@ jobs:
             echo "::notice::RELEASE_AUTO is false; not creating ${decision#tag=}"
             exit 0
           fi
+          python3 scripts/release/prepare_source.py --check-promotion "$sha"
           echo "$decision" >> "$GITHUB_OUTPUT"
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
 

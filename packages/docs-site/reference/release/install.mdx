@@ -212,6 +212,8 @@ A release pull request (base `main`) whose head is the head of the last successf
 
 `RELEASE_AUTO=false` disables automatic tagging. A manual `release-tag.yml` run previews the tag by default. Setting `republish_container` to an existing release tag rebuilds and pushes its image.
 
+CI checks that the proposed release merge includes the fetched `origin/dev` tip. Standalone documentation refreshes are exempt. Automatic tagging repeats the check after `main` CI. Before creating a manual tag, fetch both branches and check the same commit you will tag. If `dev` advanced during CI, merge the missing commits and wait for CI again. Rebuilding an existing draft keeps its original tag.
+
 A release tag may also carry a semver prerelease suffix (`v0.2.0-alpha`, `v0.2.0-alpha.1`), which publishes a GitHub prerelease instead of a release. `prepare_source.py` accepts the next minor of the `Cargo.toml` major at patch 0 for a prerelease tag, so `v0.2.0-alpha` can be cut from a commit that still reads `0.1.x`; every other line change still needs the root version bumped first.
 
 ### Rerunning a release
@@ -229,10 +231,14 @@ Every asset is uploaded with `--clobber`, so a platform that failed is replaced 
 A prerelease tag reaches no automatic path: `next_version.py` ignores every tag with a suffix, so `release-tag.yml` never creates one, and the tag has to be made by hand on a commit whose CI push run is green. The release run then publishes a GitHub prerelease that never becomes `Latest`, so `/releases/latest`, the installers and `horon-agent update` on a stable installation keep serving the last stable release. An installation that is already running a prerelease (such as `v0.2.0-beta.2`) follows its own channel instead: `horon update` checks published prereleases on the same base version and offers the next newer prerelease, then moves to the matching stable release once it is published.
 
 ```bash
-git tag v0.2.0-beta.2 <commit>
-git push origin v0.2.0-beta.2
-gh release create v0.2.0-beta.2 --draft --prerelease --title v0.2.0-beta.2 --notes "Prerelease"
-gh workflow run release.yml --ref dev -f tag=v0.2.0-beta.2
+git fetch origin dev main &&
+  candidate=$(git rev-parse origin/main) &&
+  python3 scripts/release/prepare_source.py --check-promotion "$candidate" &&
+  python3 scripts/release/check_ci.py "$candidate" --repo horon-ai/agent &&
+  git tag v0.2.0-beta.2 "$candidate" &&
+  git push origin v0.2.0-beta.2 &&
+  gh release create v0.2.0-beta.2 --verify-tag --draft --prerelease --title v0.2.0-beta.2 --notes "Prerelease" &&
+  gh workflow run release.yml --ref dev -f tag=v0.2.0-beta.2
 ```
 
 The draft is required because `prepare_source.py --check-public-state` refuses a dispatch that has no existing draft. The final step publishes with `--prerelease --latest=false`, leaving the release out of `Latest`, and the "close issues" step is skipped so no issue claims stable `horon-agent update` delivers the prerelease. The npm packages of a prerelease go out under their own dist-tag (`beta` for `v0.2.0-beta*`, `alpha` for `v0.2.0-alpha*`) and never move `latest`. Later prereleases of the same series only need a new tag on a green commit and the same sequence.

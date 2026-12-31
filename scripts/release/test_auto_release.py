@@ -105,6 +105,24 @@ class GitTests(unittest.TestCase):
         self.assertEqual(skipped.returncode, 0, skipped.stderr)
         self.assertTrue(skipped.stdout.startswith("skip="), skipped.stdout)
 
+    def test_promotion_requires_the_fetched_dev_tip_even_after_a_green_merge(self):
+        def check():
+            return subprocess.run(["python3", str(HERE / "prepare_source.py"),
+                                   "--check-promotion", "origin/main"], cwd=self.repo,
+                                  capture_output=True, text=True)
+
+        first, release, later_fix = self.commits
+        self.git("update-ref", "refs/remotes/origin/main", release)
+        self.assertNotEqual(check().returncode, 0)  # no dev ref
+        self.git("update-ref", "refs/remotes/origin/dev", first)
+        self.assertEqual(check().returncode, 0)
+        self.git("update-ref", "refs/remotes/origin/dev", later_fix)
+        stale = check()
+        self.assertNotEqual(stale.returncode, 0)
+        self.assertIn(later_fix, stale.stderr)
+        self.git("update-ref", "refs/remotes/origin/main", later_fix)
+        self.assertEqual(check().returncode, 0)
+
     def test_short_sha_is_rejected(self):
         self.assertNotEqual(self.run_script(self.commits[0][:7]).returncode, 0)
 
