@@ -122,6 +122,8 @@ pub struct Client {
     spec: &'static ServerSpec,
     root: PathBuf,
     pid: u32,
+    /// Keeps the language server subtree tied to this process on Windows.
+    _bound: Option<Box<dyn Send + Sync>>,
     /// Held (shared with the reader task, which reaps it on EOF) only to kill
     /// the process; the reader and writer tasks own the pipes.
     child: Arc<StdMutex<Option<Child>>>,
@@ -587,13 +589,25 @@ impl Client {
     }
 
     /// Ask the server to exit, then make sure the process and its children are
-    /// gone. Safe to call twice.
+    /// gone and reaped. Safe to call twice.
     pub async fn shutdown(&self) {
         if self.is_alive() {
-            let _ = self.request("shutdown", Value::Null, SHUTDOWN_GRACE).await;
-            let _ = self.notify("exit", Value::Null);
+            drop(self.request("shutdown", Value::Null, SHUTDOWN_GRACE).await);
+            drop(self.notify("exit", Value::Null));
         }
-        self.stop_process();
+        self.stop_process_async().await;
+    }
+
+    async fn stop_process_async(&self) {
+        self.alive.store(false, Ordering::SeqCst);
+        let child = take_child(&self.child);
+        if self.pid != 0 {
+            horon_agent_platform::process::kill_process_group(self.pid);
+        }
+        if let Some(mut child) = child {
+            drop(child.start_kill());
+            drop(tokio::time::timeout(Duration::from_secs(1), child.wait()).await);
+        }
     }
 
     fn stop_process(&self) {
@@ -772,6 +786,7 @@ impl Client {
             .spawn()
             .with_context(|| format!("could not start {} ({})", spec.name, spec.program))?;
         let pid = child.id().unwrap_or_default();
+        let bound = horon_agent_platform::process::try_end_with_this_process(pid);
         let missing_pipe = |pipe| anyhow!("{}: {pipe} is unavailable", spec.name);
         let stdin = child.stdin.take().ok_or_else(|| missing_pipe("stdin"))?;
         let stdout = child.stdout.take().ok_or_else(|| missing_pipe("stdout"))?;
@@ -861,6 +876,7 @@ impl Client {
             spec,
             root,
             pid,
+            _bound: bound,
             child: child_slot,
             writer: writer_tx,
             pending,
@@ -877,6 +893,29 @@ impl Client {
         };
         client.initialize().await?;
         Ok(client)
+    }
+
+    /// Shut down and reap every cached language server concurrently.
+    ///
+    /// Called before `std::process::exit` or `exec` reload, which bypass `Drop`.
+    pub async fn shutdown_all() {
+        if !has_started() {
+            return;
+        }
+        let clients: Vec<Arc<Client>> = {
+            let mut cache = cache().lock().await;
+            cache.drain().map(|(_, client)| client).collect()
+        };
+        if clients.is_empty() {
+            return;
+        }
+        let mut tasks = tokio::task::JoinSet::new();
+        for client in clients {
+            tasks.spawn(async move {
+                client.shutdown().await;
+            });
+        }
+        while tasks.join_next().await.is_some() {}
     }
 }
 

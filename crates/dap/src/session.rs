@@ -115,6 +115,10 @@ pub struct Session {
     link: Arc<Link>,
     next: AtomicI64,
     pid: u32,
+    /// Keeps the debugger adapter subtree tied to this process on Windows.
+    _bound: Option<Box<dyn Send + Sync>>,
+    /// Task awaiting `child.wait()` so `stop()` can await reaping before exit.
+    reaper: Mutex<Option<JoinHandle<std::io::Result<std::process::ExitStatus>>>>,
     adapter: Adapter,
     attached: bool,
     capabilities: Value,
@@ -538,11 +542,25 @@ impl Session {
         )
     }
 
-    /// End the session: a launched program stops, an attached one goes on.
+    /// End the session: a launched program stops, an attached one goes on, and
+    /// the adapter process group is terminated and reaped before returning.
     pub async fn stop(&self) {
         let wanted = json!({"terminateDebuggee": !self.attached});
-        // A debugger that is gone or stuck is killed when this session is dropped.
-        let _answer = self.request("disconnect", wanted, FAREWELL).await;
+        drop(self.request("disconnect", wanted, FAREWELL).await);
+        let reaper = self.reaper.lock().unwrap_or_else(PoisonError::into_inner).take();
+        if let Some(mut handle) = reaper {
+            if tokio::time::timeout(Duration::from_millis(300), &mut handle)
+                .await
+                .is_err()
+            {
+                if self.pid != 0 {
+                    horon_agent_platform::process::kill_process_group(self.pid);
+                }
+                drop(tokio::time::timeout(Duration::from_secs(1), handle).await);
+            }
+        } else if self.pid != 0 {
+            horon_agent_platform::process::kill_process_group(self.pid);
+        }
     }
 
     fn stopped(&self) -> Result<Stop> {
@@ -825,6 +843,7 @@ async fn connect(adapter: Adapter, start: &Start, confine: Confine<'_>) -> Resul
         .spawn()
         .with_context(|| format!("cannot start {}", adapter.program.display()))?;
     let pid = child.id().unwrap_or(0);
+    let bound = horon_agent_platform::process::try_end_with_this_process(pid);
     let (stdin, stdout, stderr) = (child.stdin.take(), child.stdout.take(), child.stderr.take());
 
     let (writer, outbox) = mpsc::unbounded_channel();
@@ -848,6 +867,8 @@ async fn connect(adapter: Adapter, start: &Start, confine: Confine<'_>) -> Resul
         link: Arc::clone(&link),
         next: AtomicI64::new(1),
         pid,
+        _bound: bound,
+        reaper: Mutex::default(),
         attached: matches!(start, Start::Attach { .. }),
         adapter,
         capabilities: Value::Null,
@@ -878,8 +899,10 @@ async fn connect(adapter: Adapter, start: &Start, confine: Confine<'_>) -> Resul
             tokio::spawn(read_all(reader, link, said));
         }
     }
-    // Reaps it; a runtime that shuts down drops the task, which kills it.
-    tokio::spawn(async move { child.wait().await });
+    // Reaps it; a runtime that shuts down drops the task, which kills it, and
+    // `stop()` awaits this handle so clean shutdown collects the exit status.
+    let reaper = tokio::spawn(async move { child.wait().await });
+    *session.reaper.lock().unwrap_or_else(PoisonError::into_inner) = Some(reaper);
     Ok(session)
 }
 
