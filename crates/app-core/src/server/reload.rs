@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 use std::process::Stdio;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use tokio::sync::{Mutex, RwLock, broadcast, watch};
+use tokio::sync::{Mutex, OnceCell, RwLock, broadcast, watch};
 
 type SessionAgents = Arc<RwLock<HashMap<String, Arc<Mutex<Agent>>>>>;
 
@@ -73,6 +73,7 @@ pub(super) async fn await_reload_signal(
     sessions: Arc<RwLock<HashMap<String, Arc<Mutex<Agent>>>>>,
     swarm_members: Arc<RwLock<HashMap<String, SwarmMember>>>,
     shutdown_signals: Arc<RwLock<HashMap<String, InterruptSignal>>>,
+    mcp_pool: Arc<OnceCell<Arc<crate::mcp::SharedMcpPool>>>,
     swarm_event_tx: broadcast::Sender<SwarmEvent>,
 ) {
     use std::process::Command as ProcessCommand;
@@ -192,6 +193,19 @@ pub(super) async fn await_reload_signal(
                 serde_json::json!({ "count": aborted }),
             );
         }
+
+        // Tear down every non-detached child tree before `exec` replaces this
+        // process image (both immediate reloads and idle auto-update reloads,
+        // which can still hold shared MCP servers, LSP caches, idle eval
+        // kernels, monitors, or sleep inhibitors). Reload-persisted detached
+        // tasks are preserved for the replacement daemon to monitor and reap.
+        super::shutdown::shutdown_child_processes(
+            super::shutdown::ShutdownMode::Reload,
+            "Interrupted by server reload: the owning server process was replaced before the task finished",
+            None,
+            Some(&mcp_pool),
+        )
+        .await;
 
         if let Some((binary, label)) = super::reload_exec_target() {
             if binary.exists() {

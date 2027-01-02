@@ -66,7 +66,7 @@ mod memory_recall;
 mod memory_reflect;
 mod memory_retain;
 mod minimizer;
-mod monitor;
+pub(crate) mod monitor;
 pub(crate) use monitor::awaited as awaited_monitors;
 mod name_suggestions;
 pub(crate) mod nested_agents;

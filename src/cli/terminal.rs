@@ -153,14 +153,42 @@ fn signal_crash_reason(sig: i32) -> String {
     horon_agent_platform::signal::signal_crash_reason(sig)
 }
 
-fn handle_termination_signal(sig: i32) -> ! {
+static CLI_SIGNAL_SHUTDOWN_STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn handle_termination_signal(sig: i32) {
+    if CLI_SIGNAL_SHUTDOWN_STARTED
+        .compare_exchange(
+            false,
+            true,
+            std::sync::atomic::Ordering::AcqRel,
+            std::sync::atomic::Ordering::Acquire,
+        )
+        .is_err()
+    {
+        return;
+    }
     // Record the crash before exiting so the session is not left `Active` on
     // disk. The interactive terminal-mode restoration the upstream handler also
     // performed is a presentation concern this headless build does not carry.
-    mark_current_session_crashed(signal_crash_reason(sig));
+    let reason = signal_crash_reason(sig);
+    mark_current_session_crashed(reason.clone());
 
     if let Some(session_id) = get_current_session() {
         print_session_resume_hint(&session_id);
+    }
+
+    if let Ok(handle) = tokio::runtime::Handle::try_current() {
+        handle.spawn(async move {
+            drop(
+                tokio::time::timeout(
+                    std::time::Duration::from_secs(2),
+                    crate::server::shutdown_cli_children(&format!("Interrupted: horon-agent received {reason}")),
+                )
+                .await,
+            );
+            crate::logging::exit(128 + sig);
+        });
+        return;
     }
 
     crate::logging::exit(128 + sig);

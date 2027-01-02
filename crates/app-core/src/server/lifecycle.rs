@@ -1,9 +1,11 @@
+use horon_agent_agent_runtime::InterruptSignal;
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
-use tokio::sync::RwLock;
+use tokio::sync::{OnceCell, RwLock};
 
 const TEMP_SERVER_ENV: &str = "HORON_AGENT_TEMP_SERVER";
 const SERVER_SCOPE_ENV: &str = "HORON_AGENT_SERVER_SCOPE";
@@ -58,6 +60,8 @@ pub(crate) fn cleanup_server_runtime_files(socket_path: &Path, debug_socket_path
 pub(crate) fn spawn_termination_signal_handler(
     server_name: String,
     sessions: super::SessionAgents,
+    shutdown_signals: Arc<RwLock<HashMap<String, InterruptSignal>>>,
+    mcp_pool: Arc<OnceCell<Arc<crate::mcp::SharedMcpPool>>>,
     socket_path: PathBuf,
     debug_socket_path: PathBuf,
 ) {
@@ -76,26 +80,30 @@ pub(crate) fn spawn_termination_signal_handler(
                 agent.cancel_background_compaction(crate::compaction::jobs::CancelReason::Shutdown);
             }
         }
-        // Memory backends keep durable cursors of their own, separate from the
-        // session store. Flush what the resident context still holds before the
-        // runtime is torn down, bounded like the save drain so a dead backend
-        // cannot hold the process open. A busy agent is skipped; its turn's own
-        // hook already owns that snapshot.
-        if tokio::time::timeout(Duration::from_secs(5), async {
-            for agent in sessions.read().await.values() {
-                if let Ok(agent) = agent.try_lock() {
-                    agent.flush_memory_before_close().await;
+        // Run bounded memory backend flush and child-tree teardown concurrently
+        // so a slow memory backend cannot stall child cleanup past `server stop`'s
+        // escalation window.
+        let memory_flush = async {
+            if tokio::time::timeout(Duration::from_secs(2), async {
+                for agent in sessions.read().await.values() {
+                    if let Ok(agent) = agent.try_lock() {
+                        agent.flush_memory_before_close().await;
+                    }
                 }
+            })
+            .await
+            .is_err()
+            {
+                crate::logging::warn("Shutdown: a memory backend flush was still running after 2s; exiting anyway");
             }
-        })
-        .await
-        .is_err()
-        {
-            crate::logging::warn("Shutdown: a memory backend flush was still running after 5s; exiting anyway");
-        }
-        crate::background::global()
-            .stop_live_tasks("Interrupted: the server was stopped before the task finished")
-            .await;
+        };
+        let child_teardown = super::shutdown::shutdown_child_processes(
+            super::shutdown::ShutdownMode::Terminate,
+            "Interrupted: the server was stopped before the task finished",
+            Some(&shutdown_signals),
+            Some(&mcp_pool),
+        );
+        tokio::join!(memory_flush, child_teardown);
         drain_session_saves_before_exit(signal_name).await;
         if let Err(error) = crate::registry::unregister_server(&server_name).await {
             crate::logging::warn(&format!("Shutdown: failed to unregister server {server_name}: {error}"));
@@ -226,9 +234,15 @@ pub(crate) fn cleanup_temporary_metadata(socket_path: &Path) {
     let _ = std::fs::remove_file(metadata_path(socket_path));
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Lifecycle monitor takes existing server handles alongside shutdown signals and shared MCP pool"
+)]
 pub(crate) fn spawn_temporary_lifecycle_monitor(
     client_count: Arc<RwLock<usize>>,
     sessions: super::SessionAgents,
+    shutdown_signals: Arc<RwLock<HashMap<String, InterruptSignal>>>,
+    mcp_pool: Arc<OnceCell<Arc<crate::mcp::SharedMcpPool>>>,
     swarm_state: super::SwarmState,
     socket_path: PathBuf,
     debug_socket_path: PathBuf,
@@ -250,7 +264,14 @@ pub(crate) fn spawn_temporary_lifecycle_monitor(
                     "Temporary server owner pid {} is gone. Shutting down.",
                     owner_pid
                 ));
-                shutdown_temporary_server(&server_name, &socket_path, &debug_socket_path).await;
+                shutdown_temporary_server(
+                    &server_name,
+                    &socket_path,
+                    &debug_socket_path,
+                    &shutdown_signals,
+                    &mcp_pool,
+                )
+                .await;
             }
 
             if let Some(_idle) = super::reload_when_idle::try_exit(
@@ -275,7 +296,14 @@ pub(crate) fn spawn_temporary_lifecycle_monitor(
                         "Temporary server idle for {} seconds. Shutting down.",
                         since.elapsed().as_secs()
                     ));
-                    shutdown_temporary_server(&server_name, &socket_path, &debug_socket_path).await;
+                    shutdown_temporary_server(
+                        &server_name,
+                        &socket_path,
+                        &debug_socket_path,
+                        &shutdown_signals,
+                        &mcp_pool,
+                    )
+                    .await;
                 }
             } else {
                 if idle_since.is_some() {
@@ -287,13 +315,58 @@ pub(crate) fn spawn_temporary_lifecycle_monitor(
     });
 }
 
-async fn shutdown_temporary_server(server_name: &str, socket_path: &Path, debug_socket_path: &Path) -> ! {
-    crate::background::global()
-        .stop_live_tasks("Interrupted: the temporary server ended before the task finished")
-        .await;
-    let _ = crate::registry::unregister_server(server_name).await;
+async fn shutdown_temporary_server(
+    server_name: &str,
+    socket_path: &Path,
+    debug_socket_path: &Path,
+    shutdown_signals: &RwLock<HashMap<String, InterruptSignal>>,
+    mcp_pool: &OnceCell<Arc<crate::mcp::SharedMcpPool>>,
+) {
+    if TERMINATION_SHUTDOWN_STARTED
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        return;
+    }
+    super::shutdown::shutdown_child_processes(
+        super::shutdown::ShutdownMode::Terminate,
+        "Interrupted: the temporary server ended before the task finished",
+        Some(shutdown_signals),
+        Some(mcp_pool),
+    )
+    .await;
+    drain_session_saves_before_exit("temporary server shutdown").await;
+    drop(crate::registry::unregister_server(server_name).await);
     cleanup_server_runtime_files(socket_path, debug_socket_path);
     crate::logging::exit(TEMP_SERVER_EXIT_CODE);
+}
+
+/// Tear down all child trees, drain session saves, unregister, and remove
+/// runtime sockets/locks when the default idle timeout expires.
+pub(super) async fn shutdown_idle_server(
+    server_name: &str,
+    socket_path: &Path,
+    debug_socket_path: &Path,
+    shutdown_signals: &RwLock<HashMap<String, InterruptSignal>>,
+    mcp_pool: &OnceCell<Arc<crate::mcp::SharedMcpPool>>,
+) {
+    if TERMINATION_SHUTDOWN_STARTED
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        return;
+    }
+    super::shutdown::shutdown_child_processes(
+        super::shutdown::ShutdownMode::Terminate,
+        "Interrupted: the idle server shut down before the task finished",
+        Some(shutdown_signals),
+        Some(mcp_pool),
+    )
+    .await;
+    drain_session_saves_before_exit("idle timeout").await;
+    drop(crate::registry::unregister_server(server_name).await);
+    cleanup_server_runtime_files(socket_path, debug_socket_path);
+    crate::logging::exit(super::EXIT_IDLE_TIMEOUT);
 }
 
 fn parent_pid() -> Option<u32> {

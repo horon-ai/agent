@@ -103,9 +103,10 @@ Re-run with `--force` if you really want to stop the server.";
     }
 
     // Wait for the listener to disappear after signalling. Escalate to a forced
-    // kill once if the daemon does not exit within the graceful window.
+    // kill once if the daemon does not exit within the graceful window (5s
+    // graceful + 2s forced-kill confirmation).
     if signaled_pid.is_some() || had_listener {
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(7);
         let mut escalated = false;
         loop {
             // An open client starts a server again as soon as its own is gone.

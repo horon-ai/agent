@@ -78,6 +78,8 @@ pub mod package_control;
 mod peers;
 mod provider_control;
 pub(crate) mod reload;
+mod shutdown;
+pub use shutdown::shutdown_cli_children;
 pub(crate) mod reload_recovery;
 mod reload_state;
 mod reload_trace;
@@ -1263,6 +1265,7 @@ impl Server {
         let signal_sessions = Arc::clone(&self.sessions);
         let signal_swarm_members = Arc::clone(&self.swarm_state.members);
         let signal_shutdown_signals = Arc::clone(&self.shutdown_signals);
+        let signal_mcp_pool = Arc::clone(&self.mcp_pool);
         let signal_swarm_event_tx = self.swarm_event_tx.clone();
         tokio::spawn(async move {
             await_reload_signal(
@@ -1270,16 +1273,20 @@ impl Server {
                 signal_sessions,
                 signal_swarm_members,
                 signal_shutdown_signals,
+                signal_mcp_pool,
                 signal_swarm_event_tx,
             )
             .await;
         });
 
-        // On SIGTERM or SIGINT: cancel background compaction, drain in-flight
-        // session saves, unregister, clean up sockets/locks, and exit 0.
+        // On SIGTERM or SIGINT: cancel background compaction, tear down all
+        // child trees, drain in-flight session saves, unregister, clean up
+        // sockets/locks, and exit 0.
         lifecycle::spawn_termination_signal_handler(
             self.identity.name.clone(),
             Arc::clone(&self.sessions),
+            Arc::clone(&self.shutdown_signals),
+            Arc::clone(&self.mcp_pool),
             self.socket_path.clone(),
             self.debug_socket_path.clone(),
         );
@@ -1716,6 +1723,8 @@ impl Server {
             lifecycle::spawn_temporary_lifecycle_monitor(
                 Arc::clone(&self.client_count),
                 Arc::clone(&self.sessions),
+                Arc::clone(&self.shutdown_signals),
+                Arc::clone(&self.mcp_pool),
                 self.swarm_state.clone(),
                 self.socket_path.clone(),
                 self.debug_socket_path.clone(),
@@ -1728,8 +1737,12 @@ impl Server {
             let idle_client_count = Arc::clone(&self.client_count);
             let idle_client_zero = Arc::clone(&self.client_zero);
             let idle_sessions = Arc::clone(&self.sessions);
+            let idle_shutdown_signals = Arc::clone(&self.shutdown_signals);
+            let idle_mcp_pool = Arc::clone(&self.mcp_pool);
             let idle_swarm_state = self.swarm_state.clone();
             let idle_server_name = self.identity.name.clone();
+            let idle_socket_path = self.socket_path.clone();
+            let idle_debug_socket_path = self.debug_socket_path.clone();
             tokio::spawn(async move {
                 let mut idle_since: Option<std::time::Instant> = None;
 
@@ -1769,8 +1782,14 @@ impl Server {
                                     "Server idle for {} minutes with no clients. Shutting down.",
                                     idle_duration / 60
                                 ));
-                                let _ = crate::registry::unregister_server(&idle_server_name).await;
-                                crate::logging::exit(EXIT_IDLE_TIMEOUT);
+                                lifecycle::shutdown_idle_server(
+                                    &idle_server_name,
+                                    &idle_socket_path,
+                                    &idle_debug_socket_path,
+                                    &idle_shutdown_signals,
+                                    &idle_mcp_pool,
+                                )
+                                .await;
                             }
                         }
                     } else {
@@ -2147,6 +2166,11 @@ impl Server {
         // A hosted container proves its execution boundary before it binds a
         // socket; an invalid hosting value is a startup error, not a warning.
         self::hosted_tenant::enforce_at_startup()?;
+        // Start the SIGCHLD detached/inherited child reaper BEFORE this daemon
+        // spawns any child (including package catalog control or MCP servers)
+        // so zombies left across an `exec` reload are collected without racing
+        // managed `Child` handles.
+        drop(crate::background::global().start_child_reaper());
         // Pin the binary this server runs before a later install can repoint
         // the channel link it was started through (see running_server_binary).
         if let Some(binary) = self::util::running_server_binary() {

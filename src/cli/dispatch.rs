@@ -315,9 +315,7 @@ pub(super) async fn run_main(mut args: Args, standalone: bool, startup: &mut sup
                 },
                 Err(error) => Err(error),
             };
-            crate::background::global()
-                .stop_live_tasks("Interrupted: `horon repl` ended before the task finished")
-                .await;
+            crate::server::shutdown_cli_children("Interrupted: `horon repl` ended before the task finished").await;
             // An open session of a process that is gone reads as a crash.
             agent.mark_closed();
             ended?;

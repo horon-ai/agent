@@ -297,7 +297,8 @@ impl DaemonFixture {
             .map_err(|error| error.to_string())?;
         let deadline = Instant::now() + EVENT_WAIT;
         while Instant::now() < deadline {
-            let event = tokio::time::timeout(Duration::from_secs(1), client.read_event())
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            let event = tokio::time::timeout(remaining.max(Duration::from_millis(1)), client.read_event())
                 .await
                 .map_err(|_| "debug event timeout".to_string())?
                 .map_err(|error| error.to_string())?;
@@ -490,6 +491,366 @@ async fn sigterm_drains_session_unregisters_cleans_sockets_and_exits_zero() {
             .any(|(role, content)| role == "assistant" && content.contains(REPLY)),
         "assistant reply must survive SIGTERM shutdown: {history:?}"
     );
+
+    daemon.kill_if_running();
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+struct ToolScriptProvider {
+    base_url: String,
+}
+
+impl ToolScriptProvider {
+    fn start(work_dir: PathBuf) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind tool scripted provider");
+        let port = listener.local_addr().expect("address").port();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(stream) = stream else { continue };
+                let work = work_dir.clone();
+                std::thread::spawn(move || {
+                    let _ = respond_tool_script(stream, &work);
+                });
+            }
+        });
+        Self {
+            base_url: format!("http://127.0.0.1:{port}/v1"),
+        }
+    }
+}
+
+fn respond_tool_script(mut stream: TcpStream, work: &Path) -> std::io::Result<()> {
+    stream.set_read_timeout(Some(Duration::from_secs(30)))?;
+    let mut reader = BufReader::new(stream.try_clone()?);
+    let mut length = 0usize;
+    loop {
+        let mut line = String::new();
+        if reader.read_line(&mut line)? == 0 {
+            return Ok(());
+        }
+        let trimmed = line.trim_end();
+        if trimmed.is_empty() {
+            break;
+        }
+        if let Some(rest) = trimmed.to_ascii_lowercase().strip_prefix("content-length:") {
+            length = rest.trim().parse().unwrap_or(0);
+        }
+    }
+    let mut body = vec![0u8; length];
+    reader.read_exact(&mut body)?;
+    let req: Value = serde_json::from_slice(&body).unwrap_or_default();
+    let messages = req["messages"].as_array().cloned().unwrap_or_default();
+    let last_prompt_idx = messages.iter().rposition(|m| {
+        m["role"].as_str() == Some("user") && {
+            let text = m["content"].to_string();
+            text.contains("DETACH_CANCEL") || text.contains("SPAWN_TREES") || text.contains("ACTIVE_FG")
+        }
+    });
+    let (user_text, tool_results): (String, Vec<&Value>) = match last_prompt_idx {
+        Some(idx) => (
+            messages[idx]["content"].to_string(),
+            messages[idx + 1..]
+                .iter()
+                .filter(|m| m["role"].as_str() == Some("tool"))
+                .collect(),
+        ),
+        None => (String::new(), Vec::new()),
+    };
+
+    let call = |id: &str, name: &str, args: Value| -> Vec<Value> {
+        vec![
+            json!({
+                "id": "chatcmpl-lc",
+                "object": "chat.completion.chunk",
+                "model": MODEL,
+                "choices": [{
+                    "index": 0,
+                    "delta": {
+                        "role": "assistant",
+                        "tool_calls": [{
+                            "index": 0,
+                            "id": id,
+                            "type": "function",
+                            "function": {"name": name, "arguments": args.to_string()}
+                        }]
+                    },
+                    "finish_reason": null
+                }]
+            }),
+            json!({
+                "id": "chatcmpl-lc",
+                "object": "chat.completion.chunk",
+                "model": MODEL,
+                "choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}]
+            }),
+        ]
+    };
+    let text_reply = |text: &str| -> Vec<Value> {
+        vec![
+            json!({
+                "id": "chatcmpl-lc",
+                "object": "chat.completion.chunk",
+                "model": MODEL,
+                "choices": [{"index": 0, "delta": {"role": "assistant", "content": text}, "finish_reason": null}]
+            }),
+            json!({
+                "id": "chatcmpl-lc",
+                "object": "chat.completion.chunk",
+                "model": MODEL,
+                "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]
+            }),
+        ]
+    };
+
+    let frames = if user_text.contains("DETACH_CANCEL") {
+        match tool_results.len() {
+            0 => call(
+                "call_dc_1",
+                "bash",
+                json!({
+                    "command": format!("echo $$ > '{}'; sleep 90", work.join("detached.pid").display()),
+                    "timeout": 1000
+                }),
+            ),
+            1 => {
+                let content = tool_results[0]["content"].as_str().unwrap_or("");
+                let task_id = content
+                    .lines()
+                    .find_map(|line| line.strip_prefix("Task ID: "))
+                    .unwrap_or("")
+                    .trim();
+                call("call_dc_2", "wait", json!({"action": "cancel", "task_id": task_id}))
+            }
+            _ => text_reply("detached-cancelled"),
+        }
+    } else if user_text.contains("SPAWN_TREES") {
+        match tool_results.len() {
+            0 => call(
+                "call_tr_1",
+                "monitor",
+                json!({
+                    "action": "create",
+                    "kind": "command",
+                    "command": format!(
+                        "sleep 90 & echo $! > '{}'; echo $$ > '{}'; wait",
+                        work.join("mon_gc.pid").display(),
+                        work.join("mon_sh.pid").display()
+                    )
+                }),
+            ),
+            1 => call(
+                "call_tr_2",
+                "bash",
+                json!({
+                    "command": format!(
+                        "sleep 90 & echo $! > '{}'; echo $$ > '{}'; wait",
+                        work.join("bg_gc.pid").display(),
+                        work.join("bg_sh.pid").display()
+                    ),
+                    "run_in_background": true
+                }),
+            ),
+            _ => text_reply("trees-ready"),
+        }
+    } else if user_text.contains("ACTIVE_FG") {
+        if tool_results.is_empty() {
+            call(
+                "call_fg_1",
+                "bash",
+                json!({
+                    "command": format!(
+                        "sleep 90 & echo $! > '{}'; echo $$ > '{}'; wait",
+                        work.join("fg_gc.pid").display(),
+                        work.join("fg_sh.pid").display()
+                    ),
+                    "timeout": 60000
+                }),
+            )
+        } else {
+            text_reply("fg-done")
+        }
+    } else {
+        text_reply("ok")
+    };
+
+    let mut payload = String::new();
+    for frame in frames {
+        payload.push_str(&format!("data: {frame}\n\n"));
+    }
+    payload.push_str("data: [DONE]\n\n");
+    let response = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}",
+        payload.len()
+    );
+    stream.write_all(response.as_bytes())?;
+    stream.flush()
+}
+
+fn wait_pid_file(path: &Path, timeout: Duration) -> u32 {
+    let deadline = Instant::now() + timeout;
+    while Instant::now() < deadline {
+        if let Ok(text) = std::fs::read_to_string(path)
+            && let Ok(pid) = text.trim().parse::<u32>()
+        {
+            return pid;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    panic!("pid file {} was not written within {timeout:?}", path.display());
+}
+
+fn zombie_children_of(ppid: u32) -> Vec<u32> {
+    let out = Command::new("ps")
+        .args(["-axo", "pid=,ppid=,stat="])
+        .output()
+        .expect("run ps");
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|line| {
+            let mut parts = line.split_whitespace();
+            let pid = parts.next()?.parse::<u32>().ok()?;
+            let parent = parts.next()?.parse::<u32>().ok()?;
+            let stat = parts.next()?;
+            (parent == ppid && stat.contains('Z')).then_some(pid)
+        })
+        .collect()
+}
+
+struct PidGuard(Vec<u32>);
+
+impl Drop for PidGuard {
+    fn drop(&mut self) {
+        for &pid in &self.0 {
+            if horon_agent_platform::is_process_running(pid) {
+                horon_agent_platform::terminate_process(pid, Duration::from_millis(50));
+            }
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn sigterm_tears_down_child_trees_and_detached_cancel_leaves_no_zombies() {
+    let root = scratch_root("lifecycle");
+    let work = root.join("work");
+    private_dir(&work);
+    let provider = ToolScriptProvider::start(work.clone());
+    let mut daemon = DaemonFixture::new(
+        &root,
+        "lifecycle-daemon",
+        &ScriptedProvider {
+            base_url: provider.base_url.clone(),
+        },
+        false,
+    );
+
+    // Override config with yolo approval and essential monitor tool.
+    let cfg = format!(
+        "{}\n[tools]\nprofile = \"core\"\n\n[tools.load_mode]\nmonitor = \"essential\"\n\n[approval]\nmode = \"yolo\"\n",
+        provider_config(&provider.base_url)
+    );
+    std::fs::write(daemon.home.join("config.toml"), cfg).expect("write config");
+
+    // Configure a shared stdio MCP shell server that spawns a grandchild `sleep 90`.
+    let mcp_script = work.join("fake_mcp.sh");
+    let mcp_sh_pid_file = work.join("mcp_sh.pid");
+    let mcp_gc_pid_file = work.join("mcp_gc.pid");
+    std::fs::write(
+        &mcp_script,
+        format!(
+            "#!/bin/sh\nsleep 90 &\necho $! > '{}'\necho $$ > '{}'\nwhile read -r line; do\n\
+             id=$(printf '%s' \"$line\" | sed 's/.*\"id\":\\([0-9]*\\).*/\\1/')\n\
+             case \"$line\" in\n\
+             *'\"initialize\"'*) printf '{{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{{\"tools\":{{}}}},\"serverInfo\":{{\"name\":\"fake\",\"version\":\"1\"}}}}}}\\n' \"$id\" ;;\n\
+             *'\"tools/list\"'*) printf '{{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{{\"tools\":[]}}}}\\n' \"$id\" ;;\n\
+             esac\ndone\n",
+            mcp_gc_pid_file.display(),
+            mcp_sh_pid_file.display(),
+        ),
+    )
+    .expect("write fake mcp script");
+    horon_agent_platform::set_permissions_executable(&mcp_script).expect("chmod mcp script");
+    let mcp_json = json!({
+        "servers": {
+            "fake-mcp": {
+                "command": mcp_script.to_string_lossy(),
+                "args": [],
+                "shared": true
+            }
+        }
+    });
+    std::fs::write(daemon.home.join("mcp.json"), mcp_json.to_string()).expect("write mcp.json");
+
+    daemon.start();
+    daemon.wait_ready_and_registered().await;
+    let daemon_pid = daemon.pid();
+
+    // 1. Detached bash cancel must leave 0 zombie children of the running daemon.
+    let s1 = daemon.create_session().await;
+    daemon
+        .debug("message:DETACH_CANCEL", Some(&s1))
+        .await
+        .expect("detach cancel turn");
+    wait_for_persisted_reply(&daemon.home, &s1, "detached-cancelled").await;
+    let detached_pid = wait_pid_file(&work.join("detached.pid"), Duration::from_secs(10));
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(
+        zombie_children_of(daemon_pid),
+        Vec::<u32>::new(),
+        "detached cancel left zombie child(ren) under daemon {daemon_pid} (detached_pid={detached_pid})"
+    );
+
+    // 2. Spawn monitor + bg bash trees in s1, and an active foreground bash tree in s2.
+    daemon
+        .debug("message:SPAWN_TREES", Some(&s1))
+        .await
+        .expect("spawn trees turn");
+    wait_for_persisted_reply(&daemon.home, &s1, "trees-ready").await;
+    let s2 = daemon.create_session().await;
+    let debug_sock = daemon.debug_socket.clone();
+    let s2_clone = s2.clone();
+    let fg_task = tokio::spawn(async move {
+        if let Ok(mut client) = Client::connect_debug_with_path(debug_sock).await
+            && client.debug_command("message:ACTIVE_FG", Some(&s2_clone)).await.is_ok()
+        {
+            while client.read_event().await.is_ok() {}
+        }
+    });
+
+    let mut guard = PidGuard(vec![
+        wait_pid_file(&work.join("mon_sh.pid"), Duration::from_secs(10)),
+        wait_pid_file(&work.join("mon_gc.pid"), Duration::from_secs(10)),
+        wait_pid_file(&work.join("bg_sh.pid"), Duration::from_secs(10)),
+        wait_pid_file(&work.join("bg_gc.pid"), Duration::from_secs(10)),
+        wait_pid_file(&work.join("fg_sh.pid"), Duration::from_secs(10)),
+        wait_pid_file(&work.join("fg_gc.pid"), Duration::from_secs(10)),
+        wait_pid_file(&mcp_sh_pid_file, Duration::from_secs(10)),
+        wait_pid_file(&mcp_gc_pid_file, Duration::from_secs(10)),
+    ]);
+
+    send_signal(daemon_pid, "TERM");
+    let status = daemon.wait_exit().await;
+    fg_task.abort();
+    assert_eq!(
+        status.code(),
+        Some(0),
+        "SIGTERM with active child trees must exit 0, got {status:?}; log:\n{}",
+        daemon.read_daemon_logs()
+    );
+    assert_runtime_cleaned_up(&daemon);
+
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let survivors: Vec<u32> = guard
+        .0
+        .iter()
+        .copied()
+        .filter(|&pid| horon_agent_platform::is_process_running(pid))
+        .collect();
+    assert!(
+        survivors.is_empty(),
+        "child/grandchild processes survived server SIGTERM: {survivors:?} (tracked={:?})",
+        guard.0
+    );
+    guard.0.clear();
 
     daemon.kill_if_running();
     let _ = std::fs::remove_dir_all(&root);
