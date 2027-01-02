@@ -139,6 +139,19 @@ pub(crate) fn forget_session(session_id: &str) {
     }
 }
 
+/// Stop and reap every active debugger session concurrently before `exit`/`exec`.
+pub(crate) async fn shutdown_all() {
+    let Some(sessions) = SESSIONS.get() else { return };
+    let drained: Vec<Arc<Active>> = lock(sessions).drain().map(|(_, active)| active).collect();
+    if drained.is_empty() {
+        return;
+    }
+    let stops = drained.into_iter().map(|active| async move {
+        drop(tokio::time::timeout(Duration::from_millis(1500), active.session.stop()).await);
+    });
+    futures::future::join_all(stops).await;
+}
+
 #[async_trait]
 impl Tool for DebugTool {
     fn name(&self) -> &str {

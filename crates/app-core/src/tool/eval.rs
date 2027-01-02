@@ -111,6 +111,42 @@ pub(crate) fn release_idle_kernel(session_id: &str) {
     }
 }
 
+/// Stop and reap every active Python eval kernel and any in-flight stop task.
+///
+/// Cancels every session's `retired` token first so active cells unwind and
+/// release their slot, then awaits all stop tasks concurrently within a
+/// bounded grace window before `exit` or `exec`.
+pub(crate) async fn shutdown_all() {
+    let Some(sessions) = SESSIONS.get() else { return };
+    let drained: Vec<Arc<SessionKernel>> = sessions
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .drain()
+        .map(|(_, session)| session)
+        .collect();
+    if drained.is_empty() {
+        return;
+    }
+    for session in &drained {
+        session.retired.cancel();
+    }
+    let stops = drained.into_iter().map(|session| async move {
+        let Ok(mut slot) = tokio::time::timeout(Duration::from_millis(800), session.slot.lock()).await else {
+            return;
+        };
+        let prior = slot.stopping.take();
+        let next = slot.kernel.take().and_then(|(_, kernel)| kernel.begin_stop());
+        drop(slot);
+        if let Some(handle) = prior {
+            drop(tokio::time::timeout(Duration::from_secs(1), handle).await);
+        }
+        if let Some(handle) = next {
+            drop(tokio::time::timeout(Duration::from_secs(1), handle).await);
+        }
+    });
+    futures::future::join_all(stops).await;
+}
+
 pub(super) fn enabled() -> bool {
     crate::config::config().tools.eval
 }

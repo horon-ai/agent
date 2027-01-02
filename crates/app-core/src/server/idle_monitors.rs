@@ -6,12 +6,15 @@
 
 use super::{SwarmMember, SwarmState, refresh_swarm_task_staleness};
 use std::collections::HashMap;
-use std::sync::{Arc, OnceLock};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex as StdMutex, OnceLock};
 use std::time::Duration;
 use tokio::sync::{Notify, RwLock};
 
 static POWER_ACTIVITY: OnceLock<Notify> = OnceLock::new();
 static SWARM_TASK_ACTIVITY: OnceLock<Notify> = OnceLock::new();
+static POWER_INHIBITOR: OnceLock<StdMutex<Option<crate::power_inhibit::PowerInhibitor>>> = OnceLock::new();
+static POWER_SHUTDOWN: AtomicBool = AtomicBool::new(false);
 
 pub(super) fn notify_power_activity() {
     if let Some(notify) = POWER_ACTIVITY.get() {
@@ -70,12 +73,25 @@ pub(super) fn spawn_swarm_task_staleness_monitor(swarm_state: SwarmState) {
     });
 }
 
+/// Release and reap the active sleep-inhibitor child (`caffeinate` /
+/// `systemd-inhibit`) synchronously before `std::process::exit` or `exec`.
+pub(crate) fn shutdown_power_inhibitor() {
+    POWER_SHUTDOWN.store(true, Ordering::Release);
+    notify_power_activity();
+    if let Some(cell) = POWER_INHIBITOR.get() {
+        let mut guard = cell.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(mut inhibitor) = guard.take() {
+            inhibitor.set_active(false);
+        }
+    }
+}
+
 /// Spawn the background loop that keeps the machine awake while any session is
 /// actively streaming/processing.
 pub(super) fn spawn_power_inhibitor(swarm_members: Arc<RwLock<HashMap<String, SwarmMember>>>) {
     const RECONCILE_INTERVAL: Duration = Duration::from_secs(5);
 
-    let mut inhibitor = crate::power_inhibit::PowerInhibitor::new();
+    let inhibitor = crate::power_inhibit::PowerInhibitor::new();
     if !inhibitor.is_available() {
         // Disabled via the legacy env escape hatch, or unsupported platform.
         crate::logging::info(
@@ -84,12 +100,19 @@ pub(super) fn spawn_power_inhibitor(swarm_members: Arc<RwLock<HashMap<String, Sw
         return;
     }
 
+    POWER_SHUTDOWN.store(false, Ordering::Release);
+    let cell = POWER_INHIBITOR.get_or_init(|| StdMutex::new(None));
+    *cell.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(inhibitor);
+
     crate::logging::info("power_inhibit: monitoring active sessions to prevent sleep while streaming");
 
     let activity = POWER_ACTIVITY.get_or_init(Notify::new);
     tokio::spawn(async move {
         let mut last_active: Option<bool> = None;
         loop {
+            if POWER_SHUTDOWN.load(Ordering::Acquire) {
+                return;
+            }
             // Register before inspecting `swarm_members` so a turn starting
             // concurrently cannot leave the inhibitor parked idle.
             let notified = activity.notified();
@@ -108,7 +131,20 @@ pub(super) fn spawn_power_inhibitor(swarm_members: Arc<RwLock<HashMap<String, Sw
                 ));
                 last_active = Some(active);
             }
-            inhibitor.set_active(active);
+            if let Some(cell) = POWER_INHIBITOR.get() {
+                let mut guard = cell.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                if POWER_SHUTDOWN.load(Ordering::Acquire) {
+                    if let Some(mut held) = guard.take() {
+                        held.set_active(false);
+                    }
+                    return;
+                }
+                if let Some(held) = guard.as_mut() {
+                    held.set_active(active);
+                } else {
+                    return;
+                }
+            }
 
             if active {
                 tokio::select! {

@@ -359,6 +359,8 @@ pub(super) struct Kernel {
     diagnostics: Option<ChildStderr>,
     frame: Vec<u8>,
     next_id: u64,
+    /// Keeps the Python kernel subtree tied to this process on Windows.
+    _bound: Option<Box<dyn Send + Sync>>,
     /// Counts the kernel toward its session's resources while it lives.
     _resources: Option<crate::session_processes::ProcessTicket>,
 }
@@ -397,6 +399,9 @@ impl Kernel {
         let stdin = child.stdin.take().context("take Python eval stdin")?;
         let stdout = child.stdout.take().context("take Python eval control output")?;
         let diagnostics = child.stderr.take();
+        let bound = child
+            .id()
+            .and_then(horon_agent_platform::process::try_end_with_this_process);
         let resources = child.id().map(|pid| {
             crate::session_processes::register(
                 session_id,
@@ -412,6 +417,7 @@ impl Kernel {
             diagnostics,
             frame: Vec::new(),
             next_id: 0,
+            _bound: bound,
             _resources: resources,
         })
     }
@@ -541,14 +547,18 @@ pub(in crate::tool) fn stop_child(mut child: Child) {
     if let Some(pid) = child.id()
         && horon_agent_platform::process::force_stop_process_group(pid).is_err()
     {
-        let _result = child.start_kill();
+        drop(child.start_kill());
     }
-    for _ in 0..40 {
+    // Wait up to 1s for the killed child to become reapable so slow kernel
+    // teardown does not leave a zombie behind.
+    for _ in 0..200 {
         if !matches!(child.try_wait(), Ok(None)) {
             return;
         }
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
+    drop(child.start_kill());
+    drop(child.try_wait());
 }
 
 async fn find_python(cwd: &Path) -> Result<PathBuf> {

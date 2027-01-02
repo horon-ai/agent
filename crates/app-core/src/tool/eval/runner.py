@@ -8,8 +8,10 @@ import inspect
 import io
 import json
 import os
+import signal
 import sys
 import threading
+import time
 import traceback
 
 MAX_FRAME = 256 * 1024
@@ -267,11 +269,71 @@ def execute(channel, request, namespace, loop, stdout, stderr):
     channel.finish(ok)
 
 
+def _is_isolated_group_leader(owner_pid):
+    return (
+        hasattr(os, "getpgrp")
+        and hasattr(os, "killpg")
+        and os.getpid() == owner_pid
+        and os.getpgrp() == owner_pid
+    )
+
+
+def _start_parent_watchdog(owner_pid):
+    if not _is_isolated_group_leader(owner_pid) or not hasattr(os, "getppid"):
+        return
+    initial_ppid = os.getppid()
+    if initial_ppid <= 1:
+        return
+
+    def watch():
+        while True:
+            time.sleep(0.2)
+            if os.getpid() != owner_pid:
+                return
+            if os.getppid() != initial_ppid:
+                try:
+                    os.killpg(0, signal.SIGTERM)
+                except OSError:
+                    pass
+                time.sleep(0.2)
+                try:
+                    os.killpg(0, signal.SIGKILL)
+                except OSError:
+                    pass
+                os._exit(1)
+
+    threading.Thread(target=watch, name="horon-eval-parent-watch", daemon=True).start()
+
+
+def _cleanup_own_group_children(owner_pid):
+    if not _is_isolated_group_leader(owner_pid):
+        return
+    try:
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    except (OSError, ValueError):
+        return
+    try:
+        os.killpg(0, signal.SIGTERM)
+    except OSError:
+        return
+    deadline = time.monotonic() + 0.15
+    while time.monotonic() < deadline:
+        try:
+            pid, _ = os.waitpid(-1, os.WNOHANG)
+        except ChildProcessError:
+            break
+        except OSError:
+            break
+        if pid == 0:
+            time.sleep(0.01)
+
+
 def main():
     channel = Channel()
     if sys.version_info < (3, 10):
         channel.reject("Python eval requires Python 3.10 or later")
         return 2
+    _start_parent_watchdog(channel.owner)
     namespace = {"__name__": "__main__", "tool": ToolProxy(channel)}
     stdout = CellStream(channel, "stdout")
     stderr = CellStream(channel, "stderr")
@@ -294,6 +356,7 @@ def main():
         loop.close()
         channel.writer.close()
         channel.reader.close()
+        _cleanup_own_group_children(channel.owner)
 
 
 if __name__ == "__main__":

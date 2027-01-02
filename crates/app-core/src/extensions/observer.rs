@@ -317,6 +317,12 @@ pub(crate) fn forget_session(session_id: &str) {
     lock_sessions().remove(session_id);
 }
 
+/// Drop every session's observation queue so no worker launches a new package
+/// child while the server is shutting down or reloading.
+pub(crate) fn shutdown_all() {
+    lock_sessions().clear();
+}
+
 fn millis(elapsed: Duration) -> u64 {
     u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
 }

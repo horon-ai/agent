@@ -20,6 +20,8 @@ enum ForegroundProcess {
 pub(super) struct ForegroundChild {
     process: Option<ForegroundProcess>,
     bridge_pid: Option<u32>,
+    /// Keeps the shell subtree tied to this process on Windows.
+    _bound: Option<Box<dyn Send + Sync>>,
 }
 
 impl ForegroundChild {
@@ -85,10 +87,12 @@ pub(super) fn spawn_foreground_child(
                 let stdin = detached.stdin.take().map(|stdin| Box::new(stdin) as BoxedWriter);
                 let stdout = detached.stdout.take().map(|stdout| Box::new(stdout) as BoxedReader);
                 let stderr = detached.stderr.take().map(|stderr| Box::new(stderr) as BoxedReader);
+                let bound = horon_agent_platform::process::try_end_with_this_process(pid);
                 return Ok(SpawnedForeground {
                     child: ForegroundChild {
                         process: Some(ForegroundProcess::Detached(detached)),
                         bridge_pid: bridged.then_some(pid),
+                        _bound: bound,
                     },
                     pid,
                     stdin,
@@ -112,6 +116,7 @@ pub(super) fn spawn_foreground_child(
             })?;
             drop(command);
             let pid = child.id().unwrap_or(0);
+            let bound = horon_agent_platform::process::try_end_with_this_process(pid);
             let stdin = child.stdin.take().map(|stdin| Box::new(stdin) as BoxedWriter);
             let stdout = child.stdout.take().map(|stdout| Box::new(stdout) as BoxedReader);
             let stderr = child.stderr.take().map(|stderr| Box::new(stderr) as BoxedReader);
@@ -119,6 +124,7 @@ pub(super) fn spawn_foreground_child(
                 child: ForegroundChild {
                     process: Some(ForegroundProcess::Tokio(child)),
                     bridge_pid: bridged.then_some(pid),
+                    _bound: bound,
                 },
                 pid,
                 stdin,
@@ -135,6 +141,7 @@ pub(super) fn spawn_foreground_child(
             // Drop the parent's copies of slave descriptors so EOF propagates cleanly.
             drop(command);
             let pid = child.id().unwrap_or(0);
+            let bound = horon_agent_platform::process::try_end_with_this_process(pid);
             let stdin = if has_stdin_channel {
                 Some(Box::new(handle.writer()?) as BoxedWriter)
             } else {
@@ -146,6 +153,7 @@ pub(super) fn spawn_foreground_child(
                 child: ForegroundChild {
                     process: Some(ForegroundProcess::Tokio(child)),
                     bridge_pid: bridged.then_some(pid),
+                    _bound: bound,
                 },
                 pid,
                 stdin,

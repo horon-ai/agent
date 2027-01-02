@@ -719,3 +719,45 @@ pub(crate) fn forget_session(session_id: &str) {
         }
     }
 }
+
+/// Terminate and reap every live package child across all sessions synchronously
+/// before `std::process::exit` or `exec` reload.
+pub(crate) async fn shutdown_all() {
+    let drained: Vec<Arc<Child>> = {
+        let mut map = lock_children();
+        map.drain()
+            .flat_map(|(_, per_session)| per_session.into_values())
+            .collect()
+    };
+    if drained.is_empty() {
+        return;
+    }
+    let stops = drained.into_iter().map(|child| async move {
+        if child.closed.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        drop(
+            child
+                .holder
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .take(),
+        );
+        let process = child
+            .process
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take();
+        if let Some(mut process) = process {
+            drop(
+                tokio::task::spawn_blocking(move || {
+                    if let Err(error) = process.terminate() {
+                        crate::logging::warn(&format!("could not end a package child during shutdown: {error}"));
+                    }
+                })
+                .await,
+            );
+        }
+    });
+    futures::future::join_all(stops).await;
+}

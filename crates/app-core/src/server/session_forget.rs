@@ -85,6 +85,7 @@ pub(crate) fn forget_removed_session(session_id: &str, retired_sink: Option<&mps
     crate::tool::run_approval::clear_floor(session_id);
     crate::agent::Agent::clear_appended_system_text(session_id);
     crate::extensions::observer::forget_session(session_id);
+    crate::extensions::invoke::forget_session(session_id);
     horon_agent_provider_core::degradation::forget_session(session_id);
     crate::server::session_observation::forget_session(session_id);
     crate::server::session_notes::forget_session(session_id);

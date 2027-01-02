@@ -792,3 +792,53 @@ print(Path("한글파일.txt").read_text(encoding="utf-8"))
         assert!(recovered.output.contains("재개성공"), "{}", recovered.output);
     });
 }
+
+#[test]
+fn shutdown_all_stops_kernel_and_subprocesses() {
+    if !horon_agent_platform::process::process_groups_supported() {
+        return;
+    }
+    isolated(async |home| {
+        home.config("profile = 'full'\neval = true");
+        let registry = Registry::new(Arc::new(OfflineProvider)).await;
+        let session = TestSession::new("eval-shutdown-all", &home.cwd);
+        let pids_file = home.cwd.join("eval_shutdown.pids");
+        let code = format!(
+            "import os, subprocess, pathlib\np = subprocess.Popen(['sleep', '30'])\npathlib.Path({:?}).write_text(f'{{os.getpid()}},{{p.pid}}')\nprint('ok')",
+            pids_file.to_string_lossy()
+        );
+        let result = session.approved(&registry, json!({"code": code})).await;
+        assert_eq!(result.verdict, Some(ToolVerdict::Ok), "{}", result.output);
+
+        let raw = std::fs::read_to_string(&pids_file).expect("pids file written");
+        let (kernel_str, child_str) = raw.trim().split_once(',').expect("kernel,child");
+        let kernel_pid: u32 = kernel_str.parse().expect("kernel pid");
+        let child_pid: u32 = child_str.parse().expect("child pid");
+        assert!(horon_agent_platform::is_process_running(kernel_pid));
+        assert!(horon_agent_platform::is_process_running(child_pid));
+
+        super::shutdown_all().await;
+
+        let deadline = std::time::Instant::now() + Duration::from_secs(3);
+        while (horon_agent_platform::is_process_running(kernel_pid)
+            || horon_agent_platform::is_process_running(child_pid))
+            && std::time::Instant::now() < deadline
+        {
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        let child_alive = horon_agent_platform::is_process_running(child_pid);
+        if child_alive {
+            horon_agent_platform::terminate_process(child_pid, Duration::from_millis(50));
+        }
+        assert!(
+            !horon_agent_platform::is_process_running(kernel_pid),
+            "eval kernel {kernel_pid} survived shutdown_all"
+        );
+        assert!(!child_alive, "eval subprocess {child_pid} survived shutdown_all");
+        assert_eq!(
+            horon_agent_platform::try_reap_child_process(kernel_pid).expect("reap check"),
+            None,
+            "eval kernel {kernel_pid} remained an unreaped zombie"
+        );
+    });
+}

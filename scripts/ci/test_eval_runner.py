@@ -1,9 +1,13 @@
 """Drive the same Python subprocess and wire used by the eval host."""
 
 import json
+import os
 from pathlib import Path
+import signal
 import subprocess
 import sys
+import tempfile
+import time
 import unittest
 
 RUNNER = Path(__file__).resolve().parents[2] / "crates/app-core/src/tool/eval/runner.py"
@@ -127,6 +131,112 @@ except EOFError:
                 frames = [json.loads(line) for line in result.stdout.splitlines()]
                 self.assertEqual([(f["type"], f["id"]) for f in frames], [("started", 2), ("tool_call", 2), ("error", None)])
                 self.assertIn("Unexpected Python tool response", frames[-1]["text"])
+
+    @unittest.skipUnless(hasattr(os, "getpgrp") and hasattr(os, "killpg"), "POSIX process groups required")
+    def test_isolated_runner_cleans_up_group_children_on_eof(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            pid_file = Path(tmp) / "child.pid"
+            code = (
+                "import pathlib, subprocess\n"
+                "p = subprocess.Popen(['sleep', '30'])\n"
+                f"pathlib.Path({str(pid_file)!r}).write_text(str(p.pid))\n"
+            )
+            result = subprocess.run(
+                [sys.executable, "-I", "-u", "-c", RUNNER.read_text(encoding="utf-8")],
+                input=request(1, code),
+                capture_output=True,
+                timeout=15,
+                check=False,
+                start_new_session=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            child_pid = int(pid_file.read_text().strip())
+            deadline = time.monotonic() + 3.0
+            alive = True
+            while time.monotonic() < deadline:
+                try:
+                    os.kill(child_pid, 0)
+                    time.sleep(0.05)
+                except ProcessLookupError:
+                    alive = False
+                    break
+            if alive:
+                os.kill(child_pid, signal.SIGKILL)
+            self.assertFalse(alive, f"child pid {child_pid} survived isolated runner EOF")
+
+    @unittest.skipUnless(hasattr(os, "getpgrp") and hasattr(os, "killpg"), "POSIX process groups required")
+    def test_isolated_runner_exits_with_group_on_abrupt_parent_death(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            pids_file = Path(tmp) / "parent_death.pids"
+            helper = """
+import json, pathlib, subprocess, sys, time
+runner_src = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")
+pids_path = sys.argv[2]
+proc = subprocess.Popen(
+    [sys.executable, "-I", "-u", "-c", runner_src],
+    stdin=subprocess.PIPE,
+    stdout=subprocess.PIPE,
+    stderr=subprocess.PIPE,
+    start_new_session=True,
+)
+cell = (
+    "import os, pathlib, subprocess, time\\n"
+    "gc = subprocess.Popen(['sleep', '30'])\\n"
+    f"pathlib.Path({pids_path!r}).write_text(f'{{os.getpid()}},{{gc.pid}}')\\n"
+    "time.sleep(30)\\n"
+)
+proc.stdin.write((json.dumps({"id": 1, "code": cell}) + "\\n").encode("utf-8"))
+proc.stdin.flush()
+time.sleep(30)
+"""
+            parent = subprocess.Popen(
+                [sys.executable, "-c", helper, str(RUNNER), str(pids_file)],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
+            )
+            survivors = []
+            try:
+                deadline = time.monotonic() + 10.0
+                raw = None
+                while time.monotonic() < deadline:
+                    if pids_file.exists() and pids_file.read_text().strip():
+                        raw = pids_file.read_text().strip()
+                        break
+                    if parent.poll() is not None:
+                        break
+                    time.sleep(0.05)
+                if raw is None:
+                    err = parent.stderr.read().decode("utf-8", "replace") if parent.stderr else ""
+                    self.fail(f"runner did not record its pids (parent rc={parent.poll()}): {err}")
+                runner_pid, gc_pid = (int(part) for part in raw.split(","))
+                parent.kill()
+                parent.wait(timeout=5)
+
+                deadline = time.monotonic() + 4.0
+                survivors = [runner_pid, gc_pid]
+                while time.monotonic() < deadline and survivors:
+                    still = []
+                    for pid in survivors:
+                        try:
+                            os.kill(pid, 0)
+                            still.append(pid)
+                        except ProcessLookupError:
+                            pass
+                    survivors = still
+                    if survivors:
+                        time.sleep(0.05)
+                self.assertEqual(survivors, [], f"processes survived abrupt parent SIGKILL: {survivors}")
+            finally:
+                if parent.poll() is None:
+                    parent.kill()
+                    parent.wait(timeout=5)
+                if parent.stderr is not None:
+                    parent.stderr.close()
+                for pid in survivors:
+                    try:
+                        os.kill(pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
 
 
 if __name__ == "__main__":

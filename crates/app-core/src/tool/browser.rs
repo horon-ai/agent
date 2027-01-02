@@ -146,6 +146,19 @@ pub(crate) fn forget_session(session_id: &str) {
     }
 }
 
+/// Close and reap every open browser session concurrently before `exit`/`exec`.
+pub(crate) async fn shutdown_all() {
+    let Some(sessions) = SESSIONS.get() else { return };
+    let drained: Vec<Arc<Active>> = locked(sessions).drain().map(|(_, active)| active).collect();
+    if drained.is_empty() {
+        return;
+    }
+    let closes = drained.into_iter().map(|active| async move {
+        drop(tokio::time::timeout(Duration::from_millis(1500), active.browser.close()).await);
+    });
+    futures::future::join_all(closes).await;
+}
+
 #[async_trait]
 impl Tool for BrowserTool {
     fn name(&self) -> &str {

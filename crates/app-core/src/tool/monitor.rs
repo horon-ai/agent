@@ -115,12 +115,25 @@ fn spawn_sampler(session_id: String, runtime: Arc<Mutex<MonitorRuntime>>) {
         .ok();
 }
 
-/// Drop a session's cached runtime, so the next call reopens the journal.
-///
-/// The sampler thread holds only a weak reference, so removing the entry ends
-/// it at the next tick instead of leaving one OS thread per closed session.
+/// Drop a session's cached runtime and cancel any running command watchers
+/// immediately so a sampler thread holding an upgraded `Arc` cannot defer
+/// teardown of watched child trees.
 pub fn forget_session(session_id: &str) {
-    runtimes().remove(session_id);
+    if let Some(runtime) = runtimes().remove(session_id) {
+        let mut guard = runtime.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.shutdown_all_watchers();
+    }
+}
+
+/// Cancel and reap every command watcher across all sessions synchronously.
+///
+/// Called before `std::process::exit` or `exec` reload, which bypass `Drop`.
+pub(crate) fn shutdown_all() {
+    let drained: Vec<Arc<Mutex<MonitorRuntime>>> = runtimes().drain().map(|(_, runtime)| runtime).collect();
+    for runtime in drained {
+        let mut guard = runtime.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.shutdown_all_watchers();
+    }
 }
 
 /// What this session's monitors still owe their agent a wake for.

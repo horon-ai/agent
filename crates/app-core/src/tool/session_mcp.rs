@@ -502,6 +502,27 @@ fn lock_package_sessions() -> std::sync::MutexGuard<'static, BTreeMap<String, Ar
     PACKAGE_MCP_SESSIONS.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// Stop and reap every running package MCP server across all sessions.
+///
+/// Called before `std::process::exit` or `exec` reload, which bypass `Drop`.
+pub(crate) async fn shutdown_all_package_mcp() {
+    let sessions: Vec<Arc<PackageMcpSession>> = std::mem::take(&mut *lock_package_sessions()).into_values().collect();
+    if sessions.is_empty() {
+        return;
+    }
+    let stops = sessions.into_iter().map(|state| async move {
+        let connections: Vec<PackageConnection> = {
+            let mut packages = state.packages.lock().await;
+            std::mem::take(&mut *packages).into_values().collect()
+        };
+        let conn_stops = connections
+            .into_iter()
+            .map(|connection| stop_connection(connection, None));
+        futures::future::join_all(conn_stops).await;
+    });
+    futures::future::join_all(stops).await;
+}
+
 /// Bring one session's package MCP servers to the generation its turn holds.
 ///
 /// The turn boundary calls this after the package snapshot was captured. An
