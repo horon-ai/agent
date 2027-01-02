@@ -87,7 +87,11 @@ pub(super) fn spawn_foreground_child(
                 let stdin = detached.stdin.take().map(|stdin| Box::new(stdin) as BoxedWriter);
                 let stdout = detached.stdout.take().map(|stdout| Box::new(stdout) as BoxedReader);
                 let stderr = detached.stderr.take().map(|stderr| Box::new(stderr) as BoxedReader);
-                let bound = horon_agent_platform::process::try_end_with_this_process(pid);
+                let bound = if bridged {
+                    horon_agent_platform::process::try_end_with_this_process(pid)
+                } else {
+                    None
+                };
                 return Ok(SpawnedForeground {
                     child: ForegroundChild {
                         process: Some(ForegroundProcess::Detached(detached)),
@@ -116,7 +120,11 @@ pub(super) fn spawn_foreground_child(
             })?;
             drop(command);
             let pid = child.id().unwrap_or(0);
-            let bound = horon_agent_platform::process::try_end_with_this_process(pid);
+            let bound = if bridged {
+                horon_agent_platform::process::try_end_with_this_process(pid)
+            } else {
+                None
+            };
             let stdin = child.stdin.take().map(|stdin| Box::new(stdin) as BoxedWriter);
             let stdout = child.stdout.take().map(|stdout| Box::new(stdout) as BoxedReader);
             let stderr = child.stderr.take().map(|stderr| Box::new(stderr) as BoxedReader);
@@ -141,7 +149,11 @@ pub(super) fn spawn_foreground_child(
             // Drop the parent's copies of slave descriptors so EOF propagates cleanly.
             drop(command);
             let pid = child.id().unwrap_or(0);
-            let bound = horon_agent_platform::process::try_end_with_this_process(pid);
+            let bound = if bridged {
+                horon_agent_platform::process::try_end_with_this_process(pid)
+            } else {
+                None
+            };
             let stdin = if has_stdin_channel {
                 Some(Box::new(handle.writer()?) as BoxedWriter)
             } else {

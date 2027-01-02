@@ -199,8 +199,13 @@ pub(super) async fn await_reload_signal(
         // which can still hold shared MCP servers, LSP caches, idle eval
         // kernels, monitors, or sleep inhibitors). Reload-persisted detached
         // tasks are preserved for the replacement daemon to monitor and reap.
+        let reload_mode = if idle.is_some() {
+            super::shutdown::ShutdownMode::ReloadIdle
+        } else {
+            super::shutdown::ShutdownMode::Reload
+        };
         super::shutdown::shutdown_child_processes(
-            super::shutdown::ShutdownMode::Reload,
+            reload_mode,
             "Interrupted by server reload: the owning server process was replaced before the task finished",
             None,
             Some(&mcp_pool),

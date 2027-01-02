@@ -168,10 +168,19 @@ except EOFError:
     def test_isolated_runner_exits_with_group_on_abrupt_parent_death(self):
         with tempfile.TemporaryDirectory() as tmp:
             pids_file = Path(tmp) / "parent_death.pids"
+            gc_script = Path(tmp) / "ignore_sigterm_gc.py"
+            gc_script.write_text(
+                "import os, pathlib, signal, sys, time\n"
+                "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+                "pathlib.Path(sys.argv[1]).write_text(f'{os.getppid()},{os.getpid()}')\n"
+                "time.sleep(30)\n",
+                encoding="utf-8",
+            )
             helper = """
 import json, pathlib, subprocess, sys, time
 runner_src = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")
-pids_path = sys.argv[2]
+gc_path = sys.argv[2]
+pids_path = sys.argv[3]
 proc = subprocess.Popen(
     [sys.executable, "-I", "-u", "-c", runner_src],
     stdin=subprocess.PIPE,
@@ -180,9 +189,8 @@ proc = subprocess.Popen(
     start_new_session=True,
 )
 cell = (
-    "import os, pathlib, subprocess, time\\n"
-    "gc = subprocess.Popen(['sleep', '30'])\\n"
-    f"pathlib.Path({pids_path!r}).write_text(f'{{os.getpid()}},{{gc.pid}}')\\n"
+    "import subprocess, sys, time\\n"
+    f"subprocess.Popen([sys.executable, {gc_path!r}, {pids_path!r}])\\n"
     "time.sleep(30)\\n"
 )
 proc.stdin.write((json.dumps({"id": 1, "code": cell}) + "\\n").encode("utf-8"))
@@ -190,7 +198,7 @@ proc.stdin.flush()
 time.sleep(30)
 """
             parent = subprocess.Popen(
-                [sys.executable, "-c", helper, str(RUNNER), str(pids_file)],
+                [sys.executable, "-c", helper, str(RUNNER), str(gc_script), str(pids_file)],
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.PIPE,
             )

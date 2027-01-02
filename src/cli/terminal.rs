@@ -181,7 +181,7 @@ fn handle_termination_signal(sig: i32) {
         handle.spawn(async move {
             drop(
                 tokio::time::timeout(
-                    std::time::Duration::from_secs(2),
+                    std::time::Duration::from_secs(4),
                     crate::server::shutdown_cli_children(&format!("Interrupted: horon-agent received {reason}")),
                 )
                 .await,

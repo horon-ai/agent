@@ -284,6 +284,22 @@ def _start_parent_watchdog(owner_pid):
     initial_ppid = os.getppid()
     if initial_ppid <= 1:
         return
+    parent_died = threading.Event()
+    prev_sigterm = signal.getsignal(signal.SIGTERM)
+
+    def _handle_sigterm(signum, frame):
+        if parent_died.is_set():
+            return
+        if callable(prev_sigterm):
+            prev_sigterm(signum, frame)
+            return
+        signal.signal(signal.SIGTERM, signal.SIG_DFL)
+        os.kill(os.getpid(), signal.SIGTERM)
+
+    try:
+        signal.signal(signal.SIGTERM, _handle_sigterm)
+    except (OSError, ValueError):
+        pass
 
     def watch():
         while True:
@@ -291,6 +307,7 @@ def _start_parent_watchdog(owner_pid):
             if os.getpid() != owner_pid:
                 return
             if os.getppid() != initial_ppid:
+                parent_died.set()
                 try:
                     os.killpg(0, signal.SIGTERM)
                 except OSError:

@@ -270,6 +270,7 @@ pub(crate) fn spawn_temporary_lifecycle_monitor(
                     &debug_socket_path,
                     &shutdown_signals,
                     &mcp_pool,
+                    false,
                 )
                 .await;
             }
@@ -302,6 +303,7 @@ pub(crate) fn spawn_temporary_lifecycle_monitor(
                         &debug_socket_path,
                         &shutdown_signals,
                         &mcp_pool,
+                        true,
                     )
                     .await;
                 }
@@ -321,6 +323,7 @@ async fn shutdown_temporary_server(
     debug_socket_path: &Path,
     shutdown_signals: &RwLock<HashMap<String, InterruptSignal>>,
     mcp_pool: &OnceCell<Arc<crate::mcp::SharedMcpPool>>,
+    holding_idle_guard: bool,
 ) {
     if TERMINATION_SHUTDOWN_STARTED
         .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
@@ -328,8 +331,13 @@ async fn shutdown_temporary_server(
     {
         return;
     }
+    let mode = if holding_idle_guard {
+        super::shutdown::ShutdownMode::TerminateIdle
+    } else {
+        super::shutdown::ShutdownMode::Terminate
+    };
     super::shutdown::shutdown_child_processes(
-        super::shutdown::ShutdownMode::Terminate,
+        mode,
         "Interrupted: the temporary server ended before the task finished",
         Some(shutdown_signals),
         Some(mcp_pool),
@@ -357,7 +365,7 @@ pub(super) async fn shutdown_idle_server(
         return;
     }
     super::shutdown::shutdown_child_processes(
-        super::shutdown::ShutdownMode::Terminate,
+        super::shutdown::ShutdownMode::TerminateIdle,
         "Interrupted: the idle server shut down before the task finished",
         Some(shutdown_signals),
         Some(mcp_pool),

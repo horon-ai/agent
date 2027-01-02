@@ -66,14 +66,13 @@ impl DirectStdioChild {
 
         let pid = child.id().unwrap_or(0);
         let bound = horon_agent_platform::process::try_end_with_this_process(pid);
+        let stdin = child.stdin.take().context("No stdin")?;
+        let stdout = child.stdout.take().context("No stdout")?;
+        let stderr = child.stderr.take().context("No stderr")?;
         let id = NEXT_DIRECT_ID.fetch_add(1, Ordering::Relaxed);
         if pid != 0 {
             lock_active_direct().insert(id, pid);
         }
-
-        let stdin = child.stdin.take().context("No stdin")?;
-        let stdout = child.stdout.take().context("No stdout")?;
-        let stderr = child.stderr.take().context("No stderr")?;
 
         Ok((
             Self {
@@ -141,11 +140,14 @@ impl DirectStdioChild {
             drop(handle.spawn(async move {
                 drop(tokio::time::timeout(REAP_TIMEOUT, child.wait()).await);
             }));
-        } else if pid != 0 {
-            drop(horon_agent_platform::reap_child_process(
-                pid,
-                Duration::from_millis(200),
-            ));
+        } else {
+            let deadline = std::time::Instant::now() + Duration::from_millis(200);
+            while std::time::Instant::now() < deadline {
+                if !matches!(child.try_wait(), Ok(None)) {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
         }
     }
 }

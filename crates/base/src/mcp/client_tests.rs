@@ -439,7 +439,13 @@ done"#,
         .expect("connect client2");
     let (sh2, gc2) = read_pair(&pids_drop);
     drop(client2);
-    tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while std::time::Instant::now() < deadline {
+        if !horon_agent_platform::is_process_running(gc2) && !horon_agent_platform::is_process_running(sh2) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
     let gc2_alive = horon_agent_platform::is_process_running(gc2);
     if gc2_alive {
         horon_agent_platform::terminate_process(gc2, std::time::Duration::from_millis(50));

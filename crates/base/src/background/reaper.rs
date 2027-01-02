@@ -57,6 +57,7 @@ impl ChildReaperState {
             return;
         }
         self.lock_detached().insert(pid, task_id.to_string());
+        self.lock_inherited().remove(&pid);
     }
 
     pub(super) fn untrack_pid(&self, pid: u32) {
@@ -66,6 +67,23 @@ impl ChildReaperState {
         self.lock_detached().remove(&pid);
         self.lock_inherited().remove(&pid);
         self.lock_pre_reaped().remove(&pid);
+    }
+
+    fn untrack_inherited(&self, pid: u32) {
+        if pid == 0 {
+            return;
+        }
+        self.lock_inherited().remove(&pid);
+    }
+
+    fn is_detached_tracked(&self, pid: u32, task_id: &str) -> bool {
+        self.lock_detached()
+            .get(&pid)
+            .is_some_and(|tracked_id| tracked_id == task_id)
+    }
+
+    fn is_any_detached_tracked(&self, pid: u32) -> bool {
+        self.lock_detached().contains_key(&pid)
     }
 
     pub(super) fn take_pre_reaped(&self, pid: u32) -> Option<i32> {
@@ -164,6 +182,11 @@ impl ReaperContext {
         //    exit codes are captured and preserved into `.status.json`.
         let detached = self.reaper.snapshot_detached();
         for (pid, task_id) in detached {
+            // Re-verify right before reaping so a concurrent `cancel_detached_task`
+            // (which untracks before signalling) cannot race with a stale snapshot.
+            if !self.reaper.is_detached_tracked(pid, &task_id) {
+                continue;
+            }
             let pre_reaped = self.reaper.take_pre_reaped(pid);
             let reaped_exit = match pre_reaped {
                 Some(code) => Some(code),
@@ -185,6 +208,9 @@ impl ReaperContext {
                 self.reaper.untrack_pid(pid);
                 continue;
             };
+            if !self.reaper.is_detached_tracked(pid, &task_id) {
+                continue;
+            }
             if status.status != BackgroundTaskStatus::Running || !status.detached {
                 self.reaper.untrack_pid(pid);
                 continue;
@@ -212,6 +238,10 @@ impl ReaperContext {
         //    that were not associated with a detached background task.
         let inherited = self.reaper.snapshot_inherited();
         for pid in inherited {
+            if self.reaper.is_any_detached_tracked(pid) {
+                self.reaper.untrack_inherited(pid);
+                continue;
+            }
             let reaped = match horon_agent_platform::try_reap_child_process(pid) {
                 Ok(exit) => exit,
                 Err(error) => {
@@ -220,7 +250,7 @@ impl ReaperContext {
                 }
             };
             if reaped.is_some() || !horon_agent_platform::is_process_running(pid) {
-                self.reaper.untrack_pid(pid);
+                self.reaper.untrack_inherited(pid);
             }
         }
     }
@@ -322,6 +352,33 @@ impl BackgroundTaskManager {
             return Ok(true);
         }
         Ok(!self.finalizer.take_cancelled(task_id))
+    }
+
+    /// Stop any helper process groups left behind by finished foreground shells
+    /// without acquiring the `tasks` write lock.
+    ///
+    /// Safe to call while holding [`Self::try_idle_guard`] (which already
+    /// proves no in-process background tasks are active), avoiding a
+    /// read-to-write self-deadlock on `self.tasks`.
+    pub async fn stop_left_groups(&self) -> usize {
+        let left = self.left_groups.take_live();
+        if left.is_empty() {
+            return 0;
+        }
+        let mut seen = HashSet::with_capacity(left.len());
+        let groups: Vec<_> = left
+            .into_iter()
+            .filter(|pid| seen.insert(*pid))
+            .map(|pid| {
+                tokio::task::spawn_blocking(move || {
+                    horon_agent_platform::terminate_process_group(pid, CANCEL_GRACE);
+                    reap_pid_with_warning(pid, "left group shutdown");
+                })
+            })
+            .collect();
+        let count = groups.len();
+        futures::future::join_all(groups).await;
+        count
     }
 
     /// Stop and reap every running `detached: true` task owned by this server

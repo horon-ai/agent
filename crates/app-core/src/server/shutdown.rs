@@ -29,15 +29,35 @@ const BACKSTOP_REAP_WAIT: Duration = Duration::from_millis(300);
 /// Why the current process is tearing down its child trees.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum ShutdownMode {
-    /// Process is exiting (`SIGTERM`/`SIGINT`/`SIGHUP`, temporary server exit,
-    /// idle timeout, CLI exit/signal): tear down every owned child tree,
-    /// including active foreground commands and detached tasks parented by
-    /// this process.
+    /// Process is exiting (`SIGTERM`/`SIGINT`/`SIGHUP`, temporary server owner
+    /// gone, CLI exit/signal) with no idle read guard held: tear down every
+    /// owned child tree, including active foreground commands, live in-process
+    /// tasks, left helper groups, and detached tasks parented by this process.
     Terminate,
-    /// Process image is about to be replaced via `exec`: tear down all
-    /// non-detached child trees while preserving reload-persistable `detached`
-    /// tasks for the replacement daemon image to monitor and reap.
+    /// Process is exiting after acquiring `reload_when_idle::try_exit` (which
+    /// holds `BackgroundTaskManager::try_idle_guard()` proving no in-process
+    /// tasks are running): drain left helper groups and detached tasks without
+    /// acquiring `tasks.write()` (which would self-deadlock against the held
+    /// read guard).
+    TerminateIdle,
+    /// Process image is about to be replaced via immediate `exec` reload:
+    /// tear down all non-detached child trees while preserving reload-persisted
+    /// `detached` tasks for the replacement daemon image to monitor and reap.
     Reload,
+    /// Process image is about to be replaced via idle auto-update `exec` while
+    /// holding `reload_when_idle::try_idle`: drain left helper groups and all
+    /// non-detached subsystems without taking `tasks.write()`.
+    ReloadIdle,
+}
+
+impl ShutdownMode {
+    fn is_terminate(self) -> bool {
+        matches!(self, Self::Terminate | Self::TerminateIdle)
+    }
+
+    fn holds_idle_guard(self) -> bool {
+        matches!(self, Self::TerminateIdle | Self::ReloadIdle)
+    }
 }
 
 /// Tear down and reap all child-process subsystems before `exit` or `exec`.
@@ -47,7 +67,8 @@ pub(crate) async fn shutdown_child_processes(
     shutdown_signals: Option<&RwLock<HashMap<String, InterruptSignal>>>,
     mcp_pool: Option<&OnceCell<Arc<crate::mcp::SharedMcpPool>>>,
 ) {
-    let terminate = matches!(mode, ShutdownMode::Terminate);
+    let terminate = mode.is_terminate();
+    let holding_idle_guard = mode.holds_idle_guard();
 
     // 1. Signal active turns first on full termination so cooperative foreground
     //    `bash` / `eval` calls begin cancelling immediately.
@@ -88,10 +109,19 @@ pub(crate) async fn shutdown_child_processes(
             }
         };
         let bg_stop = async move {
-            crate::background::global().stop_live_tasks(&stop_reason).await;
-            if terminate {
-                crate::background::global().stop_detached_children(&stop_reason).await;
-            }
+            let live_or_left = async {
+                if holding_idle_guard {
+                    crate::background::global().stop_left_groups().await;
+                } else {
+                    crate::background::global().stop_live_tasks(&stop_reason).await;
+                }
+            };
+            let detached_stop = async {
+                if terminate {
+                    crate::background::global().stop_detached_children(&stop_reason).await;
+                }
+            };
+            tokio::join!(live_or_left, detached_stop);
         };
 
         tokio::join!(

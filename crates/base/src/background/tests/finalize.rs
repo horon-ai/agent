@@ -353,3 +353,110 @@ async fn stop_detached_children_terminates_and_reaps_own_detached_task() -> Resu
     assert_eq!(status.error.as_deref(), Some("server stopped"));
     Ok(())
 }
+
+/// Holding `try_idle_guard()` (the read lock taken by idle-exit and idle-reload
+/// admission) must not deadlock `stop_left_groups()` or `stop_detached_children()`.
+#[tokio::test]
+async fn idle_guard_does_not_deadlock_left_group_or_detached_shutdown() -> Result<()> {
+    if !horon_agent_platform::process::process_groups_supported() {
+        return Ok(());
+    }
+    let tmp = tempdir()?;
+    let manager = BackgroundTaskManager::with_output_dir(tmp.path().to_path_buf());
+    let info = manager.reserve_task_info()?;
+    let mut cmd = std::process::Command::new("sh");
+    cmd.args(["-c", "sleep 30"])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    let child = horon_agent_platform::spawn_detached(&mut cmd)?;
+    let pid = child.id();
+    drop(child);
+
+    manager
+        .register_detached_task(
+            &info,
+            "bash",
+            None,
+            "session-idle-guard",
+            pid,
+            &Timestamp::now().to_rfc3339(),
+            false,
+            false,
+        )
+        .await;
+
+    let idle_guard = manager
+        .try_idle_guard()
+        .ok_or_else(|| anyhow!("idle guard must succeed when no in-process tasks exist"))?;
+    let (left_count, detached_count) = tokio::time::timeout(Duration::from_secs(3), async {
+        tokio::join!(
+            manager.stop_left_groups(),
+            manager.stop_detached_children("idle shutdown")
+        )
+    })
+    .await
+    .map_err(|_| anyhow!("idle shutdown deadlocked while holding try_idle_guard"))?;
+    drop(idle_guard);
+
+    assert_eq!(left_count, 0);
+    assert_eq!(detached_count, 1);
+    assert!(!horon_agent_platform::is_process_running(pid));
+    assert_eq!(horon_agent_platform::try_reap_child_process(pid)?, None);
+    Ok(())
+}
+
+/// A detached task already running before `start_child_reaper()` (reload-inherited
+/// child) must be promoted to `detached_pids` without losing its real exit code
+/// to the inherited-PID sweep.
+#[tokio::test]
+async fn reload_inherited_detached_task_preserves_exit_code() -> Result<()> {
+    if !horon_agent_platform::process::process_groups_supported() {
+        return Ok(());
+    }
+    let tmp = tempdir()?;
+    // Simulate the pre-reload daemon writing the detached status file on disk,
+    // then starting a fresh manager whose `start_child_reaper()` snapshots
+    // `direct_child_pids()` into `inherited_pids` before `seed_running_detached_tasks`
+    // promotes the PID to `detached_pids`.
+    let old_manager = BackgroundTaskManager::with_output_dir(tmp.path().to_path_buf());
+    let info = old_manager.reserve_task_info()?;
+    let mut cmd = std::process::Command::new("sh");
+    cmd.args(["-c", "sleep 0.25; exit 17"])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    let child = horon_agent_platform::spawn_detached(&mut cmd)?;
+    let pid = child.id();
+    drop(child);
+
+    old_manager
+        .register_detached_task(
+            &info,
+            "bash",
+            None,
+            "session-reload-inherited",
+            pid,
+            &Timestamp::now().to_rfc3339(),
+            false,
+            false,
+        )
+        .await;
+    drop(old_manager);
+
+    let manager = BackgroundTaskManager::with_output_dir(tmp.path().to_path_buf());
+    let mut finalized = manager.subscribe_finalized();
+    let reaper_handle = manager.start_child_reaper();
+    let event = tokio::time::timeout(Duration::from_secs(5), finalized.recv())
+        .await
+        .map_err(|_| anyhow!("reload-inherited detached child was not finalized"))?
+        .map_err(|err| anyhow!("finalized channel closed: {err}"))?;
+    if let Some(handle) = reaper_handle {
+        handle.abort();
+    }
+
+    assert_eq!(event.task_id, info.task_id);
+    assert_eq!(event.exit_code, Some(17));
+    assert_eq!(horon_agent_platform::try_reap_child_process(pid)?, None);
+    Ok(())
+}
