@@ -187,3 +187,169 @@ async fn legacy_status_reads_without_links_and_sessions_stay_separate() -> Resul
     manager.cancel(&info_b.task_id).await?;
     Ok(())
 }
+
+/// Cancelling a detached task must reap the terminated child so it never lingers
+/// as a zombie (`STAT=Z`), and must not leave grandchildren running.
+#[tokio::test]
+async fn detached_cancel_reaps_child_without_zombie() -> Result<()> {
+    if !horon_agent_platform::process::process_groups_supported() {
+        return Ok(());
+    }
+    let tmp = tempdir()?;
+    let manager = BackgroundTaskManager::with_output_dir(tmp.path().to_path_buf());
+    let info = manager.reserve_task_info()?;
+    let gc_pid_file = tmp.path().join("gc.pid");
+    let mut cmd = std::process::Command::new("sh");
+    cmd.args(["-c", &format!("sleep 30 & echo $! > '{}'; wait", gc_pid_file.display())])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    let child = horon_agent_platform::spawn_detached(&mut cmd)?;
+    let pid = child.id();
+    drop(child);
+
+    let mut gc_pid = None;
+    for _ in 0..100 {
+        if let Ok(text) = std::fs::read_to_string(&gc_pid_file)
+            && let Ok(parsed) = text.trim().parse::<u32>()
+        {
+            gc_pid = Some(parsed);
+            break;
+        }
+        sleep(Duration::from_millis(20)).await;
+    }
+    let gc_pid = gc_pid.ok_or_else(|| anyhow!("detached grandchild pid not recorded"))?;
+
+    manager
+        .register_detached_task(
+            &info,
+            "bash",
+            None,
+            "session-detached-cancel",
+            pid,
+            &Timestamp::now().to_rfc3339(),
+            false,
+            false,
+        )
+        .await;
+
+    assert!(
+        manager
+            .cancel_with_grace(&info.task_id, Duration::from_millis(200))
+            .await?
+    );
+    assert_eq!(
+        horon_agent_platform::try_reap_child_process(pid)?,
+        None,
+        "detached child pid {pid} remained an unreaped zombie after cancel"
+    );
+    assert!(
+        !horon_agent_platform::is_process_running(gc_pid),
+        "detached grandchild pid {gc_pid} survived cancel"
+    );
+    let final_status = manager
+        .status(&info.task_id)
+        .await
+        .ok_or_else(|| anyhow!("status should exist"))?;
+    assert_eq!(final_status.status, BackgroundTaskStatus::Failed);
+    assert_eq!(final_status.error.as_deref(), Some("Cancelled by user"));
+    Ok(())
+}
+
+/// The `SIGCHLD` reaper promptly reaps naturally exiting detached children and
+/// preserves their real exit code without waiting for a caller to poll `status`.
+#[tokio::test]
+async fn detached_natural_exit_reaps_and_preserves_exit_code() -> Result<()> {
+    if !horon_agent_platform::process::process_groups_supported() {
+        return Ok(());
+    }
+    let tmp = tempdir()?;
+    let manager = BackgroundTaskManager::with_output_dir(tmp.path().to_path_buf());
+    let reaper_handle = manager.start_child_reaper();
+    let mut finalized = manager.subscribe_finalized();
+
+    let info = manager.reserve_task_info()?;
+    let mut cmd = std::process::Command::new("sh");
+    cmd.args(["-c", "sleep 0.1; exit 9"])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    let child = horon_agent_platform::spawn_detached(&mut cmd)?;
+    let pid = child.id();
+    drop(child);
+
+    manager
+        .register_detached_task(
+            &info,
+            "bash",
+            None,
+            "session-detached-natural",
+            pid,
+            &Timestamp::now().to_rfc3339(),
+            false,
+            false,
+        )
+        .await;
+
+    let event = tokio::time::timeout(Duration::from_secs(5), finalized.recv())
+        .await
+        .map_err(|_| anyhow!("detached child was not reaped and finalized promptly"))?
+        .map_err(|err| anyhow!("finalized channel closed: {err}"))?;
+    assert_eq!(event.task_id, info.task_id);
+    assert_eq!(event.exit_code, Some(9));
+    assert!(!event.cancelled);
+    assert_eq!(
+        horon_agent_platform::try_reap_child_process(pid)?,
+        None,
+        "naturally exited detached child {pid} must already be reaped"
+    );
+    if let Some(handle) = reaper_handle {
+        handle.abort();
+    }
+    Ok(())
+}
+
+/// Stopping the server (`stop_detached_children`) terminates and reaps detached
+/// tasks parented by this process without leaving orphans or zombies.
+#[tokio::test]
+async fn stop_detached_children_terminates_and_reaps_own_detached_task() -> Result<()> {
+    if !horon_agent_platform::process::process_groups_supported() {
+        return Ok(());
+    }
+    let tmp = tempdir()?;
+    let manager = BackgroundTaskManager::with_output_dir(tmp.path().to_path_buf());
+    let info = manager.reserve_task_info()?;
+    let mut cmd = std::process::Command::new("sh");
+    cmd.args(["-c", "sleep 30"])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    let child = horon_agent_platform::spawn_detached(&mut cmd)?;
+    let pid = child.id();
+    drop(child);
+
+    manager
+        .register_detached_task(
+            &info,
+            "bash",
+            None,
+            "session-detached-stop",
+            pid,
+            &Timestamp::now().to_rfc3339(),
+            false,
+            false,
+        )
+        .await;
+
+    let stopped = manager.stop_detached_children("server stopped").await;
+    assert_eq!(stopped, 1);
+    assert!(!horon_agent_platform::is_process_running(pid));
+    assert_eq!(horon_agent_platform::try_reap_child_process(pid)?, None);
+    let status = manager
+        .status(&info.task_id)
+        .await
+        .ok_or_else(|| anyhow!("status should exist"))?;
+    assert_eq!(status.status, BackgroundTaskStatus::Failed);
+    assert_eq!(status.error.as_deref(), Some("server stopped"));
+    Ok(())
+}

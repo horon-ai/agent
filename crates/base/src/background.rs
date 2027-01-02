@@ -21,6 +21,7 @@ use tokio::time::{Duration, Instant as TokioInstant, MissedTickBehavior};
 mod left_groups;
 mod lifecycle;
 mod model;
+mod reaper;
 
 pub use lifecycle::FinalizedTask;
 pub use model::{
@@ -193,6 +194,8 @@ pub struct BackgroundTaskManager {
     /// Terminal-transition broadcast shared with spawned task bodies, which
     /// own no reference to this manager.
     finalizer: Arc<lifecycle::Finalizer>,
+    /// Tracks detached and reload-inherited child PIDs for `SIGCHLD` reaping.
+    reaper: Arc<reaper::ChildReaperState>,
 }
 
 impl BackgroundTaskManager {
@@ -224,6 +227,7 @@ impl BackgroundTaskManager {
             in_flight_waits: Arc::new(std::sync::Mutex::new(HashMap::new())),
             sweep_cache: Mutex::new(None),
             finalizer: Arc::new(lifecycle::Finalizer::new()),
+            reaper: Arc::new(reaper::ChildReaperState::default()),
         }
     }
 
@@ -369,6 +373,7 @@ impl BackgroundTaskManager {
             cwd: None,
         };
         self.write_status_file(&info.status_file, &status).await;
+        self.reaper.track_detached_pid(pid, &info.task_id);
         Self::publish_task_started_activity(
             &info.task_id,
             tool_name,
@@ -1024,51 +1029,7 @@ impl BackgroundTaskManager {
             }
             Ok(!self.finalizer.take_cancelled(task_id))
         } else {
-            let status_path = self.status_path_for(task_id);
-            let Some(mut status) = self.read_status_file(&status_path).await else {
-                return Ok(false);
-            };
-            status = self.finalize_detached_status_if_needed(status, &status_path).await;
-            if status.status != BackgroundTaskStatus::Running || !status.detached {
-                return Ok(false);
-            }
-
-            let Some(pid) = status.pid else {
-                return Ok(false);
-            };
-            self.unleave_group(pid);
-
-            // Confirmed running and detached: this call is what ends it, so the
-            // transition below is a cancellation.
-            self.finalizer.mark_cancelled(task_id);
-
-            // The daemon's cancel path and the platform adapter agree on one
-            // meaning: ask the group to stop, wait up to the grace period, then
-            // force it. Windows has no catchable signal and terminates the tree
-            // immediately. The wait polls, so it runs off the async worker.
-            let termination = tokio::task::spawn_blocking(move || {
-                horon_agent_platform::terminate_process_group(pid, graceful_timeout)
-            });
-            drop(termination.await);
-
-            let completed_at = Timestamp::now();
-            status.status = BackgroundTaskStatus::Failed;
-            status.exit_code = None;
-            status.error = Some(model::CANCELLED_BY_USER.to_string());
-            status.completed_at = Some(completed_at.to_rfc3339());
-            status.duration_secs = elapsed_secs(&status.started_at, completed_at);
-            let event_status = status.status.clone();
-            let event_exit_code = status.exit_code;
-            let event_error = status.error.clone();
-            push_task_event(
-                &mut status,
-                terminal_event_record(event_status, event_exit_code, event_error.as_deref()),
-            );
-            self.write_status_file(&status_path, &status).await;
-            if self.emit_finalized(&status, true) {
-                return Ok(true);
-            }
-            Ok(!self.finalizer.take_cancelled(task_id))
+            self.cancel_detached_task(task_id, graceful_timeout).await
         }
     }
 

@@ -355,3 +355,51 @@ fn command_watcher_rearm_after_grace_timeout_clears_stale_readers_and_queue() {
         "run 1's orphaned reader must not inject output into run 2: {run2_text}"
     );
 }
+
+#[test]
+fn monitor_cancel_stops_grandchild() {
+    if !horon_agent_platform::process::process_groups_supported() {
+        return;
+    }
+    let dir = temp_root();
+    let pid_file = dir.path().join("gc.pid");
+    let spool_dir = dir.path().join("spool");
+    let cmd = format!("sleep 30 & echo $! > '{}'; wait", pid_file.display());
+    let mut watcher = CommandWatcher::prepare(
+        &MonitorSpec::command(cmd),
+        Box::new(FileSpool::new(spool_dir).expect("spool")),
+    )
+    .expect("prepare watcher");
+    let shell_pid = watcher
+        .start("ses_monitor_cancel_grandchild", &PermissiveCommandPolicy)
+        .expect("start watcher");
+
+    let mut gc_pid = None;
+    for _ in 0..100 {
+        if let Ok(text) = std::fs::read_to_string(&pid_file)
+            && let Ok(pid) = text.trim().parse::<u32>()
+        {
+            gc_pid = Some(pid);
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let gc_pid = gc_pid.expect("grandchild pid should be recorded");
+
+    watcher.cancel();
+    std::thread::sleep(Duration::from_millis(100));
+
+    let still_running = horon_agent_platform::is_process_running(gc_pid);
+    if still_running {
+        horon_agent_platform::terminate_process(gc_pid, Duration::from_millis(50));
+    }
+    assert!(
+        !still_running,
+        "monitor grandchild pid {gc_pid} survived watcher.cancel()"
+    );
+    assert_eq!(
+        horon_agent_platform::try_reap_child_process(shell_pid).expect("reap check"),
+        None,
+        "monitor shell pid {shell_pid} remained an unreaped zombie"
+    );
+}

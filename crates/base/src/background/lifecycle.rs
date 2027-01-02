@@ -886,8 +886,17 @@ impl BackgroundTaskManager {
 
     pub(super) async fn finalize_detached_status_if_needed(
         &self,
+        status: TaskStatusFile,
+        status_path: &std::path::Path,
+    ) -> TaskStatusFile {
+        self.finalize_detached_status_with_exit(status, status_path, None).await
+    }
+
+    pub(super) async fn finalize_detached_status_with_exit(
+        &self,
         mut status: TaskStatusFile,
         status_path: &std::path::Path,
+        already_reaped_exit: Option<i32>,
     ) -> TaskStatusFile {
         if status.status != BackgroundTaskStatus::Running || !status.detached {
             return status;
@@ -897,20 +906,25 @@ impl BackgroundTaskManager {
             return status;
         };
 
-        let reaped_exit = match horon_agent_platform::try_reap_child_process(pid) {
-            Ok(exit) => exit,
-            Err(err) => {
-                crate::logging::warn(&format!(
-                    "background task {} pid {pid} could not be reaped: {err}",
-                    status.task_id
-                ));
-                None
-            }
+        let reaped_exit = match already_reaped_exit.or_else(|| self.reaper.take_pre_reaped(pid)) {
+            Some(code) => Some(code),
+            None => match horon_agent_platform::try_reap_child_process(pid) {
+                Ok(exit) => exit,
+                Err(err) => {
+                    crate::logging::warn(&format!(
+                        "background task {} pid {pid} could not be reaped: {err}",
+                        status.task_id
+                    ));
+                    None
+                }
+            },
         };
 
         if reaped_exit.is_none() && horon_agent_platform::is_process_running(pid) {
             return status;
         }
+
+        self.reaper.untrack_pid(pid);
 
         let output_path = self.output_path_for(&status.task_id);
         let output = read_task_output(&output_path, &status.task_id).await;

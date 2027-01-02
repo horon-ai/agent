@@ -378,3 +378,76 @@ async fn closed_handle_keeps_redacted_last_words_and_near_deadline_crash_is_not_
     );
     assert!(!near_err.contains("Request timeout"), "{near_err}");
 }
+
+#[tokio::test]
+async fn direct_stdio_shutdown_kills_grandchild_and_reaps() {
+    let dir = tempfile::tempdir().expect("temp dir");
+
+    // 1. Explicit shutdown() terminates the isolated MCP process group (grandchild included) and reaps.
+    let pids_shutdown = dir.path().join("shutdown.pids");
+    let script = |pids_path: &Path| {
+        format!(
+            r#"sleep 30 &
+gc=$!
+printf '%s,%s\n' "$$" "$gc" > '{}'
+while read -r line; do
+  id=$(printf '%s' "$line" | sed 's/.*"id":\([0-9]*\).*/\1/')
+  case "$line" in
+    *'"initialize"'*) printf '{{"jsonrpc":"2.0","id":%s,"result":{{"protocolVersion":"2025-06-18","capabilities":{{"tools":{{}}}},"serverInfo":{{"name":"t"}}}}}}\n' "$id" ;;
+    *'"tools/list"'*) printf '{{"jsonrpc":"2.0","id":%s,"result":{{"tools":[]}}}}\n' "$id" ;;
+  esac
+done"#,
+            pids_path.display()
+        )
+    };
+    let read_pair = |path: &Path| -> (u32, u32) {
+        for _ in 0..100 {
+            if let Ok(text) = std::fs::read_to_string(path)
+                && let Some((a, b)) = text.trim().split_once(',')
+                && let (Ok(p1), Ok(p2)) = (a.parse::<u32>(), b.parse::<u32>())
+            {
+                return (p1, p2);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        panic!("pids not written to {}", path.display());
+    };
+
+    let cfg1 = shell(&script(&pids_shutdown));
+    let mut client1 = super::McpClient::connect("t1".to_string(), &cfg1)
+        .await
+        .expect("connect client1");
+    let (sh1, gc1) = read_pair(&pids_shutdown);
+    client1.shutdown().await;
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    let gc1_alive = horon_agent_platform::is_process_running(gc1);
+    if gc1_alive {
+        horon_agent_platform::terminate_process(gc1, std::time::Duration::from_millis(50));
+    }
+    assert!(!gc1_alive, "MCP grandchild {gc1} survived client.shutdown()");
+    assert_eq!(
+        horon_agent_platform::try_reap_child_process(sh1).expect("reap check"),
+        None,
+        "MCP child {sh1} remained an unreaped zombie after shutdown()"
+    );
+
+    // 2. Dropping McpClient without calling shutdown() also kills the grandchild and reaps.
+    let pids_drop = dir.path().join("drop.pids");
+    let cfg2 = shell(&script(&pids_drop));
+    let client2 = super::McpClient::connect("t2".to_string(), &cfg2)
+        .await
+        .expect("connect client2");
+    let (sh2, gc2) = read_pair(&pids_drop);
+    drop(client2);
+    tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+    let gc2_alive = horon_agent_platform::is_process_running(gc2);
+    if gc2_alive {
+        horon_agent_platform::terminate_process(gc2, std::time::Duration::from_millis(50));
+    }
+    assert!(!gc2_alive, "MCP grandchild {gc2} survived McpClient::drop");
+    assert_eq!(
+        horon_agent_platform::try_reap_child_process(sh2).expect("reap check"),
+        None,
+        "MCP child {sh2} remained an unreaped zombie after drop"
+    );
+}

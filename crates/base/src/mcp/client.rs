@@ -5,12 +5,15 @@ use super::protocol::*;
 use anyhow::{Context, Result};
 use serde_json::Value;
 use std::collections::HashMap;
-use std::process::Stdio;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::process::{Child, Command};
 use tokio::sync::{Mutex, mpsc, oneshot};
+
+#[path = "stdio_child.rs"]
+mod stdio_child;
+use stdio_child::DirectStdioChild;
+pub(crate) use stdio_child::StdioChild;
 
 /// Shared communication handle for an MCP server.
 /// Multiple sessions can hold clones of this and send concurrent requests.
@@ -549,42 +552,13 @@ enum Backend {
     Remote(super::remote::RemoteConnection),
 }
 
-/// The stdio child one connection owns.
-pub(crate) enum StdioChild {
-    /// Started by this client from the configured command.
-    Direct(Child),
-    /// Started by the host's package supervision. The process owns its tree,
-    /// its pipes' descriptors and the catalog lease that keeps its copy on
-    /// disk, so this connection keeps it alive and never signals the tree
-    /// itself.
-    Supervised(Box<crate::packages::PackageProcess>),
-}
-
-impl StdioChild {
-    /// Whether the child is still running, without blocking.
-    fn is_running(&mut self) -> bool {
-        match self {
-            Self::Direct(child) => matches!(child.try_wait(), Ok(None)),
-            Self::Supervised(process) => matches!(process.try_wait(), Ok(None)),
-        }
-    }
-
-    /// Stop the child after the wire's shutdown frame was sent.
-    fn stop(&mut self) {
-        match self {
-            Self::Direct(child) => {
-                let _ = child.start_kill();
-            }
-            Self::Supervised(process) => {
-                if let Err(error) = process.terminate() {
-                    crate::logging::warn(&format!("MCP: could not stop the package child: {error:#}"));
-                }
-            }
-        }
-    }
-}
-
 impl McpClient {
+    /// Terminate and reap any direct stdio MCP child groups that are still
+    /// alive when the server or CLI is shutting down.
+    pub async fn terminate_remaining_direct_children() {
+        stdio_child::terminate_remaining_direct_children().await;
+    }
+
     /// Connect to an MCP server, inheriting the current process working directory
     pub async fn connect(name: String, config: &McpServerConfig) -> Result<Self> {
         Self::connect_in_dir(name, config, None).await
@@ -625,23 +599,7 @@ impl McpClient {
         let inherited: HashMap<String, String> = std::env::vars().collect();
         let env = mcp_child_env(inherited, &config.env);
 
-        let mut command = Command::new(&config.command);
-        command
-            .args(&config.args)
-            .envs(&env)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        if let Some(dir) = working_dir {
-            command.current_dir(dir);
-        }
-        let mut child = command
-            .spawn()
-            .with_context(|| super::server_entry::spawn_failure(&config.command))?;
-
-        let stdin = child.stdin.take().context("No stdin")?;
-        let stdout = child.stdout.take().context("No stdout")?;
-        let stderr = child.stderr.take().context("No stderr")?;
+        let (child, stdin, stdout, stderr) = DirectStdioChild::spawn(&config.command, &config.args, &env, working_dir)?;
 
         Self::connect_stdio(
             name,
@@ -1027,7 +985,7 @@ impl McpClient {
     pub(crate) fn count_toward(&mut self, session_id: &str, name: &str) {
         use crate::session_processes::{ToolProcessKind, register};
         if let Backend::Stdio(StdioChild::Direct(child)) = &self.backend
-            && let Some(pid) = child.id().filter(|_| !session_id.is_empty())
+            && let Some(pid) = child.pid().filter(|_| !session_id.is_empty())
         {
             self.resources = Some(register(session_id, pid, ToolProcessKind::Mcp, name));
         }
@@ -1117,7 +1075,7 @@ impl McpClient {
                 let msg = "{\"jsonrpc\":\"2.0\",\"method\":\"shutdown\"}\n".to_string();
                 drop(self.handle.writer_tx.try_send(msg));
                 tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-                child.stop();
+                child.stop_async().await;
             }
             Backend::Remote(connection) => connection.shutdown().await,
         }
@@ -1185,8 +1143,8 @@ impl Drop for McpClient {
         // A supervised child is stopped by the process that owns it: dropping
         // its `PackageProcess` terminates the package's own process group, so
         // this connection signals nothing there.
-        if let Backend::Stdio(StdioChild::Direct(child)) = &mut self.backend {
-            let _ = child.start_kill();
+        if let Backend::Stdio(child) = &mut self.backend {
+            child.stop_on_drop();
         }
     }
 }

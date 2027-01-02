@@ -1036,6 +1036,17 @@ impl MonitorRuntime {
         Ok(delivered)
     }
 
+    /// Cancel and reap every running command watcher synchronously without
+    /// waiting for `MonitorRuntime::drop` (which an active sampler thread could
+    /// defer until after `std::process::exit` or `exec`).
+    pub fn shutdown_all_watchers(&mut self) {
+        for monitor in self.monitors.values_mut() {
+            if let Some(watcher) = monitor.body.command.as_mut() {
+                watcher.cancel();
+            }
+        }
+    }
+
     /// Re-deliver wakes the journal still holds as pending.
     ///
     /// A redelivery reuses the recorded wake id, so the sink recognizes an

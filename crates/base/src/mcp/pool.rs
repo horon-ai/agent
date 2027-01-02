@@ -159,17 +159,18 @@ impl SharedMcpPool {
         }
     }
 
-    /// Disconnect all servers
+    /// Disconnect all servers concurrently so a slow child does not delay the rest.
     pub async fn disconnect_all(&self) {
         {
             let mut handles = self.handles.write().await;
             handles.clear();
         }
-        {
+        let mut drained: Vec<McpClient> = {
             let mut clients = self.clients.lock().await;
-            for (_, mut client) in clients.drain() {
-                client.shutdown().await;
-            }
+            clients.drain().map(|(_, client)| client).collect()
+        };
+        if !drained.is_empty() {
+            futures::future::join_all(drained.iter_mut().map(McpClient::shutdown)).await;
         }
         {
             let mut refs = self.ref_counts.lock().await;

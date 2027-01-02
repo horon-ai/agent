@@ -348,6 +348,8 @@ pub struct CommandWatcher {
     exit: Option<i32>,
     /// Counts the running child toward its session's resources.
     resources: Option<crate::session_processes::ProcessTicket>,
+    /// Keeps the watched command tree tied to this process on Windows.
+    process_guard: Option<Box<dyn Send + Sync>>,
 }
 
 impl CommandWatcher {
@@ -367,6 +369,7 @@ impl CommandWatcher {
             exiting: None,
             exit: None,
             resources: None,
+            process_guard: None,
         })
     }
 
@@ -399,6 +402,8 @@ impl CommandWatcher {
             .map_err(MonitorError::invalid)?;
         let start_dir = policy.working_dir(self.cwd.as_deref(), session_id);
         let mut command = policy.confine(shell_command(&self.command), session_id)?;
+        horon_agent_platform::process::detach_from_terminal(&mut command);
+        horon_agent_platform::process::hide_console_window(&mut command);
         command
             .env("HORON_AGENT_SESSION_ID", session_id)
             .stdin(Stdio::null())
@@ -411,6 +416,7 @@ impl CommandWatcher {
             .spawn()
             .map_err(|error| MonitorError::io(format!("cannot start the watched command: {error}")))?;
         let pid = child.id();
+        self.process_guard = horon_agent_platform::process::try_end_with_this_process(pid);
 
         self.queue = Arc::new(LineQueue::default());
         self.readers.clear();
@@ -475,6 +481,7 @@ impl CommandWatcher {
 
     fn finish(&mut self, status: std::process::ExitStatus, changes: &mut Vec<MonitorChange>) {
         self.child = None;
+        self.process_guard = None;
         self.drain_queued_output(changes);
         self.readers.clear();
         self.exiting = None;
@@ -494,10 +501,12 @@ impl CommandWatcher {
 
     /// Kill the child's whole process group, the way the `bash` tool cancels.
     pub fn cancel(&mut self) {
+        self.process_guard = None;
         if let Some(mut child) = self.child.take() {
-            // The watcher starts the child as a group leader, so one kill
-            // reaches anything it spawned. Windows has no group signal and
-            // stops the child alone.
+            // The watcher starts the child as its own session/group leader on
+            // Unix, so one group kill reaches every descendant (such as a
+            // simulator); on Windows, dropping `process_guard` above closes the
+            // Job Object and terminates the whole subtree.
             horon_agent_platform::process::kill_process_group(child.id());
             let _ = child.kill();
             let _ = child.wait();
@@ -505,7 +514,6 @@ impl CommandWatcher {
         self.readers.clear();
         self.exiting = None;
         self.resources = None;
-        self.readers.clear();
     }
 }
 

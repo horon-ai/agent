@@ -74,8 +74,14 @@ impl ProcessTicket {
     ///
     /// For a process handed to an owner that holds no ticket, such as a
     /// detached command the background manager adopts by pid: the entry stays
-    /// until a reading finds the process gone.
+    /// until a reading finds the process gone, and `detached` marks it so
+    /// reload cleanup does not sweep it while server termination still can.
     pub fn detach(self) {
+        let mut reg = registry();
+        if let Some(entry) = reg.entries.iter_mut().find(|entry| entry.id == self.id) {
+            entry.detached = true;
+        }
+        drop(reg);
         std::mem::forget(self);
     }
 }
@@ -128,6 +134,7 @@ struct Entry {
     pid: u32,
     kind: ToolProcessKind,
     label: String,
+    detached: bool,
     registered: Instant,
     last: Option<Reading>,
 }
@@ -155,10 +162,27 @@ pub fn register(session_id: &str, pid: u32, kind: ToolProcessKind, label: &str) 
         pid,
         kind,
         label: short_label(label),
+        detached: false,
         registered: Instant::now(),
         last: None,
     });
     ProcessTicket { id }
+}
+
+/// Deduplicated root PIDs currently registered across every session.
+///
+/// Pass `include_detached = false` on `exec` reload so reload-persisted
+/// detached commands are spared, and `true` on full server termination so any
+/// remaining in-flight foreground or detached child trees are swept.
+pub fn live_root_pids(include_detached: bool) -> Vec<u32> {
+    let mut seen = std::collections::HashSet::new();
+    let mut pids = Vec::new();
+    for entry in &registry().entries {
+        if entry.pid != 0 && (include_detached || !entry.detached) && seen.insert(entry.pid) {
+            pids.push(entry.pid);
+        }
+    }
+    pids
 }
 
 /// Whether `session_id` has any registered process, without reading one.
@@ -359,4 +383,29 @@ fn short_label(label: &str) -> String {
         }
     }
     short
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn live_root_pids_respects_detached() {
+        let attached_pid = 9_100_001;
+        let detached_pid = 9_100_002;
+        let attached = register("ses_live_roots", attached_pid, ToolProcessKind::Bash, "attached");
+        let detached = register("ses_live_roots", detached_pid, ToolProcessKind::Bash, "detached");
+        detached.detach();
+
+        let non_detached = live_root_pids(false);
+        assert!(non_detached.contains(&attached_pid));
+        assert!(!non_detached.contains(&detached_pid));
+
+        let all = live_root_pids(true);
+        assert!(all.contains(&attached_pid));
+        assert!(all.contains(&detached_pid));
+
+        drop(attached);
+        registry().entries.retain(|entry| entry.pid != detached_pid);
+    }
 }
