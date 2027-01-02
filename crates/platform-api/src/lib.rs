@@ -169,6 +169,25 @@ pub trait PlatformAdapter {
     /// when it still runs or is not our child.
     fn try_reap_child_process(pid: u32) -> io::Result<Option<i32>>;
 
+    /// Wait up to `timeout` to reap a direct child of the current process.
+    ///
+    /// Returns `Ok(Some(code))` when the child exited and was collected, or
+    /// `Ok(None)` immediately when `pid` is not a direct child of this process
+    /// (already reaped or owned elsewhere) or still running after `timeout`.
+    fn reap_child_process(pid: u32, timeout: Duration) -> io::Result<Option<i32>>;
+
+    /// Direct child process IDs currently parented by this process (including
+    /// unreaped zombies on Unix). Returns an empty vector on platforms without
+    /// `exec` child inheritance (Windows).
+    fn direct_child_pids() -> Vec<u32>;
+
+    /// Reap every already-exited direct child of this process without blocking.
+    ///
+    /// Intended strictly for process startup before any managed `Child` handle
+    /// is spawned, so zombies left behind across an `exec` reload are collected
+    /// without racing live child handles. Returns `(pid, exit_code)` pairs.
+    fn reap_any_exited_children() -> Vec<(u32, i32)>;
+
     /// Atomically replace the symlink `dst` with one pointing at `src`, using
     /// `temp` as the staging name.
     fn atomic_symlink_swap(src: &Path, dst: &Path, temp: &Path) -> io::Result<()>;

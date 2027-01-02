@@ -241,32 +241,112 @@ fn stop_until_gone(pid: u32, grace: Duration, signal: fn(u32, i32) -> io::Result
     gone(pid)
 }
 
+fn decode_wait_status(status: libc::c_int) -> i32 {
+    if libc::WIFEXITED(status) {
+        libc::WEXITSTATUS(status)
+    } else if libc::WIFSIGNALED(status) {
+        128 + libc::WTERMSIG(status)
+    } else {
+        -1
+    }
+}
+
 /// Best-effort non-blocking reap for a child process owned by the current process.
 ///
 /// Returns:
 /// - `Ok(Some(exit_code))` if the child exited and was reaped now
 /// - `Ok(None)` if it is still running or is not our child
 pub(crate) fn try_reap_child_process(pid: u32) -> io::Result<Option<i32>> {
-    let mut status = 0;
-    let rc = unsafe { libc::waitpid(pid as i32, &mut status, libc::WNOHANG) };
-    if rc == 0 {
+    let Ok(raw_pid) = libc::pid_t::try_from(pid) else {
+        return Ok(None);
+    };
+    if raw_pid <= 0 {
         return Ok(None);
     }
-    if rc == -1 {
-        let err = io::Error::last_os_error();
-        if matches!(err.raw_os_error(), Some(code) if code == libc::ECHILD) {
+    let mut status = 0;
+    loop {
+        // SAFETY: `raw_pid > 0` names a single child and `status` is writable.
+        let rc = unsafe { libc::waitpid(raw_pid, &mut status, libc::WNOHANG) };
+        if rc == 0 {
             return Ok(None);
         }
-        return Err(err);
+        if rc == -1 {
+            let err = io::Error::last_os_error();
+            match err.raw_os_error() {
+                Some(code) if code == libc::EINTR => continue,
+                Some(code) if code == libc::ECHILD => return Ok(None),
+                _ => return Err(err),
+            }
+        }
+        return Ok(Some(decode_wait_status(status)));
     }
+}
 
-    if libc::WIFEXITED(status) {
-        Ok(Some(libc::WEXITSTATUS(status)))
-    } else if libc::WIFSIGNALED(status) {
-        Ok(Some(128 + libc::WTERMSIG(status)))
-    } else {
-        Ok(Some(-1))
+/// Wait up to `timeout` for direct child `pid` to become reapable and collect it.
+///
+/// Returns `Ok(None)` right away when `waitpid` reports `ECHILD` (the process
+/// is already reaped or not a direct child of this process) so callers never
+/// stall on unrelated PIDs.
+pub(crate) fn reap_child_process(pid: u32, timeout: Duration) -> io::Result<Option<i32>> {
+    let Ok(raw_pid) = libc::pid_t::try_from(pid) else {
+        return Ok(None);
+    };
+    if raw_pid <= 0 {
+        return Ok(None);
     }
+    let deadline = Instant::now().checked_add(timeout);
+    let mut status = 0;
+    loop {
+        // SAFETY: `raw_pid > 0` names a single child and `status` is writable.
+        let rc = unsafe { libc::waitpid(raw_pid, &mut status, libc::WNOHANG) };
+        if rc > 0 {
+            return Ok(Some(decode_wait_status(status)));
+        }
+        if rc == -1 {
+            let err = io::Error::last_os_error();
+            match err.raw_os_error() {
+                Some(code) if code == libc::EINTR => continue,
+                Some(code) if code == libc::ECHILD => return Ok(None),
+                _ => return Err(err),
+            }
+        }
+        let now = Instant::now();
+        let Some(limit) = deadline else {
+            return Ok(None);
+        };
+        if now >= limit {
+            return Ok(None);
+        }
+        let step = Duration::from_millis(5).min(limit.saturating_duration_since(now));
+        if step.is_zero() {
+            return Ok(None);
+        }
+        std::thread::sleep(step);
+    }
+}
+
+/// Reap every already-exited direct child without blocking.
+///
+/// Only safe before any managed `Child` handle exists in this process image
+/// (daemon startup right after an `exec` reload).
+pub(crate) fn reap_any_exited_children() -> Vec<(u32, i32)> {
+    let mut reaped = Vec::new();
+    let mut status = 0;
+    loop {
+        // SAFETY: `-1` collects any already-exited direct child with `WNOHANG`.
+        let rc = unsafe { libc::waitpid(-1, &mut status, libc::WNOHANG) };
+        if rc > 0 {
+            if let Ok(pid) = u32::try_from(rc) {
+                reaped.push((pid, decode_wait_status(status)));
+            }
+            continue;
+        }
+        if rc == -1 && io::Error::last_os_error().raw_os_error() == Some(libc::EINTR) {
+            continue;
+        }
+        break;
+    }
+    reaped
 }
 
 /// Atomically swap a symlink by creating a temp symlink and renaming.

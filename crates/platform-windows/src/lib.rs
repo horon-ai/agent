@@ -186,6 +186,21 @@ impl PlatformAdapter for Adapter {
         Ok(None)
     }
 
+    fn reap_child_process(_pid: u32, _timeout: Duration) -> io::Result<Option<i32>> {
+        // Windows has no zombie state: closing the process handle is enough.
+        Ok(None)
+    }
+
+    fn direct_child_pids() -> Vec<u32> {
+        // Windows does not replace a process image via `exec`, so a fresh
+        // process never inherits unreaped direct children from a prior image.
+        Vec::new()
+    }
+
+    fn reap_any_exited_children() -> Vec<(u32, i32)> {
+        Vec::new()
+    }
+
     fn atomic_symlink_swap(src: &Path, dst: &Path, temp: &Path) -> io::Result<()> {
         // Hard-linking to the immutable version binary on the same NTFS volume
         // avoids copying ~100 MB executables and triggering extra Defender scans

@@ -197,6 +197,23 @@ pub fn try_reap_child_process(pid: u32) -> io::Result<Option<i32>> {
     Current::try_reap_child_process(pid)
 }
 
+/// Wait up to `timeout` to reap a direct child of the current process.
+pub fn reap_child_process(pid: u32, timeout: Duration) -> io::Result<Option<i32>> {
+    Current::reap_child_process(pid, timeout)
+}
+
+/// Direct child process IDs currently parented by this process.
+pub fn direct_child_pids() -> Vec<u32> {
+    Current::direct_child_pids()
+}
+
+/// Reap every already-exited direct child without blocking.
+///
+/// Call only at process startup before spawning managed `Child` handles.
+pub fn reap_any_exited_children() -> Vec<(u32, i32)> {
+    Current::reap_any_exited_children()
+}
+
 /// Atomically replace the symlink `dst` with one pointing at `src`, using
 /// `temp` as the staging name.
 pub fn atomic_symlink_swap(src: &Path, dst: &Path, temp: &Path) -> io::Result<()> {
@@ -319,5 +336,99 @@ impl PowerAssertion {
     /// same.
     pub fn release(&mut self) {
         SleepAssertion::release(&mut self.0);
+    }
+}
+
+#[cfg(test)]
+mod child_reap_tests {
+    use super::*;
+
+    #[test]
+    fn reap_child_process_returns_none_for_non_child_and_zero_pid() {
+        let started = std::time::Instant::now();
+        assert_eq!(reap_child_process(0, Duration::from_secs(5)).expect("pid 0"), None);
+        assert_eq!(
+            reap_child_process(u32::MAX, Duration::from_secs(5)).expect("overflow pid"),
+            None
+        );
+        assert_eq!(
+            reap_child_process(std::process::id(), Duration::from_secs(5)).expect("self pid"),
+            None
+        );
+        assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn reap_child_process_and_direct_child_pids_cover_detached_child() {
+        use std::process::Stdio;
+
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", "sleep 30"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        let child = spawn_detached(&mut cmd).expect("spawn detached child");
+        let pid = child.id();
+        drop(child);
+
+        assert!(
+            direct_child_pids().contains(&pid),
+            "direct_child_pids must report live detached child {pid}"
+        );
+        assert!(terminate_process_group(pid, Duration::from_millis(200)));
+        let reaped = reap_child_process(pid, Duration::from_secs(2)).expect("reap detached child");
+        assert!(reaped.is_some(), "terminated detached child {pid} must be reaped");
+        assert_eq!(
+            try_reap_child_process(pid).expect("second reap"),
+            None,
+            "reaped child must not remain a zombie"
+        );
+        assert!(
+            !direct_child_pids().contains(&pid),
+            "reaped child {pid} must leave direct_child_pids"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn reap_any_exited_children_collects_already_exited_detached_child() {
+        use std::process::Stdio;
+
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", "exit 7"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        let child = spawn_detached(&mut cmd).expect("spawn exiting detached child");
+        let pid = child.id();
+        drop(child);
+
+        // Wait until the process transitions to zombie before sweeping.
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while is_process_running(pid) && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+
+        let reaped = reap_any_exited_children();
+        assert!(
+            reaped.contains(&(pid, 7)),
+            "expected ({pid}, 7) in reaped children, got {reaped:?}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn try_end_with_this_process_is_none_on_unix() {
+        assert!(process::try_end_with_this_process(std::process::id()).is_none());
+        assert!(process::try_end_with_this_process(0).is_none());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn reap_and_direct_child_pids_are_noops_on_windows() {
+        assert!(direct_child_pids().is_empty());
+        assert!(reap_any_exited_children().is_empty());
+        assert!(process::try_end_with_this_process(0).is_none());
     }
 }

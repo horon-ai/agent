@@ -99,6 +99,31 @@ pub fn end_with_this_process(pid: u32) -> io::Result<Box<dyn Send + Sync>> {
     Current::end_with_this_process(pid)
 }
 
+/// Best-effort wrapper around [`end_with_this_process`] for tool children.
+///
+/// Returns `None` silently on platforms where `end_with_this_process` is
+/// unsupported (Unix, where process-group signals and pipes own teardown) or
+/// when `pid == 0`. Logs a warning and returns `None` if Windows refuses to
+/// assign the child to a Job Object (for example under an older host job that
+/// disallows nested jobs) so tool execution stays usable without swallowing the
+/// diagnostic.
+pub fn try_end_with_this_process(pid: u32) -> Option<Box<dyn Send + Sync>> {
+    if pid == 0 {
+        return None;
+    }
+    match Current::end_with_this_process(pid) {
+        Ok(guard) => Some(guard),
+        Err(error) if error.kind() == io::ErrorKind::Unsupported => None,
+        Err(error) => {
+            log::log(
+                PlatformLogLevel::Warn,
+                &format!("could not bind child process {pid} to parent lifetime: {error}"),
+            );
+            None
+        }
+    }
+}
+
 /// Ask the process group led by `pid` to stop.
 ///
 /// Unix sends `SIGTERM` and reports [`StopRequest::Signaled`], which a forced

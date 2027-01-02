@@ -127,6 +127,18 @@ impl PlatformAdapter for Adapter {
         unix::try_reap_child_process(pid)
     }
 
+    fn reap_child_process(pid: u32, timeout: Duration) -> io::Result<Option<i32>> {
+        unix::reap_child_process(pid, timeout)
+    }
+
+    fn direct_child_pids() -> Vec<u32> {
+        process_usage::direct_child_pids()
+    }
+
+    fn reap_any_exited_children() -> Vec<(u32, i32)> {
+        unix::reap_any_exited_children()
+    }
+
     fn atomic_symlink_swap(src: &Path, dst: &Path, temp: &Path) -> io::Result<()> {
         unix::atomic_symlink_swap(src, dst, temp)
     }

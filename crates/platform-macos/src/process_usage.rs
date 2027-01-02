@@ -159,6 +159,44 @@ pub(crate) fn process_tree_usage(roots: &[u32]) -> Vec<Option<ProcessTreeUsage>>
         .collect()
 }
 
+/// Direct child process IDs currently parented by this process.
+pub(crate) fn direct_child_pids() -> Vec<u32> {
+    let Ok(parent) = libc::pid_t::try_from(std::process::id()) else {
+        return Vec::new();
+    };
+    let mut capacity = CHILD_BUFFER;
+    let mut child_buf = vec![0 as libc::pid_t; capacity];
+    loop {
+        let bytes = libc::c_int::try_from(capacity * std::mem::size_of::<libc::pid_t>()).unwrap_or(libc::c_int::MAX);
+        // SAFETY: `child_buf` holds `capacity` zeroed pids and `bytes` is that
+        // buffer's byte length, matching `proc_listchildpids`.
+        let returned =
+            unsafe { libc::proc_listchildpids(parent, child_buf.as_mut_ptr().cast::<libc::c_void>(), bytes) };
+        let Ok(returned) = usize::try_from(returned) else {
+            return Vec::new();
+        };
+        let filled = returned.min(capacity);
+        if filled == capacity && capacity < TREE_PROCESS_CAP {
+            child_buf[..filled].fill(0);
+            capacity = (capacity * 4).min(TREE_PROCESS_CAP);
+            child_buf.resize(capacity, 0);
+            continue;
+        }
+        let mut seen = std::collections::HashSet::new();
+        let mut out = Vec::new();
+        for &raw in &child_buf[..filled] {
+            if let Ok(pid) = u32::try_from(raw)
+                && pid != 0
+                && seen.insert(pid)
+            {
+                out.push(pid);
+            }
+        }
+        out.sort_unstable();
+        return out;
+    }
+}
+
 /// Logical processors and installed memory.
 pub(crate) fn machine_capacity() -> MachineCapacity {
     let mut total: u64 = 0;

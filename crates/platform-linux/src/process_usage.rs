@@ -198,6 +198,55 @@ pub(crate) fn process_tree_usage(roots: &[u32]) -> Vec<Option<ProcessTreeUsage>>
         .collect()
 }
 
+/// Direct child process IDs currently parented by this process.
+pub(crate) fn direct_child_pids() -> Vec<u32> {
+    let self_pid = std::process::id();
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    if has_proc_children()
+        && let Ok(tasks) = std::fs::read_dir(format!("/proc/{self_pid}/task"))
+    {
+        let mut buf = String::new();
+        let mut readable = true;
+        for task in tasks.flatten() {
+            buf.clear();
+            match std::fs::File::open(task.path().join("children")).and_then(|mut file| file.read_to_string(&mut buf)) {
+                Ok(_) => {
+                    for token in buf.split_whitespace() {
+                        if let Ok(pid) = token.parse::<u32>()
+                            && pid != 0
+                            && seen.insert(pid)
+                        {
+                            out.push(pid);
+                        }
+                    }
+                }
+                Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
+                    readable = false;
+                    break;
+                }
+                Err(_) => continue,
+            }
+        }
+        if readable {
+            out.sort_unstable();
+            return out;
+        }
+        seen.clear();
+        out.clear();
+    }
+    let Some(table) = process_table() else {
+        return Vec::new();
+    };
+    for (pid, stat) in table {
+        if stat.ppid == self_pid && pid != 0 && seen.insert(pid) {
+            out.push(pid);
+        }
+    }
+    out.sort_unstable();
+    out
+}
+
 /// Logical processors and installed memory.
 pub(crate) fn machine_capacity() -> MachineCapacity {
     // Without a readable `/proc/meminfo` the page count still answers.
