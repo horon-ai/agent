@@ -64,6 +64,9 @@ pub fn inferred_reasoning_efforts(provider_name: Option<&str>, model_name: Optio
         return DEEPSEEK_SELECTABLE_EFFORTS.to_vec();
     }
 
+    // Gateways qualify ids (`group/claude-opus-5-6`); the family is in the last segment.
+    let model = crate::model_id::slash_base(&model);
+
     if provider.contains("z.ai") || provider == "zai" || model.starts_with("glm-") {
         return OPENAI_SELECTABLE_EFFORTS.to_vec();
     }
@@ -83,7 +86,7 @@ pub fn inferred_reasoning_efforts(provider_name: Option<&str>, model_name: Optio
 
     let is_anthropic = provider.contains("anthropic") || provider.contains("claude") || model.starts_with("claude-");
     if is_anthropic {
-        let caps = crate::anthropic_reasoning_caps(&model);
+        let caps = crate::anthropic_reasoning_caps(model);
         if !caps.supports_reasoning_effort() {
             return Vec::new();
         }
@@ -104,4 +107,55 @@ pub fn inferred_reasoning_efforts(provider_name: Option<&str>, model_name: Optio
     }
 
     Vec::new()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::inferred_reasoning_efforts;
+
+    const CLAUDE_FULL: &[&str] = &["none", "low", "medium", "high", "xhigh", "max", "swarm", "swarm-deep"];
+    const OPENAI: &[&str] = &[
+        "none",
+        "minimal",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max",
+        "swarm",
+        "swarm-deep",
+    ];
+    const DEEPSEEK: &[&str] = &["none", "low", "medium", "high", "max", "swarm", "swarm-deep"];
+
+    #[test]
+    fn gateway_prefix_does_not_change_the_effort_ladder() {
+        let cases: &[(&str, &str, &[&str])] = &[
+            ("local-gateway", "claude-opus-5-6", CLAUDE_FULL),
+            ("local-gateway", "group/claude-opus-5-6", CLAUDE_FULL),
+            ("local-gateway", "Gateway/Anthropic/Claude-Opus-5-6", CLAUDE_FULL),
+            ("local-gateway", "gpt-6-sol", OPENAI),
+            ("local-gateway", "codex/gpt-6-sol", OPENAI),
+            ("local-gateway", "gateway/codex/gpt-6-sol", OPENAI),
+            ("local-gateway", "z-ai/glm-5", OPENAI),
+            ("local-gateway", "deepseek-3.2", DEEPSEEK),
+            ("local-gateway", "kiro/deepseek-3.2", DEEPSEEK),
+            ("openai-compatible", "gpt-6-sol", OPENAI),
+            ("openai-compatible", "openai/gpt-6-sol", OPENAI),
+            // Still no ladder: a Claude model without effort support, an
+            // unknown model, and Claude behind the generic provider label.
+            ("local-gateway", "claude-haiku-4-5", &[]),
+            ("local-gateway", "group/claude-haiku-4-5", &[]),
+            ("local-gateway", "claude-opus-5-6/unknown", &[]),
+            ("local-gateway", "qoder/auto", &[]),
+            ("openai-compatible", "claude-opus-5-6", &[]),
+            ("openai-compatible", "group/claude-opus-5-6", &[]),
+        ];
+        for (provider, model, expected) in cases {
+            assert_eq!(
+                inferred_reasoning_efforts(Some(provider), Some(model)),
+                *expected,
+                "{provider} {model}"
+            );
+        }
+    }
 }

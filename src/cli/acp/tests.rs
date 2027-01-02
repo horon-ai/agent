@@ -2,6 +2,7 @@ use super::prompt::*;
 use super::*;
 use std::path::Path;
 
+mod effort_options;
 mod golden;
 
 fn event(value: Value) -> ServerEvent {
